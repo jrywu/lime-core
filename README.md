@@ -20,6 +20,9 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
+| [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/DIME_LIME_MACOS_PORT.md](docs/DIME_LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
+| [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | The plan for continuous input (LD) and Quick Phrase (QP). It is a discussion. |
+| [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
 
 ## C interface
 

@@ -1,10 +1,10 @@
-﻿# LD and QP: current behavior and Rust design
+﻿# LD and QP in LIME: current behavior
 
 LD (連打) is continuous input. The user types the codes of several characters without a break and picks candidates from the front. The rest of the code stays in the buffer. LD learning saves the full phrase.
 
 QP (快拼) finds a phrase from the first key of each character. For 你好, the codes `su3` and `cl3` give the QP code `sc`.
 
-This document is step 1 of the LD and QP track. It describes the behavior of LIME today and proposes a design for lime-core. It adds no engine code.
+This document describes the behavior of LIME today, the differences between the platforms, and the bugs. The [plan for LD and QP in lime-core](LIME_CORE_LD_QP.md) contains the design, the measurements, and the decisions.
 
 - Line numbers refer to LIME commit [`be9fa5ad`](https://github.com/lime-ime/limeime/tree/be9fa5adf4600e74829076775bfd1ed3b8d1eb41). Later LIME work can change them.
 - [txt/ld_qp_cases.json](../txt/ld_qp_cases.json) holds 88 reference cases. Names such as `ld-short-rest` in this document are case names.
@@ -27,7 +27,6 @@ Short file names in this document:
 4. On Android, a repeated phrase never gets a higher score from learning. The update uses an empty row id.
 5. LD learning and related-phrase learning save QP rows only for `phonetic`. A pick of a runtime phrase saves no QP row. The bundled table `phoneticcomplete` also contains ready LD and QP rows, for example 台灣 with `w9j0` and `wj`. The bundled table `phonetic` contains none.
 6. A learned LD or QP row looks like any other row of the table. No column identifies it.
-7. The built-in phrases of the DIME model would give 40,770 QP codes. A two-key code has a median of 58 phrases. Ranking is the main problem for built-in QP.
 
 ## 2. Behavior today
 
@@ -119,7 +118,7 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 | IM table, existing row | iOS adds 1 to `score`. Android changes nothing (section 4, bug 1). |
 | IM table, score after a pick | Only the last pick of an LD phrase adds 1. Android changes all rows with that word. iOS changes the picked row. |
 | `related` | `pword`, `cword`, and `score` + 1 for each pair of commits. Front picks of an LD phrase add no pair. |
-| `learn_outbox`, iOS only | One entry for each write, in the same transaction (section 5.7). |
+| `learn_outbox`, iOS only | One entry for each write, in the same transaction. |
 
 ### 2.7 Settings
 
@@ -162,7 +161,7 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 
 ## 4. Suspected bugs
 
-"Run" and "read" have the meaning from the introduction. The last column is the recommended rule for lime-core. The owner decides when to apply it (section 7).
+"Run" and "read" have the meaning from the introduction. The last column is the recommended rule. LIME fixes the bugs first, and lime-core then copies the fixed behavior.
 
 | No. | Platform | Location | Problem | Evidence | Recommended rule |
 |---|---|---|---|---|---|
@@ -190,7 +189,17 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 | 22 | Both | `LimeDB.java:2064`, `LimeDB.swift:1229` | After a tone inside the buffer, the search removes the tones and compares with the column `code`, which has tones. The list lacks the front character, so LD cannot start. | Run on Android, read on iOS | Search the front character with its tone |
 | 23 | iOS | `SearchServer.swift:404` | A learned phrase has `basescore` 0. The runtime history skips it, so it does not start a longer phrase. | Read | Use the Android rule |
 
-Three points need more detail:
+### Intended behavior and open points
+
+On 2026-12-22, LIME reported local fixes for bugs 1 to 8, 10 to 20, 22, and 23, for bug 21 on Android, and for the standard keys in bug 9. The fixes are not pushed, and nobody checked them for this document. The table above and the cases still describe commit `be9fa5ad`. LIME classifies these points differently from the recommended rules:
+
+| Point | Status | Cases |
+|---|---|---|
+| LD on Hsu and ETEN26 | **Intended** on Android: a dual code turns LD off. The field `proposed` shows LD on these keyboards. This is open for lime-core. | `split-hsu`, `split-eten26`, `ld-hsu-session` |
+| Bug 21 on iOS | **Intended.** The check of the first word stays. | None |
+| QP rows from path 3 (part of bug 9) | **Open.** LIME calls this a new feature. The field `proposed` shows it. | `runtime-pick-with-tones`, `runtime-pick-eten`, `runtime-repeated-input` |
+
+### More detail
 
 - The incomplete code and the lost phrases are bugs 5, 6, and 7. Both platforms can save an incomplete code. Android does this for a missing row. iOS does this for an empty code. Only Android loses later phrases.
 - The bundled tables have no row with a word and an empty code. Such a row can come from a user table or an import.
@@ -198,205 +207,9 @@ Three points need more detail:
 - Learned QP rows are normal rows. Learning writes QP rows only for `phonetic`. Path 3 does not write QP rows, and an Android comment records this as open work (`SearchServer.java:1310`).
 - iOS has the dual-code search for ETEN26 and Hsu. It lacks the physical keyboards and the LD rule for dual codes.
 
-## 5. Proposed Rust design
+## 5 to 8. Moved
 
-### 5.1 Principles
-
-1. The session returns an edit plan. The host applies it. The consumed key range is part of each candidate, so no code calculates it again after the pick.
-2. The code of the picked row goes into the learned phrase. No reverse lookup changes it.
-3. One finished input gives one learning transaction.
-4. The engine does not read settings, start threads, or draw. The host supplies the settings and the worker thread.
-5. A compatibility option selects the exact LIME behavior for each bug that the owner wants to keep.
-
-### 5.2 Modules
-
-| Module | Content | Reuse |
-|---|---|---|
-| `src/keys.rs` | Shifted keys, ETEN, ETEN26, and Hsu maps, dual codes, tones. No state. | New |
-| `src/table.rs` | Search and learning for one LIME v105 IM table: exact, prefix, reverse, add or raise, related pairs | `Connection`, `Statement`, and `write` of `src/sqlite.rs`. The statement style and the row visitor of `src/dayi.rs` (branch `jrywu/dayi-full-table`). |
-| `src/continuous.rs` | LD session: buffer, candidates with key ranges, open phrase, runtime phrases | `Text` and the panic boundary of `src/model_ffi.rs` |
-| `src/quick.rs` | QP codes and the QP search for built-in phrases | `Model::scan("@…")` rows of `src/model.rs` |
-| `src/continuous_ffi.rs` | C interface | Pattern of `src/model_ffi.rs` |
-
-`selection::Graph` already combines readings, words, and transition scores for DIME. The graph takes complete syllables. LD needs a step before it that divides the keys into syllables. After that step, the graph can rank LD phrases with the model. The first version keeps the LIME scores of section 2.4, because the reference cases need them.
-
-The Dayi branch supplies three rules for this design. The host supplies the table version. Rows after the managed range belong to the user. A new import keeps the scores and the added rows. At the time of writing, the branch ends at commit `b6b0b95` and has no later commits. Its interface can still change before the merge.
-
-### 5.3 State
-
-| State | Owner | End of life |
-|---|---|---|
-| Buffer in typed keys, plus standard keys with a map to the typed positions | Session | Commit, cancel, or last Backspace |
-| Candidate list with revision, row id, word, code, kind, and typed key range | Session | Next change |
-| Open phrase: picked words with the code of each character, if known | Session | Last pick, cancel, Backspace to empty, table change, end of input |
-| Runtime phrase history | Session | Each change of the front of the buffer |
-| Commits of this input session, for related pairs | Session | Hand-over to learning |
-| Row cache by table, keyboard, options, and data revision | Store | Data change |
-
-The cache contains rows only. It contains no runtime phrase. This rule prevents bug 13.
-
-### 5.4 C interface
-
-The names are provisional. Text uses the existing `Text` type with UTF-16 units.
-
-```c
-// The store must stay open while the session exists.
-Session* lime_ld_open(Model*, Text table, const LdOptions*);
-void     lime_ld_close(Session*);
-int      lime_ld_set_options(Session*, const LdOptions*);
-
-// Input. Each call returns a new revision.
-int lime_ld_key(Session*, Text key, uint64_t* revision);
-int lime_ld_backspace(Session*, uint64_t* revision);
-int lime_ld_cancel(Session*);
-
-// Candidates. The visitor gets word, code, kind, and the typed key range.
-int lime_ld_candidates(Session*, uint64_t revision, size_t first, size_t count,
-                       LdVisitor, void* context);
-
-// A pick returns the text to commit and the rest of the buffer.
-int lime_ld_pick(Session*, uint64_t revision, size_t index, LdEdit*);
-int lime_ld_confirm(Session*, uint64_t action, int applied);
-
-// End of input. The batch does not depend on the session.
-LearnBatch* lime_ld_finish(Session*);
-int  lime_learn_apply(Model*, const LearnBatch*);
-void lime_learn_free(LearnBatch*);
-```
-
-`LdOptions` holds the keyboard type, the result limits, the switches for runtime phrases, phrase learning, and related pairs, and the compatibility switches. `lime_ld_pick` rejects an old revision. `lime_ld_confirm` records learning only after the host applied the edit.
-
-### 5.5 What stays in the host
-
-- Touch and physical key events, and the physical keyboard maps, until a user needs them in the core
-- Marked text, commit to the application, and candidate window
-- Settings storage and the defaults for each platform
-- Han conversion (繁簡轉換), emoji, English words, sounds, and reverse-lookup messages
-- The worker thread for `lime_learn_apply`
-- iOS files, App Group access, locks, and the time of synchronization
-
-### 5.6 Database rows
-
-LIME v105 stays the common format. The first version writes the same rows as LIME: one LD row and one QP row in the IM table. An older LIME version can then read the database.
-
-The origin of a row is a separate problem. These are the options:
-
-| Option | Advantage | Disadvantage |
-|---|---|---|
-| A. No mark, as today | No schema change | QP cannot be cleared or ranked separately |
-| B. Mark in the unused column `related` of the IM table | No new column | Import, export, and synchronization must keep it. Old rows have no mark. Old data can use the column. |
-| C. New table `learned(tbl, kind, code, word, score)` | Clear origin. QP rows do not mix with real codes. | Old LIME versions do not see new phrases. The iOS outbox needs one more table. |
-| D. One `ngram` row with the context `@su3 cl3` for each learned phrase. The engine derives the LD and QP codes. | One row for a phrase. DIME already reads this format. The tones are kept. | Phonetic only. LIME needs the `ngram` table first. |
-
-Recommendation: use A for the compatible first version. Use D for `phonetic` when LIME gets the common schema of `LIME_CORE.md` section 5. Dayi and other tables then keep their joined code in the IM table. The engine can estimate the origin of old QP rows: a `phonetic` row with `basescore` empty or 0, two to four characters, and a code with one key for each character.
-
-### 5.7 Transactions and the iOS hot and cold rule
-
-- `lime_learn_apply` uses one `Connection::write` for the full batch. This includes scores, related pairs, LD rows, and QP rows. An error rolls back the batch.
-- The host calls it on one serial worker. A second process or thread waits for the SQLite lock and does not block a key event.
-- After the commit, the store increases its data revision. The session searches again at the next key.
-- The key event never writes.
-- On iOS, the keyboard writes only to the hot database. Each changed row also writes its `learn_outbox` entry in the same transaction. The entry holds the table, two keys, the observed revision, and a version.
-- The outbox identifies rows by `(code, word)` or `(pword, cword)`. It never uses `_id`, because hot and cold ids differ.
-- The delivery to the cold database stays outside the LD module. It runs after the learning batch, needs Full Access, and commits cold before it confirms the hot entries.
-- The settings app owns the existence and the edits of cold rows. Learning must not restore a row that the user deleted there.
-
-The store needs a hook, `on_change(table, key1, key2)`, inside the transaction. Android and Windows leave it empty. The iOS module writes the outbox entry.
-
-### 5.8 Use in LIME and DIME
-
-| Subject | LIME | DIME |
-|---|---|---|
-| LD split | Full session. The user picks from the front. | The composition session already holds several units. It needs only the syllable division for input without tones. |
-| LD learning | Replaces paths 1, 2, and 3 | The model already learns words, readings, and transitions. No second LD row is necessary for `phonetic`. |
-| QP | Learned rows first, then model rows if the owner agrees | Derived from the `@` rows of the model |
-| Tables | v105 IM tables and `related` | `ngram`, plus the managed `dayi` table of the Dayi branch |
-| Dayi | LD with joined codes. No QP today. | The generated shortcuts of the Dayi table have a similar purpose. LD and QP must not write into the managed row range. |
-| SQLite | The platform library or a bundled library | `winsqlite3.dll` |
-
-`src/sqlite.rs` works only on Windows today. LIME needs a provider for Android and iOS before step 8. The key maps, the split, and the learning rules do not depend on SQLite. They can be tested on all platforms at once.
-
-## 6. QP for built-in phrases: measurement
-
-[scripts/measure_qp_codes.py](../scripts/measure_qp_codes.py) read copies of the DIME model `installer/lime.db` and of the LIME phonetic table. The model has 147,275 `@` rows for 141,608 phrases with two or more characters. 5,250 phrases have more than one reading. Each reading has one syllable for each character. A pair is one phrase with one QP code.
-
-| Phrase length | Pairs | QP codes | Codes with one phrase | Pairs that share a code | Median group | Largest group | Pairs in the first 10 of their code |
-|---|---|---|---|---|---|---|---|
-| All | 142,281 | 40,770 | 29,512 | 112,769 (79.3%) | 1 | 485 | 51.5% |
-| 2 | 74,337 | 914 | 67 | 74,270 (99.9%) | 58 | 485 | 9.9% |
-| 3 | 34,667 | 11,004 | 4,057 | 30,610 (88.3%) | 2 | 33 | 94.2% |
-| 4 | 29,884 | 25,511 | 22,097 | 7,787 (26.1%) | 1 | 27 | 99.8% |
-| 5 to 8 | 3,393 | 3,341 | 3,291 | 102 (3.0%) | 1 | 3 | 100% |
-
-- "First 10" counts the places in each group. It does not measure how often users need a phrase.
-- A typical phrase is in a larger group than the median code. For two characters, half of the phrases are in a group of 164 or more.
-- 133 QP codes are also the code of a syllable without a tone. They affect 3,963 pairs (2.8%).
-- 69,912 pairs have the same base score of −7.5. The model has no better frequency for them. One of them is 你好. By base score, 你好 is in position 77 of 92 for `sc`. The first five are 女孩, 南韓, 農會, 男孩, and 南海.
-- 88,982 of the 160,997 vocabulary phrases have no `@` row, so they have no QP code. If only the phrases with both a vocabulary row and a reading count, there are 72,369 pairs and 14,620 codes.
-- For comparison, the LD codes without tones give 143,078 pairs and 105,799 codes. 39.6% of the pairs share a code.
-
-Conclusion: built-in QP is practical for three and four characters. For two characters, it needs personal scores, context, and better base scores. The measurement does not cover memory or key delay.
-
-## 7. Decisions for the owner
-
-### Decision 1: exact LIME behavior or improved behavior
-
-| Option | Result |
-|---|---|
-| A. Exact first | Each bug of section 4 stays until a later step. Comparison with LIME is simple. The engine first copies faults that lose input. |
-| B. Improved at once | Bugs are fixed in the first version. Each difference from LIME needs a review without a base version. |
-| C. Exact scores and order, with fixes for faults that lose input or save wrong codes | Bugs 1 to 9 and 11 are fixed at once. Ranking stays the same. Each fix has a case with the field `proposed`. |
-
-Recommendation: C.
-
-### Decision 2: LIME first or DIME at the same time
-
-| Option | Result |
-|---|---|
-| A. LIME first | The full session has a user soon. The SQLite provider for mobile becomes urgent. |
-| B. DIME at the same time | The engine is tested on Windows now. DIME needs a decision on where LD and QP appear in the desktop composition. |
-| C. Common engine on Windows tests first, then LIME Android, then QP in DIME | Steps 1 to 7 need no host change. |
-
-Recommendation: C.
-
-### Decision 3: QP only for learned phrases, or also for built-in phrases
-
-| Option | Result |
-|---|---|
-| A. Learned only | Small lists. New users get no QP. |
-| B. All built-in phrases | 40,770 codes at once. Two-key codes have long lists with weak order. |
-| C. Learned first, then built-in phrases of three or more characters. Two characters only after learning or a better score. | Most codes have a short list. |
-
-Recommendation: C. The owner can confirm it after a trial with real input.
-
-### Other questions
-
-1. Must a new LIME database stay readable for old LIME versions? This decides between the row options of section 5.6.
-2. Must LD work on Hsu and ETEN26? Android turned it off on purpose.
-3. Which rule is right for the score of a character with several readings: all rows, as on Android, or the picked row, as on iOS?
-4. Must QP also exist for Dayi and other tables? In DIME, the Dayi shortcuts already use short codes.
-5. Are the physical keyboard maps of the Milestone, Desire Z, ChaCha, and Xperia Pro still necessary?
-
-## 8. Steps
-
-Each step is one small branch with its own tests.
-
-| Step | Content | Test |
-|---|---|---|
-| 1 | This document, the cases, and the Android comparison script | 88 cases on Android |
-| 2 | Case reader in the Rust tests, and `keys.rs` for standard, ETEN, ETEN26, and Hsu keys | Area `remap` |
-| 3 | Split with typed key ranges. No database. | Area `split` |
-| 4 | `table.rs`: read-only search and order for a v105 table | Areas `query` and `settings` |
-| 5 | LD session: keys, Backspace, picks, end of input. No learning. | Area `session`, field `steps` |
-| 6 | Learning batch: LD, QP, scores, related pairs. One transaction. | Area `learning` and all `writes`. Stop the process inside a transaction. |
-| 7 | Runtime phrases with the LIME scores, and path 3 | Area `runtime` |
-| 8 | SQLite provider for Android and iOS. C interface. | The same cases on each platform |
-| 9 | LIME Android behind a switch. Compare the old and the new result for the same keys. | LIME tests |
-| 10 | LIME iOS: outbox hook, then the keyboard | Hot and cold tests, with and without Full Access |
-| 11 | QP for built-in phrases, limited by decision 3 | Position of a fixed phrase list, memory, and key delay |
-| 12 | QP in DIME | DIME test suite |
-
-Steps 2 and 3 can start before the Dayi branch merges. Step 4 should wait for it, because both use the same table code. On iOS, somebody must run the cases before step 10. Until then, all iOS results are statements from the source code.
+The design, the QP measurement, the decisions, and the steps are in the [plan for LD and QP in lime-core](LIME_CORE_LD_QP.md).
 
 ## 9. Reference cases
 

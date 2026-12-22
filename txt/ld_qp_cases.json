@@ -222,7 +222,7 @@
    "rows": [["su3", "你", 0, 43541], ["cl3", "好", 0, 41078], ["wu0", "天", 0, 27164]],
    "steps": [{"type": "sucl"}, {"pick": "你"}, {"backspace": 2}, {"type": "wu0"}, {"pick": "天"}, {"finish": true}],
    "expect": {"android": {"steps": [{"buffer": "sucl", "candidates": [["sucl", "sucl", "composing"], ["你好", "sucl", "runtime"], ["你", "su3", "partial"]]}, {"consumed": 2, "buffer": "cl", "candidates": [["cl", "cl", "composing"], ["好", "cl3", "exact"]]}, {"buffer": "", "candidates": []}, {"buffer": "wu0", "candidates": [["wu0", "wu0", "composing"], ["天", "wu0", "exact"]]}, {"consumed": 3, "buffer": "", "candidates": []}], "writes": {"table": [["wu0", "wu0", "天", 1], ["suwu0", "suwu0", "你天", 1], ["sw", "sw", "你天", 1]], "related": []}}, "ios": "same"},
-   "proposed": {"writes": {"table": [["wu0", "wu", "天", 1]], "related": []}}
+   "proposed": {"writes": {"table": [["wu0", "wu0", "天", 1]], "related": []}}
   },
   {
    "id": "ld-tones-typed",
