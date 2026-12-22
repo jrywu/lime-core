@@ -13,7 +13,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/lib.rs](src/lib.rs) | The crate root and the text test interface |
 | [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for Windows |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
-| [src/dayi.rs](src/dayi.rs) | The generated Dayi shortcuts in the LIME `dayi` table |
+| [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
 | [include/](include/) | The headers for C and C++ callers |
@@ -28,19 +28,19 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
-| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_ready`, `lime_model_dayi_store`, `lime_model_dayi_lookup` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_store`, `lime_model_dayi_rows` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 
 The three C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
 
-### Dayi shortcut table
+### Dayi table
 
-The host generates the shortcuts and calls `lime_model_dayi_store` one time for each version of its source table. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It writes all rows and the version in one transaction. If the stored version is the same, the call keeps the rows. If a `dayi` table contains rows and has no `dime-shortcut-` version, the call returns 0 and does not change the table.
+The host parses its source table, generates the three-code shortcuts, and calls `lime_model_dayi_store` one time for each version of the source. The source rows are first, in source order. The generated shortcuts follow them. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It writes all rows, the metadata, and the version in one transaction. If the stored version is the same, the call keeps the rows. It replaces a table with a `dime-dayi-` or `dime-shortcut-` version, and it keeps the nonzero scores and the rows that a user added. If a `dayi` table contains rows and has another version or no version, the call returns 0 and does not change the table. `lime_model_dayi_state` gives the same decision without a write.
 
-`lime_model_dayi_lookup` returns the words for one code in source order. It sets `current` to 0 if the stored version is different or if it cannot read the table. The host must then use its source table.
+`lime_model_dayi_rows` calls a visitor for each match in source order. It searches an exact code, a shortcut, a code pattern with `*` and `?`, or a word. Only the shortcut search returns generated rows. The function returns 0 if the stored version is different or if it cannot read the table. The host must then ignore the visited rows and use its source table.
 
-`lime_model_scan` and `lime_model_dayi_lookup` return a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
+`lime_model_scan` returns a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
 
 `lime_model_clear` and `lime_model_number` are for tests only. The library exports them only with the `model-tests` Cargo feature. The header declares them only when `LIME_UNIT_TESTING` is defined.
 

@@ -2,6 +2,7 @@
 //!
 //! Safety: each live pointer comes from the matching open operation. The C++ owner
 //! serializes access, closes once, and keeps each input array alive until return.
+use crate::dayi::{Import, Search, State};
 use crate::model::{Entry, Model, Rows};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -238,56 +239,77 @@ unsafe extern "C" fn lime_model_sync(
     })
 }
 
+unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16])> {
+    let input = if count == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, count) }
+    };
+    input
+        .iter()
+        .map(|p| (p.context.units(), p.word.units()))
+        .collect()
+}
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_dayi_ready(ptr: *mut Model, version: Text) -> i32 {
+unsafe extern "C" fn lime_model_dayi_state(ptr: *mut Model, version: Text) -> i32 {
+    let mut state = State::Reserved;
     call(ptr, false, |m| {
-        if m.dayi_ready(version.units()) {
-            Ok(())
-        } else {
-            Err(1)
-        }
-    })
+        state = m.dayi_state(version.units());
+        Ok(())
+    });
+    match state {
+        State::Reserved => -1,
+        State::Outdated => 0,
+        State::Ready => 1,
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_dayi_store(
     ptr: *mut Model,
     version: Text,
-    source: Text,
-    data: *const Pair,
+    metadata: *const Pair,
+    metadata_count: usize,
+    rows: *const Pair,
     count: usize,
+    native: usize,
 ) -> i32 {
     call(ptr, false, |m| {
-        let input = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(data, count) }
-        };
-        let rows: Vec<_> = input
-            .iter()
-            .map(|p| (p.context.units(), p.word.units()))
-            .collect();
-        m.dayi_store(version.units(), source.units(), &rows)
+        m.dayi_store(&Import {
+            version: version.units(),
+            metadata: &unsafe { pairs(metadata, metadata_count) },
+            rows: &unsafe { pairs(rows, count) },
+            native,
+        })
     })
 }
 
+// The visitor must not throw and must not use the model.
+type Visit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, Text, Text);
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_dayi_lookup(
+unsafe extern "C" fn lime_model_dayi_rows(
     ptr: *mut Model,
     version: Text,
-    code: Text,
-    current: *mut i32,
-    data: *mut *const Row,
-    count: *mut usize,
-) -> *mut Batch {
-    let mut batch = null_mut();
-    let found = call(ptr, false, |m| {
-        let rows = m.dayi_lookup(version.units(), code.units())?.ok_or(1)?;
-        batch = unsafe { publish(rows, data, count) };
-        Ok(())
-    });
-    unsafe { current.write(found) };
-    batch
+    search: i32,
+    text: Text,
+    visit: Visit,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        let search = match search {
+            0 => Search::Exact,
+            1 => Search::Shortcut,
+            2 => Search::Pattern,
+            3 => Search::Word,
+            _ => return Err(1),
+        };
+        let current = m.dayi_rows(version.units(), search, text.units(), |id, code, word| unsafe {
+            visit(context, id, Text::view(code), Text::view(word))
+        })?;
+        if current { Ok(()) } else { Err(1) }
+    })
 }
 
 #[cfg(feature = "model-tests")]

@@ -26,7 +26,7 @@ DIME keeps Windows TSF, CIN and Windows Table Text Service (TTS) lookup, setting
 
 The Windows target is Windows 10 or later. DIME v1.3.730 is the last version that supports Windows 8. Making Rust the default is planned. DIME 2.0 installers always include the Rust session. The project build still defaults to C++ for comparison. The Rust session still uses the v3 model schema.
 
-The [file rename](#step-1-file-rename) is complete. The [Dayi shortcut table](#dayi-shortcut-table) is complete on the development branches. The rest of the common LIME schema and [backup and restore](#backup-and-restore) are planned. The common schema must pass its own checks after the Windows replacement passes the v3 compatibility checks.
+The [file rename](#step-1-file-rename) is complete. The [Dayi table](#dayi-table) is complete on the development branches. The rest of the common LIME schema and [backup and restore](#backup-and-restore) are planned. The common schema must pass its own checks after the Windows replacement passes the v3 compatibility checks.
 
 ### Open checks
 
@@ -216,20 +216,23 @@ Step 1 always leaves an unused `Phrase.db` in place. If step 2 adds cleanup, wai
 
 Upgrade LIME v105 in place under its existing `lime.db` name. Retain IM tables, `related` pairs, scores, and per-IM LD and QP preferences. Add `ngram`, model metadata, and missing maintenance tables. Do not count shortcut scores as independent word commits. Both products then use the same schema and upgrade procedure.
 
-### Dayi shortcut table
+### Dayi table
 
-The generated Dayi three-code shortcuts are in the `dayi` table in `lime.db`. DIME generates the rows from the Windows TTS table one time and uses them again in each process. For example, TTS supplies `1fg. → 詩`, and the generator adds `1f. → 詩`. Only the second mapping goes into the table. Windows TTS lookup still supplies the native mappings.
+The `dayi` table in `lime.db` holds the full Windows Dayi table and the generated three-code shortcuts. DIME imports the Windows TTS table one time and uses the rows again in each process. For example, TTS supplies `1fg. → 詩`, and the generator adds `1f. → 詩`. Both mappings go into the table.
 
 [src/dayi.rs](../src/dayi.rs) creates, writes, and reads the table. These rules apply:
 
 - The SQL text of the `dayi` table, the `dayi_idx_code` index, and the `im` table is identical to `Database/lime.db` in LIME v105.
-- `code` holds the generated key in lowercase. `word` holds the character. `_id` keeps the source order. `code3r` stays NULL, because it is for toneless phonetic lookup.
-- The `im` table holds the source name, the number of rows, the time, and the version. The host includes the rule and the source content in the version.
-- The rows and the version are in one transaction. An interrupted generation leaves the previous state.
-- A new version replaces all generated rows. A nonzero `score` stays if the same mapping remains. The language model and the personal learning do not change.
-- A `dayi` table without a generated version belongs to the user. The store does not change it.
+- `code` holds the key in lowercase. `word` holds the text. `code3r` stays NULL, because it is for toneless phonetic lookup.
+- `_id` starts at 1 and keeps the source order. The source rows are first. The shortcuts follow them. Rows after the shortcuts belong to the user.
+- The `im` rows `native` and `amount` hold the number of source rows and the number of source rows and shortcuts together. LIME ignores the title `native`. The `im` table also holds the source name, the keys, the key names, the time, and the version.
+- The rows and the version are in one transaction. An interrupted import leaves the previous state.
+- A new version replaces all imported rows. This rule includes the former tables with a `dime-shortcut-` version, which held only the shortcuts. A nonzero `score` stays if the same mapping remains. Rows that the user added stay. The language model and the personal learning do not change.
+- A `dayi` table without a host version belongs to the user. The store does not change it.
 
-The host uses its source table if the store has a different version or is not available. The rule, the fallback, the comparison with the former in-memory list, and the measurements are in the DIME document `docs/LIME_CORE.md`.
+LIME reads the shortcuts as usual mappings. An exact search in LIME sorts by score and then by `_id`, so the shortcuts follow the source mappings of the same code. A prefix search and a reverse lookup in LIME also show the shortcut rows. DIME excludes them from these searches.
+
+The host uses its source table if the store has a different version or is not available. The fallback, the comparison with the file scan, and the measurements are in the DIME document `docs/LIME_CORE.md`.
 
 ### When a release supplies a newer database
 
