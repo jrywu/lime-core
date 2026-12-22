@@ -91,7 +91,7 @@ The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. The parts below prevent a build for Android, iOS, and macOS.
+The store, the selection engine, and the session compile only for Windows targets. For an Android, iOS, or macOS target, the crate compiles but contains only the text test interface. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes all modules except the text test interface only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory with `LoadLibraryExW` and `GetProcAddress`. It calls SQLite with the `system` calling convention.
@@ -108,6 +108,13 @@ git submodule add https://github.com/jrywu/lime-core.git <path>
 git -C <path> checkout <tag>
 git add .gitmodules <path>
 ```
+
+## Documents
+
+- [Rust core for DIME and LIME](docs/RUST_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
+- [A shared Rust input engine for DIME and LIME](docs/DIME_LIME_MACOS_PORT.md) contains the plan for macOS, Android, and iOS.
+
+These documents came from the DIME repository. They describe planned work together with completed work. Each document states which work is planned.
 
 ## Third-party notices
 
