@@ -54,7 +54,8 @@ unsigned int lime_dayi2_mark(Text code);
 struct TwoKeyState { unsigned int open; int text; unsigned int page; int opened, live; };
 enum class TwoKey : int
 {
-    Char, Keypad, Enter, Escape, Backspace, Delete, Home, End, Left, Right, Up, Down, Tab
+    Char, Keypad, Enter, Escape, Backspace, Delete, Home, End, Left, Right, Up, Down, Tab,
+    Typed // Another key of the numeric keypad. It is never a code key or a selection key.
 };
 enum class TwoKeyActionKind : int
 {

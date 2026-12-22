@@ -79,7 +79,7 @@ impl State {
     }
     fn choose(&mut self, units: &mut [Cell], menu: &[Item], index: u32) -> bool {
         let (start, indices) = if menu.is_empty() {
-            (self.cursor, std::slice::from_ref(&index))
+            (self.target(units), std::slice::from_ref(&index))
         } else if let Some(item) = menu.get(index as usize) {
             (item.start, item.indices())
         } else {

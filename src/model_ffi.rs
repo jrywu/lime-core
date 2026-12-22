@@ -415,6 +415,10 @@ extern "C" fn lime_dayi2_key(state: TwoKeyState, kind: i32, value: u32) -> TwoKe
             10 => Key::Up,
             11 => Key::Down,
             12 => Key::Tab,
+            13 => match char::from_u32(value) {
+                Some(c) => Key::Typed(c),
+                None => return (0, 0),
+            },
             _ => return (0, 0),
         };
         match dayi2::decide(state, key) {

@@ -121,6 +121,19 @@ fn text_and_no_text() {
 }
 
 #[test]
+fn an_operator_of_the_keypad_is_only_text() {
+    for c in ['-', '/', '.', '+'] {
+        let key = Key::Typed(c);
+        assert_eq!(decide(TEXT, key), Action::Insert(c));
+        assert_eq!(decide(State { page: 10, ..TEXT }, key), Action::Insert(c));
+        assert_eq!(decide(EMPTY, key), Action::Pass);
+        assert_eq!(decide(State { open: Some('a'), ..TEXT }, key), Action::Beep);
+        assert_eq!(decide(State { open: Some('='), ..TEXT }, key), Action::Beep);
+        assert_eq!(decide(State { page: 10, opened: true, ..HIDDEN }, key), Action::Nothing);
+    }
+}
+
+#[test]
 fn a_table_in_memory_has_each_character_once() {
     let rows = [("ant", "你"), ("lbg", "好"), ("at", "他"), ("at", "你"), ("a", "人"), ("a", "亻"), ("axt", "你們"), ("lg", "好"), ("a1t", "𠀀")];
     let rows = rows.map(|(code, word)| (wide(code), wide(word)));

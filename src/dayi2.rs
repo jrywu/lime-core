@@ -40,6 +40,8 @@ pub enum Key {
     Char(char),
     /// A digit of the numeric keypad.
     Keypad(u32),
+    /// Another key of the numeric keypad. It is never a code key or a selection key.
+    Typed(char),
     Space,
     Enter,
     Escape,
@@ -141,7 +143,8 @@ pub fn decide(state: State, key: Key) -> Action {
         }
         Key::Keypad(n) if state.page > 0 => select((n + 9) % 10),
         Key::Keypad(n) => text(Action::Insert(char::from_digit(n, 10).unwrap_or('0'))),
-        Key::Space if state.opened => Action::Nothing,
+        Key::Typed(_) | Key::Space if state.opened => Action::Nothing,
+        Key::Typed(c) => text(Action::Insert(c)),
         Key::Space => text(Action::Insert(' ')),
         Key::Enter => text(Action::Send),
         Key::Escape if state.opened => Action::HideList,
