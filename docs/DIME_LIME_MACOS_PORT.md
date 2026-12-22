@@ -215,8 +215,8 @@ The installer renames the personal `Phrase.db` for users who are signed out. Act
 **Desktop concurrency.** Several Windows applications can load the input method at once. A library instance in Settings cannot close another process’s SQLite connection. Use a per-user maintenance lock to serialize maintenance requests. Coordinate replacement with readers and learning writers across processes.
 
 1. Stage and validate an update while clients continue to use the current store.
-2. For a full replacement, pause new writes and request that clients finish pending transactions and release their connections.
-3. If a client cannot release the store, defer replacement and report the reason. Never force the host application to exit.
+2. For a full restore on Windows, write the data into the live store through SQLite. Never replace the file. Clients keep their connections. See [DBServer in lime-core](LIME_CORE_DBSERVER.md).
+3. If the store stays busy, stop and report the reason. The old data stays. Never force the host application to exit.
 4. Publish a new store generation after a successful replacement. Check it when a session resumes, even if the client missed the notification.
 5. Reject writes from the old generation. Preserve text that the host already accepted. Never replay old learning into a restored backup.
 
