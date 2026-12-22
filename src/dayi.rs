@@ -12,6 +12,8 @@ const SHORTCUT_PREFIX: &str = "dime-shortcut-";
 // These statements match Database/lime.db in LIME v105.
 const TABLE: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer)";
 const INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code] ON [dayi] ([code])";
+// LIME v105 has no index on this column in `dayi`. The name follows `phonetic_idx_code3r`.
+const SHORT_INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code3r] ON [dayi] ([code3r])";
 const METADATA: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS \"im\" (
 \"_id\"  INTEGER PRIMARY KEY AUTOINCREMENT,
 \"code\"  text,
@@ -77,6 +79,21 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
+/// The two-key code for `code3r`: the first key and the last key. A code with one or two keys stays
+/// the same. The result is empty for a row that does not have one character. SQL then writes NULL.
+fn short_code(code: &[u16], word: &[u16]) -> Vec<u16> {
+    let chars = |text: &[u16]| char::decode_utf16(text.iter().copied()).count();
+    if chars(word) != 1 {
+        return Vec::new();
+    }
+    if chars(code) <= 2 {
+        return code.to_vec();
+    }
+    let text = String::from_utf16_lossy(code);
+    let ends = [text.chars().next(), text.chars().next_back()];
+    wide(&ends.into_iter().flatten().collect::<String>())
+}
+
 fn version(db: &mut Connection) -> Result<Option<Vec<u16>>> {
     let mut stmt = db.query(VERSION, &[])?;
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
@@ -140,10 +157,13 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
     db.execute(c"DELETE FROM dayi", &[])?;
     // One sort for the complete index is faster than one insertion for each row.
     db.execute(c"DROP INDEX IF EXISTS dayi_idx_code", &[])?;
+    db.execute(c"DROP INDEX IF EXISTS dayi_idx_code3r", &[])?;
     for (i, &(code, word)) in import.rows.iter().enumerate() {
+        // The row of the full code already gives the two-key code of a shortcut.
+        let short = if i < import.native { short_code(code, word) } else { Vec::new() };
         db.query(
-            c"INSERT INTO dayi(_id,code,word,score,basescore) VALUES(CAST(? AS INTEGER),?,?,0,0)",
-            &[&wide(&(i + 1).to_string()), code, word],
+            c"INSERT INTO dayi(_id,code,code3r,word,score,basescore) VALUES(CAST(? AS INTEGER),?,nullif(?,''),?,0,0)",
+            &[&wide(&(i + 1).to_string()), code, &short, word],
         )?
         .finish()?;
     }
@@ -156,13 +176,14 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
         .finish()?;
         if *added {
             db.query(
-                c"INSERT INTO dayi(code,word,score,basescore) SELECT ?1,?2,CAST(?3 AS INTEGER),0
+                c"INSERT INTO dayi(code,word,score,basescore,code3r) SELECT ?1,?2,CAST(?3 AS INTEGER),0,nullif(?4,'')
                     WHERE NOT EXISTS(SELECT 1 FROM dayi WHERE code=?1 AND word=?2)",
-                &[code, word, score],
+                &[code, word, score, &short_code(code, word)],
             )?
             .finish()?;
         }
     }
+    db.execute(SHORT_INDEX, &[])?;
     let (native, amount) = (import.native.to_string(), import.rows.len().to_string());
     let (native, amount) = (wide(&native), wide(&amount));
     let titles = [wide("native"), wide("amount"), wide("version")];

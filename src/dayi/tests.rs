@@ -112,7 +112,66 @@ fn schema_order_and_metadata() {
         "source=source.txt;name=大易;native=4;amount=6;version=dime-dayi-1"
     );
     assert_eq!(model.db.number(c"PRAGMA user_version"), Ok(3));
-    assert_eq!(model.db.number(c"SELECT count(*) FROM dayi WHERE code3r IS NULL AND related IS NULL AND score=0 AND basescore=0"), Ok(6));
+    assert_eq!(model.db.number(c"SELECT count(*) FROM dayi WHERE related IS NULL AND score=0 AND basescore=0"), Ok(6));
+    assert_eq!(
+        text(&mut model, c"SELECT sql FROM sqlite_master WHERE name='dayi_idx_code3r'"),
+        "CREATE INDEX [dayi_idx_code3r] ON [dayi] ([code3r])"
+    );
+}
+
+const SHORT: &std::ffi::CStr = c"SELECT group_concat(_id||code||word||score||'='||coalesce(code3r,'null'))
+    FROM (SELECT * FROM dayi ORDER BY _id)";
+
+#[test]
+fn the_two_key_code() {
+    for (code, word, expected) in [
+        ("a", "中", "a"),
+        ("ab", "中", "ab"),
+        ("abc", "中", "ac"),
+        ("1fg.", "詩", "1."),
+        ("aaaa", "中", "aa"),
+        ("abcde", "中", "ae"),
+        ("abc", "\u{20000}", "ac"),
+        ("abc", "中文", ""),
+        ("a", "中文", ""),
+        ("", "中", ""),
+        ("abc", "", ""),
+    ] {
+        assert_eq!(short_code(&wide(code), &wide(word)), wide(expected), "{code} {word}");
+    }
+}
+
+#[test]
+fn an_upgrade_fills_the_two_key_code() {
+    let tmp = Fixture::new();
+    let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
+    let phrase = wide("天氣");
+    model.learn(&[(&[], &phrase)], 1).unwrap();
+    let data = pairs(&[("a", "一"), ("ab", "二"), ("abc", "三"), ("1fg.", "詩"), ("abcd", "中文"), ("1f.", "詩")]);
+    store_native(&mut model, V1, &data, 5).unwrap();
+    // The former version had no two-key code and no index for it.
+    for sql in [
+        c"UPDATE dayi SET code3r=NULL",
+        c"DROP INDEX dayi_idx_code3r",
+        c"UPDATE dayi SET score=5 WHERE word='三'",
+        c"UPDATE dayi SET score=7 WHERE code='1f.'",
+        c"INSERT INTO dayi(code,word,score) VALUES('x','我',2),('xy','你',0),('xyz','他',0),('wxyz','她',4),('wxyz','我們',1)",
+    ] {
+        model.db.execute(sql, &[]).unwrap();
+    }
+    assert_eq!(model.dayi_state(&wide(V2)), State::Outdated);
+    store_native(&mut model, V2, &data, 5).unwrap();
+    let mut rows: Vec<_> = text(&mut model, SHORT).split(',').map(String::from).collect();
+    let added = rows.split_off(6);
+    assert_eq!(rows, ["1a一0=a", "2ab二0=ab", "3abc三5=ac", "41fg.詩0=1.", "5abcd中文0=null", "61f.詩7=null"]);
+    // The numbers of the user rows do not matter.
+    let mut added: Vec<_> = added.iter().map(|row| row.trim_start_matches(|c: char| c.is_ascii_digit())).collect();
+    added.sort_unstable();
+    assert_eq!(added, ["wxyz她4=wz", "wxyz我們1=null", "xyz他0=xz", "xy你0=xy", "x我2=x"]);
+    assert_eq!(model.db.number(c"SELECT count(*) FROM sqlite_master WHERE name IN ('dayi_idx_code','dayi_idx_code3r')"), Ok(2));
+    assert_eq!(find(&mut model, V2, Search::Exact, "1.").unwrap(), Words::new());
+    assert_eq!(find(&mut model, V2, Search::Shortcut, "1f.").unwrap(), ["61f.詩"]);
+    assert_eq!(model.lookup(&[], &phrase).unwrap().uses, 1);
 }
 
 #[test]
@@ -160,7 +219,7 @@ fn searches_return_source_order_and_separate_the_shortcuts() {
     };
     for query in [EXACT, SHORTCUT, RANGE] {
         let details = plan(&mut model, query);
-        assert!(details.contains("dayi_idx_code"), "{details}");
+        assert!(details.contains("dayi_idx_code "), "{details}");
     }
     // A missing range must not look like an empty result.
     model.db.execute(c"DELETE FROM im WHERE title='native'", &[]).unwrap();

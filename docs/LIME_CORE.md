@@ -222,8 +222,9 @@ The `dayi` table in `lime.db` holds the full Windows Dayi table and the generate
 
 [src/dayi.rs](../src/dayi.rs) creates, writes, and reads the table. These rules apply:
 
-- The SQL text of the `dayi` table, the `dayi_idx_code` index, and the `im` table is identical to `Database/lime.db` in LIME v105.
-- `code` holds the key in lowercase. `word` holds the text. `code3r` stays NULL, because it is for toneless phonetic lookup.
+- The SQL text of the `dayi` table, the `dayi_idx_code` index, and the `im` table is identical to `Database/lime.db` in LIME v105. The index `dayi_idx_code3r` on `dayi(code3r)` is an addition. LIME v105 has such an index only for `phonetic`.
+- `code` holds the key in lowercase. `word` holds the text.
+- `code3r` holds the two-key code for a later 二碼模式. It is the code itself for one or two keys, and the first key plus the last key for three or more keys. The function `short_code` calculates it for the source rows and the user rows with one character. It is NULL for a generated shortcut and for a row with more than one character. No lookup reads it.
 - `_id` starts at 1 and keeps the source order. The source rows are first. The shortcuts follow them. Rows after the shortcuts belong to the user.
 - The `im` rows `native` and `amount` hold the number of source rows and the number of source rows and shortcuts together. LIME ignores the title `native`. The `im` table also holds the source name, the keys, the key names, the time, and the version.
 - The rows and the version are in one transaction. An interrupted import leaves the previous state.
