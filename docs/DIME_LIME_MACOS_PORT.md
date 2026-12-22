@@ -2,19 +2,11 @@
 
 Build one Rust core for macOS, Windows, iOS, and Android. Give it exclusive responsibility for access to `lime.db`. Replace the search, ranking, and learning logic in both LIME `SearchServer` implementations. Support desktop smart composition and mobile LD and QP prediction through separate session types.
 
-Start with Windows and retain the existing C++ implementation as the behavioral reference. Follow the [Windows replacement and common database plan](RUST_CORE.md). All current tests must pass without behavior changes before the common database migration.
+Start with Windows and retain the existing C++ implementation as the behavioral reference. Follow the [Windows replacement and common database plan](LIME_CORE.md). All current tests must pass without behavior changes before the common database migration.
 
 The first useful application of the shared language model is **associated phrase prediction after a commit**. DIME and LIME both know the committed text at that point. Neither needs to decode an unfinished mobile key sequence to predict what comes next.
 
-This document describes a proposed design. The comparisons below use DIME revision `f84aeda` and LIME revision `be9fa5ad`. The Windows store, selection engine, and desktop session are implemented in this repository. All other work in this document is planned.
-
-## Changes on 2026-12-22
-
-The decisions below are later than the first version of this document. The text that follows includes them.
-
-- The Rust core is in this repository, [lime-core](https://github.com/jrywu/lime-core). DIME includes it as a Git submodule at `src/rust`. The crate is `lime_core`. All exported names use the `lime_` prefix.
-- The change from `Phrase.db` to `lime.db` is a separate first step. The DIME installer renames the file and keeps the learned data. This replaces the earlier plan to start with a fresh `lime.db` and to reset the learning in `Phrase.db`. This step is planned.
-- The generated Dayi three-code shortcuts become the `dayi` table in `lime.db`. The table uses the LIME schema. DIME generates the table one time. This replaces the separate trial database. DIME 2.0 implements this step on its development branch.
+This document describes a proposed design. The comparisons below use DIME revision `f84aeda` and LIME revision `be9fa5ad`. The Windows store, selection engine, and desktop session are implemented in this repository. DIME also implements the Windows file rename. The common schema and the other platforms are planned.
 
 ## 1. What the platforms share
 
@@ -27,7 +19,7 @@ Use one implementation of lookup, scoring, learning, and database transactions. 
 | Android LIME | Keep the Java keyboard, input connection, and settings UI. | Use a Java Native Interface (JNI) adapter. Replace the Java search implementation behind its existing callers. |
 | iOS LIME | Keep the Swift keyboard, Settings app, and cross-process communication. | Give each process a Rust store for its own copy of `lime.db`. Use the mobile session in the keyboard. |
 
-Use one [model generator](https://github.com/jrywu/DIME/blob/master/scripts/build_phrase_db.py). Treat `Phrase.db` v3 as a legacy Windows format and model input. DIME and LIME will share one user database schema, one migration history, and one Rust DBServer workflow. Each installation retains its own personal data. DIME 2.0 ships only `lime.db`. See [profile upgrade rules](RUST_CORE.md#dime-20-database).
+Use one [model generator](https://github.com/jrywu/DIME/blob/master/scripts/build_phrase_db.py). Treat the DIME v3 schema as a legacy Windows format and model input. DIME and LIME will share one user database schema, one migration history, and one Rust DBServer workflow. Each installation retains its own personal data. DIME 2.0 ships only `lime.db`. See [profile upgrade rules](LIME_CORE.md#dime-20-database).
 
 ### Why the larger scope changes the decision
 
@@ -218,7 +210,7 @@ Expose dictionary installation, update, removal, import, and export. Include mai
 
 **Windows migration.** During upgrade, the old MSI removes `Phrase.db` from Program Files. The new MSI installs the bundled `lime.db` there. AppContainer clients retain read-only access to the seed.
 
-The installer renames the personal `Phrase.db` to `lime.db` and keeps the learned data. This step is planned. If no personal `lime.db` exists after that step, DBServer initializes one from the seed. Preserve external CIN tables, settings, and existing `lime.db` profiles. Follow the [DIME 2.0 database rules](RUST_CORE.md#dime-20-database).
+The installer renames the personal `Phrase.db` for users who are signed out. Active Setup runs at the next sign-in for users who are signed in. DIME Settings also tries the rename in the background when its window opens. The rename keeps the v3 schema and learning. See [the file rename](LIME_CORE.md#step-1-file-rename).
 
 **Desktop concurrency.** Several Windows applications can load the input method at once. A library instance in Settings cannot close another process’s SQLite connection. Use a per-user maintenance lock to serialize maintenance requests. Coordinate replacement with readers and learning writers across processes.
 
@@ -311,7 +303,7 @@ Measure prediction quality on shortcuts absent from the learned mapping tables. 
 
 ### SQLite dictionaries
 
-Move the generated Dayi three-code shortcuts to the [`dayi` table in `lime.db`](RUST_CORE.md#dayi-shortcut-table). DIME 2.0 implements this work on its development branch. Use LIME’s `dayi` schema and generate the table one time. Keep all native lookups in Windows TTS. Compare candidate order and lookup time with the existing implementation.
+Move the generated Dayi three-code shortcuts to the [`dayi` table in `lime.db`](LIME_CORE.md#dayi-shortcut-table). This work is complete on the development branches. Use LIME’s `dayi` schema and generate the table one time. Keep all native lookups in Windows TTS. Compare candidate order and lookup time with the existing implementation.
 
 Use SQLite for runtime dictionary lookup. Accept CIN as an import and export format. Support [LIME’s portable dictionary format](https://github.com/lime-ime/limeime/blob/be9fa5adf4600e74829076775bfd1ed3b8d1eb41/docs/LIMEDB_SPEC.md) and verified legacy archives. Open the extracted SQLite database after validating its format and expected tables.
 
