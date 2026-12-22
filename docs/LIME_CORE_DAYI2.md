@@ -65,7 +65,7 @@ If the text is too long for the line, the core sends the first part.
 
 ### 2.3 Candidate list
 
-- The list is always visible by default. It shows the candidates at the cursor. A setting can hide it, and then Down opens it.
+- The list is always visible by default, as in the product. This is different from 智慧選字 in DIME, where Down opens the list. It shows the candidates at the cursor. A setting can hide it, and then Down opens it.
 - One page has ten candidates or fewer. Longer phrases come first. Phrases with the same length are in the order of their score.
 - These keys select candidates 1 to 10: `'` `[` `]` `-` `\` `"` `{` `}` `_` `|`.
 - Digits are code keys. They select a candidate only on the numeric keypad, or after Down opens a hidden list.
@@ -218,6 +218,5 @@ The weak point is names and other phrases that the model does not contain. The e
 |---|---|---|
 | 1 | Does DIME need the settings for the maximum number of keys and for Space after each code? | No. The full-code mode covers them. |
 | 2 | Which is first for `,m`, `.m`, `mm`, and `jm`: the mark or the character? | The mark. Check it with the product. |
-| 3 | Must the list always be visible in DIME? | Yes, as in the product. |
-| 4 | Which behavior does LIME need on touch? | Conversion after the second key, and one tap to select. |
-| 5 | Does the product learn from text that the user accepts without a selection? | Check the manual or the product. |
+| 3 | Which behavior does LIME need on touch? | Conversion after the second key, and one tap to select. |
+| 4 | Does the product learn from text that the user accepts without a selection? | Check the manual or the product. |
