@@ -23,7 +23,7 @@ This document defines `DBServer` in lime-core. `DBServer` does the maintenance o
 | Make, check, and read the package | Show progress and messages |
 | Upgrade an old database before the restore | Supply the list of settings files and table files |
 | Restore the database and change the generation | Read and write its own settings |
-| Remove generated and supplied data from the backup | Share or save the package |
+| Leave supplied files out of the backup | Share or save the package |
 | Hold the maintenance lock | iOS: synchronize its two copies |
 
 **Windows.** `DIMESettings.exe` and its command line call lime-core. There is no background service.
@@ -57,7 +57,6 @@ A package contains one database. All names in the package use `/` and UTF-8.
 | `created` | Date and time in UTC | Information |
 | `database` | Path, schema name, schema version | The check before the restore |
 | `files` | Path, role, size, SHA-256 | The check of each file. The role is, for example, `dayi-main` or `array-custom`. |
-| `omitted` | `generated-dayi-table` | Data that the target must build again |
 
 The manifest contains no user name, computer name, or full path.
 
@@ -86,7 +85,7 @@ LIME uses `.limedb` today for one table: a ZIP file with exactly one SQLite file
 | All files in `%ProgramFiles%\DIME` | No | The installer supplies them (**decided**). |
 | `*-Big5.cin` | No | DIME generates them. |
 | `TableTextService*.txt` | No | DIME copies them from Windows. They belong to Microsoft. |
-| Rows in `dayi` that DIME generated | No (**proposal**) | See section 2.4. |
+| The table `dayi` in the database | Yes (**decided**) | See section 2.4. |
 | Other files, for example logs | No | The backup uses a fixed list of roles. |
 
 **How to find a supplied file.** The name is not sufficient, because the user can load a table with the same name. DIME compares the content with two sources:
@@ -96,11 +95,11 @@ LIME uses `.limedb` today for one table: a ZIP file with exactly one SQLite file
 
 A file with unknown content is a file of the user. The backup includes it.
 
-### 2.4 The generated Dayi table
+### 2.4 The Dayi table
 
-DIME builds the table `dayi` from the Windows file. The table must not be in the installer, because of the copyright (**decided**). A backup can go to a different computer or platform.
+The backup contains the whole database, with the table `dayi` that DIME built from the Windows file (**decided**). The backup is a private file of the user. The installer, the supplied `lime.db`, and the public repositories must not contain this table (**decided**).
 
-**Proposal:** the copy in the package does not contain the generated rows. It keeps the rows of the user and the learned scores as pairs of code and character. The target builds the table when it is empty, as after an installation. Then it applies the scores.
+After a restore, DIME does its usual check of the table version. If the Windows file on the target is different, DIME builds the table again and keeps the learned scores.
 
 ### 2.5 Use on other platforms
 
@@ -120,7 +119,7 @@ Some settings stay on Windows: the reverse lookup uses Windows identifiers, and 
 1. Take the maintenance lock of the user.
 2. Make a private temporary folder.
 3. Copy the database with the SQLite backup function. Do not copy the file directly, because an application can write at the same time. If `lime.db` does not exist yet, use `Phrase.db`.
-4. Remove the generated rows from the copy. Compact the copy and check it.
+4. Check the copy.
 5. Copy the settings files and the tables of section 2.3.
 6. Write the manifest and the ZIP file. Open the ZIP file again and check each SHA-256 value.
 7. Move the package to the location that the user selected. Delete the temporary folder, also after an error.
@@ -216,6 +215,8 @@ Other results:
 
 ## 7. Work
 
+The work on stage 1 starts after the full Dayi table is merged into DIME 2.0 (**decided**).
+
 | Stage | Work |
 |---|---|
 | 1a | Generation number and maintenance lock in lime-core. DIME uses the generation for reads and learning. |
@@ -231,7 +232,7 @@ Other results:
 2. The safety test of section 6 is successful with the Rust code.
 3. A stop at each step leaves the old data or the new data.
 4. A damaged package, a newer version, an unsafe path, and a full disk change no live data.
-5. The package contains no supplied table, no Windows table, no generated Dayi row, and no full path.
+5. The package contains no supplied table file, no `TableTextService*.txt`, and no full path. The database in the package has all rows of the live database.
 6. A supplied table of an earlier release is not in the package. A changed table is in the package.
 7. A released LIME version refuses the package and keeps its data.
 8. A table package of LIME is not accepted as a full backup.
@@ -241,7 +242,6 @@ Other results:
 
 | No. | Question | Recommendation |
 |---|---|---|
-| 1 | Does the backup leave out the generated Dayi rows? | Yes. The target builds them again and applies the learned scores. |
-| 2 | Does a restore delete user tables that are not in the package? | No. Keep them and name them in the report. |
-| 3 | How long does DIME keep the safety backup? | Keep the last one. |
-| 4 | Which settings have the same meaning in DIME and LIME? | Make the mapping table with the LIME project. |
+| 1 | Does a restore delete user tables that are not in the package? | No. Keep them and name them in the report. |
+| 2 | How long does DIME keep the safety backup? | Keep the last one. |
+| 3 | Which settings have the same meaning in DIME and LIME? | Make the mapping table with the LIME project. |
