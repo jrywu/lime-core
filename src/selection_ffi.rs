@@ -48,6 +48,7 @@ impl Input {
             symbol: self.kind & 3 == 2,
             boundary: self.kind & 4 != 0,
             two_key: self.kind & 8 != 0,
+            end: self.kind & 16 != 0,
         }
     }
 }
@@ -313,7 +314,13 @@ unsafe extern "C" fn lime_graph_learning(
         let units = b.units();
         let phonetic = b.phonetic != 0;
         if pairs != 0 {
-            for (key, word) in selection::context_choices(&units, phonetic, unsafe { g.as_ref() }) {
+            // 2 is one selection of the two-key mode, at the cursor. 3 is text without a selection.
+            let choices = match pairs {
+                2 => selection::selection_choices(&units, b.cursor),
+                3 => selection::accepted_choices(&units),
+                _ => selection::context_choices(&units, phonetic, unsafe { g.as_ref() }),
+            };
+            for (key, word) in choices {
                 if unsafe { visit(ctx, Text::view(&key), Text::view(&word)) } == 0 {
                     return 0;
                 }

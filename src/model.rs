@@ -84,6 +84,40 @@ const EXACT: &std::ffi::CStr =
 const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context=?";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+/// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
+pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
+pub(crate) const FORGET_ANY: u16 = b'?' as u16;
+
+/// Remove the learned words of these keys that are different from the selection of the user.
+fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
+    for prefix in [b'@' as u16, b'+' as u16] {
+        let context = [&[prefix], keys].concat();
+        let mut words = Vec::new();
+        {
+            let mut stmt = db.query(FOLLOWING, &[&context])?;
+            while stmt.next()? {
+                words.push(stmt.text(0)?);
+            }
+        }
+        for word in words.iter().filter(|word| !matches(pattern, word)) {
+            db.query(
+                c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL",
+                &[&context, word],
+            )?
+            .finish()?;
+        }
+    }
+    Ok(())
+}
+
+fn matches(pattern: &[u16], word: &[u16]) -> bool {
+    let characters = |text| char::decode_utf16::<Vec<u16>>(text).map(|c| c.unwrap_or('\u{fffd}'));
+    let wanted: Vec<_> = characters(pattern.to_vec()).collect();
+    let found: Vec<_> = characters(word.to_vec()).collect();
+    let any = char::from(FORGET_ANY as u8);
+    wanted.len() == found.len() && wanted.iter().zip(&found).all(|(w, f)| *w == any || w == f)
+}
+
 fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
 }
@@ -193,6 +227,10 @@ impl Model {
             for (i, &(context, word)) in changes.iter().enumerate() {
                 if word.is_empty() {
                     return Err(1);
+                }
+                if i >= word_count && context.starts_with(&FORGET) {
+                    forget(db, &context[1..], word)?;
+                    continue;
                 }
                 if i >= word_count
                     && (context.starts_with(&[b'@' as u16]) || word.starts_with(&[b'@' as u16]))

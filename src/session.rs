@@ -102,7 +102,13 @@ impl State {
             u.span = 0;
         }
         units[start].span = indices.len();
-        self.cursor = start + indices.len() - 1;
+        if self.front == 0 {
+            self.cursor = start + indices.len() - 1;
+        } else if start > 0 && indices.len() > 1 {
+            // In the two-key mode, the cursor stays. A phrase that does not start the text is closed.
+            units[start - 1].boundary = 1;
+            units[start + indices.len() - 1].boundary = 1;
+        }
         self.reset_graph = 1;
         self.clear_menu = 1;
         true
@@ -461,6 +467,30 @@ mod tests {
         assert_eq!((c[0].boundary, c[0].span), (1, 0));
         assert_eq!(edit(1, 0, c, 12, 0), (0, 0));
         assert_eq!(c[0].boundary, 0);
+    }
+
+    #[test]
+    fn a_selection_keeps_the_cursor_and_closes_a_phrase() {
+        let select = |front, cursor, start, count: usize| {
+            let c = &mut cells(4);
+            let indices = vec![0; count];
+            let menu = [Item { start, indices: indices.as_ptr(), count }];
+            let mut request = Request {
+                state: State { cursor, anchor: NONE, phonetic: 0, reset_graph: 0, clear_menu: 0, front },
+                cells: c.as_mut_ptr(),
+                count: 4,
+                menu: menu.as_ptr(),
+                menu_count: 1,
+            };
+            assert_eq!(unsafe { lime_session_edit(&mut request, 3, 0) }, 0);
+            let boundaries: Vec<_> = c.iter().map(|u| u.boundary).collect();
+            (request.state.cursor, boundaries)
+        };
+        assert_eq!(select(1, 0, 1, 2), (0, vec![1, 0, 1, 0]));
+        assert_eq!(select(1, 3, 2, 2), (3, vec![0, 1, 0, 1]));
+        assert_eq!(select(1, NONE, 0, 2), (NONE, vec![0; 4])); // The phrase starts the text.
+        assert_eq!(select(1, 0, 1, 1), (0, vec![0; 4])); // one character
+        assert_eq!(select(0, 0, 1, 2), (2, vec![0; 4])); // 智慧選字
     }
 
     #[test]

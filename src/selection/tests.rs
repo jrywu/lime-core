@@ -1,4 +1,6 @@
 ﻿use super::*;
+use crate::model::Model;
+use crate::model::tests::Fixture;
 
 /// Unigrams and pairs in memory. The first text is the context.
 struct Words(BTreeMap<(Word, Word), f64>);
@@ -48,6 +50,7 @@ impl Text {
                 selected: self.selected[i],
                 boundary: self.boundary[i],
                 two_key: self.two_key,
+                end: true,
                 ..Default::default()
             })
             .collect()
@@ -156,5 +159,148 @@ fn learning_does_not_cross_a_boundary() {
     };
     assert_eq!(learned(&text), (vec![wide("甲丁")], (wide("@k k"), wide("甲丁"))));
     text.boundary[0] = true;
-    assert_eq!(learned(&text), (vec![], (wide("@k"), wide("甲"))));
+    // The selection of each character has already taught its own code.
+    assert_eq!(learned(&text), (vec![], (wide("甲"), wide("@k:丁"))));
+}
+
+impl Dictionary for Model {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        Model::lookup(self, &[], word)
+    }
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        Model::scan(self, context, head)
+    }
+}
+
+/// The two-key code `k1 k2` with the choices 甲乙 and 丙丁. 甲丙 is the best guess, 乙丙 is a rare phrase.
+struct Learning {
+    model: Model,
+    _folder: Fixture,
+}
+const KEYS: [&str; 2] = ["#e/k1", "#e/k2"];
+const CHOICES: [&str; 2] = ["甲乙", "丙丁"];
+impl Learning {
+    fn new() -> Self {
+        let folder = Fixture::new();
+        let mut model = Model::open(&folder.database("lime.db"), "", false, false).unwrap();
+        for (word, base) in [("甲", "-3.0"), ("乙", "-3.4"), ("丙", "-3.0"), ("丁", "-3.4"), ("甲丙", "-5.0"), ("乙丙", "-5.6")] {
+            model.db.query(c"INSERT INTO ngram VALUES('',?,CAST(? AS REAL),0,NULL)", &[&wide(word), &wide(base)]).unwrap().finish().unwrap();
+        }
+        Self { model, _folder: folder }
+    }
+    /// The result, with the choice of the user for some units. The two rows of the text are units.
+    fn best(&mut self, two_key: bool) -> String {
+        self.model.begin().unwrap();
+        let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let keys = KEYS.map(wide);
+        let units: Vec<_> = (0..2)
+            .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][0], key: &keys[i], two_key, ..Default::default() })
+            .collect();
+        let mut graph = Graph::default();
+        graph.build(&mut self.model, &[], &units, false).unwrap();
+        self.model.end().unwrap();
+        let mut result = vec![0; 2];
+        for choice in graph.choices() {
+            result[choice.position] = choice.selected as usize;
+        }
+        (0..2).map(|i| CHOICES[i].chars().nth(result[i]).unwrap()).collect()
+    }
+    fn learn(&mut self, text: &str, locked: &[usize], op: impl Fn(&[Unit]) -> Vec<(Word, Word)>) {
+        let values: Vec<_> = text.chars().map(|c| wide(&c.to_string())).collect();
+        let keys = KEYS.map(wide);
+        let units: Vec<_> = (0..2)
+            .map(|i| Unit {
+                value: &values[i], key: &keys[i], two_key: true, end: i == 1,
+                locked: locked.contains(&i), span: usize::from(locked.contains(&i)), ..Default::default()
+            })
+            .collect();
+        let rows = op(&units);
+        let rows: Vec<_> = rows.iter().map(|(c, w)| (&c[..], &w[..])).collect();
+        self.model.learn(&rows, 0).unwrap();
+    }
+    /// The user selects one character and presses Enter.
+    fn select(&mut self, text: &str, index: usize) {
+        self.learn(text, &[index], |u| selection_choices(u, index));
+        self.learn(text, &[index], |u| corrections(u, false).into_iter().map(|w| (vec![], w)).collect());
+    }
+    fn rows(&mut self) -> Vec<String> {
+        let mut stmt = self.model.db.query(c"SELECT context||'='||word||':'||userscore FROM ngram WHERE userscore>0 ORDER BY 1", &[]).unwrap();
+        let mut rows = vec![];
+        while stmt.next().unwrap() {
+            rows.push(String::from_utf16(&stmt.text(0).unwrap()).unwrap());
+        }
+        rows
+    }
+}
+
+#[test]
+fn one_selection_corrects_text_that_the_user_sent() {
+    for times in [1, 50] {
+        let mut db = Learning::new();
+        assert_eq!(db.best(true), "甲丙");
+        for _ in 0..times {
+            db.learn("甲丙", &[], accepted_choices);
+        }
+        assert_eq!(db.rows(), [format!("+#e/k1 #e/k2=甲丙:{times}")]);
+        assert_eq!(db.best(true), "甲丙");
+        db.select("乙丙", 0);
+        assert_eq!(db.rows(), ["=乙丙:1", "@#e/k1=乙:1"]); // The wrong phrase is gone.
+        assert_eq!(db.best(true), "乙丙");
+    }
+}
+
+#[test]
+fn sent_text_has_less_effect_than_a_selection() {
+    // One accepted text changes a close decision.
+    let mut db = Learning::new();
+    db.learn("乙丙", &[], accepted_choices);
+    let accepted = db.best(true);
+    // The accepted rows have no effect on the other modes, also if they use the same keys.
+    assert_eq!(db.best(false), "甲丙");
+    db.learn("甲丙", &[0], |u| selection_choices(u, 0));
+    assert_eq!(db.best(true), "甲丙");
+    // Text that the user sends later does not win against the selection of the same keys.
+    let mut db = Learning::new();
+    db.select("甲丁", 1);
+    for _ in 0..50 {
+        db.learn("甲丙", &[], |_| vec![(wide("+#e/k2"), wide("丙"))]);
+    }
+    assert_eq!(db.best(true), "甲丁");
+    assert!(accepted_bonus(1_000_000) < 31f64.log10());
+    assert_eq!(accepted, "甲丙"); // The difference of 0.6 is larger than one accepted text.
+}
+
+#[test]
+fn a_selection_forgets_only_different_characters() {
+    let mut db = Learning::new();
+    db.learn("甲丙", &[], accepted_choices);
+    db.learn("甲丁", &[1], |u| selection_choices(u, 1));
+    db.learn("甲丁", &[], |_| vec![(wide("@#e/k1 #e/k2"), wide("甲丁")), (wide("@#e/k1 #e/k9"), wide("甲丙")), (wide("@k1"), wide("甲"))]);
+    db.learn("乙丁", &[0], |u| selection_choices(u, 0));
+    assert_eq!(db.rows(), ["@#e/k1 #e/k9=甲丙:1", "@#e/k1=乙:1", "@#e/k2=丁:1", "@k1=甲:1"]);
+}
+
+#[test]
+fn only_parts_without_a_selection_are_accepted() {
+    let keys = ["#e/a", "#e/b", "#e/c", "", "#e/d"].map(wide);
+    let values = ["甲", "乙", "丙", "，", "丁"].map(wide);
+    let mut units: Vec<_> = (0..5)
+        .map(|i| Unit { value: &values[i], key: &keys[i], two_key: true, end: i != 0, ..Default::default() })
+        .collect();
+    let rows = |units: &[Unit]| -> Vec<_> {
+        accepted_choices(units).iter().map(|(c, w)| String::from_utf16(&[&c[..], w].concat()).unwrap()).collect()
+    };
+    assert_eq!(rows(&units), ["+#e/a #e/b甲乙", "+#e/c丙", "+#e/d丁"]);
+    units[1].locked = true;
+    assert_eq!(rows(&units), ["+#e/c丙", "+#e/d丁"]);
+    units.iter_mut().for_each(|u| u.two_key = false);
+    assert!(rows(&units).is_empty());
+    // Enter does not learn a selection a second time. It learns the choice after the previous word.
+    let mut units: Vec<_> = (0..2)
+        .map(|i| Unit { value: &values[i], key: &keys[i], two_key: true, end: true, locked: i == 1, span: i, ..Default::default() })
+        .collect();
+    let row = |c: &str, w: &str| (wide(c), wide(w));
+    assert_eq!(context_choices(&units, false, None), [row("甲", "@#e/b:乙")]);
+    units.iter_mut().for_each(|u| u.two_key = false);
+    assert_eq!(context_choices(&units, false, None), [row("@#e/b", "乙"), row("甲", "@#e/b:乙")]);
 }

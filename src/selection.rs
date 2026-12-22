@@ -32,7 +32,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
-use crate::model::{Entry, Rows};
+use crate::model::{Entry, FORGET_ANY, Rows};
 use crate::sqlite::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -58,6 +58,8 @@ pub struct Unit<'a> {
     pub boundary: bool,
     /// A two-key code of Dayi. The scores order its characters. A mark in the first place has priority.
     pub two_key: bool,
+    /// A phrase of the result ends here.
+    pub end: bool,
 }
 
 impl Unit<'_> {
@@ -112,6 +114,22 @@ fn score(e: Entry) -> f64 {
 pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     let fallback = unigram + backoff;
     if bigram > fallback { bigram } else { fallback }
+}
+
+/// The effect of text that the user sent without a selection. A selection adds 1.49 or more.
+fn accepted_bonus(uses: i32) -> f64 {
+    f64::from(1 + uses.clamp(0, 4)).log10()
+}
+
+/// Each character of the word is a choice of its layer.
+fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
+    let mut rest = word;
+    let valid = layers.iter().chain([last]).all(|layer| {
+        let ch = character(rest);
+        rest = &rest[ch.len()..];
+        !ch.is_empty() && layer.choices.contains_key(ch)
+    });
+    valid && rest.is_empty()
 }
 
 struct Path {
@@ -355,17 +373,13 @@ impl Graph {
                 query[0] = b' ' as u16;
             }
             query = [&[b'@' as u16], key, query.as_slice()].concat();
+            let mut selected = false;
             for (word, mut e) in db.scan(&query, &[])? {
+                selected |= e.uses != 0;
                 if n == 1 && e.uses == 0 {
                     continue;
                 }
-                let mut rest = word.as_slice();
-                let valid = self.layers[start..].iter().chain([&out]).all(|layer| {
-                    let ch = character(rest);
-                    rest = &rest[ch.len()..];
-                    !ch.is_empty() && layer.choices.contains_key(ch)
-                });
-                if !valid || !rest.is_empty() {
+                if !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
                 if e.uses != 0 {
@@ -377,6 +391,20 @@ impl Graph {
                 } else {
                     e.base += 0.75;
                 }
+                self.add(db, &mut out, start, &word, e)?;
+            }
+            // Text that the user sent without a selection. A selection for the same keys has priority.
+            if !unit.two_key || selected {
+                continue;
+            }
+            query[0] = b'+' as u16;
+            for (word, accepted) in db.scan(&query, &[])? {
+                if accepted.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                    continue;
+                }
+                let mut e = db.lookup(&word)?;
+                e.base = score(e) + accepted_bonus(accepted.uses);
+                (e.uses, e.order) = (0, 0);
                 self.add(db, &mut out, start, &word, e)?;
             }
         }
@@ -712,7 +740,10 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
             query.extend(v.key);
         }
         if u.locked && !word.is_empty() && tail(&word, 8) == word {
-            result.push((query.clone(), word.clone()));
+            // The two-key mode already learned one selection at once (selection_choices).
+            if !u.two_key || end - i != u.span {
+                result.push((query.clone(), word.clone()));
+            }
             if !previous.is_empty() {
                 query.push(b':' as u16);
                 query.extend(&word);
@@ -723,6 +754,63 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         i = end;
     }
     result
+}
+
+fn two_key_choice(u: &Unit) -> bool {
+    u.two_key && !u.key.is_empty() && learnable(u)
+}
+
+/// The keys of some units after a prefix, as a context of the model.
+fn keys(prefix: u8, units: &[Unit]) -> Word {
+    let mut query = vec![u16::from(prefix)];
+    for (i, u) in units.iter().enumerate() {
+        if i > 0 {
+            query.push(b' ' as u16);
+        }
+        query.extend(u.key);
+    }
+    query
+}
+
+/// One selection in the two-key mode, for `Model::learn`. First, the model forgets the learned words
+/// that have a different character at the selected units. Then it learns the selection.
+/// The other units can still change, so they have no effect.
+pub fn selection_choices(units: &[Unit], start: usize) -> Vec<(Word, Word)> {
+    let count = units.get(start).map_or(0, |u| u.span);
+    let end = start + count;
+    if count == 0 || end > units.len() || !units[start..end].iter().all(two_key_choice) {
+        return vec![];
+    }
+    let mut result = Vec::new();
+    for first in end.saturating_sub(7 + count)..end {
+        for last in first.max(start)..units.len().min(first + 8) {
+            let part = &units[first..=last];
+            if !part.iter().all(two_key_choice) {
+                break;
+            }
+            let mut pattern = Word::new();
+            for (i, u) in part.iter().enumerate() {
+                if (start..end).contains(&(first + i)) {
+                    pattern.extend(u.value);
+                } else {
+                    pattern.push(FORGET_ANY);
+                }
+            }
+            result.push((keys(b'-', part), pattern));
+        }
+    }
+    let word = units[start..end].iter().flat_map(|u| u.value).copied().collect();
+    result.push((keys(b'@', &units[start..end]), word));
+    result
+}
+
+/// The phrases without a selected character, when the user sends the text of the two-key mode.
+pub fn accepted_choices(units: &[Unit]) -> Vec<(Word, Word)> {
+    units
+        .split_inclusive(|u| u.end)
+        .filter(|part| part.len() <= 8 && part.iter().all(|u| two_key_choice(u) && !u.locked))
+        .map(|part| (keys(b'+', part), part.iter().flat_map(|u| u.value).copied().collect()))
+        .collect()
 }
 
 #[cfg(test)]

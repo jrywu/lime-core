@@ -39,6 +39,8 @@ int lime_graph_apply(const Graph*, void*, void (*)(void*, size_t, unsigned, int)
 size_t lime_graph_first(const Graph*);
 int lime_graph_menu(Source, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
 int lime_graph_current_menu(const Graph*, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
+// The records to learn. The third argument: 0 words, 1 choices by code, 2 one selection of the two-key
+// mode at the cursor, 3 the phrases without a selection when the user sends the text of the two-key mode.
 int lime_graph_learning(const Graph*, Buffer, int, void*, int (*)(void*, Text, Text));
 }
 }
