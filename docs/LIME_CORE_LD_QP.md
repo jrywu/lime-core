@@ -545,7 +545,7 @@ int lime_quick_build(Model*, Text table, Text table_version);
 
 The mode of section 2.1 is decided. The first, second, and last points are **accepted**. The others are **proposals**:
 
-- 滿碼自動上字 and 打字時同步組字 are grey in this mode, because the mode always shows results and never ends at one code.
+- 滿碼自動上字 and 打字時同步組字 are hidden in this mode, because the mode always shows results and never ends at one code.
 - Space takes the first result.
 - Digits are phonetic keys. They cannot pick while the user types. A step such as the Down key must come first.
 - The limit for the input length must be longer than one code.
@@ -877,7 +877,7 @@ All decisions are from 2026-12-22.
 | 2 | The core selects `code` or `code3r` for each piece, and not for the full input. | A user can type some tones and omit others. | 4.1 |
 | 3 | In phonetic, a piece must be a real syllable. | The results stay the same, and the search is faster. | 4.3 |
 | 4 | A learned phrase is stored as text, without a code. | One use helps all input methods, LD, and QP. | 5.5, 6.2 |
-| 5 | 滿碼自動上字 and 打字時同步組字 are grey in 連打快拼. Space takes the first result. | The mode has no end at one code. | 8.1 |
+| 5 | 滿碼自動上字 and 打字時同步組字 are hidden in 連打快拼. Space takes the first result. | The mode has no end at one code. | 8.1 |
 | 6 | Build phonetic first. | It has the most difficult search, and it tests all parts. | 11 |
 | 7 | For later: on Windows touch, the mode changes only when no input is unfinished. A physical key returns to the normal mode for the next input. | The core never guesses, and no input is lost. | 8.4 |
 | 8 | For later: the automatic change does not write the saved setting. A setting can turn off the change. | The choice of the user stays. | 8.4 |

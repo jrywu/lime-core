@@ -172,7 +172,7 @@ In these cases, DIME cannot use `code3r`:
 
 ## 4. The mode in DIME and LIME
 
-**DIME.** 二碼模式 is a setting of Dayi only. **Proposal:** when it is on, 重碼選字方式 is grey, because the mode has its own selection and key rules. The setting is off by default.
+**DIME.** 二碼模式 is a setting of Dayi only. **Proposal:** when it is on, 重碼選字方式 is hidden, because the mode has its own selection and key rules. The setting is off by default.
 
 **LIME on touch.** The second key converts, so the user does not need an end key. The key rules for a physical keyboard apply only on Android with a physical keyboard. **Open:** which rules of section 2.2 are useful on touch.
 
