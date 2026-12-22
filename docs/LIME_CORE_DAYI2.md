@@ -74,7 +74,7 @@ If the text is too long for the line, the core sends the first part.
 
 ### 2.4 Punctuation
 
-A punctuation mark has a two-key code: a symbol key and then `m`. Ten marks also have one single key.
+Most punctuation marks in this list have a two-key code that ends in `m`. The first key is a symbol key or a letter key. Ten marks also have one single key.
 
 | Mark | Code | Single key |
 |---|---|---|
@@ -82,7 +82,7 @@ A punctuation mark has a two-key code: a symbol key and then `m`. Ten marks also
 | 「 | `rm` | `[` |
 | 」 | `tm` | `]` |
 | 。 | `.m` | `-` |
-| ： | None in this list | `\` |
+| ： | `=:` | `\` |
 | 、 | `mm` | `"` |
 | （ | `wm` | `{` |
 | ） | `em` | `}` |
@@ -90,6 +90,10 @@ A punctuation mark has a two-key code: a symbol key and then `m`. Ten marks also
 | ； | `dm` | `\|` |
 
 The single keys are also the selection keys. The candidate list uses the key first. The key gives a mark only if the list does not use it. So the two-key code is the safe input while text is present.
+
+`=` and a second key give a symbol. This input also has two keys and needs no end key.
+
+DIME uses `'` `[` `]` `-` `\` and the backquote in the full-code mode for the address characters 號 路 街 鄉 鎮 巷, or for other punctuation if 地址鍵輸入符號 is on. For example, `[` can give 。 there, and it gives 「 in 二碼模式. In 二碼模式, the keys of this section replace both uses, and 地址鍵輸入符號 has no effect.
 
 ### 2.5 Repair after a missed key
 
@@ -112,6 +116,8 @@ Each IM table of LIME has the column `code3r`. LIME uses it only for `phonetic`,
 
 The value depends only on `code`, so the core can always calculate it again.
 
+**Duplicates.** NULL for the shortcuts is not sufficient. A character can have more than one full code with the same first and last key. 你 has `ant` and `at`, and both give `at`. The Windows table has 1,497 such pairs of character and two-key code. So the lookup must return each character one time, at the position of its first row.
+
 ### 3.2 Work to fill the column
 
 | No. | Work | Reason |
@@ -122,6 +128,7 @@ The value depends only on `code`, so the core can always calculate it again.
 | 4 | Add the index `dayi_idx_code3r` on `dayi(code3r)`. | Without it, each lookup reads the full table. The name follows `phonetic_idx_code3r` in LIME. |
 | 5 | LIME fills the column after an import, an edit, a learned row, and an iOS restore. | LIME writes `code3r` only for `phonetic` today. |
 | 6 | LIME reads `code3r` for `dayi` only in 二碼模式. | LIME reads it only for `phonetic` today. |
+| 7 | The lookup removes duplicate characters. | See section 3.1. |
 
 The filled column does not change the full-code mode. DIME reads `code` there, and LIME does not use `code3r` for `dayi` today.
 
@@ -137,7 +144,7 @@ The Windows table contains more rare characters. So the order of the candidates 
 
 ### 3.4 Punctuation is not in the tables
 
-The two tables contain no punctuation for the codes in section 2.4. Rows in `dayi` would also change the full-code mode. So the core keeps these marks in a fixed list for 二碼模式 (**proposal**).
+The mapping rows of the two tables contain no punctuation for the codes that end in `m`. The Windows file has other punctuation with codes that start with `=`, in its section `[Symbol]`. DIME keeps this section in the file, and 二碼模式 reads it from there. Rows in `dayi` would also change the full-code mode. So the core keeps these marks in a fixed list for 二碼模式 (**proposal**).
 
 Four codes also belong to a character in the Windows table:
 
@@ -150,9 +157,17 @@ Four codes also belong to a character in the Windows table:
 
 **Proposal:** the mark is first, and the character is in the same list. For `jm`, the order needs a check with the product, because 肺 is a usual character.
 
-### 3.5 `Dayi.cin` of the user
+### 3.5 When the table is not available
 
-DIME reads this file directly and does not copy it to `lime.db` (**decided**). So there is no `code3r` for it. **Proposal:** DIME calculates the two-key codes when it loads the file and keeps them in memory.
+In these cases, DIME cannot use `code3r`:
+
+| Case | Reason |
+|---|---|
+| `Dayi.cin` of the user | DIME reads this file directly and does not copy it to `lime.db` (**decided**). |
+| A process in an AppContainer | DIME does not use the table `dayi` there. It reads the Windows file. |
+| The table `dayi` belongs to the user | DIME does not import its rows into this table. |
+
+**Proposal:** DIME calculates the two-key codes when it loads the file and keeps them in memory. The function is the same as in section 3.2, so the results are the same. The memory and the load time are not measured yet.
 
 ## 4. The mode in DIME and LIME
 
@@ -192,6 +207,10 @@ The weak point is names and other phrases that the model does not contain. The e
 7. `code3r` is right for each TTS row and NULL for each generated shortcut.
 8. The candidate lists of the full-code mode are identical before and after the column is filled.
 9. An existing table is built again one time, and learned scores stay.
+10. `at` shows 你 one time, and `lg` shows 好 one time.
+11. A process in an AppContainer, a `Dayi.cin` file, and the table give the same candidates for the same rows.
+12. `[` gives 「 in 二碼模式 with 地址鍵輸入符號 on and off. The full-code mode does not change.
+13. `=` and a second key give the same symbol as in the full-code mode.
 
 ## 7. Open questions
 
