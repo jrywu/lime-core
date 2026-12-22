@@ -42,7 +42,9 @@ An *open code* is a first key that waits for its second key. The *text* is the c
 |---|---|
 | Two keys | The core converts the character at once. All characters whose code has this first and last key are candidates. |
 | One key and Space | The core converts a character that has exactly this one-key code. |
-| A capital letter | The letter goes into the text. |
+| A capital letter without an open code | The letter goes into the text. |
+| Another printed key without an open code, for example `!` | The key goes into the text. If there is no text, the application gets the key. |
+| Two keys that match no character | A sound. Nothing goes into the text, and the open code is cleared. |
 
 The product also has a setting for the maximum number of keys, from 1 to 4. The default is 2. A second setting, 以空白確定字根結束, makes Space necessary after each code. Its default is off. It is **open** whether DIME needs these two settings, because DIME already has the full-code mode.
 
@@ -56,6 +58,8 @@ The product also has a setting for the maximum number of keys, from 1 to 4. The 
 | Backspace | Deletes the open key | Deletes the character before the cursor |
 | Delete | Has no effect except a sound | Deletes the character at the cursor |
 | Left, Right, Home, End | Has no effect except a sound | Moves the cursor |
+| Up, Down | Has no effect except a sound | Changes the page of the list |
+| A key that cannot complete the code, for example `[`, `!`, or a capital letter | Has no effect except a sound. After `=`, the second key follows the symbol table. | See sections 2.1 and 2.4 |
 | Tab | No effect on the code | Sets or removes a phrase boundary before the cursor |
 | Ctrl+`[` | | Repairs the text after a missed key (section 2.5) |
 
@@ -66,11 +70,14 @@ If the text is too long for the line, the core sends the first part.
 ### 2.3 Candidate list
 
 - The list is always visible by default, as in the product. This is different from 智慧選字 in DIME, where Down opens the list. It shows the candidates at the cursor. The setting 即時選字 controls this, and its default is on. If it is off, Down opens the list and Esc closes it.
+- The character at the cursor is the character to the right of the insertion point. At the end of the text, it is the last character. This is different from 智慧選字.
+- With an open code, the list stays visible but takes no keys.
+- If 即時選字 is off and the list is open, a selection or Esc closes it. Other character keys do nothing.
 - One page has ten candidates or fewer. Longer phrases come first. Phrases with the same length are in the order of their score.
 - These keys select candidates 1 to 10: `'` `[` `]` `-` `\` `"` `{` `}` `_` `|`.
 - If 即時選字 is off and the list is closed, the keys `'` `[` `]` `-` `\` and the others give their punctuation marks (section 2.4).
 - Digits are code keys. They select a candidate only on the numeric keypad, or after Down opens a hidden list.
-- Down shows the next page. Up shows the previous page. On the first page, Up offers codes that are easy to confuse with the typed code.
+- Down shows the next page. After the last page, it shows the first page. Up shows the previous page. These keys need no Ctrl or Shift, and CapsLock must be off. On the first page, Up offers codes that are easy to confuse with the typed code.
 - A selected candidate stays fixed when the core calculates the text again.
 
 ### 2.4 Punctuation
