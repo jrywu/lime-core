@@ -141,7 +141,7 @@ The package is not encrypted. It contains words that the user typed. The setting
 ### 4.2 Change the live data
 
 1. Take the maintenance lock.
-2. Make a safety backup of the current state. It has the same format, so the user can restore it.
+2. Make a safety backup of the current state in a new file, with the date and time in its name. It has the same format, so the user can restore it. Never replace the file that is the input of the restore.
 3. Read the generation of the live database. Write a new generation into the prepared database.
 4. Write the prepared database into the live `lime.db` with the SQLite backup function. This is one transaction. If the file is busy, try again for a limited time. If it stays busy, stop. The old data stays.
 5. Replace the tables of the user. Write each file under a temporary name and then rename it. Set the file time to the time of the restore. DIME copies a supplied table over the user table when the supplied file is newer.
@@ -243,5 +243,5 @@ The work on stage 1 starts after the full Dayi table is merged into DIME 2.0 (**
 | No. | Question | Recommendation |
 |---|---|---|
 | 1 | Does a restore delete user tables that are not in the package? | No. Keep them and name them in the report. |
-| 2 | How long does DIME keep the safety backup? | Keep the last one. |
+| 2 | How long does DIME keep the safety backup? | Keep the newest five. Delete older ones only after a successful restore. With one file, a second restore can destroy the only copy of the original data. |
 | 3 | Which settings have the same meaning in DIME and LIME? | Make the mapping table with the LIME project. |
