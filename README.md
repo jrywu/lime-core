@@ -2,7 +2,7 @@
 
 lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) and [LIME](https://github.com/lime-ime/limeime) input methods. It contains the language model store, the smart selection engine, and the desktop composition session. Each host application supplies the key events, the candidates from its dictionaries, the file locations, and the user interface.
 
-DIME for Windows is the first client. It includes this repository as a Git submodule and links the static library into `DIME.dll`. The Rust core is optional in DIME at this time. LIME does not use the core yet.
+DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME does not use the core yet.
 
 This repository contains source code only. It contains no dictionary, language model, or other data file.
 
@@ -105,16 +105,16 @@ Add the repository as a Git submodule and pin it to a tagged commit.
 
 ```powershell
 git submodule add https://github.com/jrywu/lime-core.git <path>
-git -C <path> checkout <tag>
+git -C <path> switch --detach v0.1.0
 git add .gitmodules <path>
 ```
 
 ## Documents
 
-- [Rust core for DIME and LIME](docs/RUST_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
+- [lime-core for DIME and LIME](docs/LIME_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
 - [A shared Rust input engine for DIME and LIME](docs/DIME_LIME_MACOS_PORT.md) contains the plan for macOS, Android, and iOS.
 
-These documents came from the DIME repository. They describe planned work together with completed work. Each document states which work is planned.
+These documents record the completed work and the plan for the remaining work.
 
 ## Third-party notices
 
