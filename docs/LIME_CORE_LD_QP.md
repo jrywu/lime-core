@@ -3,13 +3,14 @@
 This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. **It is a discussion of architecture and feasibility. The core has no LD or QP code.**
 
 - [LD_QP.md](LD_QP.md) records the behavior of LIME today, the platform differences, the bugs, and the reference cases. This document refers to those bugs by number.
+- [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) defines the behavior and the data of Dayi 二碼模式.
 - [LIME_CORE.md](LIME_CORE.md) and the [four-platform plan](DIME_LIME_MACOS_PORT.md) describe the core and the common database.
 - The marks in this document are **decided** (by the owner), **accepted** (a proposal that the owner accepted), **proposal**, and **open**. "Not measured yet" marks a missing number.
 - All measurements ran on one desktop PC on 2026-12-22 with copies of the data. Section 9.6 gives the limits.
 
 ## Summary
 
-**Decided by the owner:** the tables of the input methods supply single characters, and one shared language model ranks the phrases. 連打快拼 is a separate mode with one end for the full input. 快拼 is for phonetic only at first. Dayi gets 二碼模式. Array keeps its short codes. Section 12 has the full list and the open questions.
+**Decided by the owner:** the tables of the input methods supply single characters, and one shared language model ranks the phrases. 連打快拼 is a separate mode with one end for the full input. 快拼 is for phonetic only at first. Dayi gets 二碼模式, which is a separate mode. Array keeps its short codes. Section 12 has the full list and the open questions.
 
 **What the measurements show:**
 
@@ -75,11 +76,13 @@ DIME gets **連打快拼** as a fourth choice (value 3) in 重碼選字方式. E
 | Conversion | At once, after each code | When the user picks |
 | Boundaries between codes | Known | Unknown. The search must consider each possible boundary. |
 | Keys | Converted | Kept until the user picks |
-| Change in this plan | The mode does not change. Dayi 二碼模式 (section 4.6) can supply it with shorter codes: open. | New |
+| Change in this plan | None | New |
 
 The end key is the main difference. Both modes share the single-character tables, the language model, and the scores.
 
 Dayi and Array have no 快拼 at first. For them, this mode does LD only.
+
+Dayi also gets 二碼模式 (section 4.6). It is a separate mode. It uses the engine of 智慧選字 and has its own key rules. It is not part of 連打快拼.
 
 ### 2.2 Touch keyboards: fewer taps (decided)
 
@@ -87,11 +90,12 @@ On a touch keyboard, users usually do not type an end key for each code. The goa
 
 ### 2.3 Mode for each platform
 
-The input types and the choice on Android with a physical keyboard are decided. 連打快拼 as the main mode on touch is accepted.
+**The keyboard decides the mode (decided).** With a touch keyboard, 連打快拼 is active. With a physical keyboard, the choice of the user is active. Windows and Android use the same rule.
 
 | Platform | Keyboard | Mode |
 |---|---|---|
-| Windows (DIME) | Physical | 智慧選字 and 連打快拼 are choices |
+| Windows (DIME) | Physical | The choice of the user in 重碼選字方式 |
+| Windows (DIME) | Touch | 連打快拼. Section 8.4 gives a main limit: Windows shows an English layout. |
 | macOS (DIME) | Physical | 智慧選字 and 連打快拼 are choices |
 | Android (LIME) | Touch | 連打快拼 |
 | Android (LIME) | Physical keyboard attached | 智慧選字 is a choice |
@@ -141,7 +145,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 23 | QP uses the first key of each code. It needs no tone step. It is for phonetic only at first. | Decided |
 | 24 | LD uses only pieces that are real syllables. The single-symbol rows (`s` → ㄋ) stay for an input of one piece. | Accepted (section 4.3) |
 | 25 | Dayi 二碼模式: each character has two keys, the first and the last key of its code. | Decided (section 4.6) |
-| 26 | Dayi 二碼模式: two keys need no end key. A character with a one-key code uses this key and then Space. | Working rule, not confirmed against the original product (section 4.6) |
+| 26 | Dayi 二碼模式: two keys need no end key. A character with a one-key code uses this key and then Space. With no open code, Space adds a blank. | Decided ([LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md), section 2) |
 | 27 | Array has no first-and-last-key rule and no QP. LD treats a short code as one more code of the character. | First part decided. Second part proposal (section 4.7). |
 
 ## 4. How each input method saves keys
@@ -151,11 +155,11 @@ The way to save keys is a property of the input method (**decided**):
 | Input method | How the user saves keys | Is the boundary between characters known? | Column |
 |---|---|---|---|
 | Phonetic | Omits the tones, or uses 快拼 | No, without a tone key | `code` or `code3r` |
-| Dayi | 二碼模式: the first and the last key of each character | Yes, after each second key | `code3r` (planned) |
+| Dayi | 二碼模式: the first and the last key of each character | Yes, after each second key | `code3r` |
 | Array | 簡碼 (short codes) of the table | No. A short code can also start a longer code. | `code` |
 | Others | Nothing new | No | `code` |
 
-The search over the boundaries and the language model are the common part. Sections 4.2 to 4.5 are for phonetic. Section 4.6 is for Dayi, and section 4.7 is for Array.
+The language model is the common part. The search over the boundaries is common to all input methods in LD. 二碼模式 does not need it. Sections 4.2 to 4.5 are for phonetic. Section 4.6 is for Dayi, and section 4.7 is for Array.
 
 ### 4.1 One search for all input methods
 
@@ -166,7 +170,6 @@ The LD search is the same for all input methods. An input method supplies one fu
 | Phonetic | Ends with a tone key | Column `code` |
 | Phonetic | Has no tone key | Column `code3r`, which holds the code without the tone |
 | Phonetic | Ends with Space | Column `code` with the keys before the Space, because the first tone has no stored key |
-| Dayi in 二碼模式 | Two keys, or one key and Space | Column `code3r` (planned) |
 | All others | Any | Column `code` |
 
 The meaning of the two columns for phonetic is decided. The choice for each piece is accepted.
@@ -248,37 +251,16 @@ If LIME keeps its rule for the first Space on touch, rule 5 stays. A tone on `4`
 
 ### 4.6 Dayi: 二碼模式 (decided)
 
-**The rule.** The user types two keys for each character: the first and the last key of its full code. A code with two keys does not change. For example, a character with the code `abcd` has the two-key code `ad`. The original product 大易二碼 7.02 has the same mode.
+**The rule.** The user types two keys for each character: the first and the last key of its full code. A code with two keys does not change. For example, a character with the code `abcd` has the two-key code `ad`. The mode does the same as the product 大易二碼. [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) defines the keys, the candidate list, the punctuation, and the data. This section gives the reason and the measurements.
 
-**The main point is the fixed length.** Each character has two keys, so the core knows the boundary without an end key. This removes the conflict between LD and the end key for Dayi:
+**The main point is the fixed length.** Each character has two keys, so the core knows the boundary without an end key:
 
-- 智慧選字 can convert after each second key, also on touch.
-- LD has only one way to cut the keys. The search is small.
+- The core can convert after each second key, with the engine of 智慧選字.
+- There is only one way to cut the keys. The mode needs no search over boundaries.
 
 **It must be a mode.** The two-key codes have 1,522 different values with two keys. 1,369 of these values are also full codes in the table. The core cannot know which one the user means. So the user selects 二碼模式, and the core then reads two-key codes only.
 
-**End key: working rule.** The rule must follow the original product, 大易二碼 7.02. No manual of this product was found. So this rule is **not yet confirmed against 7.02**:
-
-| Input | Key |
-|---|---|
-| Character with two keys | No end key |
-| Character with one key | The key and then Space |
-| No code is open, 智慧選字 | Space accepts the text, as in 智慧選字 today |
-| No code is open, 連打快拼 | Space takes the first result (accepted, section 8.1) |
-
-The core separates these uses of Space by the number of open keys. One open key means that Space completes the character.
-
-What the sources say:
-
-| Source | Statement | Value for this plan |
-|---|---|---|
-| Text of the maker, quoted on [a blog](https://blog.dabinn.net/%e8%98%8b%e6%9e%9c%e5%b0%8f%e5%a7%90%e7%9a%84%e5%a4%a7%e6%98%93%e4%ba%8c%e7%a2%bc%e8%bc%b8%e5%85%a5%e6%b3%95-for-windows-7810-x86-x64/) (蘋果小姐的大易二碼輸入法) | Each character needs only two keys. More than 96% of the characters are right. | It confirms the fixed length. It does not name an end key. |
-| The same page, about a rebuild with a gcin table for users of 7.02 | A character with two keys needs no Space. A character with one key always needs Space. Enter sends the text. | It is the rule of the rebuild. It is no proof of the rule in 7.02. |
-| [Chinese Wikipedia](https://zh.wikipedia.org/wiki/%E5%A4%A7%E6%98%93%E8%BC%B8%E5%85%A5%E6%B3%95) | 7.02 uses only the first and the last key. It types punctuation with the symbol key and then `M`. | The article gives no source for the punctuation rule. |
-
 **The reason for Space after one key.** 87 characters have a code with one key. They are 6.9% of the text. Without this Space, all positions after the character can move by one key. In the long test text, 72.6% of the characters were then right, and 94.7% with the Space. The Space costs 0.07 keys for each character.
-
-**Open: punctuation.** A symbol key and then `M` also has two keys, so it fits the fixed length. But three of these pairs are also two-key codes of characters in the table `dayi`: `;m` (two characters), `/m` (one), and `.m` (one). So the punctuation and these characters must share one list, or one of them needs another key. The rule needs a confirmation from 7.02.
 
 **The result in short.** Section 9.7 has all numbers.
 
@@ -292,16 +274,7 @@ What the sources say:
 
 So 二碼模式 is good for text that the model knows. It is weak for names and other unknown phrases. The effect of one learned use is not measured yet.
 
-**Planned storage.** The two-key code goes into the column `code3r` of the table `dayi`. All tables have this column, and it is empty for Dayi today. This is the idea of the owner, and it needs no change of the schema. The search is then the same as for a phonetic piece without a tone. A row with one key gets this key as its value. Four points need care:
-
-| No. | Point | Today | What is necessary |
-|---|---|---|---|
-| 1 | Index | LIME makes the index on `code3r` only for phonetic. | An index on `code3r` of `dayi`. Without it, each lookup reads the full table. |
-| 2 | Import, learned phrase, edit | LIME fills `code3r` only for phonetic, on both platforms. An imported or edited Dayi row has no value. | One function in the core calculates the value from `code`. Each write uses it. When a database opens, the core fills missing values one time. A row with more than one character stays empty, because its code is not the code of one character. |
-| 3 | iOS restore | `replaceTableFromPayload` writes `code3r` only for phonetic. The value is lost after a restore. | The restore uses the same function, or the core fills the values again after the restore. |
-| 4 | Dayi CIN file of the user | DIME reads this file directly. It does not copy it to `lime.db`, so there is no `code3r`. | DIME copies the file into a table with a version, as the full Dayi table does. The alternative is a two-key index in memory for this file. |
-
-The value depends on `code` only. So the core can always build it again, and a loss is not permanent. The search code of LIME must also stop its test for the table name `phonetic` before it uses `code3r`.
+**Storage.** The two-key code goes into the column `code3r` of the table `dayi`. The owner approved this work, and the worker for the Dayi table does it. The mode itself is still design only. See [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md), section 3.
 
 ### 4.7 Array: short codes (decided: no new rule)
 
@@ -573,11 +546,13 @@ int lime_quick_build(Model*, Text table, Text table_version);
 The mode of section 2.1 is decided. The first, second, and last points are **accepted**. The others are **proposals**:
 
 - 滿碼自動上字 and 打字時同步組字 are grey in this mode, because the mode always shows results and never ends at one code.
-- Space takes the first result. For Dayi 二碼模式, section 4.6 gives the other use of Space.
+- Space takes the first result.
 - Digits are phonetic keys. They cannot pick while the user types. A step such as the Down key must come first.
 - The limit for the input length must be longer than one code.
 - 快拼 has its own switch, for phonetic only.
-- Build phonetic first. Dayi with 二碼模式 follows, and then Array and the generic input method.
+- Build phonetic first. Dayi follows, and then Array and the generic input method.
+
+二碼模式 has its own key rules. These points do not apply to it. In 二碼模式, Space with no open code adds a blank.
 
 The store of DIME already has the model, the transitions, and the reading rows. It needs the table with `code3r` (section 4.1) and the QP table (section 5.8). A Dayi pick must not write into the managed rows of the full Dayi table.
 
@@ -603,6 +578,43 @@ The size changes like this: `phonetic` (2.0 MB) and the model (16.2 MB) replace 
 | `query`, `settings` | 14 | The table rows keep their order for a direct match. The order of other results changes. |
 
 So design B needs a second expected result for the writes and for the order. The cases remain the comparison for design A.
+
+### 8.4 DIME with the Windows touch keyboard
+
+This section is a plan only. **Decided:** when the user types with the touch keyboard, 連打快拼 becomes active in DIME.
+
+**Main limit: newer Windows versions ignore the touch layout of DIME.** DIME still supplies a layout: the classic Dayi layout for Dayi, the optimized phonetic layout for phonetic, and the default layout for the others (`CDIME::GetLayout`). [DIME issue 75](https://github.com/jrywu/DIME/issues/75) says that this worked in the Windows 10 time and does not work now. In [issue 358 of the Windows samples](https://github.com/microsoft/Windows-classic-samples/issues/358), another developer reports the same. It worked before version 1703. From version 1709, the touch keyboard shows only the English layout, and Windows does not ask the input method for its layout. Microsoft closed the issue without a fix. The results are:
+
+- The user sees English keys without the phonetic or Dayi names.
+- Phonetic and Dayi also use the digit row and symbol keys. The default touch layout has them on another page. Each change of the page costs taps. So the tap numbers of section 9.4 do not apply to Windows touch.
+- 快拼 has the same problem. In phonetic, `1` (ㄅ), `2` (ㄉ), `5` (ㄓ), `8` (ㄚ), `9` (ㄞ), and `0` (ㄢ) can be first keys.
+
+| Choice (**open**) | What the user gets | Work and risk |
+|---|---|---|
+| 1. Keep the Windows touch keyboard | The user selects the full layout with a digit row, if the Windows version has one. The keys have no phonetic or Dayi names. | Least work |
+| 2. A touch keyboard of DIME | Phonetic and Dayi keys with their names | Most work. It needs its own window, and tests in Store apps, protected fields, and elevated programs. |
+| 3. No automatic change on Windows until choice 1 or 2 is tested | The same as today | None now |
+
+**Test these two points first.** All other work depends on them:
+
+1. Does the touch keyboard send its keys to DIME at all in current Windows 11?
+2. Can DIME see that the touch keyboard is open? DIME has no code for this today.
+
+| Windows function | What the documentation says | State |
+|---|---|---|
+| [`IFrameworkInputPane`](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-iframeworkinputpane) | It reports when the input pane opens and closes, and where it is. | Not tested in an input method |
+| [`GetCurrentInputMessageSource`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getcurrentinputmessagesource) | It reports the source of a message. Input from a program with UIAccess has the same value as input from hardware. So it is no safe way to recognize the touch keyboard. | Not tested in an input method |
+
+**Proposals:**
+
+- Use the open touch keyboard as the signal. Test `IFrameworkInputPane` first, in desktop apps, Store apps, and a process in an AppContainer.
+- Change the mode only when there is no unfinished input. If text or keys are open, finish or accept them first. The core must not guess.
+- If the user types on a physical keyboard while the touch keyboard is open, use the mode of the physical keyboard for the next input.
+- The change is temporary. It does not write the saved setting.
+- The candidate window needs larger rows for a finger, a tap to select, and a place that the touch keyboard does not cover.
+- A setting can turn off the automatic change.
+
+**A Store app needs its own data path.** In an AppContainer, DIME cannot open the personal `lime.db`. It uses the read-only model of the installation there, and it reads the Dayi table from the file. So 連打快拼 needs the tables and the QP index in a form that this process can read, or it must work without them.
 
 ## 9. Measurements
 
@@ -676,7 +688,7 @@ The pair score is "first character + transition", as in LD. The variants are: **
 
 ### 9.4 Taps on a touch keyboard
 
-One tap is one code key, one end key, one pick, or one step to more results. A further part of the candidate bar costs one swipe. The expanded list shows 40 results and costs one tap. If QP does not find the phrase, the user clears the input with one tap and uses LD without tones. The number of visible results is an assumption: 4, 6, or 10. The test used each second phrase of the groups, and 40 short everyday sentences (263 characters) that were written for it.
+One tap is one code key, one end key, one pick, or one step to more results. A further part of the candidate bar costs one swipe. The expanded list shows 40 results and costs one tap. If QP does not find the phrase, the user clears the input with one tap and uses LD without tones. The test assumes a touch keyboard with all keys of the input method on one page. So the numbers do not apply to the Windows touch keyboard (section 8.4). The number of visible results is an assumption: 4, 6, or 10. The test used each second phrase of the groups, and 40 short everyday sentences (263 characters) that were written for it.
 
 Phonetic, average taps for each character, 6 visible results (4 and 10 visible in parentheses):
 
@@ -778,7 +790,7 @@ Full sentences and taps:
 
 - The table `dayi` has 1,562 two-key codes for 13,052 characters. The largest group is `ux` with 62 characters.
 - The end key costs one tap for each character. 二碼模式 removes it and also shortens the code.
-- Not measured yet: 二碼模式 in 智慧選字 with its conversion after each second key, 二碼模式 after one learned use, the index size of `code3r` for `dayi`, and 二碼模式 with the full Dayi table of DIME.
+- Not measured yet: 二碼模式 with the engine of 智慧選字 and its conversion after each second key, 二碼模式 after one learned use, the index size of `code3r` for `dayi`, and 二碼模式 with the full Dayi table of DIME.
 
 ## 10. Comparison and recommendation
 
@@ -805,7 +817,7 @@ The owner decided for design B. **Recommendations for the details (proposal):**
 
 ## 11. Steps
 
-These steps apply only after the owner approves the start of engine work. Phonetic comes first (accepted). Each step is one branch with its own test.
+These steps apply only after the owner approves the start of engine work. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
 
 | Step | Content | Test | Depends on | Waits for the LIME fixes |
 |---|---|---|---|---|
@@ -819,10 +831,13 @@ These steps apply only after the owner approves the start of engine work. Phonet
 | 8 | Learning batch, one transaction | Area `learning`. Stop the process inside a transaction. Two processes at the same time. | 7 | Yes: bugs 1, 2, 5 to 7, 15 |
 | 9 | QP table and QP search | Place of a fixed phrase list, build time, two processes | 5, 8 | No |
 | 10 | 連打快拼 in DIME for phonetic | DIME test suite, 智慧選字 unchanged | 7 to 9 | Yes, through step 7 |
-| 11 | Dayi: `code3r`, its index, and 二碼模式. Then Array with short codes. | New cases for one-key characters, import, edit, restore, and a CIN file | 5, 7, 8 | Yes, through step 7 |
-| 12 | SQLite provider for Android and iOS. `ngram` in the LIME database. | The same cases on each platform | 6 | No |
-| 13 | LIME Android behind a switch | LIME tests, count of taps | 8, 9, 12 | Yes |
-| 14 | LIME iOS with the outbox | Hot and cold tests, with and without Full Access. The cases must run on iOS first. | 13 | Yes |
+| 11 | Windows touch keyboard, tests only: do its keys arrive in DIME, and can DIME see that it is open? Then the owner selects a choice of section 8.4. | Windows 11, in a desktop app, a Store app, and an AppContainer | 10 | No |
+| 12 | Automatic change to 連打快拼 on Windows touch, if step 11 permits it | Open and close the touch keyboard during input. A physical key while it is open. A private field. The saved setting does not change. | 11 | No |
+| 13 | LD for Dayi, and then for Array with short codes | New cases for short codes and for a CIN file | 5, 7, 8 | Yes, through step 7 |
+| 14 | Dayi 二碼模式, with the engine of 智慧選字 | The tests of LIME_CORE_DAYI2.md, section 6 | The values in `code3r` | No |
+| 15 | SQLite provider for Android and iOS. `ngram` in the LIME database. | The same cases on each platform | 6 | No |
+| 16 | LIME Android behind a switch | LIME tests, count of taps | 8, 9, 15 | Yes |
+| 17 | LIME iOS with the outbox | Hot and cold tests, with and without Full Access. The cases must run on iOS first. | 16 | Yes |
 
 ## 12. Decisions
 
@@ -838,11 +853,12 @@ All decisions are from 2026-12-22.
 | 4 | On touch, the goal is fewer taps. Users usually type no end key for each code. |
 | 5 | Android can offer 智慧選字 when a physical keyboard is attached. iOS has touch input only. |
 | 6 | Tone processing is for phonetic only. `code` holds the tones, and `code3r` holds the code without tones. |
-| 7 | Dayi gets 二碼模式: the first and the last key of each character. The planned storage is `code3r`. |
+| 7 | Dayi gets 二碼模式: the first and the last key of each character. It does the same as the product 大易二碼. It is a separate mode with the engine of 智慧選字 and its own key rules. The storage is `code3r`. |
 | 8 | 快拼 is for phonetic only at first. |
 | 9 | Array keeps its short codes. It gets no first-and-last-key rule. |
 | 10 | LIME fixes its bugs first. lime-core then copies the fixed behavior. |
-| 11 | This phase is design and measurement only, without engine code. |
+| 11 | For LD, QP, and 二碼模式, this phase is design and measurement only, without engine code. The values in `code3r` of the Dayi table are approved work. |
+| 12 | The keyboard decides the mode. When the user types with the touch keyboard in DIME, 連打快拼 becomes active. With a physical keyboard, DIME uses the choice of the user in 重碼選字方式. Windows and Android use the same rule. |
 
 ### Proposals that the owner accepted
 
@@ -859,18 +875,19 @@ All decisions are from 2026-12-22.
 
 | No. | Question | Recommendation |
 |---|---|---|
-| 1 | What is the end-key rule of 大易二碼 7.02? | Use the working rule of section 4.6 until a user or a manual of 7.02 confirms it. |
-| 2 | How does 二碼模式 type punctuation? | Check the rule "symbol key and then `M`" with 7.02, and decide the order for `;m`, `/m`, and `.m`, which are also codes of characters. |
-| 3 | Does 二碼模式 work in 智慧選字, in 連打快拼, or in both? | Both. It changes only the code of a character. In 智慧選字 it replaces the end key, so the owner must confirm that this agrees with decision 3. |
-| 4 | What can a user do in 二碼模式 for a character that is far down in the list? | Show more results first. A key that switches to the full code for one character is possible later. |
-| 5 | Must a Dayi CIN file of the user support 二碼模式? | Yes, through a copy of the file in `lime.db` |
-| 6 | What is the name of the fourth choice for Dayi and Array, which have no 快拼? | 連打 |
-| 7 | Do phrase rows of existing tables stay as direct matches? | Yes. The model does not contain many phrases of `dayiunip` and `hs`. |
-| 8 | Which phrases does 快拼 show? | Learned phrases first, then built-in phrases of three or more characters. Two characters only after a real base score. |
-| 9 | Can the model builder of DIME give each phrase a real base score and an empty-context row? | Yes. Without this, 你好 has only the lowest score. |
-| 10 | Does the core complete unfinished phrases? | Yes, after step 6. It saves about two taps for each known phrase. |
-| 11 | Which platform is first? | Core tests on Windows, then phonetic LD in DIME, which needs no mobile SQLite provider. LIME Android follows. |
-| 12 | Must a new LIME database stay readable for old LIME versions? | Yes for the characters and the old rows. New phrases are not visible there. |
-| 13 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
-| 14 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
-| 15 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
+| 1 | Which choice of section 8.4 applies to the Windows touch keyboard? | None before the two tests of that section |
+| 2 | What does Dayi do on Windows touch if 二碼模式 is on? | Open. 二碼模式 also needs no end key. |
+| 3 | Is the automatic change on Windows touch on by default? | Open. Decide after the tests. |
+| 4 | Do the Windows touch layouts send all keys that Array and the generic input method need? | Test it with step 11. |
+| 5 | What can a user do in 二碼模式 for a character that is far down in the list? | Show more results first. A key that switches to the full code for one character is possible later. |
+| 6 | How does 二碼模式 work with a Dayi CIN file of the user? | DIME reads this file directly (decided). It calculates the two-key codes in memory (proposal in LIME_CORE_DAYI2.md, section 3.5). |
+| 7 | What is the name of the fourth choice for Dayi and Array, which have no 快拼? | 連打 |
+| 8 | Do phrase rows of existing tables stay as direct matches? | Yes. The model does not contain many phrases of `dayiunip` and `hs`. |
+| 9 | Which phrases does 快拼 show? | Learned phrases first, then built-in phrases of three or more characters. Two characters only after a real base score. |
+| 10 | Can the model builder of DIME give each phrase a real base score and an empty-context row? | Yes. Without this, 你好 has only the lowest score. |
+| 11 | Does the core complete unfinished phrases? | Yes, after step 6. It saves about two taps for each known phrase. |
+| 12 | Which platform is first? | Core tests on Windows, then phonetic LD in DIME, which needs no mobile SQLite provider. LIME Android follows. |
+| 13 | Must a new LIME database stay readable for old LIME versions? | Yes for the characters and the old rows. New phrases are not visible there. |
+| 14 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
+| 15 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
+| 16 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
