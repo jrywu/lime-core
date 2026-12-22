@@ -498,3 +498,37 @@ fn a_restore_keeps_similar_files_of_the_user() {
     assert_eq!(names(&user.path("user")), ["Dayi.cin", "Dayi.cin.old"]);
     read_only(&user.path("user/Dayi.cin"), false);
 }
+
+#[test]
+fn a_new_table_does_not_delete_the_table_that_a_restore_moved() {
+    let user = Computer::new(&[("天氣", 40)]);
+    user.write("Dayi.cin", b"package table");
+    let package = user.path("one.limedb");
+    user.backup(&package).0.unwrap();
+    let stop = |table: &[u8]| {
+        user.write("Dayi.cin", table);
+        read_only(&user.path("user/Dayi.cin"), true);
+        assert!(!child(&user, package.to_str().unwrap(), "file-aside").wait().unwrap().success());
+        assert_eq!(names(&user.path("user")).iter().filter(|n| *n == "Dayi.cin.dime-old").count(), 1);
+    };
+    // DIME or the user makes a new file before the next task.
+    stop(b"my table");
+    user.write("Dayi.cin", b"new");
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert_eq!(user.read("Dayi.cin"), b"new");
+    assert_eq!(user.read("Dayi.cin.dime-old-1"), b"my table");
+    // A second time does not replace the first table.
+    stop(b"my second table");
+    user.write("Dayi.cin", b"new");
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert_eq!(user.read("Dayi.cin.dime-old-1"), b"my table");
+    assert_eq!(user.read("Dayi.cin.dime-old-2"), b"my second table");
+    // The same content is not necessary.
+    stop(b"my third table");
+    user.write("Dayi.cin", b"my third table");
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert_eq!(names(&user.path("user")), ["Dayi.cin", "Dayi.cin.dime-old-1", "Dayi.cin.dime-old-2"]);
+    for name in ["Dayi.cin.dime-old-1", "Dayi.cin.dime-old-2"] {
+        read_only(&user.path("user").join(name), false);
+    }
+}

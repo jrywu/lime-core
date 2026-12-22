@@ -155,12 +155,13 @@ fn learning_does_not_cross_a_boundary() {
         for u in &mut units {
             (u.locked, u.span, u.key) = (true, 1, &key);
         }
-        (corrections(&units, false), context_choices(&units, false, None).remove(0))
+        assert!(corrections(&units, false).is_empty());
+        context_choices(&units, false, None)
     };
-    assert_eq!(learned(&text), (vec![wide("甲丁")], (wide("@k k"), wide("甲丁"))));
+    assert_eq!(learned(&text), [(wide("*k k"), wide("甲丁")), (wide("@k k"), wide("甲丁"))]);
     text.boundary[0] = true;
     // The selection of each character has already taught its own code.
-    assert_eq!(learned(&text), (vec![], (wide("甲"), wide("@k:丁"))));
+    assert_eq!(learned(&text), [(wide("甲"), wide("@k:丁"))]);
 }
 
 impl Dictionary for Model {
@@ -221,7 +222,8 @@ impl Learning {
     /// The user selects one character and presses Enter.
     fn select(&mut self, text: &str, index: usize) {
         self.learn(text, &[index], |u| selection_choices(u, index));
-        self.learn(text, &[index], |u| corrections(u, false).into_iter().map(|w| (vec![], w)).collect());
+        // The first list has the words of all modes. It must be empty.
+        self.learn(text, &[index], |u| corrections(u, false).into_iter().map(|w| (vec![], w)).chain(context_choices(u, false, None)).collect());
     }
     fn rows(&mut self) -> Vec<String> {
         let mut stmt = self.model.db.query(c"SELECT context||'='||word||':'||userscore FROM ngram WHERE userscore>0 ORDER BY 1", &[]).unwrap();
@@ -244,8 +246,10 @@ fn one_selection_corrects_text_that_the_user_sent() {
         assert_eq!(db.rows(), [format!("+#e/k1 #e/k2=甲丙:{times}")]);
         assert_eq!(db.best(true), "甲丙");
         db.select("乙丙", 0);
-        assert_eq!(db.rows(), ["=乙丙:1", "@#e/k1=乙:1"]); // The wrong phrase is gone.
+        assert_eq!(db.rows(), ["*#e/k1 #e/k2=乙丙:1", "@#e/k1=乙:1"]); // The wrong phrase is gone.
         assert_eq!(db.best(true), "乙丙");
+        // The other modes give the same result as before, also with the same keys.
+        assert_eq!(db.best(false), "甲丙");
     }
 }
 
@@ -281,6 +285,40 @@ fn a_selection_forgets_only_different_characters() {
 }
 
 #[test]
+fn a_new_selection_replaces_the_corrected_phrase() {
+    let mut db = Learning::new();
+    db.select("乙丙", 0);
+    db.select("乙丙", 0);
+    db.select("甲丙", 0);
+    assert_eq!(db.rows(), ["*#e/k1 #e/k2=甲丙:1", "@#e/k1=甲:1"]);
+    assert_eq!(db.best(true), "甲丙");
+}
+
+#[test]
+fn corrected_phrases_of_the_two_key_mode_have_their_own_keys() {
+    let keys = ["#e/a", "#e/b", "", "#e/c"].map(wide);
+    let values = ["甲", "乙", "，", "丙"].map(wide);
+    let rows = |locked: &[(usize, usize)], two_key: bool| {
+        let units: Vec<_> = (0..4)
+            .map(|i| {
+                let span = locked.iter().find(|l| l.0 == i).map(|l| l.1);
+                Unit { value: &values[i], key: &keys[i], two_key, locked: span.is_some(), span: span.unwrap_or(0), ..Default::default() }
+            })
+            .collect();
+        let own: Vec<_> = context_choices(&units, false, None)
+            .into_iter()
+            .filter(|(c, _)| c.starts_with(&wide("*")))
+            .map(|(c, w)| String::from_utf16(&[&c[..], &w].concat()).unwrap())
+            .collect();
+        (corrections(&units, false).len(), own)
+    };
+    assert_eq!(rows(&[(0, 2), (1, 0)], true), (0, vec!["*#e/a #e/b甲乙".to_string()])); // A selected phrase
+    assert_eq!(rows(&[(1, 1)], true), (0, vec!["*#e/a #e/b甲乙".to_string()])); // A character with its neighbor
+    assert_eq!(rows(&[(3, 1)], true), (0, vec![])); // A mark is not a neighbor.
+    assert_eq!(rows(&[(1, 1)], false), (1, vec![]));
+}
+
+#[test]
 fn only_parts_without_a_selection_are_accepted() {
     let keys = ["#e/a", "#e/b", "#e/c", "", "#e/d"].map(wide);
     let values = ["甲", "乙", "丙", "，", "丁"].map(wide);
@@ -300,7 +338,7 @@ fn only_parts_without_a_selection_are_accepted() {
         .map(|i| Unit { value: &values[i], key: &keys[i], two_key: true, end: true, locked: i == 1, span: i, ..Default::default() })
         .collect();
     let row = |c: &str, w: &str| (wide(c), wide(w));
-    assert_eq!(context_choices(&units, false, None), [row("甲", "@#e/b:乙")]);
+    assert_eq!(context_choices(&units, false, None), [row("*#e/a #e/b", "甲乙"), row("甲", "@#e/b:乙")]);
     units.iter_mut().for_each(|u| u.two_key = false);
     assert_eq!(context_choices(&units, false, None), [row("@#e/b", "乙"), row("甲", "@#e/b:乙")]);
 }

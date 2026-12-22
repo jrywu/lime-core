@@ -35,6 +35,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 use crate::model::{Entry, FORGET_ANY, Rows};
 use crate::sqlite::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 pub type Word = Vec<u16>;
 pub trait Dictionary {
@@ -398,8 +399,21 @@ impl Graph {
                 }
                 self.add(db, &mut out, start, &word, e)?;
             }
+            if !unit.two_key {
+                continue;
+            }
+            // The phrases that the user corrected in the two-key mode. A use counts as in the empty context.
+            query[0] = b'*' as u16;
+            for (word, corrected) in db.scan(&query, &[])? {
+                if corrected.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                    continue;
+                }
+                let mut e = db.lookup(&word)?;
+                e.uses = e.uses.saturating_add(corrected.uses);
+                self.add(db, &mut out, start, &word, e)?;
+            }
             // Text that the user sent without a selection. A selection for the same keys has priority.
-            if !unit.two_key || selected {
+            if selected {
                 continue;
             }
             query[0] = b'+' as u16;
@@ -559,17 +573,23 @@ impl Graph {
         if units.get(cursor).is_none_or(|u| u.punctuation) {
             return vec![];
         }
-        let mut items = Vec::new();
+        let mut items: Vec<MenuItem> = Vec::new();
         let mut seen = HashSet::new();
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
                 for path in &graph.layers[end].paths {
-                    if path.start < graph.fixed
-                        || path.start > pos
-                        || path.start == end
-                        || !seen.insert(&path.word)
-                    {
+                    if path.start < graph.fixed || path.start > pos || path.start == end {
+                        continue;
+                    }
+                    if !seen.insert(&path.word) {
+                        // A learned row of the two-key mode gives the same phrase a higher score.
+                        let start = graph.skipped + path.start - graph.fixed;
+                        if units[cursor].two_key
+                            && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
+                        {
+                            item.score = item.score.max(path.score);
+                        }
                         continue;
                     }
                     let mut rest = path.word.as_slice();
@@ -645,7 +665,17 @@ fn learnable(u: &Unit) -> bool {
     !u.symbol && single(u.value)
 }
 
+/// The phrases that the user corrected, for the empty context. All modes read these rows.
+/// The two-key mode has its own rows. `context_choices` gives them.
 pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
+    if units.iter().any(|u| u.two_key) {
+        return vec![];
+    }
+    let words = corrected(units, phonetic).into_iter();
+    words.map(|part| units[part].iter().flat_map(|u| u.value).copied().collect()).collect()
+}
+
+fn corrected(units: &[Unit], phonetic: bool) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     let mut i = 0;
     while i < units.len() {
@@ -658,6 +688,7 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
             if u.key.is_empty() {
                 continue;
             }
+            let first = i - 1;
             let mut word = u.value.to_vec();
             while i < units.len()
                 && units[i].locked
@@ -669,7 +700,7 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
                 i += 1;
             }
             if !word.is_empty() && tail(&word, 8) == word {
-                result.push(word);
+                result.push(first..i);
             }
             continue;
         }
@@ -679,26 +710,22 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
         if (2..=8).contains(&u.span) && u.span <= units.len() + 1 - i {
             let rest = &units[i..i - 1 + u.span];
             if rest.iter().all(|v| learnable(v) && v.locked && v.span == 0) {
-                let mut word = u.value.to_vec();
-                for v in rest {
-                    word.extend(v.value);
-                }
-                result.push(word);
+                result.push(i - 1..i - 1 + u.span);
                 i += rest.len();
             }
             continue;
         }
         if u.short && units.len() > 1 {
-            result.push(u.value.to_vec());
+            result.push(i - 1..i);
         }
         if i > 1 && learnable(&units[i - 2]) && !units[i - 2].boundary {
             if i == units.len() || !units[i].locked || units[i - 2].locked {
-                result.push([units[i - 2].value, u.value].concat());
+                result.push(i - 2..i);
             }
         } else if i < units.len() && !u.boundary && !units[i].locked && learnable(&units[i]) {
-            result.push([u.value, units[i].value].concat());
+            result.push(i - 1..i + 1);
         } else if units.len() == 1 {
-            result.push(u.value.to_vec());
+            result.push(i - 1..i);
         }
     }
     result
@@ -710,6 +737,13 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         for window in units.windows(2) {
             if window.iter().any(|u| u.short && u.locked) && window.iter().all(learnable) {
                 result.push((window[0].value.to_vec(), window[1].value.to_vec()));
+            }
+        }
+    }
+    if units.iter().any(|u| u.two_key) {
+        for part in corrected(units, phonetic).into_iter().map(|part| &units[part]) {
+            if part.iter().all(two_key_choice) {
+                result.push((keys(b'*', part), part.iter().flat_map(|u| u.value).copied().collect()));
             }
         }
     }

@@ -110,12 +110,23 @@ pub fn aside(target: &Path) -> PathBuf {
 }
 
 /// A task can stop after it moved the old file aside. Bring the file back if no new file exists.
+/// If a new file has different content, the old file can be the only copy. It gets a name that no task uses.
 pub fn recover(target: &Path) {
     let old = aside(target);
-    if target.exists() {
+    if !old.exists() {
+        return;
+    }
+    if !target.exists() {
+        let _ = move_new(&old, target);
+    } else if matches!((fs::read(&old), fs::read(target)), (Ok(a), Ok(b)) if a == b) {
         let _ = fs::remove_file(old);
     } else {
-        let _ = move_new(&old, target);
+        for number in 1..1000 {
+            let kept = append(&old, &format!("-{number}"));
+            if move_new(&old, &kept).is_ok() || !kept.exists() {
+                break;
+            }
+        }
     }
 }
 

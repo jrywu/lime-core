@@ -476,7 +476,7 @@ impl Pending {
             }
             // Windows can permit a new name for an open or read-only file.
             let old = files::aside(target);
-            if fs::rename(target, &old).is_err() {
+            if files::move_new(target, &old).is_err() {
                 return Err(error);
             }
             step("file-aside");

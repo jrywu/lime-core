@@ -94,7 +94,7 @@ pub(crate) const FORGET_ANY: u16 = b'?' as u16;
 
 /// Remove the learned words of these keys that are different from the selection of the user.
 fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
-    for prefix in [b'@' as u16, b'+' as u16] {
+    for prefix in [b'@', b'*', b'+'].map(u16::from) {
         let context = [&[prefix], keys].concat();
         let mut words = Vec::new();
         {
