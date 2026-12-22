@@ -263,22 +263,41 @@ unsafe extern "C" fn lime_graph_menu(
         ) else {
             return 0;
         };
-        for item in menu {
-            if unsafe {
-                visit(
-                    ctx,
-                    Text::view(&item.word),
-                    item.start,
-                    item.indices.as_ptr(),
-                    item.indices.len(),
-                    item.score,
-                )
-            } == 0
-            {
-                return 0;
-            }
+        report(menu, ctx, visit)
+    })
+}
+fn report(menu: Vec<selection::MenuItem>, ctx: *mut c_void, visit: Item) -> i32 {
+    for item in menu {
+        if unsafe {
+            visit(
+                ctx,
+                Text::view(&item.word),
+                item.start,
+                item.indices.as_ptr(),
+                item.indices.len(),
+                item.score,
+            )
+        } == 0
+        {
+            return 0;
         }
-        1
+    }
+    1
+}
+/// The menu from the graph of the text. 0 means that the caller must use lime_graph_menu.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_graph_current_menu(
+    g: *const Graph,
+    b: Buffer,
+    ctx: *mut c_void,
+    visit: Item,
+) -> i32 {
+    boundary(0, || {
+        let graph = unsafe { g.as_ref() };
+        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor)) {
+            Some(menu) => report(menu, ctx, visit),
+            None => 0,
+        }
     })
 }
 type Record = unsafe extern "C" fn(*mut c_void, Text, Text) -> i32;

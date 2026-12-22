@@ -117,6 +117,33 @@ fn a_mark_is_before_the_characters() {
 }
 
 #[test]
+fn the_graph_of_the_text_gives_the_same_menu() {
+    let mut db = words();
+    let mut text = Text::new(&["甲乙丙", "丁戊", "，丁", "丙甲", "丁戊", "乙"]);
+    let before = wide("甲");
+    for boundary in [false, true] {
+        text.boundary[3] = boundary;
+        let mut graph = Graph::default();
+        graph.build(&mut db, &before, &text.units(), false).unwrap();
+        for choice in graph.choices() {
+            text.selected[choice.position] = choice.selected;
+        }
+        for cursor in 0..text.words.len() {
+            let list = |menu: Vec<MenuItem>| -> Vec<_> {
+                menu.into_iter().map(|i| (i.word, i.start, i.indices)).collect()
+            };
+            let wanted = Graph::menu(Some(&mut db), &mut text.units(), cursor, &before, false).unwrap();
+            assert_eq!(list(graph.current_menu(&text.units(), cursor).unwrap()), list(wanted));
+        }
+        // A fixed choice hides the other choices in the graph.
+        let mut units = text.units();
+        units[0].locked = true;
+        assert!(graph.current_menu(&units, 0).is_none());
+        assert!(graph.current_menu(&text.units()[..5], 0).is_none());
+    }
+}
+
+#[test]
 fn learning_does_not_cross_a_boundary() {
     let mut text = Text::new(&["甲", "丁"]);
     let key = wide("k");

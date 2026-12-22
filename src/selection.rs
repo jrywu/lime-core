@@ -488,27 +488,37 @@ impl Graph {
         before: &[u16],
         phonetic: bool,
     ) -> Result<Vec<MenuItem>> {
-        let Some(current) = units.get(cursor) else {
-            return Ok(vec![]);
-        };
-        if current.punctuation {
-            return Ok(vec![]);
-        }
         let mut graph = Graph::default();
-        if let Some(db) = db {
-            let end = if phonetic {
-                units.len()
-            } else {
-                cursor
-                    + units[cursor..]
-                        .iter()
-                        .take_while(|u| tail(u.value, 1) == u.value)
-                        .count()
-            };
+        if let Some(db) = db
+            && units.get(cursor).is_some_and(|u| !u.punctuation)
+        {
+            let end = menu_end(units, cursor, phonetic);
             for u in &mut units[..end] {
                 u.locked = false;
             }
             graph.build(db, before, &units[..end], phonetic)?;
+        }
+        Ok(graph.items(units, cursor))
+    }
+
+    /// The menu from the graph of the same two-key units, without a new calculation.
+    /// None if the graph does not show all choices. Then `menu` must make a new graph.
+    pub fn current_menu(&self, units: &[Unit], cursor: usize) -> Option<Vec<MenuItem>> {
+        let current = units.get(cursor)?;
+        if !current.two_key
+            || self.skipped != 0
+            || self.layers.len() != self.fixed + units.len()
+            || units[..menu_end(units, cursor, false)].iter().any(|u| u.locked)
+        {
+            return None;
+        }
+        Some(self.items(units, cursor))
+    }
+
+    fn items(&self, units: &[Unit], cursor: usize) -> Vec<MenuItem> {
+        let graph = self;
+        if units.get(cursor).is_none_or(|u| u.punctuation) {
+            return vec![];
         }
         let mut items = Vec::new();
         let mut seen = HashSet::new();
@@ -579,9 +589,19 @@ impl Graph {
             singles.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
         items.extend(singles);
-        Ok(items)
+        items
     }
 }
+
+/// The end of the text that has an effect on the menu.
+fn menu_end(units: &[Unit], cursor: usize, phonetic: bool) -> usize {
+    if phonetic {
+        return units.len();
+    }
+    let characters = units[cursor..].iter().take_while(|u| tail(u.value, 1) == u.value);
+    cursor + characters.count()
+}
+
 fn learnable(u: &Unit) -> bool {
     !u.symbol && single(u.value)
 }

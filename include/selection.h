@@ -38,6 +38,7 @@ int lime_graph_extend(Graph*, Source, const Input*, State*);
 int lime_graph_apply(const Graph*, void*, void (*)(void*, size_t, unsigned, int));
 size_t lime_graph_first(const Graph*);
 int lime_graph_menu(Source, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
+int lime_graph_current_menu(const Graph*, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
 int lime_graph_learning(const Graph*, Buffer, int, void*, int (*)(void*, Text, Text));
 }
 }
