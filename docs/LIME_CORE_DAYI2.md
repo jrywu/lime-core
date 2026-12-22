@@ -158,17 +158,20 @@ Four codes also belong to a character in the Windows table:
 
 **Proposal:** the mark is first, and the character is in the same list. For `jm`, the order needs a check with the product, because 肺 is a usual character.
 
-### 3.5 When the table is not available
+### 3.5 Which table the mode uses
 
-In these cases, DIME cannot use `code3r`:
+二碼模式 always uses the table `dayi` in `lime.db`, because the mode needs `code3r` (**decided**). This is also true when the user has a `Dayi.cin`. The full-code mode continues to read the `Dayi.cin` of the user directly. DIME does not copy this file to `lime.db`. So characters that exist only in the `Dayi.cin` of the user are not available in 二碼模式.
+
+DIME builds the table when it is missing or empty, also when the user has a `Dayi.cin` (**decided**). The installer does not contain the table.
+
+In these cases, DIME cannot use `code3r` directly:
 
 | Case | Reason |
 |---|---|
-| `Dayi.cin` of the user | DIME reads this file directly and does not copy it to `lime.db` (**decided**). |
 | A process in an AppContainer | DIME does not use the table `dayi` there. It reads the Windows file. |
 | The table `dayi` belongs to the user | DIME does not import its rows into this table. |
 
-**Proposal:** DIME calculates the two-key codes when it loads the file and keeps them in memory. The function is the same as in section 3.2, so the results are the same. The memory and the load time are not measured yet.
+**Proposal:** in these two cases, DIME calculates the two-key codes from the rows that it can read. It keeps them in memory. The function is the same as in section 3.2, so the results are the same. The memory and the load time are not measured yet.
 
 ## 4. The mode in DIME and LIME
 
@@ -209,7 +212,7 @@ The weak point is names and other phrases that the model does not contain. The e
 8. The candidate lists of the full-code mode are identical before and after the column is filled.
 9. An existing table is built again one time, and learned scores stay.
 10. `at` shows 你 one time, and `lg` shows 好 one time.
-11. A process in an AppContainer, a `Dayi.cin` file, and the table give the same candidates for the same rows.
+11. A process in an AppContainer and the table give the same candidates for the same rows. A `Dayi.cin` of the user does not change the candidates of 二碼模式.
 12. `[` gives 「 in 二碼模式 with 地址鍵輸入符號 on and off. The full-code mode does not change.
 13. `=` and a second key give the same symbol as in the full-code mode.
 
