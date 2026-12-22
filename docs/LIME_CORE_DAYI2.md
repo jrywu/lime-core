@@ -65,9 +65,10 @@ If the text is too long for the line, the core sends the first part.
 
 ### 2.3 Candidate list
 
-- The list is always visible by default, as in the product. This is different from 智慧選字 in DIME, where Down opens the list. It shows the candidates at the cursor. A setting can hide it, and then Down opens it.
+- The list is always visible by default, as in the product. This is different from 智慧選字 in DIME, where Down opens the list. It shows the candidates at the cursor. The setting 即時選字 controls this, and its default is on. If it is off, Down opens the list and Esc closes it.
 - One page has ten candidates or fewer. Longer phrases come first. Phrases with the same length are in the order of their score.
 - These keys select candidates 1 to 10: `'` `[` `]` `-` `\` `"` `{` `}` `_` `|`.
+- If 即時選字 is off and the list is closed, the keys `'` `[` `]` `-` `\` and the others give their punctuation marks (section 2.4).
 - Digits are code keys. They select a candidate only on the numeric keypad, or after Down opens a hidden list.
 - Down shows the next page. Up shows the previous page. On the first page, Up offers codes that are easy to confuse with the typed code.
 - A selected candidate stays fixed when the core calculates the text again.
