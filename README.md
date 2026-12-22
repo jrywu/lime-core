@@ -1,0 +1,120 @@
+﻿# lime-core
+
+lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) and [LIME](https://github.com/lime-ime/limeime) input methods. It contains the language model store, the smart selection engine, and the desktop composition session. Each host application supplies the key events, the candidates from its dictionaries, the file locations, and the user interface.
+
+DIME for Windows is the first client. It includes this repository as a Git submodule and links the static library into `DIME.dll`. The Rust core is optional in DIME at this time. LIME does not use the core yet.
+
+This repository contains source code only. It contains no dictionary, language model, or other data file.
+
+## Contents
+
+| Path | Content |
+|---|---|
+| [src/lib.rs](src/lib.rs) | The crate root and the text test interface |
+| [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for Windows |
+| [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
+| [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
+| [src/session.rs](src/session.rs) | The composition edits and their C interface |
+| [include/](include/) | The headers for C and C++ callers |
+| [src/model/tests.rs](src/model/tests.rs) | The unit tests for the store |
+| [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
+| [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
+
+## C interface
+
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16. Each length counts UTF-16 code units. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+
+| Header | Language | Functions | Purpose |
+|---|---|---|---|
+| [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_add`, `lime_model_learn`, `lime_model_sync` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
+| [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
+
+The three C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
+
+`lime_model_scan` returns a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
+
+`lime_model_clear` and `lime_model_number` are for tests only. The library exports them only with the `model-tests` Cargo feature. The header declares them only when `LIME_UNIT_TESTING` is defined.
+
+## Build
+
+Install Rust 1.100.1 with [rustup](https://rustup.rs/) and the necessary Windows MSVC targets. The crate has no dependencies. A build does not use the network.
+
+```powershell
+rustup toolchain install 1.100.1 --profile minimal
+rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc
+cargo build --release --target x86_64-pc-windows-msvc
+```
+
+The output directory `target\x86_64-pc-windows-msvc\release` contains `lime_core.dll` and the static library `lime_core.lib`. A program that links the static library must also link `kernel32.lib`, `ntdll.lib`, `userenv.lib`, `ws2_32.lib`, `dbghelp.lib`, and `synchronization.lib`.
+
+A host build system can also compile [src/lib.rs](src/lib.rs) directly with `rustc`. DIME does this from MSBuild. Use `--cfg feature="model-tests"` to include the test functions.
+
+```powershell
+rustc --edition 2024 --crate-name lime_core --crate-type staticlib --target x86_64-pc-windows-msvc src\lib.rs -o lime_core.lib
+```
+
+## Test
+
+Run the Rust unit tests for each target. The second command includes the test functions of the store.
+
+```powershell
+cargo test --target x86_64-pc-windows-msvc
+cargo test --all-features --target x86_64-pc-windows-msvc
+```
+
+The tests create their SQLite databases in the temporary directory and remove them. They need `winsqlite3.dll`, which is a part of Windows 10 and later.
+
+[scripts/test_binding.ps1](scripts/test_binding.ps1) builds the library, runs the Rust tests, and runs the C++ client. It needs the MSVC C++ tools. The default run tests x64 and x86 in the debug and release profiles.
+
+```powershell
+scripts\test_binding.ps1
+scripts\test_binding.ps1 -Architecture arm64,arm64ec
+```
+
+The ARM targets compile only. The script does not run their tests.
+
+The tests that compare this core with the C++ implementation of DIME are in the DIME repository, because they include DIME headers and use the DIME language model.
+
+## Supported targets
+
+| Target | Status |
+|---|---|
+| `x86_64-pc-windows-msvc` | Built and tested |
+| `i686-pc-windows-msvc` | Built and tested |
+| `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
+| `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
+| Android, iOS, macOS | Not supported |
+
+The minimum Windows version is Windows 10.
+
+## What is Windows-only
+
+The store, the selection engine, and the session compile only for Windows targets. The parts below prevent a build for Android, iOS, and macOS.
+
+- [src/lib.rs](src/lib.rs) includes all modules except the text test interface only when the target is Windows.
+- [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory with `LoadLibraryExW` and `GetProcAddress`. It calls SQLite with the `system` calling convention.
+- [src/model.rs](src/model.rs) publishes the first copy of a profile with `MoveFileW` and uses `std::os::windows::ffi::OsStrExt`.
+- The headers [model.h](include/model.h), [selection.h](include/selection.h), and [session.h](include/session.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.
+- [tests/binding.cpp](tests/binding.cpp) and [scripts/test_binding.ps1](scripts/test_binding.ps1) use the Windows API, MSVC, and PowerShell.
+
+## Use in another project
+
+Add the repository as a Git submodule and pin it to a tagged commit.
+
+```powershell
+git submodule add https://github.com/jrywu/lime-core.git <path>
+git -C <path> checkout <tag>
+git add .gitmodules <path>
+```
+
+## Third-party notices
+
+[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice.
+
+A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
+
+## License
+
+lime-core uses the BSD 3-Clause License. See [LICENSE](LICENSE).
