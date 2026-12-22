@@ -197,7 +197,10 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
             }
         };
         assert_eq!(problem, None);
-        assert!(intact(&mut open(&live)).unwrap());
+        let mut db = open(&live);
+        // The other processes continue to write.
+        db.execute(c"PRAGMA busy_timeout=5000", &[]).unwrap();
+        assert!(intact(&mut db).unwrap());
         (generation, value)
     };
     let mut state = inspect();

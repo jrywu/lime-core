@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::io::{Seek, SeekFrom, Write};
 use std::process::{Child, Command, Stdio};
 
+mod regression;
 mod safety;
 
 thread_local! {
@@ -117,7 +118,7 @@ impl Computer {
             database: self.path("data/lime.db"),
             legacy: self.path("data/Phrase.db"),
             seed: self.path("installed/lime.db"),
-            safety: self.path("data/Backup/safety.limedb"),
+            safety: self.path("data/Backup"),
             installed: self.path("installed"),
             supplied: HashSet::from([old]),
             product: "DIME".to_string(),
@@ -178,6 +179,7 @@ impl Computer {
 
 fn line(part: Part, status: Status, name: &str, detail: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap();
+    let name = files::read_safety_name(name).map_or(name, |_| "safety.limedb");
     format!("{part:?} {status:?} {name} {detail}").trim_end().to_string()
 }
 
@@ -243,12 +245,13 @@ fn backup_and_restore_on_a_second_computer() {
     assert!(time + Duration::from_secs(1) > before);
 
     // The safety backup is a normal package. It brings the earlier state back.
-    second.restore(&second.path("data/Backup/safety.limedb")).0.unwrap();
+    let safety = second.path("data/Backup").join(&names(&second.path("data/Backup"))[0]);
+    second.restore(&safety).0.unwrap();
     assert_eq!((second.uses("天氣"), second.uses("甲"), second.uses("乙")), (2, -1, 5));
     assert_eq!(second.read("Dayi.cin"), b"other table");
     assert_eq!(second.generation(), 2);
     assert_eq!(names(&second.path("data")), ["Backup", "lime.db"]);
-    assert_eq!(names(&second.path("data/Backup")), ["safety.limedb"]);
+    assert_eq!(names(&second.path("data/Backup")).len(), 2);
 }
 
 fn names(folder: &Path) -> Vec<String> {
@@ -645,7 +648,7 @@ fn a_damaged_live_database_can_be_restored() {
     damaged.seek(SeekFrom::End(-4096)).unwrap();
     damaged.write_all(&[0x5a; 4096]).unwrap();
     drop(damaged);
-    assert_eq!(code(computer.backup(&computer.path("two.limedb")).0), Code::Damaged);
+    assert_eq!(code(computer.backup(&computer.path("two.limedb")).0), Code::LiveDatabase);
     assert!(!computer.path("two.limedb").exists());
     let (result, lines) = computer.restore(&file);
     result.unwrap();

@@ -1,5 +1,6 @@
 ﻿//! Backup and restore of a profile. A restore writes into the live database through SQLite and
 //! never replaces the file. The host supplies all paths, so a package cannot select a live file.
+use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock};
 use crate::model::{self, Model};
 use crate::package::{self, Manifest, Reader, Writer};
@@ -34,6 +35,8 @@ pub enum Code {
     LivePath,
     /// The upgrade needs the supplied database.
     Upgrade,
+    /// The live database is damaged, or a restore would refuse it.
+    LiveDatabase,
 }
 
 #[derive(Debug, PartialEq)]
@@ -119,7 +122,7 @@ pub struct Profile {
     pub legacy: PathBuf,
     /// The supplied database. DIME copies it at the first use.
     pub seed: PathBuf,
-    /// The place of the automatic backup before a restore.
+    /// The folder for the automatic backups before each restore.
     pub safety: PathBuf,
     /// The folder with the supplied tables.
     pub installed: PathBuf,
@@ -135,6 +138,8 @@ const SCHEMA_VERSION: i32 = 3;
 const DATABASE: &str = "databases/dime.db";
 const DATABASE_ROLE: &str = "database";
 const MAX_FILE: u64 = 256 << 20;
+/// The number of safety backups after a successful restore.
+const SAFETY_BACKUPS: usize = 5;
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 const BUSY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
@@ -194,17 +199,37 @@ struct Staging {
 }
 
 const STAGING: &str = "staging-";
+const MARKER: &str = "in-use";
+
+/// Delete the private files of interrupted tasks. They contain words of the user. The caller holds
+/// the lock. The file `keep` is the input of a restore.
+fn tidy(profile: &Profile, keep: Option<Identity>) {
+    for entry in fs::read_dir(profile.folder()).into_iter().flatten().flatten() {
+        if !entry.file_name().to_str().is_some_and(files::is_staging) {
+            continue;
+        }
+        // After a loss of power, the marker stays. Windows refuses the deletion only for a marker
+        // that a task holds.
+        let marker = fs::remove_file(entry.path().join(MARKER));
+        if marker.is_ok() || marker.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    files::sweep(&profile.safety, keep, |name| files::read_safety_name(name).is_some());
+    for item in &profile.items {
+        files::recover(&item.path);
+    }
+    let folders: HashSet<_> = profile.items.iter().filter_map(|i| i.path.parent()).collect();
+    for folder in folders {
+        files::sweep(folder, keep, |name| {
+            profile.items.iter().any(|i| i.path.file_name().is_some_and(|n| n == name))
+        });
+    }
+}
 
 impl Staging {
     /// The caller holds the lock. Thus no other task creates a folder at the same time.
     fn new(folder: &Path) -> Result<Self> {
-        // An interrupted task leaves its folder. It contains words of the user.
-        for entry in fs::read_dir(folder)?.flatten() {
-            let old = entry.file_name().to_string_lossy().starts_with(STAGING);
-            if old && !entry.path().join("in-use").exists() {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = folder.join(format!("{STAGING}{}-{id}", std::process::id()));
@@ -217,7 +242,7 @@ impl Staging {
             .create_new(true)
             .share_mode(0)
             .custom_flags(0x0400_0000) // FILE_FLAG_DELETE_ON_CLOSE
-            .open(result.path.join("in-use"))?;
+            .open(result.path.join(MARKER))?;
         result.marker = Some(marker);
         Ok(result)
     }
@@ -249,27 +274,126 @@ fn copy_database(from: &Connection, to: &mut Connection) -> Result<()> {
     Ok(copy.finish()?)
 }
 
+/// The files of a damaged live database. While this value exists, no application can open them for
+/// a change.
+struct Seized(Vec<(PathBuf, File)>);
+
+/// The additions to the name of a database file. SQLite can apply an old journal to a new
+/// database, so all these files go away together.
+const SIDES: [&str; 3] = ["-shm", "-wal", "-journal"];
+
+impl Seized {
+    fn new(live: &Path, staging: &Staging) -> Result<Self> {
+        let database = Self::hold(live)?;
+        // An application can have repaired the file after the first error. Prove the damage again.
+        let proof = Connection::open(text(live)?, true).map_err(Failure::from).and_then(|source| {
+            let mut copy = Connection::create(text(&staging.file("proof.db"))?)?;
+            Ok(DbCopy::new(&source, &mut copy)?.run()?)
+        });
+        match proof {
+            Err(Failure { code: Code::Damaged, .. }) => {}
+            Err(e) => return Err(e),
+            Ok(()) => return fail(Code::DatabaseBusy, "live database"),
+        }
+        let mut result = vec![(live.to_path_buf(), database)];
+        for side in SIDES {
+            let path = files::append(live, side);
+            if path.exists() {
+                let file = Self::hold(&path)?;
+                result.push((path, file));
+            }
+        }
+        Ok(Self(result))
+    }
+
+    /// Open a file only if no application can write it.
+    fn hold(path: &Path) -> Result<File> {
+        let end = Instant::now() + BUSY_WAIT;
+        loop {
+            // FILE_SHARE_READ and FILE_SHARE_DELETE. The second one permits a new name.
+            match OpenOptions::new().read(true).share_mode(5).open(path) {
+                Ok(file) => return Ok(file),
+                Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => {
+                    if Instant::now() >= end {
+                        return fail(Code::DatabaseBusy, "live database");
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Move the files to the staging folder. The database is the last one, because a stop must not
+    /// leave a journal without its database.
+    fn move_away(&self, staging: &Staging) -> Result<Vec<(PathBuf, PathBuf)>> {
+        let mut moved = Vec::new();
+        for (i, (path, _)) in self.0.iter().enumerate().rev() {
+            let target = staging.file(&format!("damaged-{i}"));
+            if let Err(e) = files::move_new(path, &target) {
+                Self::put_back(&moved);
+                return Err(e.into());
+            }
+            moved.push((path.clone(), target));
+        }
+        Ok(moved)
+    }
+
+    fn put_back(moved: &[(PathBuf, PathBuf)]) {
+        for (path, target) in moved.iter().rev() {
+            // A journal must not come next to a different database.
+            if files::move_new(target, path).is_err() {
+                return;
+            }
+        }
+    }
+}
+
 fn intact(db: &mut Connection) -> Result<bool> {
     let mut stmt = db.query(c"PRAGMA integrity_check(1)", &[])?;
     Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "ok")
 }
 
 /// Copy the database of the profile. Return the schema version, or None if no database exists.
-/// `exact` refuses a damaged database. The safety backup keeps it, because it is the only copy.
+/// `exact` refuses a database that a restore refuses. The safety backup keeps it, because it is the
+/// only copy. The code `LiveDatabase` means that SQLite cannot read the live database.
 fn snapshot(profile: &Profile, target: &Path, exact: bool) -> Result<Option<(i32, bool)>> {
-    let source = match profile.live() {
-        Some(path) => Connection::open(text(path)?, false)?,
+    let live = profile.live();
+    match copy_live(profile, live, target, exact) {
+        Err(Failure { code: Code::Damaged, detail }) if live.is_some() => fail(Code::LiveDatabase, &detail),
+        result => result,
+    }
+}
+
+fn copy_live(
+    profile: &Profile,
+    live: Option<&Path>,
+    target: &Path,
+    exact: bool,
+) -> Result<Option<(i32, bool)>> {
+    let source = match live {
+        Some(path) => {
+            // A connection for writes can delete the write-ahead log. Find a damaged header first.
+            let probe = Connection::open(text(path)?, true)
+                .and_then(|db| db.number(c"PRAGMA schema_version"));
+            if let Err(e) = probe
+                && matches!(e & 255, 11 | 26)
+            {
+                return Err(e.into());
+            }
+            Connection::open(text(path)?, false)?
+        }
         None if profile.seed.is_file() => Connection::open(text(&profile.seed)?, true)?,
         None => return Ok(None),
     };
     source.execute(c"PRAGMA busy_timeout=1000", &[])?;
     let mut copy = Connection::create(text(target)?)?;
     copy_database(&source, &mut copy)?;
-    let good = intact(&mut copy).unwrap_or(false);
-    if exact && !good {
-        return fail(Code::Damaged, "live database");
+    match inspect(&mut copy) {
+        Ok(version) => Ok(Some((version, true))),
+        Err(e) if exact => fail(Code::Damaged, &e.detail),
+        Err(_) => Ok(Some((copy.number(c"PRAGMA user_version").unwrap_or(0), false))),
     }
-    Ok(Some((copy.number(c"PRAGMA user_version").unwrap_or(0), good)))
 }
 
 /// UTC in the form 2026-12-23T01:02:03Z.
@@ -292,24 +416,55 @@ fn now() -> String {
 }
 
 /// A new file next to its target. Drop deletes it if it did not get its final name.
-struct Pending(Option<PathBuf>);
+struct Pending {
+    path: Option<PathBuf>,
+    /// Other tasks cannot delete the file while this handle is open.
+    guard: Option<File>,
+}
 
 impl Pending {
     fn new(target: &Path) -> Result<(Self, File)> {
-        let mut name = target.as_os_str().to_owned();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let path = PathBuf::from(name);
+        let path = files::append(target, &format!(".{}.tmp", std::process::id()));
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(true)
             .open(&path)?;
-        Ok((Self(Some(path)), file))
+        // FILE_SHARE_READ and FILE_SHARE_WRITE, without FILE_SHARE_DELETE
+        let guard = OpenOptions::new().read(true).share_mode(3).open(&path);
+        let mut result = Self { path: Some(path), guard: None };
+        result.guard = Some(guard?);
+        Ok((result, file))
+    }
+
+    /// Give the file a name that no other file has.
+    fn publish_new(mut self, target: impl Fn(u32) -> PathBuf, first: u32) -> io::Result<PathBuf> {
+        self.guard = None;
+        let Some(path) = &self.path else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut number = first;
+        loop {
+            let target = target(number);
+            match files::move_new(path, &target) {
+                Ok(()) => {
+                    self.path = None;
+                    return Ok(target);
+                }
+                Err(_) if target.exists() => number += 1,
+                Err(e) if Instant::now() < end && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     fn publish(mut self, target: &Path) -> io::Result<()> {
-        let Some(path) = &self.0 else {
+        self.guard = None;
+        let Some(path) = &self.path else {
             return Ok(());
         };
         // An antivirus program or an application can hold the file for a short time.
@@ -319,47 +474,58 @@ impl Pending {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            // Windows can permit a new name for an open file. The old file goes away later.
-            let old = aside(target);
+            // Windows can permit a new name for an open or read-only file.
+            let old = files::aside(target);
             if fs::rename(target, &old).is_err() {
                 return Err(error);
             }
+            step("file-aside");
             if let Err(error) = fs::rename(path, target) {
                 let _ = fs::rename(&old, target);
                 return Err(error);
             }
             let _ = fs::remove_file(&old);
+            break;
         }
-        self.0 = None;
+        self.path = None;
         Ok(())
     }
 }
 
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Some(path) = &self.0 {
+        self.guard = None;
+        if let Some(path) = &self.path {
             let _ = fs::remove_file(path);
         }
     }
 }
 
-fn aside(target: &Path) -> PathBuf {
-    let mut name = target.as_os_str().to_owned();
-    name.push(".old");
-    PathBuf::from(name)
+/// A checked package without its final name.
+struct Package {
+    pending: Pending,
+    good: bool,
+    /// The package contains these files without a change.
+    seized: Option<Seized>,
 }
 
-/// The caller holds the lock. `exact` is false for the safety backup.
+/// The caller holds the lock. `exact` is false for the safety backup. That package also keeps the
+/// files of a live database that SQLite cannot read.
 fn write_package(
     profile: &Profile,
     staging: &Staging,
     output: &Path,
     exact: bool,
     report: Report,
-) -> Result<()> {
+) -> Result<Package> {
     let database = staging.file("backup.db");
-    let Some((version, good)) = snapshot(profile, &database, exact)? else {
-        return fail(Code::NoDatabase, "database");
+    let (version, good, seized) = match (snapshot(profile, &database, exact), profile.live()) {
+        (Ok(Some((version, good))), _) => (version, good, None),
+        (Ok(None), _) => return fail(Code::NoDatabase, "database"),
+        (Err(Failure { code: Code::LiveDatabase, .. }), Some(live)) if !exact => {
+            (0, false, Some(Seized::new(live, staging)?))
+        }
+        (Err(e), _) => return Err(e),
     };
     step("backup-copied");
     let (pending, file) = Pending::new(output)?;
@@ -375,7 +541,14 @@ fn write_package(
         });
         Ok(())
     };
-    add(DATABASE, DATABASE_ROLE, &mut File::open(&database)?)?;
+    if let Some(Seized(files)) = &seized {
+        for (path, file) in files {
+            let side = SIDES.iter().find(|s| path.to_string_lossy().ends_with(**s)).unwrap_or(&"");
+            add(&format!("{DATABASE}{side}"), &format!("{DATABASE_ROLE}{side}"), &mut &*file)?;
+        }
+    } else {
+        add(DATABASE, DATABASE_ROLE, &mut File::open(&database)?)?;
+    }
     let detail = if good { "" } else { "damaged" };
     report(Part::Database, Status::Done, DATABASE, detail);
     for item in &profile.items {
@@ -408,7 +581,7 @@ fn write_package(
     writer.finish()?;
     step("backup-written");
     // Read the package again. Report success only for a package that a restore accepts.
-    let Some(path) = &pending.0 else {
+    let Some(path) = &pending.path else {
         return fail(Code::Io, "package");
     };
     let reader = Reader::open(File::open(path)?)?;
@@ -420,8 +593,7 @@ fn write_package(
     }
     drop(reader);
     step("backup-checked");
-    pending.publish(output)?;
-    Ok(())
+    Ok(Package { pending, good, seized })
 }
 
 fn check(reader: &Reader, file: &package::Item, output: &mut dyn io::Write) -> Result<()> {
@@ -438,18 +610,26 @@ fn check(reader: &Reader, file: &package::Item, output: &mut dyn io::Write) -> R
 /// Write a package with the whole database, the settings, and the tables of the user.
 pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
     let _lock = profile.lock()?;
-    let same = |path: &Path| {
-        let full = |p: &Path| std::path::absolute(p).map(|p| p.as_os_str().to_ascii_lowercase());
-        matches!((full(path), full(output)), (Ok(a), Ok(b)) if a == b)
-    };
+    // A link in another folder can also lead to a live file.
     let mut live = [&profile.database, &profile.legacy, &profile.seed]
         .into_iter()
         .chain(profile.items.iter().map(|i| &i.path));
-    if live.any(|p| same(p)) {
+    let folders: HashSet<_> = [profile.folder(), &profile.safety]
+        .into_iter()
+        .chain(profile.items.iter().filter_map(|i| i.path.parent()))
+        .collect();
+    if folders.into_iter().any(|f| files::inside(output, f)) || live.any(|p| files::same(p, output)) {
         return fail(Code::LivePath, "output");
     }
+    tidy(profile, None);
+    files::recover(output);
+    if let Some(folder) = output.parent() {
+        files::sweep(folder, None, |name| {
+            name.ends_with(".limedb") || output.file_name().is_some_and(|n| n == name)
+        });
+    }
     let staging = Staging::new(profile.folder())?;
-    write_package(profile, &staging, output, true, report)?;
+    write_package(profile, &staging, output, true, report)?.pending.publish(output)?;
     report(Part::Package, Status::Done, &output.to_string_lossy(), "");
     Ok(())
 }
@@ -461,6 +641,8 @@ pub struct Prepared {
     /// The index in `profile.items` and the unpacked file.
     items: Vec<(usize, PathBuf)>,
     ignored: Vec<String>,
+    /// The selected file. A restore never deletes it.
+    input: Identity,
     pub manifest: Manifest,
 }
 
@@ -469,11 +651,28 @@ const PREPARED: &str = "prepared.db";
 /// Check a database from a package and upgrade an older version.
 fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()> {
     let mut db = Connection::open(text(path)?, false)?;
-    // SQL in the schema of a package must not call functions with side effects.
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     // The check changes no data. The live database keeps its rollback journal.
     db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
-    if !intact(&mut db)? {
+    let version = inspect(&mut db)?;
+    if version != manifest.schema_version {
+        return fail(Code::Damaged, "version");
+    }
+    drop(db);
+    if version < SCHEMA_VERSION {
+        let model = Model::open(text(path)?, text(seed)?, false, false)?;
+        if model.db.number(c"PRAGMA user_version") != Ok(SCHEMA_VERSION) {
+            return fail(Code::Upgrade, "database");
+        }
+    }
+    Ok(())
+}
+
+/// Check that a restore accepts this database. Return the schema version. This changes no data.
+fn inspect(db: &mut Connection) -> Result<i32> {
+    // SQL in the schema must not call functions with side effects.
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    if !intact(db)? {
         return fail(Code::Damaged, "integrity");
     }
     let other = db.number(
@@ -493,9 +692,6 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
     if other != 0 || !utf8 || tables != 2 || version < 1 {
         return fail(Code::OtherSchema, "tables");
     }
-    if version != manifest.schema_version {
-        return fail(Code::Damaged, "version");
-    }
     let columns = db
         .query(c"SELECT context,word,basescore,userscore,customorder FROM ngram LIMIT 0", &[])
         .and_then(|mut s| s.finish());
@@ -503,21 +699,16 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
     if columns.is_err() || keys.is_err() {
         return fail(Code::OtherSchema, "columns");
     }
-    drop(db);
-    if version < SCHEMA_VERSION {
-        let model = Model::open(text(path)?, text(seed)?, false, false)?;
-        if model.db.number(c"PRAGMA user_version") != Ok(SCHEMA_VERSION) {
-            return fail(Code::Upgrade, "database");
-        }
-    }
-    Ok(())
+    Ok(version)
 }
 
 impl Prepared {
     /// Unpack and check a package. This function does not change the live data.
     pub fn open(profile: Profile, input: &Path) -> Result<Self> {
         let _lock = profile.lock()?;
-        let reader = Reader::open(File::open(input)?)?;
+        let file = File::open(input)?;
+        let input = files::identity(&file)?;
+        let reader = Reader::open(file)?;
         let manifest = Manifest::read(&reader)?;
         if manifest.schema != SCHEMA {
             return fail(Code::OtherSchema, "schema");
@@ -525,6 +716,7 @@ impl Prepared {
         if manifest.schema_version > SCHEMA_VERSION {
             return fail(Code::Newer, "database");
         }
+        tidy(&profile, Some(input));
         let staging = Staging::new(profile.folder())?;
         let (mut items, mut ignored) = (Vec::new(), Vec::new());
         for (i, file) in manifest.files.iter().enumerate() {
@@ -550,6 +742,7 @@ impl Prepared {
             staging,
             items,
             ignored,
+            input,
             manifest,
         })
     }
@@ -568,39 +761,72 @@ impl Prepared {
         }
     }
 
+    /// Write a new safety backup with the date and time in its name.
+    fn write_safety(&self) -> Result<(PathBuf, Package)> {
+        let profile = &self.profile;
+        let folder = &profile.safety;
+        fs::create_dir_all(folder)?;
+        let staging = Staging::new(profile.folder())?;
+        let stamp = files::stamp();
+        let target = folder.join(files::safety_name(&stamp, 1));
+        let mut package = write_package(profile, &staging, &target, false, &mut |_, _, _, _| ())?;
+        // A deleted name must not come back, because the names show the age.
+        let used = files::safety_backups(folder).into_iter().filter(|((s, _), _)| *s == stamp);
+        let next = used.map(|((_, n), _)| n + 1).max().unwrap_or(1);
+        let pending = std::mem::replace(&mut package.pending, Pending { path: None, guard: None });
+        let path = pending.publish_new(|n| folder.join(files::safety_name(&stamp, n)), next)?;
+        Ok((path, package))
+    }
+
+    /// Delete old safety backups after a successful restore.
+    fn delete_old_safety(&self, current: Option<&Path>) {
+        let mut all = files::safety_backups(&self.profile.safety);
+        all.retain(|(_, path)| Some(path.as_path()) != current);
+        let keep = SAFETY_BACKUPS - usize::from(current.is_some());
+        for (_, path) in all.iter().rev().skip(keep) {
+            files::remove(path, Some(self.input));
+        }
+    }
+
     /// Change the live data. An error means that the database did not change. The report contains
     /// the result for each table and each settings file.
     pub fn apply(&mut self, report: Report) -> Result<()> {
         let profile = &self.profile;
         let _lock = profile.lock()?;
-        let safety = {
-            let staging = Staging::new(profile.folder())?;
-            if let Some(parent) = profile.safety.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut damaged = false;
-            let result = write_package(profile, &staging, &profile.safety, false, &mut |_, _, _, detail| {
-                damaged |= !detail.is_empty();
-            });
-            result.map(|_| damaged)
-        };
-        let name = profile.safety.to_string_lossy();
-        match safety {
-            Ok(damaged) => {
-                let detail = if damaged { "damaged" } else { "" };
-                report(Part::Safety, Status::Done, &name, detail);
+        tidy(profile, Some(self.input));
+        let (safety, seized) = match self.write_safety() {
+            Ok((path, package)) => {
+                let detail = if package.good { "" } else { "damaged" };
+                report(Part::Safety, Status::Done, &path.to_string_lossy(), detail);
+                (Some(path), package.seized)
             }
             // A computer without a database has no learning to keep.
-            Err(Failure { code: Code::NoDatabase, .. }) => report(Part::Safety, Status::Absent, "", ""),
+            Err(Failure { code: Code::NoDatabase, .. }) => {
+                report(Part::Safety, Status::Absent, "", "");
+                (None, None)
+            }
             Err(e) => {
-                report(Part::Safety, Status::Failed, &name, &e.detail);
+                report(Part::Safety, Status::Failed, &profile.safety.to_string_lossy(), &e.detail);
                 return Err(e);
             }
-        }
+        };
         step("safety-written");
-        self.restore_database()?;
+        match &seized {
+            None => self.restore_database(profile.live())?,
+            Some(files) => {
+                let moved = files.move_away(&self.staging)?;
+                step("damaged-moved");
+                // The new database gets the current name, also after the damage of `Phrase.db`.
+                if let Err(e) = self.restore_database(None) {
+                    Seized::put_back(&moved);
+                    return Err(e);
+                }
+            }
+        }
+        drop(seized);
         report(Part::Database, Status::Done, DATABASE, "");
         step("database-restored");
+        let mut complete = true;
         // An error in one file does not cancel the others.
         for part in [Part::Table, Part::Settings] {
             for (index, source) in &self.items {
@@ -610,7 +836,10 @@ impl Prepared {
                 }
                 match replace(source, item, &profile.installed) {
                     Ok(()) => report(part, Status::Done, &item.name, ""),
-                    Err(e) => report(part, Status::Failed, &item.name, &e.detail),
+                    Err(e) => {
+                        complete = false;
+                        report(part, Status::Failed, &item.name, &e.detail);
+                    }
                 }
                 step(&format!("file-{}", item.role));
             }
@@ -629,22 +858,31 @@ impl Prepared {
         for name in &self.ignored {
             report(Part::Package, Status::Ignored, name, "");
         }
+        if complete {
+            self.delete_old_safety(safety.as_deref());
+        }
         Ok(())
     }
 
-    fn restore_database(&self) -> Result<()> {
+    fn restore_database(&self, live: Option<&Path>) -> Result<()> {
         let path = self.staging.file(PREPARED);
         let mut staged = Connection::open(text(&path)?, false)?;
-        let live = match self.profile.live() {
+        let live = match live {
             Some(path) => path,
             None => {
                 // Publish a complete first copy. This does not replace a file.
-                model::set_generation(&mut staged, 1)?;
+                let database = &self.profile.database;
+                model::set_generation(&mut staged, unused_generation())?;
                 drop(staged);
                 step("first-database");
-                model::initialize(&self.profile.database, &path)?;
+                match files::move_new(&path, database) {
+                    Ok(()) => return Ok(()),
+                    // DIME can make its first copy at the same time. Then write into that copy.
+                    Err(_) if database.is_file() => {}
+                    Err(e) => return Err(e.into()),
+                }
                 staged = Connection::open(text(&path)?, false)?;
-                &self.profile.database
+                database
             }
         };
         let mut db = Connection::open(text(live)?, false)?;
@@ -655,16 +893,23 @@ impl Prepared {
         let old = loop {
             match model::generation(&mut db) {
                 Err(5 | 6) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
-                // A restore can repair a damaged database.
-                Err(11) => break 0,
+                // A restore can repair a damaged database. Its last number is not known.
+                Err(e) if matches!(e & 255, 11 | 26) => break unused_generation(),
                 result => break result?,
             }
         };
         // Only the holder of the lock changes this number, so the live database never had it.
-        model::set_generation(&mut staged, old.max(0) + 1)?;
+        model::set_generation(&mut staged, old + 1)?;
         step("generation-staged");
         copy_database(&staged, &mut db)
     }
+}
+
+/// A generation from the clock, for a database without a known last generation. It is larger than
+/// each number that restores and imports count from zero. The value is in seconds since 2020.
+fn unused_generation() -> i32 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    time.saturating_sub(1_577_836_800).clamp(1, 1 << 30) as i32
 }
 
 /// Put a new file in the place of a live file. The live file stays complete at each moment.
@@ -672,7 +917,6 @@ fn replace(source: &Path, item: &Item, installed: &Path) -> Result<()> {
     if let Some(parent) = item.path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let _ = fs::remove_file(aside(&item.path));
     let (pending, mut file) = Pending::new(&item.path)?;
     io::copy(&mut File::open(source)?, &mut file)?;
     // DIME copies a supplied table over the table of the user if the supplied file is newer.

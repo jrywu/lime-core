@@ -15,6 +15,8 @@ mod dayi;
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver_ffi;
+#[cfg(all(windows, feature = "backup"))]
+mod files;
 #[cfg(windows)]
 mod maintenance;
 #[cfg(windows)]

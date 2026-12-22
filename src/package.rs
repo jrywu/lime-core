@@ -1,7 +1,8 @@
 ﻿//! The `.limedb` package: a ZIP file with a manifest. This module reads a package strictly.
 //!
 //! The reader refuses each feature that this module does not write or that hides data: ZIP64,
-//! encryption, links, repeated names, overlapping data, and data outside the entries.
+//! encryption, links, repeated names, overlapping data, and data after the directory. It ignores
+//! bytes between two entries, because other ZIP programs write a data descriptor there.
 use crate::dbserver::{Code, Failure, Result, fail};
 use flate2::{Compression, Crc, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::{Value, json};

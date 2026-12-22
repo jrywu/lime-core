@@ -61,7 +61,15 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 
 `lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.db`, the settings, and the tables. The file is not encrypted.
 
-`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It never replaces the file `lime.db`. After that, it replaces the settings and the tables. A callback reports the result of each part.
+`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
+
+Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
+
+SQLite cannot copy a live database with a damaged header (error 11 or 26). In this case, the safety backup contains the bytes of the database file and of its `-wal` and `-journal` files. The restore then moves the damaged files away and gives the checked database the name `lime.db`. The restore stops with `DatabaseBusy` if an application has the damaged file open.
+
+`lime_backup_create` refuses an output in the data folder, the settings folder, or the folder of the safety backups. It compares the identity of the folders, so a junction or a short name gives the same result.
+
+Each task deletes the private files of interrupted tasks while it holds the maintenance lock. It deletes only these names: `staging-<process>-<number>` folders and `<name>.<process>.tmp` files of safety backups, tables, settings, and backups.
 
 `lime_model_scan` returns a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
 

@@ -20,7 +20,9 @@ enum class Status
 enum class Code
 {
     Ok, Busy, NoDatabase, Io, DiskFull, NotBackup, Damaged, Newer, Unsafe, TooLarge,
-    OtherSchema, DatabaseBusy, Sqlite, LivePath, Upgrade, Internal = 100
+    OtherSchema, DatabaseBusy, Sqlite, LivePath, Upgrade,
+    LiveDatabase,  // The live database is damaged, or a restore would refuse it.
+    Internal = 100
 };
 
 // A settings file or a table of the user. The role identifies it on each platform.
@@ -29,7 +31,7 @@ struct Profile
 {
     Text database, legacy;  // The database, and its former name for a profile without the rename.
     Text seed;              // The supplied database for the first use and for an upgrade.
-    Text safety;            // The automatic backup before a restore. Each restore replaces it.
+    Text safety;            // The folder for the automatic backups before each restore.
     Text installed;         // The folder with the supplied tables.
     Text product, version;
     const ProfileFile* files; size_t fileCount;
@@ -44,8 +46,10 @@ extern "C" {
 Code lime_backup_create(const Profile*, Text output, Report, void* context);
 // Check a package and list its content. The live data does not change. Returns null after an error.
 Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Code* code);
-// Write a safety backup and restore. After an error, the live database has its old data. If the
-// result is Code::Ok, the report contains the result for each table and each settings file.
+// Write a new safety backup and restore. After an error, the live database has its old data. If the
+// result is Code::Ok, the report contains the result for each table and each settings file. The name
+// of the safety backup is the path of the new file. The detail "damaged" means that a restore refuses
+// it. Only a restore without a failed file deletes old safety backups.
 Code lime_restore_apply(Restore*, Report, void* context);
 void lime_restore_close(Restore*);
 }
