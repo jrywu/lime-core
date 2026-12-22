@@ -27,10 +27,10 @@ impl Drop for Module {
 
 // The Windows SDK declares SQLITE_APICALL as stdcall on 32-bit Windows.
 macro_rules! provider {
-    ($($name:ident($($arg:ty),*) -> $ret:ty;)+) => {
+    ($($(#[$meta:meta])* $name:ident($($arg:ty),*) -> $ret:ty;)+) => {
         struct Api {
             _module: Module,
-            $($name: unsafe extern "system" fn($($arg),*) -> $ret,)+
+            $($(#[$meta])* $name: unsafe extern "system" fn($($arg),*) -> $ret,)+
         }
         impl Api {
             fn load() -> Result<Self> {
@@ -40,12 +40,15 @@ macro_rules! provider {
                 if handle.is_null() { return Err(1); }
                 let module = Module(handle);
                 $(
+                    $(#[$meta])*
+                    let $name = {
                     let symbol = concat!("sqlite3_", stringify!($name), "\0");
                     let address = unsafe { GetProcAddress(handle, symbol.as_ptr().cast()) };
                     if address.is_null() { return Err(1); }
-                    let $name = unsafe { std::mem::transmute::<Ptr, unsafe extern "system" fn($($arg),*) -> $ret>(address) };
+                    unsafe { std::mem::transmute::<Ptr, unsafe extern "system" fn($($arg),*) -> $ret>(address) }
+                    };
                 )+
-                Ok(Self { _module: module, $($name,)+ })
+                Ok(Self { _module: module, $($(#[$meta])* $name,)+ })
             }
         }
     };
@@ -64,6 +67,14 @@ provider! {
     column_int(Ptr, i32) -> i32;
     column_double(Ptr, i32) -> f64;
     column_type(Ptr, i32) -> i32;
+    #[cfg(feature = "backup")]
+    backup_init(Ptr, *const c_char, Ptr, *const c_char) -> Ptr;
+    #[cfg(feature = "backup")]
+    backup_step(Ptr, i32) -> i32;
+    #[cfg(feature = "backup")]
+    backup_finish(Ptr) -> i32;
+    #[cfg(feature = "backup")]
+    errcode(Ptr) -> i32;
 }
 
 fn check(code: i32) -> Result<()> {
@@ -78,11 +89,20 @@ pub struct Connection {
 
 impl Connection {
     pub fn open(path: &str, read_only: bool) -> Result<Self> {
+        // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create a blank database.
+        Self::with_flags(path, if read_only { 1 } else { 2 })
+    }
+
+    /// Create a private copy target. Do not use this function for a live database.
+    #[cfg(feature = "backup")]
+    pub fn create(path: &str) -> Result<Self> {
+        Self::with_flags(path, 6)
+    }
+
+    fn with_flags(path: &str, flags: i32) -> Result<Self> {
         let api = Api::load()?;
         let path = CString::new(path).map_err(|_| 14)?;
         let mut db = null_mut();
-        // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create a blank database.
-        let flags = if read_only { 1 } else { 2 };
         let rc = unsafe { (api.open_v2)(path.as_ptr(), &mut db, flags, null()) };
         let connection = Self {
             api,
@@ -160,6 +180,48 @@ impl Drop for Connection {
             if !self.db.is_null() {
                 (self.api.close)(self.db);
             }
+        }
+    }
+}
+
+/// A copy of all pages of one database into another one, in one transaction of the target.
+#[cfg(feature = "backup")]
+pub struct DbCopy<'a> {
+    api: &'a Api,
+    raw: Ptr,
+}
+
+#[cfg(feature = "backup")]
+impl<'a> DbCopy<'a> {
+    pub fn new(from: &'a Connection, to: &'a mut Connection) -> Result<Self> {
+        let main = c"main".as_ptr();
+        let raw = unsafe { (to.api.backup_init)(to.db, main, from.db, main) };
+        if raw.is_null() {
+            return Err(unsafe { (to.api.errcode)(to.db) });
+        }
+        Ok(Self { api: &to.api, raw })
+    }
+
+    /// Copy the pages. After a busy error, the caller can try again.
+    pub fn run(&mut self) -> Result<()> {
+        match unsafe { (self.api.backup_step)(self.raw, -1) } {
+            DONE => Ok(()),
+            rc => Err(rc),
+        }
+    }
+
+    pub fn finish(mut self) -> Result<()> {
+        let raw = std::mem::replace(&mut self.raw, null_mut());
+        check(unsafe { (self.api.backup_finish)(raw) })
+    }
+}
+
+#[cfg(feature = "backup")]
+impl Drop for DbCopy<'_> {
+    fn drop(&mut self) {
+        // Without a complete copy, SQLite restores the previous pages of the target.
+        if !self.raw.is_null() {
+            unsafe { (self.api.backup_finish)(self.raw) };
         }
     }
 }
