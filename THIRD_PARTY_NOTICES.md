@@ -39,3 +39,48 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Crates for backup and restore
+
+A build with the Cargo feature `backup` contains the crates below. `DIMESettings.exe` of DIME is such a build. A build without this feature, for example `DIME.dll`, contains no crate. This project uses each crate under the MIT License.
+
+| Crate | Version | Copyright notice |
+|---|---|---|
+| [adler2](https://github.com/oyvindln/adler2) | 2.0.1 | The licence file of the crate has no copyright line. |
+| [block-buffer](https://github.com/RustCrypto/utils) | 0.12.3 | Copyright (c) 2018-2025 The RustCrypto Project Developers |
+| [cfg-if](https://github.com/rust-lang/cfg-if) | 1.0.5 | Copyright (c) 2014 Alex Crichton |
+| [cpufeatures](https://github.com/RustCrypto/utils) | 0.3.2 | Copyright (c) 2020-2026 The RustCrypto Project Developers |
+| [crc32fast](https://github.com/srijs/rust-crc32fast) | 1.5.6 | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors |
+| [crypto-common](https://github.com/RustCrypto/traits) | 0.2.2 | Copyright (c) 2021-2026 RustCrypto Developers |
+| [digest](https://github.com/RustCrypto/traits) | 0.11.3 | Copyright (c) 2017-2025 RustCrypto Developers; Copyright (c) 2017 Artyom Pavlov |
+| [flate2](https://github.com/rust-lang/flate2-rs) | 1.1.11 | Copyright (c) 2014-2026 Alex Crichton |
+| [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | Copyright (c) 2022-2026 The RustCrypto Project Developers |
+| [itoa](https://github.com/dtolnay/itoa) | 1.0.19 | The licence file of the crate has no copyright line. |
+| [memchr](https://github.com/BurntSushi/memchr) | 2.8.4 | Copyright (c) 2015 Andrew Gallant |
+| [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln |
+| [serde_core](https://github.com/serde-rs/serde) | 1.0.230 | The licence file of the crate has no copyright line. |
+| [serde_json](https://github.com/serde-rs/json) | 1.0.157 | The licence file of the crate has no copyright line. |
+| [sha2](https://github.com/RustCrypto/hashes) | 0.11.3 | Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2006-2009 Graydon Hoare |
+| [simd-adler32](https://github.com/mcountryman/simd-adler32) | 0.3.10 | Copyright (c) [2021] [Marvin Countryman] |
+| [typenum](https://github.com/paholg/typenum) | 1.20.1 | Copyright (c) 2014 Paho Lurie-Gregg |
+| [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | The licence file of the crate has no copyright line. |
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

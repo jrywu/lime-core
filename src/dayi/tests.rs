@@ -187,7 +187,7 @@ fn an_upgrade_fills_the_two_key_code() {
     let tmp = Fixture::new();
     let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
     let phrase = wide("天氣");
-    model.learn(&[(&[], &phrase)], 1).unwrap();
+    model.learn(&[(&[], &phrase)], 1, model::ANY_GENERATION).unwrap();
     let data = pairs(&[("a", "一"), ("ab", "二"), ("abc", "三"), ("1fg.", "詩"), ("abcd", "中文"), ("1f.", "詩")]);
     store_native(&mut model, V1, &data, 5).unwrap();
     // The former version had no two-key code and no index for it.
@@ -272,7 +272,7 @@ fn a_shortcut_table_becomes_the_full_table() {
     let tmp = Fixture::new();
     let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
     let phrase = wide("天氣");
-    model.learn(&[(&[], &phrase)], 1).unwrap();
+    model.learn(&[(&[], &phrase)], 1, model::ANY_GENERATION).unwrap();
     shortcut_table(&mut model);
     assert_eq!(model.dayi_state(&wide(V1)), State::Outdated);
     assert_eq!(words(&mut model, V1, "abd"), None);
@@ -298,7 +298,7 @@ fn stored_once_and_replaced_after_a_source_change() {
     let file = tmp.database("lime.db");
     let mut model = Model::open(&file, "", false, false).unwrap();
     let phrase = wide("天氣");
-    model.learn(&[(&[], &phrase)], 1).unwrap();
+    model.learn(&[(&[], &phrase)], 1, model::ANY_GENERATION).unwrap();
     model.sync(&wide("天"), &[&wide("晴")]).unwrap();
     store(&mut model, V1, &pairs(&[("abc", "中"), ("abd", "文")])).unwrap();
     // A second import with the same version keeps the first rows.
@@ -424,7 +424,7 @@ fn an_aborted_process_leaves_the_previous_rows() {
     let mut model = Model::open(&file, "", false, false).unwrap();
     store(&mut model, V1, &pairs(&[("abc", "中")])).unwrap();
     let phrase = wide("天氣");
-    model.learn(&[(&[], &phrase)], 1).unwrap();
+    model.learn(&[(&[], &phrase)], 1, model::ANY_GENERATION).unwrap();
     drop(model);
     assert!(!child(&file).env("LIME_DAYI_ABORT", "1").status().unwrap().success());
     let journal = std::fs::metadata(format!("{file}-journal")).unwrap();
@@ -458,4 +458,20 @@ fn a_two_key_code_gives_each_character_once() {
     // A newer rule is ready. The version must have the rule that the host needs.
     assert_eq!(find(&mut model, 1, "a").as_deref(), Some("人"));
     assert_eq!(find(&mut model, 3, "a"), None);
+}
+
+#[test]
+fn an_import_changes_the_generation_and_respects_the_lock() {
+    let tmp = Fixture::new();
+    let file = tmp.database("lime.db");
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    let phrase = wide("天氣");
+    let held = maintenance::lock(&model.folder, std::time::Duration::ZERO).unwrap();
+    assert_eq!(store(&mut model, V1, &rows(5)), Err(5));
+    drop(held);
+    store(&mut model, V1, &rows(5)).unwrap();
+    assert_eq!(model.learn(&[(&[], &phrase)], 1, 0), Err(model::OUTDATED));
+    // The same version needs no import, so the generation stays.
+    store(&mut model, V1, &rows(5)).unwrap();
+    model.learn(&[(&[], &phrase)], 1, 1).unwrap();
 }

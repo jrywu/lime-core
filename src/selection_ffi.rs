@@ -101,6 +101,9 @@ impl Source {
     }
 }
 impl Dictionary for Source {
+    fn generation(&self) -> i32 {
+        unsafe { self.model.as_ref() }.map_or(0, |m| m.generation)
+    }
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
         if let Some(f) = self.lookup {
             let mut e = Entry {

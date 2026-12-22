@@ -63,8 +63,8 @@ fn read_only_and_unusable_files() {
     assert_eq!(fs::read(&path).unwrap(), b"invalid sqlite data");
     let before = fs::read(&seed).unwrap();
     let mut model = Model::open(&seed, "", true, false).unwrap();
-    assert!(model.add(&wide("@wu0"), &wide("天")).is_err());
-    assert!(model.learn(&[(&[], &wide("天"))], 1).is_err());
+    assert!(model.add(&wide("@wu0"), &wide("天"), ANY_GENERATION).is_err());
+    assert!(model.learn(&[(&[], &wide("天"))], 1, ANY_GENERATION).is_err());
     model.sync(&wide("天"), &[&wide("晴")]).unwrap();
     assert_eq!(model.lookup(&[], &wide("天氣")).unwrap().base, -2.75);
     drop(model);
@@ -142,11 +142,11 @@ fn cache_invalidation_and_failed_writes() {
     reader.begin().unwrap();
     assert_eq!(reader.lookup(&[], &word).unwrap().base, -100.0);
     reader.end().unwrap();
-    writer.learn(&[(&[], &word)], 1).unwrap();
+    writer.learn(&[(&[], &word)], 1, ANY_GENERATION).unwrap();
     reader.begin().unwrap();
     assert_eq!(reader.lookup(&[], &word).unwrap().uses, 1);
     reader.end().unwrap();
-    assert!(reader.learn(&[(&[], &word), (&[], &[])], 2).is_err());
+    assert!(reader.learn(&[(&[], &word), (&[], &[])], 2, ANY_GENERATION).is_err());
     assert_eq!(reader.lookup(&[], &word).unwrap().uses, 1);
     assert_eq!(reader.db.number(c"PRAGMA busy_timeout"), Ok(1000));
     reader.db.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
@@ -177,9 +177,104 @@ fn corrections_replace_only_the_matching_reading() {
     let b = wide("@b:乙");
     let c = wide("@a:丙");
     model
-        .learn(&[(&context, &a), (&context, &b), (&context, &c)], 0)
+        .learn(&[(&context, &a), (&context, &b), (&context, &c)], 0, ANY_GENERATION)
         .unwrap();
     assert_eq!(model.lookup(&context, &a).unwrap().uses, 0);
     assert_eq!(model.lookup(&context, &b).unwrap().uses, 1);
     assert_eq!(model.lookup(&context, &c).unwrap().uses, 1);
+}
+
+fn restore(file: &str, value: i32) {
+    let mut db = Connection::open(file, false).unwrap();
+    db.write(|db| {
+        db.execute(c"UPDATE ngram SET userscore=0,basescore=-1 WHERE word='天氣'", &[])?;
+        set_generation(db, value)
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_new_generation_discards_earlier_learning() {
+    let tmp = Fixture::new();
+    let file = tmp.database("lime.db");
+    let word = wide("天氣");
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    model.begin().unwrap();
+    assert_eq!(model.generation, 0);
+    assert_eq!(model.lookup(&[], &word).unwrap().base, -2.75);
+    model.end().unwrap();
+    model.learn(&[(&[], &word)], 1, 0).unwrap();
+    restore(&file, 1);
+    // The learning job has its own connection. It gets the number from the composition.
+    let mut job = Model::open(&file, "", false, false).unwrap();
+    assert_eq!(job.learn(&[(&[], &word)], 1, 0), Err(OUTDATED));
+    assert_eq!(job.add(&wide("@wu0 fu4"), &word, 0), Err(OUTDATED));
+    assert!(job.valid);
+    model.begin().unwrap();
+    assert_eq!(model.generation, 1);
+    let entry = model.lookup(&[], &word).unwrap();
+    assert_eq!((entry.base, entry.uses), (-1.0, 0));
+    model.end().unwrap();
+    job.learn(&[(&[], &word)], 1, 1).unwrap();
+    model.begin().unwrap();
+    assert_eq!(model.lookup(&[], &word).unwrap().uses, 1);
+    model.end().unwrap();
+}
+
+#[test]
+fn a_missing_or_busy_generation_is_safe() {
+    let tmp = Fixture::new();
+    let file = tmp.database("lime.db");
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    let other = Connection::open(&file, false).unwrap();
+    other.execute(c"INSERT INTO metadata VALUES('generation','text')", &[]).unwrap();
+    model.begin().unwrap();
+    assert_eq!(model.generation, 0);
+    model.end().unwrap();
+    other.execute(c"BEGIN EXCLUSIVE", &[]).unwrap();
+    assert_eq!(model.begin(), Err(5));
+    other.execute(c"DROP TABLE metadata", &[]).unwrap();
+    other.execute(c"COMMIT", &[]).unwrap();
+    // The failed read closed its transaction.
+    model.begin().unwrap();
+    assert_eq!(model.generation, 0);
+    model.end().unwrap();
+    set_generation(&mut model.db, 7).unwrap();
+    model.begin().unwrap();
+    assert_eq!(model.generation, 7);
+    model.end().unwrap();
+}
+
+#[test]
+fn a_new_generation_rebuilds_the_graph() {
+    use crate::selection::{Dictionary, Graph, Unit};
+    struct Source(Entry, i32);
+    impl Dictionary for Source {
+        fn lookup(&mut self, _: &[u16]) -> Result<Entry> {
+            Ok(self.0)
+        }
+        fn scan(&mut self, _: &[u16], _: &[u16]) -> Result<Rows> {
+            Ok(Rows::new())
+        }
+        fn generation(&self) -> i32 {
+            self.1
+        }
+    }
+    let (first, second) = (wide("天"), wide("田"));
+    let unit = || Unit {
+        words: vec![&first, &second],
+        ..Default::default()
+    };
+    let mut graph = Graph::default();
+    let mut db = Source(Entry { base: -1.0, uses: 0, order: 0 }, 1);
+    graph.build(&mut db, &[], &[unit()], false).unwrap();
+    db.0.base = -3.0;
+    graph.build(&mut db, &[], &[unit(), unit()], false).unwrap();
+    let kept = graph.layers[1].fallback;
+    db.1 = 2;
+    graph.build(&mut db, &[], &[unit(), unit()], false).unwrap();
+    assert_eq!(graph.layers.len(), 2);
+    // Only a complete build uses the new score in the first layer.
+    graph.extend(&mut db, &unit()).unwrap();
+    assert!(graph.layers[0].fallback < kept - 1.0);
 }

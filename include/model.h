@@ -20,8 +20,12 @@ void lime_model_end(Model*);
 int lime_model_lookup(Model*, Text context, Text word, Entry*);
 Batch* lime_model_scan(Model*, Text context, Text head, int complete, const Row**, size_t*);
 void lime_model_free_rows(Batch*);
-int lime_model_add(Model*, Text reading, Text word);
-int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount);
+// The generation of the last read. A restore and a table import change it. A graph of an earlier
+// generation starts again at the next build.
+int lime_model_generation(Model*);
+// The write fails if the database has a different generation. The value -1 accepts each generation.
+int lime_model_add(Model*, Text reading, Text word, int generation);
+int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
 // source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"

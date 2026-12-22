@@ -216,7 +216,7 @@ impl Learning {
             .collect();
         let rows = op(&units);
         let rows: Vec<_> = rows.iter().map(|(c, w)| (&c[..], &w[..])).collect();
-        self.model.learn(&rows, 0).unwrap();
+        self.model.learn(&rows, 0, crate::model::ANY_GENERATION).unwrap();
     }
     /// The user selects one character and presses Enter.
     fn select(&mut self, text: &str, index: usize) {

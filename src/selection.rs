@@ -40,6 +40,10 @@ pub type Word = Vec<u16>;
 pub trait Dictionary {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry>;
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows>;
+    /// A different value means that a restore replaced the data.
+    fn generation(&self) -> i32 {
+        0
+    }
 }
 
 #[derive(Default)]
@@ -212,6 +216,7 @@ pub struct Graph {
     pub fixed: usize,
     pub skipped: usize,
     phonetic: bool,
+    generation: i32,
 }
 pub struct Choice {
     pub position: usize,
@@ -420,6 +425,12 @@ impl Graph {
         phonetic: bool,
     ) -> Result<()> {
         self.phonetic = phonetic;
+        // The scores of the finished layers come from the data before the restore.
+        if self.generation != db.generation() {
+            self.generation = db.generation();
+            self.layers.clear();
+            self.fixed = 0;
+        }
         if self.layers.is_empty() && self.skipped == 0 {
             let mut rest = tail(before, 8);
             while !rest.is_empty() {
