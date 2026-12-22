@@ -3,6 +3,7 @@
 //! Safety: each live pointer comes from the matching open operation. The C++ owner
 //! serializes access, closes once, and keeps each input array alive until return.
 use crate::dayi::{Import, Search, State};
+use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -317,6 +318,127 @@ unsafe extern "C" fn lime_model_dayi_rows(
         })?;
         if current { Ok(()) } else { Err(1) }
     })
+}
+
+type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi2_rows(
+    ptr: *mut Model,
+    rule: u32,
+    code: Text,
+    visit: Word,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        let found = m.dayi_two_keys(rule, code.units(), |word| unsafe {
+            visit(context, Text::view(word))
+        })?;
+        if found { Ok(()) } else { Err(1) }
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_dayi2_table(rows: *const Pair, count: usize) -> *mut Table {
+    boundary(null_mut(), || {
+        let rows = unsafe { pairs(rows, count) };
+        let table = Table::new(rows.into_iter());
+        if table.len() == 0 { null_mut() } else { Box::into_raw(Box::new(table)) }
+    })
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_dayi2_table_free(ptr: *mut Table) {
+    if !ptr.is_null() {
+        boundary((), || drop(unsafe { Box::from_raw(ptr) }));
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_dayi2_table_rows(
+    table: &Table,
+    code: Text,
+    visit: Word,
+    context: *mut std::ffi::c_void,
+) {
+    boundary((), || {
+        table.find(code.units(), |word| {
+            let mut buffer = [0; 2];
+            unsafe { visit(context, Text::view(word.encode_utf16(&mut buffer))) };
+        });
+    });
+}
+
+/// The mark of a two-key code, or 0.
+#[unsafe(no_mangle)]
+extern "C" fn lime_dayi2_mark(code: Text) -> u32 {
+    boundary(0, || dayi2::mark(code.units()).map_or(0, u32::from))
+}
+
+#[repr(C)]
+struct TwoKeyState {
+    open: u32,
+    text: i32,
+    page: u32,
+    opened: i32,
+    live: i32,
+}
+#[repr(C)]
+struct TwoKeyAction {
+    kind: i32,
+    value: u32,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lime_dayi2_key(state: TwoKeyState, kind: i32, value: u32) -> TwoKeyAction {
+    let (kind, value) = boundary((0, 0), || {
+        let state = dayi2::State {
+            open: char::from_u32(state.open).filter(|&c| c != '\0'),
+            text: state.text != 0,
+            page: state.page,
+            opened: state.opened != 0,
+            live: state.live != 0,
+        };
+        let key = match kind {
+            0 => match char::from_u32(value) {
+                Some(' ') => Key::Space,
+                Some(c) => Key::Char(c),
+                None => return (0, 0),
+            },
+            1 => Key::Keypad(value),
+            2 => Key::Enter,
+            3 => Key::Escape,
+            4 => Key::Backspace,
+            5 => Key::Delete,
+            6 => Key::Home,
+            7 => Key::End,
+            8 => Key::Left,
+            9 => Key::Right,
+            10 => Key::Up,
+            11 => Key::Down,
+            12 => Key::Tab,
+            _ => return (0, 0),
+        };
+        match dayi2::decide(state, key) {
+            Action::Pass => (0, 0),
+            Action::Nothing => (1, 0),
+            Action::Beep => (2, 0),
+            Action::Open(c) => (3, c.into()),
+            Action::Convert(c) => (4, c.into()),
+            Action::ConvertOne => (5, 0),
+            Action::Insert(c) => (6, c.into()),
+            Action::Send => (7, 0),
+            Action::ClearCode => (8, 0),
+            Action::DeleteBefore => (9, 0),
+            Action::DeleteAt => (10, 0),
+            Action::Move(n) => (11, n),
+            Action::Boundary => (12, 0),
+            Action::Select(n) => (13, n),
+            Action::NextPage => (14, 0),
+            Action::PreviousPage => (15, 0),
+            Action::ShowList => (16, 0),
+            Action::HideList => (17, 0),
+        }
+    });
+    TwoKeyAction { kind, value }
 }
 
 #[cfg(feature = "model-tests")]

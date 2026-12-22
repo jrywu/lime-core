@@ -54,6 +54,19 @@ pub struct Unit<'a> {
     pub span: usize,
     pub short: bool,
     pub symbol: bool,
+    /// A phrase boundary follows this unit.
+    pub boundary: bool,
+    /// A two-key code of Dayi. The scores order its characters. A mark in the first place has priority.
+    pub two_key: bool,
+}
+
+impl Unit<'_> {
+    /// A two-key unit that is not a character now. It ends the phrase, but the text before it stays
+    /// in the graph.
+    fn mark(&self) -> bool {
+        let index = if self.locked { self.selected as usize } else { 0 };
+        self.two_key && self.words.get(index).is_some_and(|word| !single(word))
+    }
 }
 
 pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
@@ -124,6 +137,9 @@ pub struct Layer {
     transitions: HashMap<Word, (f64, usize)>,
     ready: bool,
     key: Word,
+    /// A word that ends here must not start before this layer.
+    barrier: usize,
+    boundary: bool,
     pub fallback: f64,
     prior: usize,
 }
@@ -199,6 +215,9 @@ impl Graph {
         word: &[u16],
         e: Entry,
     ) -> Result<()> {
+        if start < out.barrier {
+            return Ok(());
+        }
         let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {
@@ -250,8 +269,18 @@ impl Graph {
         let end = self.layers.len();
         let mut out = Layer {
             key: unit.key.to_vec(),
+            boundary: unit.boundary,
+            barrier: match self.layers.last() {
+                Some(prev) if prev.boundary => end,
+                Some(prev) => prev.barrier,
+                None => 0,
+            },
             ..Layer::default()
         };
+        if unit.two_key {
+            // The table order of a two-key code has no meaning for the user.
+            out.evidence = true;
+        }
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize)
                 || !single(word)
@@ -383,7 +412,7 @@ impl Graph {
             .enumerate()
             .skip(self.skipped + self.layers.len() - self.fixed)
         {
-            if phonetic && unit.punctuation {
+            if phonetic && unit.punctuation || unit.mark() {
                 let mut boundary = Layer {
                     evidence: true,
                     ..Default::default()
@@ -517,14 +546,39 @@ impl Graph {
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         });
-        for (i, word) in units[cursor].words.iter().enumerate() {
-            items.push(MenuItem {
+        let mut singles: Vec<_> = units[cursor]
+            .words
+            .iter()
+            .enumerate()
+            .map(|(i, word)| MenuItem {
                 word: word.to_vec(),
                 start: cursor,
                 indices: vec![i as u32],
                 score: 0.0,
-            });
+            })
+            .collect();
+        if units[cursor].two_key
+            && cursor >= graph.skipped
+            && let Some(layer) = graph.layers.get(graph.fixed + cursor - graph.skipped)
+        {
+            let pos = graph.fixed + cursor - graph.skipped;
+            let mut scores = HashMap::new();
+            for path in layer.paths.iter().filter(|p| p.start == pos) {
+                let value = scores.entry(path.word.as_slice()).or_insert(path.score);
+                *value = value.max(path.score);
+            }
+            for item in &mut singles {
+                // A mark stays in front of the characters.
+                let score = scores.get(item.word.as_slice()).copied();
+                item.score = match score {
+                    _ if !single(&item.word) => f64::MAX,
+                    Some(score) => score,
+                    None => f64::MIN,
+                };
+            }
+            singles.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
+        items.extend(singles);
         Ok(items)
     }
 }
@@ -578,11 +632,11 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
         if u.short && units.len() > 1 {
             result.push(u.value.to_vec());
         }
-        if i > 1 && learnable(&units[i - 2]) {
+        if i > 1 && learnable(&units[i - 2]) && !units[i - 2].boundary {
             if i == units.len() || !units[i].locked || units[i - 2].locked {
                 result.push([units[i - 2].value, u.value].concat());
             }
-        } else if i < units.len() && !units[i].locked && learnable(&units[i]) {
+        } else if i < units.len() && !u.boundary && !units[i].locked && learnable(&units[i]) {
             result.push([u.value, units[i].value].concat());
         } else if units.len() == 1 {
             result.push(u.value.to_vec());
@@ -613,6 +667,7 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         if u.locked {
             while end < units.len()
                 && end - i < 8
+                && !units[end - 1].boundary
                 && units[end].locked
                 && !units[end].key.is_empty()
                 && (end - i < u.span || units[end].span == 1 || (phonetic && units[end].span == 0))
@@ -649,3 +704,6 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
     }
     result
 }
+
+#[cfg(test)]
+mod tests;

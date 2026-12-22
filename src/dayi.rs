@@ -52,6 +52,14 @@ const RANGE: &str = select!(
 const SCAN: &str = select!("+d.code GLOB ?2 AND d._id<=CAST(n.desc AS INTEGER)");
 const WORD: &str = select!("d.word=?2 AND d._id<=CAST(n.desc AS INTEGER)");
 
+// The version is not part of the search, because a profile with a Dayi.cin does not read the source.
+// The user rows are included. The shortcuts have no two-key code.
+const TWO_KEYS: &str = concat!(
+    "SELECT v.desc,coalesce(d.word,'') FROM im v LEFT JOIN dayi d ON d.code3r=?1
+    WHERE v.code='dayi' AND v.title='version' ORDER BY d._id",
+    "\0"
+);
+
 fn sql(text: &'static str) -> &'static std::ffi::CStr {
     std::ffi::CStr::from_bytes_with_nul(text.as_bytes()).unwrap()
 }
@@ -81,7 +89,7 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// The two-key code for `code3r`: the first key and the last key. A code with one or two keys stays
 /// the same. The result is empty for a row that does not have one character. SQL then writes NULL.
-fn short_code(code: &[u16], word: &[u16]) -> Vec<u16> {
+pub(crate) fn short_code(code: &[u16], word: &[u16]) -> Vec<u16> {
     let chars = |text: &[u16]| char::decode_utf16(text.iter().copied()).count();
     if chars(word) != 1 {
         return Vec::new();
@@ -232,6 +240,31 @@ impl Model {
             return Err(1);
         }
         self.db.write(|db| fill(db, import))
+    }
+
+    /// Visit the characters of a two-key code. Each character appears one time, at its first row.
+    /// Return false if the table does not have this rule or a newer rule.
+    pub fn dayi_two_keys(
+        &mut self,
+        wanted: u32,
+        code: &[u16],
+        mut visit: impl FnMut(&[u16]),
+    ) -> Result<bool> {
+        let mut stmt = self.db.query(sql(TWO_KEYS), &[code])?;
+        let mut found: Vec<Vec<u16>> = Vec::new();
+        let mut current = false;
+        while stmt.next()? {
+            if !current && rule(&stmt.text(0)?) < Some(wanted) {
+                return Ok(false);
+            }
+            current = true;
+            let word = stmt.text(1)?; // empty if no row matches
+            if !word.is_empty() && !found.contains(&word) {
+                visit(&word);
+                found.push(word);
+            }
+        }
+        Ok(current)
     }
 
     /// Visit the rows in source order. Return false if the table has a different version.

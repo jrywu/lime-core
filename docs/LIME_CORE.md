@@ -236,6 +236,19 @@ LIME reads the shortcuts as usual mappings. An exact search in LIME sorts by sco
 
 The host uses its source table if the store has a different version or is not available. The fallback, the comparison with the file scan, and the measurements are in the DIME document `docs/LIME_CORE.md`.
 
+### Dayi 二碼模式
+
+The host supplies the keys and performs the actions. The core has these parts:
+
+| File | Function |
+|---|---|
+| [src/dayi.rs](../src/dayi.rs) | `dayi_two_keys` reads the characters of a two-key code from `code3r`. Each character appears one time. |
+| [src/dayi2.rs](../src/dayi2.rs) | The fixed marks, the action of each key, and the same lookup for rows in memory. |
+| [src/session.rs](../src/session.rs) | The field `front` selects the cursor rules of the mode. `EraseNext`, `Boundary`, and `Target` are the new edits. |
+| [src/selection.rs](../src/selection.rs) | A unit with `two_key` has its characters in score order. A unit with `boundary` ends a phrase. |
+
+Input without these flags gives the same results as before.
+
 ### When a release supplies a newer database
 
 Run the same version check after installation, application update, and restore. Initialize from the seed only for a new profile. For an existing profile, compare the revisions of its components and prepare one update plan.

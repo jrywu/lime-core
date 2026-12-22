@@ -11,6 +11,7 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(windows)]
 mod dayi;
+mod dayi2;
 #[cfg(windows)]
 mod model;
 #[cfg(windows)]

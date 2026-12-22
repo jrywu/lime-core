@@ -437,3 +437,25 @@ fn an_aborted_process_leaves_the_previous_rows() {
     store(&mut model, V2, &rows(4000)).unwrap();
     assert_eq!(model.db.number(c"SELECT count(*) FROM dayi"), Ok(4000));
 }
+
+#[test]
+fn a_two_key_code_gives_each_character_once() {
+    let tmp = Fixture::new();
+    let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
+    let find = |model: &mut Model, rule: u32, code: &str| {
+        let mut found = String::new();
+        let mut visit = |word: &[u16]| found.push_str(&String::from_utf16(word).unwrap());
+        model.dayi_two_keys(rule, &wide(code), &mut visit).ok()?.then_some(found)
+    };
+    assert_eq!(find(&mut model, 2, "at"), None);
+    // The last two rows are generated shortcuts.
+    let data = pairs(&[("ant", "你"), ("at", "他"), ("at", "你"), ("a", "人"), ("abcd", "詩"), ("axt", "你們"), ("abd", "詩"), ("acd", "詩")]);
+    store_native(&mut model, V2, &data, 6).unwrap();
+    assert_eq!(find(&mut model, 2, "at").as_deref(), Some("你他"));
+    assert_eq!(find(&mut model, 2, "ad").as_deref(), Some("詩"));
+    assert_eq!(find(&mut model, 2, "a").as_deref(), Some("人"));
+    assert_eq!(find(&mut model, 2, "zz").as_deref(), Some(""));
+    // A newer rule is ready. The version must have the rule that the host needs.
+    assert_eq!(find(&mut model, 1, "a").as_deref(), Some("人"));
+    assert_eq!(find(&mut model, 3, "a"), None);
+}

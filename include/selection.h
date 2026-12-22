@@ -5,6 +5,8 @@ namespace LimeStore
 {
 struct Graph;
 struct State { size_t count, fixed, skipped; };
+// The two low bits of kind: 1 short code, 2 symbol. Bit 4 is a phrase boundary after the unit.
+// Bit 8 is a two-key code of Dayi. The scores order its characters.
 struct Input
 {
     const Text* words;

@@ -44,8 +44,10 @@ impl Input {
             locked: self.locked != 0,
             punctuation: self.punctuation != 0,
             span: self.span,
-            short: self.kind == 1,
-            symbol: self.kind == 2,
+            short: self.kind & 3 == 1,
+            symbol: self.kind & 3 == 2,
+            boundary: self.kind & 4 != 0,
+            two_key: self.kind & 8 != 0,
         }
     }
 }

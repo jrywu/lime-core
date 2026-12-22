@@ -37,6 +37,32 @@ int lime_model_dayi_store(Model*, Text version, const Pair* metadata, size_t met
 // Returns 0 if the table is missing or has a different version. Then ignore the visited rows.
 typedef void (*DayiVisit)(void* context, int id, Text code, Text word);
 int lime_model_dayi_rows(Model*, Text version, int search, Text text, DayiVisit, void* context);
+// The Dayi 二碼模式. docs/LIME_CORE_DAYI2.md defines the behavior.
+typedef void (*DayiWord)(void* context, Text word);
+// The characters of a two-key code from the column code3r. Returns 0 if the table does not have this
+// rule or a newer rule.
+int lime_model_dayi2_rows(Model*, unsigned int rule, Text code, DayiWord, void* context);
+// The same search for rows in memory. The rows are in source order. Each Pair holds the code and the word.
+struct DayiTwoKeyTable;
+DayiTwoKeyTable* lime_dayi2_table(const Pair* rows, size_t count);
+void lime_dayi2_table_free(DayiTwoKeyTable*);
+void lime_dayi2_table_rows(const DayiTwoKeyTable*, Text code, DayiWord, void* context);
+// The mark of a two-key code, or 0. It is before the characters.
+unsigned int lime_dayi2_mark(Text code);
+// open is the first key of an incomplete code, or 0. page is the number of visible candidates.
+// opened means that Down opened the list. live is the setting 即時選字.
+struct TwoKeyState { unsigned int open; int text; unsigned int page; int opened, live; };
+enum class TwoKey : int
+{
+    Char, Keypad, Enter, Escape, Backspace, Delete, Home, End, Left, Right, Up, Down, Tab
+};
+enum class TwoKeyActionKind : int
+{
+    Pass, Nothing, Beep, Open, Convert, ConvertOne, Insert, Send, ClearCode, DeleteBefore, DeleteAt,
+    Move, Boundary, Select, NextPage, PreviousPage, ShowList, HideList
+};
+struct TwoKeyAction { TwoKeyActionKind kind; unsigned int value; };
+TwoKeyAction lime_dayi2_key(TwoKeyState, TwoKey, unsigned int value);
 #ifdef LIME_UNIT_TESTING
 int lime_model_clear(Model*);
 int lime_model_number(Model*, const char* sql);
