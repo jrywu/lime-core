@@ -7,7 +7,7 @@ QP (快拼) finds a phrase from the first key of each character. For 你好, the
 This document is step 1 of the LD and QP track. It describes the behavior of LIME today and proposes a design for lime-core. It adds no engine code.
 
 - Line numbers refer to LIME commit [`be9fa5ad`](https://github.com/lime-ime/limeime/tree/be9fa5adf4600e74829076775bfd1ed3b8d1eb41). Later LIME work can change them.
-- [txt/ld_qp_cases.json](../txt/ld_qp_cases.json) holds 82 reference cases. Names such as `ld-short-rest` in this document are case names.
+- [txt/ld_qp_cases.json](../txt/ld_qp_cases.json) holds 88 reference cases. Names such as `ld-short-rest` in this document are case names.
 - **Run** means that the unmodified Android search classes gave the result on this commit. **Read** means that the statement comes from the source code only.
 - No iOS code ran for this document. Each iOS statement is **read**.
 
@@ -21,11 +21,11 @@ Short file names in this document:
 
 ## 1. Summary
 
-1. LD works for toneless input on the standard and ETEN phonetic keyboards, and for tables without tones. It does not work after the user types a tone (`ld-tones-typed`).
+1. LD works for toneless input on the standard and ETEN phonetic keyboards, and for tables without tones. It does not work after the user types a tone, because the list then lacks the front character (`ld-tones-typed-front-missing`).
 2. LD does not work on the Hsu and ETEN26 keyboards. On iOS it also does not work on the ETEN keyboard.
 3. LD learning can save wrong codes. For a front character with several readings, it drops the code that the user typed and takes the first row of the character. For the phrase readings of the DIME model with two to four characters and the LIME phonetic table without scores, this gives another LD code for 13.8% and another QP code for 9.1%.
 4. On Android, a repeated phrase never gets a higher score from learning. The update uses an empty row id.
-5. QP works only for `phonetic`, and only for phrases that LD learning or related-phrase learning saved. A pick of a runtime phrase saves no QP row.
+5. LD learning and related-phrase learning save QP rows only for `phonetic`. A pick of a runtime phrase saves no QP row. The bundled table `phoneticcomplete` also contains ready LD and QP rows, for example 台灣 with `w9j0` and `wj`. The bundled table `phonetic` contains none.
 6. A learned LD or QP row looks like any other row of the table. No column identifies it.
 7. The built-in phrases of the DIME model would give 40,770 QP codes. A two-key code has a median of 58 phrases. Ranking is the main problem for built-in QP.
 
@@ -35,9 +35,9 @@ Short file names in this document:
 
 1. The host appends each key to one buffer and asks for candidates for the full buffer.
 2. The search converts shifted keys and keyboard variants to standard keys. The stored codes always use standard keys.
-3. For `phonetic`, the characters `3`, `4`, `6`, `7`, and space are tones. A search without a tone uses the column `code3r`. A tone at the end of a short code uses the column `code`. A tone inside the code, or a code of more than four keys with a tone, removes all tones and then uses the column `code` (`LimeDB.java:2064`).
+3. For `phonetic`, the characters `3`, `4`, `6`, `7`, and space are tones. A search without a tone uses the column `code3r`. A tone at the end of a short code uses the column `code`. If a tone is inside the code, or if a code with a tone has more than four keys, the search removes all tones and then uses the column `code` (`LimeDB.java:2064`). The column `code` contains tones. So this search finds only characters without a tone key. With the bundled `phonetic` table, the list for `su3cl3` contains the runtime phrase 擬好 and ㄋ, but it does not contain 你 (**run** on Android).
 4. The first tone has no stored key. For example, the table stores 天 as `wu0`. The key `0` is a final and not a tone.
-5. The search finds rows with the full code, rows that start with it, and rows that are equal to one of its first five prefixes. The prefix rows make LD possible, because they supply the first character.
+5. The search finds rows with the full code, rows that start with it, and rows that are equal to one of its first five prefixes. The prefix rows make LD possible, because they supply the front character.
 6. The list starts with the typed code. A runtime phrase or an English word can follow. Then the table rows follow.
 7. The order of the rows is: exact match, code length at least as long as the input, exact single character with a score, `score`, `basescore`, code length, row id.
 
@@ -86,8 +86,9 @@ The search builds phrases from exact matches while the user types (`SearchServer
 5. The score of the rest is its `basescore`, limited to at most 120, plus the same bonus. The phrase score is the average of both parts.
 6. A pair in the table `related` adds 50. The search checks the last 3, 2, and 1 characters of the phrase.
 7. The best phrase goes to a stack. The list shows the top of the stack if its average is over 120. If an English word also matches, the average must be over 200.
-8. An input of one key clears the history. Backspace removes the entries of the removed key.
-9. An English word search starts at five keys. If the word is shown, runtime phrases stop until the next new input.
+8. iOS skips an exact match with `basescore` 0. Learned rows have this value, so a learned phrase does not start a longer phrase on iOS. Android raises the value to 120 (`runtime-extends-learned-phrase`).
+9. An input of one key clears the history. Backspace removes the entries of the removed key.
+10. An English word search starts at five keys. If the word is shown, runtime phrases stop until the next new input.
 
 Because step 5 uses a ceiling of 120 and no floor, a common character for the rest counts the same as a rare one. iOS has a comment that keeps this rule on purpose.
 
@@ -139,10 +140,14 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 | Dual codes, LD | A dual code turns LD off on purpose | The flag exists, but the split does not read it. On these keyboards the split still takes the full buffer, because the typed keys do not match the stored code. | `split-dual-code`, `split-hsu`, `split-eten26` |
 | ETEN keyboard | LD works | The first pick consumes the full buffer | `split-eten`, `ld-eten-session` |
 | Hsu and ETEN26 tone keys | A key after the first position gives the tone | Tone keys always give the consonant | `remap-hsu-nefhwf`, `remap-eten26-nejhzj` |
-| Bad character in an LD phrase | Can save an incomplete code or stop the learning of later phrases | Skips the phrase and continues | `learn-second-word-lookup-fails`, `learn-first-word-lookup-fails`, `learn-bad-first-unit-skips-rest` |
+| Missing row: no table row for a character of a word with two or more characters | Saves an incomplete code | Skips the phrase and continues | `learn-second-word-lookup-fails`, `learn-first-word-lookup-fails` |
+| Empty code: the first row of the character has an empty code, for a character of a word with two or more characters | An exception stops the learning thread. Nothing is saved, and later phrases are lost. | Saves an incomplete code and continues | `learn-second-word-empty-code`, `learn-first-word-empty-code` |
+| Empty code of a unit with one character | First unit: later phrases are lost. Second unit: skips the phrase and continues. | Skips the phrase and continues | `learn-single-first-empty-code`, `learn-single-second-empty-code` |
+| Other bad first unit in an LD phrase | Later phrases are lost | Skips the phrase and continues | `learn-bad-first-unit-skips-rest`, `learn-unknown-first-character-skips-rest` |
 | Repeated phrase | Score does not change | Score + 1 | `learn-existing-row` |
 | Score after a pick | All rows with the word | The picked row | `score-of-learned-phrase`, `score-of-polyphone` |
-| Full buffer consumed by a front pick | The open phrase stays open | No phrase is opened | `ld-tones-typed-joins-next` |
+| Full buffer consumed by a front pick | The open phrase stays open | No phrase is opened | `ld-tones-typed-joins-next` (Android only) |
+| Learned phrase as the start of a runtime phrase | Yes | No, because its `basescore` is 0 | `runtime-extends-learned-phrase` |
 | Input ends with an open phrase | Discards it | Keeps it | `ld-finish-before-last-pick` |
 | Same input again | Rebuilds the runtime history | A cached list skips the rebuild, so a pick can learn nothing | `runtime-repeated-input` |
 | No match | Shows the typed code. It uses the cached list of a shorter code if there is one. | Empty list | `query-no-result`, `query-prefix-search-off` |
@@ -162,14 +167,14 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 | No. | Platform | Location | Problem | Evidence | Recommended rule |
 |---|---|---|---|---|---|
 | 1 | Android | `LimeDB.java:4627`, `1440` | The lookup of an existing row does not read `_id`. The update runs with `_id = null` and changes no row. A learned phrase stays at score 1 until the user picks it from the list. | Run | Update by code and word |
-| 2 | Both | `SearchServer.java:1566`, `SearchServer.swift:708` | A front pick is a partial match. Learning drops its code and takes the first row with that character. 女孩 gets `bjc9` and `bc` instead of `smc9` and `sc`. 台北 gets `u1o` and `u1`. | Run on Android | Use the code of the picked row |
-| 3 | Both | `SearchServer.java:1269`, `SearchServer.swift:176` | A pick consumes the full buffer if the user typed the tone. In `su3cl3`, the pick 你 deletes `cl3`. | Run on Android | Consume the matched keys |
+| 2 | Both | `SearchServer.java:1566`, `SearchServer.swift:708` | A front pick is a partial match if the user omitted the tone. Learning drops its code and takes the first row with that character. 女孩 gets `bjc9` and `bc` instead of `smc9` and `sc`. 台北 gets `u1o` and `u1`. | Run on Android | Use the code of the picked row |
+| 3 | Both | `SearchServer.java:1269`, `SearchServer.swift:176` | A pick consumes the full buffer if the user typed the tone. In `su3cl3`, the pick 你 deletes `cl3`. Bug 22 usually hides this fault, because 你 is not in the list. Android shows 你 only from the cached list of a shorter code, when the search finds no row. | Run on Android | Consume the matched keys |
 | 4 | Both | `LIMEService.java:1931`, `KeyboardViewController.swift:3322` | The host compares with the full code. In `suc`, the pick 你 (`su3`) deletes `c`. | Run on Android | Compare with the consumed length |
-| 5 | Android | `SearchServer.java:1640` | A failed lookup in the second word leaves only the inner loop. 你 + 好天 without a row for 天 saves 你好天 as `sucl`. | Run | Save nothing |
-| 6 | Android | `SearchServer.java:1592` | The same fault in the first word. The saved code lacks the first word. | Run | Save nothing |
+| 5 | Both, different conditions | `SearchServer.java:1639`, `SearchServer.swift:757` | A character of the second word has no usable code. **Missing row:** Android leaves only the inner loop and saves 你好天 as `sucl` and `sc`. iOS saves nothing. **Empty code:** iOS saves 你好天 as `sucl` and `sc`. Android throws an exception, saves nothing, and loses later phrases. | Run on Android, read on iOS | Save nothing for this phrase. Continue with the next phrase. |
+| 6 | Both, different conditions | `SearchServer.java:1590`, `SearchServer.swift:726` | The same fault in the first word. **Missing row:** Android saves a code that lacks the first word. iOS saves nothing. **Empty code:** iOS saves a code that lacks the character. Android throws an exception, as in bug 5. | Run on Android, read on iOS | As bug 5 |
 | 7 | Android | `SearchServer.java:1558`, `1574`, `1579` | A bad first unit leaves the outer loop. Later phrases are lost. | Run | Continue with the next phrase |
 | 8 | Both | `SearchServer.java:1314`, `SearchServer.swift:211` | Path 3 saves the typed keys. On ETEN, ETEN26, and Hsu, they are not standard keys. | Run on Android for ETEN | Save standard keys |
-| 9 | Both | Same lines | Path 3 keeps typed tones in `code`. A later search with the same keys finds the phrase only as a partial match. It also saves the intermediate code `su3cl`. | Run on Android | Save the LD code and the QP code |
+| 9 | Both | Same lines | Path 3 keeps typed tones in `code`. A later search with the same keys does not find the saved row (`runtime-pick-with-tones`). It also saves the intermediate code `su3cl`. | Run on Android | Save the LD code and the QP code |
 | 10 | Both | `SearchServer.java:1282`, `SearchServer.swift:191` | The history cleanup after a front pick compares lengths only. In `suclwu0`, the list still offers 你好 after the pick 你. A pick writes 你 again. | Run on Android | Clear the history and search the rest |
 | 11 | Both | `LIMEService.java:5207`, `KeyboardViewController.swift:2417` | Backspace can empty the rest while the phrase stays open. The next word joins it. | Run on Android | Close the phrase |
 | 12 | Android | `LIMEService.java:1937` | After bug 3, the phrase stays open. The next word joins it. | Run | Fixed with bug 3 |
@@ -182,11 +187,15 @@ Path 3 runs inside `getRealCodeLength`. It writes phrases of at most eight chara
 | 19 | Android | `SearchServer.java:1203` | The remap cache is read with a key that lacks the table prefix. Old lists can stay in the cache. | Read | One cache key |
 | 20 | Android | `SearchServer.java:1448`, `1823` | The LD lists have no lock. Path 1 adds phrases on a worker thread while the user can add picks. | Read | One owner for the session |
 | 21 | Both | `SearchServer.java:1490`, `SearchServer.swift:639` | A type check for the second word reads the first word. iOS keeps this on purpose. | Read | Check the second word |
+| 22 | Both | `LimeDB.java:2064`, `LimeDB.swift:1229` | After a tone inside the buffer, the search removes the tones and compares with the column `code`, which has tones. The list lacks the front character, so LD cannot start. | Run on Android, read on iOS | Search the front character with its tone |
+| 23 | iOS | `SearchServer.swift:404` | A learned phrase has `basescore` 0. The runtime history skips it, so it does not start a longer phrase. | Read | Use the Android rule |
 
-The three points of the task are confirmed:
+Three points need more detail:
 
-- The incomplete code and the lost phrases are bugs 5, 6, and 7. They exist only on Android.
-- Learned QP rows are normal rows. QP exists only for `phonetic` and only after learning. Path 3 does not write QP rows, and an Android comment records this as open work (`SearchServer.java:1310`).
+- The incomplete code and the lost phrases are bugs 5, 6, and 7. Both platforms can save an incomplete code. Android does this for a missing row. iOS does this for an empty code. Only Android loses later phrases.
+- The bundled tables have no row with a word and an empty code. Such a row can come from a user table or an import.
+- On Android, the exception for an empty code ends the learning thread. An application process usually ends after such an exception. Nobody tested this on a device.
+- Learned QP rows are normal rows. Learning writes QP rows only for `phonetic`. Path 3 does not write QP rows, and an Android comment records this as open work (`SearchServer.java:1310`).
 - iOS has the dual-code search for ETEN26 and Hsu. It lacks the physical keyboards and the LD rule for dual codes.
 
 ## 5. Proposed Rust design
@@ -374,7 +383,7 @@ Each step is one small branch with its own tests.
 
 | Step | Content | Test |
 |---|---|---|
-| 1 | This document, the cases, and the Android comparison script | 82 cases on Android |
+| 1 | This document, the cases, and the Android comparison script | 88 cases on Android |
 | 2 | Case reader in the Rust tests, and `keys.rs` for standard, ETEN, ETEN26, and Hsu keys | Area `remap` |
 | 3 | Split with typed key ranges. No database. | Area `split` |
 | 4 | `table.rs`: read-only search and order for a v105 table | Areas `query` and `settings` |
@@ -393,22 +402,22 @@ Steps 2 and 3 can start before the Dayi branch merges. Step 4 should wait for it
 
 | Class | Meaning | Cases |
 |---|---|---|
-| `same on both` | Both platforms give the same result. | 49 |
+| `same on both` | Both platforms give the same result. | 50 |
 | `Android only` | Android has the described behavior. `expect.ios` holds the other result. | 6 |
 | `iOS only` | iOS has the described behavior. | 5 |
-| `suspected bug` | `bug_on` names the platform: 14 on both, 5 on Android, 3 on iOS. `proposed` holds the recommended result. | 22 |
+| `suspected bug` | `bug_on` names the platform: 16 on both, 7 on Android, 4 on iOS. `proposed` holds the recommended result. | 27 |
 
 | Area | Cases |
 |---|---|
-| `learning` | 21 |
-| `session` | 14 |
+| `learning` | 25 |
+| `session` | 15 |
 | `split` | 12 |
 | `remap` | 11 |
-| `runtime` | 10 |
+| `runtime` | 11 |
 | `query` | 9 |
 | `settings` | 5 |
 
-`verified.android` is `run` for all 82 cases. `verified.ios` is `no` for all cases. The existing LIME tests cover a small part of this behavior. The field `related_tests` names them. Nobody ran those test suites for this work, so they are no evidence here.
+`verified.android` is `run` for all 88 cases. `verified.ios` is `no` for all cases. The existing LIME tests cover a small part of this behavior. The field `related_tests` names them. Nobody ran those test suites for this work, so they are no evidence here.
 
 Run the comparison with:
 
