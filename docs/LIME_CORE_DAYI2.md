@@ -1,0 +1,204 @@
+﻿# Dayi 二碼模式 in lime-core
+
+This document defines 二碼模式 for the Dayi input method. It describes the behavior, the data, and the work that is necessary. The core has no code for this mode yet.
+
+- [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) describes LD (連打) and QP (快拼). It also contains the measurements of 二碼模式.
+- The marks are **decided** (by the owner), **proposal**, and **open**.
+
+## Summary
+
+1. The user types two keys for each character: the first and the last key of its code.
+2. The second key converts the character. No end key is necessary.
+3. The mode must do the same as the product 大易二碼 (**decided**). The rules in section 2 are in the public manual of that product. The owner supplied this information. The manual was not available for this document.
+4. The column `code3r` of the table `dayi` holds the two-key code (**decided**). DIME fills it when it builds the table.
+5. The mode uses the language model and the scoring of 智慧選字. It has its own key rules. 智慧選字 and 連打 do not change.
+
+## 1. Example
+
+| Character | Full code | Two-key code |
+|---|---|---|
+| 人 | `a` | `a` |
+| 你 | `ant`, `at` | `at` |
+| 好 | `lbg`, `lg` | `lg` |
+
+The user types `atlg` for 你好:
+
+| Key | Open code | Text |
+|---|---|---|
+| `a` | `a` | |
+| `t` | | 你 |
+| `l` | `l` | 你 |
+| `g` | | 你好 |
+
+Then Enter sends 你好 to the application.
+
+## 2. Behavior (decided)
+
+An *open code* is a first key that waits for its second key. The *text* is the converted text that is not sent yet.
+
+### 2.1 Codes
+
+| Input | Result |
+|---|---|
+| Two keys | The core converts the character at once. All characters whose code has this first and last key are candidates. |
+| One key and Space | The core converts a character that has exactly this one-key code. |
+| A capital letter | The letter goes into the text. |
+
+The product also has a setting for the maximum number of keys, from 1 to 4. The default is 2. A second setting, 以空白確定字根結束, makes Space necessary after each code. Its default is off. It is **open** whether DIME needs these two settings, because DIME already has the full-code mode.
+
+### 2.2 Editing keys
+
+| Key | With an open code | Without an open code |
+|---|---|---|
+| Space | Completes a one-key character | Adds a blank to the text. If there is no text, the application gets the key. |
+| Enter | Has no effect except a sound | Sends all text |
+| Esc | Clears the open code. The text stays. | The text stays. |
+| Backspace | Deletes the open key | Deletes the character before the cursor |
+| Delete | Has no effect except a sound | Deletes the character at the cursor |
+| Left, Right, Home, End | Has no effect except a sound | Moves the cursor |
+| Tab | No effect on the code | Sets or removes a phrase boundary before the cursor |
+| Ctrl+`[` | | Repairs the text after a missed key (section 2.5) |
+
+Space is different from 智慧選字. In 智慧選字, Space accepts the text when no code is open. In 二碼模式, it adds a blank.
+
+If the text is too long for the line, the core sends the first part.
+
+### 2.3 Candidate list
+
+- The list is always visible by default. It shows the candidates at the cursor. A setting can hide it, and then Down opens it.
+- One page has ten candidates or fewer. Longer phrases come first. Phrases with the same length are in the order of their score.
+- These keys select candidates 1 to 10: `'` `[` `]` `-` `\` `"` `{` `}` `_` `|`.
+- Digits are code keys. They select a candidate only on the numeric keypad, or after Down opens a hidden list.
+- Down shows the next page. Up shows the previous page. On the first page, Up offers codes that are easy to confuse with the typed code.
+- A selected candidate stays fixed when the core calculates the text again.
+
+### 2.4 Punctuation
+
+A punctuation mark has a two-key code: a symbol key and then `m`. Ten marks also have one single key.
+
+| Mark | Code | Single key |
+|---|---|---|
+| ， | `,m` | `'` |
+| 「 | `rm` | `[` |
+| 」 | `tm` | `]` |
+| 。 | `.m` | `-` |
+| ： | None in this list | `\` |
+| 、 | `mm` | `"` |
+| （ | `wm` | `{` |
+| ） | `em` | `}` |
+| ？ | `jm` | `_` |
+| ； | `dm` | `\|` |
+
+The single keys are also the selection keys. The candidate list uses the key first. The key gives a mark only if the list does not use it. So the two-key code is the safe input while text is present.
+
+### 2.5 Repair after a missed key
+
+If the user misses one key, all later pairs are wrong. Ctrl+`[` removes one key at the start of the affected characters and makes the pairs again from the other keys. The product can also give an alarm for a missed key. The default is off.
+
+## 3. Data
+
+### 3.1 The column `code3r`
+
+Each IM table of LIME has the column `code3r`. LIME uses it only for `phonetic`, for the code without tones. In the table `dayi`, it will hold the two-key code. The schema does not change.
+
+| Row in `dayi` | Value of `code3r` |
+|---|---|
+| Code with one key | The same key |
+| Code with two keys | The same code |
+| Code with three or more keys | The first key and the last key |
+| Generated shortcut (`ABCD → ABD`) | NULL. Its two-key code is the same as in the row of the full code. A value here would give each of these characters two times. |
+| Row of the user with one character | Calculated from `code` in the same way |
+| Row with more than one character | NULL. Its code is not the code of one character. |
+
+The value depends only on `code`, so the core can always calculate it again.
+
+### 3.2 Work to fill the column
+
+| No. | Work | Reason |
+|---|---|---|
+| 1 | One function in the core calculates the value. | All writes must use the same rule. |
+| 2 | The import in `src/dayi.rs` writes the value for the TTS rows and for the kept rows of the user. | This is the only place where DIME creates the rows. |
+| 3 | Increase the rule number in the version of the table. | DIME then builds existing tables again. Learned scores stay. |
+| 4 | Add the index `dayi_idx_code3r` on `dayi(code3r)`. | Without it, each lookup reads the full table. The name follows `phonetic_idx_code3r` in LIME. |
+| 5 | LIME fills the column after an import, an edit, a learned row, and an iOS restore. | LIME writes `code3r` only for `phonetic` today. |
+| 6 | LIME reads `code3r` for `dayi` only in 二碼模式. | LIME reads it only for `phonetic` today. |
+
+The filled column does not change the full-code mode. DIME reads `code` there, and LIME does not use `code3r` for `dayi` today.
+
+### 3.3 Number of candidates
+
+| | LIME table `dayi` | Windows TTS table |
+|---|---|---|
+| Rows | 18,638 | 23,254 |
+| Different two-key codes, with the one-key codes | 1,562 | 1,603 |
+| Largest number of characters for one code | 62 | 93 |
+
+The Windows table contains more rare characters. So the order of the candidates is important.
+
+### 3.4 Punctuation is not in the tables
+
+The two tables contain no punctuation for the codes in section 2.4. Rows in `dayi` would also change the full-code mode. So the core keeps these marks in a fixed list for 二碼模式 (**proposal**).
+
+Four codes also belong to a character in the Windows table:
+
+| Code | Mark | Character |
+|---|---|---|
+| `,m` | ， | 犻 |
+| `.m` | 。 | 旆 |
+| `mm` | 、 | 霈 |
+| `jm` | ？ | 肺 |
+
+**Proposal:** the mark is first, and the character is in the same list. For `jm`, the order needs a check with the product, because 肺 is a usual character.
+
+### 3.5 `Dayi.cin` of the user
+
+DIME reads this file directly and does not copy it to `lime.db` (**decided**). So there is no `code3r` for it. **Proposal:** DIME calculates the two-key codes when it loads the file and keeps them in memory.
+
+## 4. The mode in DIME and LIME
+
+**DIME.** 二碼模式 is a setting of Dayi only. **Proposal:** when it is on, 重碼選字方式 is grey, because the mode has its own selection and key rules. The setting is off by default.
+
+**LIME on touch.** The second key converts, so the user does not need an end key. The key rules for a physical keyboard apply only on Android with a physical keyboard. **Open:** which rules of section 2.2 are useful on touch.
+
+**The core** needs these parts:
+
+| Part | State |
+|---|---|
+| Language model, scoring, and recalculation of the text | Exists for 智慧選字 |
+| Lookup by `code3r` | New |
+| Key rules of section 2 | New |
+| Repair after a missed key | New |
+
+## 5. Accuracy
+
+The numbers come from the measurements in [LIME_CORE_LD_QP.md, section 9.7](LIME_CORE_LD_QP.md#97-dayi-二碼模式-and-array-short-codes). They use the LIME table and no learning.
+
+| | 二碼模式 | Full codes without an end key |
+|---|---|---|
+| Right characters in 40 sentences | 98.1% | 98.1% |
+| One character alone: first / first five | 90.6% / 99.6% | 99.2% / 100% |
+| Phrase that the model does not contain: first / first five | 41.2% / 71.4% | 87.2% / 99.0% |
+
+The weak point is names and other phrases that the model does not contain. The effect of learning and the result with the Windows table are not measured yet.
+
+## 6. Tests
+
+1. `atlg` gives 你好 without an end key.
+2. `a` and Space gives 人. Then `t` starts a new code.
+3. `atlg` and Space adds a blank. Enter then sends the text with the blank.
+4. Enter with an open code sends nothing.
+5. Each code and each single key of section 2.4 gives its mark. A single key selects a candidate if the list uses it.
+6. Ctrl+`[` repairs a text with one missed key.
+7. `code3r` is right for each TTS row and NULL for each generated shortcut.
+8. The candidate lists of the full-code mode are identical before and after the column is filled.
+9. An existing table is built again one time, and learned scores stay.
+
+## 7. Open questions
+
+| No. | Question | Recommendation |
+|---|---|---|
+| 1 | Does DIME need the settings for the maximum number of keys and for Space after each code? | No. The full-code mode covers them. |
+| 2 | Which is first for `,m`, `.m`, `mm`, and `jm`: the mark or the character? | The mark. Check it with the product. |
+| 3 | Must the list always be visible in DIME? | Yes, as in the product. |
+| 4 | Which behavior does LIME need on touch? | Conversion after the second key, and one tap to select. |
+| 5 | Does the product learn from text that the user accepts without a selection? | Check the manual or the product. |
