@@ -1,0 +1,69 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  RUST_VERSION: 1.100.1
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: x86
+            target: i686-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { throw 'The Rust toolchain did not install.' }
+          rustup default $env:RUST_VERSION
+          if ($LASTEXITCODE) { throw 'The Rust toolchain was not selected.' }
+          rustc --version
+      - name: Run the Rust tests
+        shell: pwsh
+        run: |
+          cargo test --locked --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { throw 'The Rust tests failed.' }
+      - name: Run the Rust tests with the test functions of the store
+        shell: pwsh
+        run: |
+          cargo test --locked --all-features --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { throw 'The Rust tests with all features failed.' }
+      # The script builds the debug and release libraries and runs the C++ client.
+      - name: Build the library and test the C interface
+        shell: pwsh
+        run: ./scripts/test_binding.ps1 -Architecture ${{ matrix.arch }}
+      - name: Check the exported names
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          if (!$dumpbin) { throw 'dumpbin is missing.' }
+          $names = & $dumpbin /nologo /exports "target\${{ matrix.target }}\release\lime_core.dll" |
+            ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]{8}\s+(\S+)') { $Matches[1] } }
+          if (!$names) { throw 'The library exports no names.' }
+          $other = @($names | Where-Object { $_ -notmatch '^_?lime_' })
+          if ($other) { throw "Exported names without the lime_ prefix: $other" }
+          "Exported $(@($names).Count) names. All names have the lime_ prefix."
