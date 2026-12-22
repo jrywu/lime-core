@@ -41,7 +41,7 @@ fn boundary(operation: impl FnOnce(&mut Registry) -> i32) -> i32 {
 /// # Safety
 /// A non-null output must point to a writable handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dime_text_create(output: *mut u64) -> i32 {
+pub unsafe extern "C" fn lime_text_create(output: *mut u64) -> i32 {
     if output.is_null() {
         return INVALID_ARGUMENT;
     }
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn dime_text_create(output: *mut u64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn dime_text_release(handle: u64) -> i32 {
+pub extern "C" fn lime_text_release(handle: u64) -> i32 {
     boundary(|registry| {
         if registry.texts.remove(&handle).is_some() {
             // Release the allocation before the host unloads the library.
@@ -74,7 +74,7 @@ pub extern "C" fn dime_text_release(handle: u64) -> i32 {
 /// # Safety
 /// Supply a readable UTF-16 array and a separate writable offset.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dime_text_append(
+pub unsafe extern "C" fn lime_text_append(
     handle: u64,
     text: *const u16,
     length: usize,
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn dime_text_append(
 /// Supply separate writable storage for the output array and length.
 /// The output array may be null when capacity is zero.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dime_text_copy(
+pub unsafe extern "C" fn lime_text_copy(
     handle: u64,
     output: *mut u16,
     capacity: usize,
@@ -139,13 +139,13 @@ mod tests {
                 scope.spawn(move || {
                     let (mut handle, mut length, mut output) = (0, 0, 0);
                     unsafe {
-                        assert_eq!(dime_text_create(&mut handle), OK);
-                        assert_eq!(dime_text_append(handle, &value, 1, &mut length), OK);
-                        assert_eq!(dime_text_copy(handle, &mut output, 1, &mut length), OK);
+                        assert_eq!(lime_text_create(&mut handle), OK);
+                        assert_eq!(lime_text_append(handle, &value, 1, &mut length), OK);
+                        assert_eq!(lime_text_copy(handle, &mut output, 1, &mut length), OK);
                     }
                     assert_eq!((length, output), (1, value));
-                    assert_eq!(dime_text_release(handle), OK);
-                    assert_eq!(dime_text_release(handle), INVALID_HANDLE);
+                    assert_eq!(lime_text_release(handle), OK);
+                    assert_eq!(lime_text_release(handle), INVALID_HANDLE);
                 });
             }
         });

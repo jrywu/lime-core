@@ -2,7 +2,7 @@
 #include "model.h"
 #include <cstdint>
 
-namespace DimeStore
+namespace LimeStore
 {
 struct Cell
 {
@@ -26,10 +26,10 @@ enum class Operation : unsigned
     Mark, Insert, Erase, Choose, Highlight, LockPhrase, Release, Caret, Trailing, Move, Split
 };
 extern "C" {
-size_t dime_session_edit(Request*, Operation, size_t);
-size_t dime_session_slot(const Text*, size_t, int, size_t, unsigned*, unsigned*);
-size_t dime_session_context(Text);
-uint64_t dime_session_begin();
-int dime_session_finish(uint64_t*, uint64_t, int);
+size_t lime_session_edit(Request*, Operation, size_t);
+size_t lime_session_slot(const Text*, size_t, int, size_t, unsigned*, unsigned*);
+size_t lime_session_context(Text);
+uint64_t lime_session_begin();
+int lime_session_finish(uint64_t*, uint64_t, int);
 }
 }

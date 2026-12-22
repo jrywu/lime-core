@@ -144,25 +144,25 @@ impl State {
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn dime_graph_new() -> *mut Graph {
+extern "C" fn lime_graph_new() -> *mut Graph {
     boundary(null_mut(), || Box::into_raw(Box::new(Graph::default())))
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_free(ptr: *mut Graph) {
+unsafe extern "C" fn lime_graph_free(ptr: *mut Graph) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn dime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
+extern "C" fn lime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
     selection::highest(a, b, c)
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_fallback(g: &Graph, index: usize) -> f64 {
+unsafe extern "C" fn lime_graph_fallback(g: &Graph, index: usize) -> f64 {
     g.layers.get(index).map_or(0.0, |l| l.fallback)
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_build(
+unsafe extern "C" fn lime_graph_build(
     g: &mut Graph,
     mut db: Source,
     b: Buffer,
@@ -178,7 +178,7 @@ unsafe extern "C" fn dime_graph_build(
     })
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_extend(
+unsafe extern "C" fn lime_graph_extend(
     g: &mut Graph,
     mut db: Source,
     u: &Input,
@@ -192,7 +192,7 @@ unsafe extern "C" fn dime_graph_extend(
 }
 // Finish the read before the Windows adapter calls the host.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_session_recalculate(
+unsafe extern "C" fn lime_session_recalculate(
     graph: &mut Graph,
     mut source: Source,
     buffer: Buffer,
@@ -229,7 +229,7 @@ unsafe extern "C" fn dime_session_recalculate(
 
 type Apply = unsafe extern "C" fn(*mut c_void, usize, u32, i32);
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_apply(g: &Graph, ctx: *mut c_void, apply: Apply) -> i32 {
+unsafe extern "C" fn lime_graph_apply(g: &Graph, ctx: *mut c_void, apply: Apply) -> i32 {
     boundary(0, || {
         for c in g.choices() {
             unsafe { apply(ctx, c.position, c.selected, c.end.into()) };
@@ -238,13 +238,13 @@ unsafe extern "C" fn dime_graph_apply(g: &Graph, ctx: *mut c_void, apply: Apply)
     })
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_first(g: &Graph) -> usize {
+unsafe extern "C" fn lime_graph_first(g: &Graph) -> usize {
     boundary(1, || g.first())
 }
 
 type Item = unsafe extern "C" fn(*mut c_void, Text, usize, *const u32, usize, f64) -> i32;
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_menu(
+unsafe extern "C" fn lime_graph_menu(
     mut db: Source,
     b: Buffer,
     ctx: *mut c_void,
@@ -281,7 +281,7 @@ unsafe extern "C" fn dime_graph_menu(
 }
 type Record = unsafe extern "C" fn(*mut c_void, Text, Text) -> i32;
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_graph_learning(
+unsafe extern "C" fn lime_graph_learning(
     g: *const Graph,
     b: Buffer,
     pairs: i32,

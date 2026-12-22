@@ -1,7 +1,7 @@
 ﻿#pragma once
 #include "model.h"
 
-namespace DimeStore
+namespace LimeStore
 {
 struct Graph;
 struct State { size_t count, fixed, skipped; };
@@ -26,16 +26,16 @@ struct Source
     int (*scan)(void*, Text, Text, void*, Visitor);
 };
 extern "C" {
-Graph* dime_graph_new();
-void dime_graph_free(Graph*);
-double dime_graph_highest(double, double, double);
-double dime_graph_fallback(const Graph*, size_t);
-int dime_session_recalculate(Graph*, Source, Buffer, State*);
-int dime_graph_build(Graph*, Source, Buffer, State*);
-int dime_graph_extend(Graph*, Source, const Input*, State*);
-int dime_graph_apply(const Graph*, void*, void (*)(void*, size_t, unsigned, int));
-size_t dime_graph_first(const Graph*);
-int dime_graph_menu(Source, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
-int dime_graph_learning(const Graph*, Buffer, int, void*, int (*)(void*, Text, Text));
+Graph* lime_graph_new();
+void lime_graph_free(Graph*);
+double lime_graph_highest(double, double, double);
+double lime_graph_fallback(const Graph*, size_t);
+int lime_session_recalculate(Graph*, Source, Buffer, State*);
+int lime_graph_build(Graph*, Source, Buffer, State*);
+int lime_graph_extend(Graph*, Source, const Input*, State*);
+int lime_graph_apply(const Graph*, void*, void (*)(void*, size_t, unsigned, int));
+size_t lime_graph_first(const Graph*);
+int lime_graph_menu(Source, Buffer, void*, int (*)(void*, Text, size_t, const unsigned*, size_t, double));
+int lime_graph_learning(const Graph*, Buffer, int, void*, int (*)(void*, Text, Text));
 }
 }

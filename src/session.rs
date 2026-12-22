@@ -219,7 +219,7 @@ struct Request {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_session_edit(req: &mut Request, op: u32, arg: usize) -> usize {
+unsafe extern "C" fn lime_session_edit(req: &mut Request, op: u32, arg: usize) -> usize {
     boundary(NONE, || {
         let units = if req.count == 0 {
             &mut []
@@ -275,7 +275,7 @@ unsafe extern "C" fn dime_session_edit(req: &mut Request, op: u32, arg: usize) -
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_session_slot(
+unsafe extern "C" fn lime_session_slot(
     words: *const Text,
     count: usize,
     short: i32,
@@ -308,12 +308,12 @@ unsafe extern "C" fn dime_session_slot(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn dime_session_context(text: Text) -> usize {
+extern "C" fn lime_session_context(text: Text) -> usize {
     boundary(0, || tail(text.units(), 8).len())
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn dime_session_begin() -> u64 {
+extern "C" fn lime_session_begin() -> u64 {
     loop {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         if id != 0 {
@@ -324,7 +324,7 @@ extern "C" fn dime_session_begin() -> u64 {
 
 // A replacement composition or a nested action invalidates the previous ID.
 #[unsafe(no_mangle)]
-extern "C" fn dime_session_finish(pending: &mut u64, id: u64, accepted: i32) -> i32 {
+extern "C" fn lime_session_finish(pending: &mut u64, id: u64, accepted: i32) -> i32 {
     if id == 0 || *pending != id {
         return 0;
     }
@@ -337,14 +337,14 @@ mod tests {
     use super::*;
     #[test]
     fn reject_duplicate_and_stale_callbacks() {
-        let first = dime_session_begin();
+        let first = lime_session_begin();
         let mut pending = first;
-        assert_eq!(dime_session_finish(&mut pending, first, 0), -1);
-        assert_eq!(dime_session_finish(&mut pending, first, 1), 0);
-        let next = dime_session_begin();
+        assert_eq!(lime_session_finish(&mut pending, first, 0), -1);
+        assert_eq!(lime_session_finish(&mut pending, first, 1), 0);
+        let next = lime_session_begin();
         pending = next;
-        assert_eq!(dime_session_finish(&mut pending, first, 0), 0);
-        assert_eq!(dime_session_finish(&mut pending, next, 1), 1);
-        assert_eq!(dime_session_finish(&mut pending, next, 1), 0);
+        assert_eq!(lime_session_finish(&mut pending, first, 0), 0);
+        assert_eq!(lime_session_finish(&mut pending, next, 1), 1);
+        assert_eq!(lime_session_finish(&mut pending, next, 1), 0);
     }
 }

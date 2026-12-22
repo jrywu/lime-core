@@ -72,7 +72,7 @@ fn call(ptr: *mut Model, invalidate: bool, op: impl FnOnce(&mut Model) -> Result
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_open(
+unsafe extern "C" fn lime_model_open(
     file: Text,
     seed: Text,
     read_only: i32,
@@ -88,24 +88,24 @@ unsafe extern "C" fn dime_model_open(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_close(ptr: *mut Model) {
+unsafe extern "C" fn lime_model_close(ptr: *mut Model) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_valid(ptr: *mut Model) -> i32 {
+unsafe extern "C" fn lime_model_valid(ptr: *mut Model) -> i32 {
     i32::from(!ptr.is_null() && unsafe { (*ptr).valid })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_begin(ptr: *mut Model) -> i32 {
+unsafe extern "C" fn lime_model_begin(ptr: *mut Model) -> i32 {
     call(ptr, false, Model::begin)
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_end(ptr: *mut Model) {
+unsafe extern "C" fn lime_model_end(ptr: *mut Model) {
     if !ptr.is_null() {
         let model = unsafe { &mut *ptr };
         if !boundary(false, || model.end().is_ok()) {
@@ -115,7 +115,7 @@ unsafe extern "C" fn dime_model_end(ptr: *mut Model) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_lookup(
+unsafe extern "C" fn lime_model_lookup(
     ptr: *mut Model,
     context: Text,
     word: Text,
@@ -129,7 +129,7 @@ unsafe extern "C" fn dime_model_lookup(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_scan(
+unsafe extern "C" fn lime_model_scan(
     ptr: *mut Model,
     context: Text,
     head: Text,
@@ -184,19 +184,19 @@ unsafe extern "C" fn dime_model_scan(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_free_rows(ptr: *mut Batch) {
+unsafe extern "C" fn lime_model_free_rows(ptr: *mut Batch) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_add(ptr: *mut Model, reading: Text, word: Text) -> i32 {
+unsafe extern "C" fn lime_model_add(ptr: *mut Model, reading: Text, word: Text) -> i32 {
     call(ptr, false, |m| m.add(reading.units(), word.units()))
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_learn(
+unsafe extern "C" fn lime_model_learn(
     ptr: *mut Model,
     data: *const Pair,
     count: usize,
@@ -216,7 +216,7 @@ unsafe extern "C" fn dime_model_learn(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_sync(
+unsafe extern "C" fn lime_model_sync(
     ptr: *mut Model,
     head: Text,
     data: *const Text,
@@ -235,13 +235,13 @@ unsafe extern "C" fn dime_model_sync(
 
 #[cfg(feature = "model-tests")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_clear(ptr: *mut Model) -> i32 {
+unsafe extern "C" fn lime_model_clear(ptr: *mut Model) -> i32 {
     call(ptr, false, Model::clear)
 }
 
 #[cfg(feature = "model-tests")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn dime_model_number(ptr: *mut Model, sql: *const std::ffi::c_char) -> i32 {
+unsafe extern "C" fn lime_model_number(ptr: *mut Model, sql: *const std::ffi::c_char) -> i32 {
     let mut result = -1;
     call(ptr, false, |m| {
         result = m.db.number(unsafe { std::ffi::CStr::from_ptr(sql) })?;

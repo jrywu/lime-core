@@ -7,7 +7,7 @@ impl Fixture {
     fn new() -> Self {
         static ID: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "dime-測試-{}-{}",
+            "lime-測試-{}-{}",
             std::process::id(),
             ID.fetch_add(1, Ordering::Relaxed)
         ));
