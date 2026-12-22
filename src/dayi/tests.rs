@@ -141,6 +141,15 @@ fn the_two_key_code() {
     }
 }
 
+// Two source rows of one character can have the same two-key code. Each row keeps the value.
+#[test]
+fn duplicate_two_key_codes_stay() {
+    let tmp = Fixture::new();
+    let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
+    store(&mut model, V1, &pairs(&[("ant", "你"), ("at", "你")])).unwrap();
+    assert_eq!(text(&mut model, SHORT), "1ant你0=at,2at你0=at");
+}
+
 #[test]
 fn an_upgrade_fills_the_two_key_code() {
     let tmp = Fixture::new();
