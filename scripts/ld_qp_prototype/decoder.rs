@@ -763,6 +763,54 @@ fn taps(m: &Model) {
     println!("taps {:.1} s", start.elapsed().as_secs_f64());
 }
 
+// Different ways to save keys: two-key codes for Dayi, short codes for Array.
+fn code_sets(m: &Model) {
+    let start = Instant::now();
+    for set in read("sets.tsv") {
+        let t = Table::load(&format!("set{}.tsv", set[0]), false, m);
+        println!("\n== {}", set[1]);
+        let mut groups: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
+        for r in read(&format!("set{}_sample.tsv", set[0])) {
+            groups.entry(r[0].clone()).or_default().push(r);
+        }
+        let bonus = if set[1].starts_with("phonetic") { 0.75 } else { 0.0 };
+        for (name, list) in groups {
+            let text = name == "sentences" || name == "passage";
+            let mut ranks: BTreeMap<usize, Ranks> = BTreeMap::new();
+            let (mut sum, mut chars, mut right, mut ways) = (Taps::default(), 0, 0, vec![]);
+            for (i, r) in list.iter().enumerate() {
+                let codes = &r[2..];
+                let input = codes.concat();
+                let paths = decode(m, &t, &input, false, bonus);
+                let at = paths.iter().position(|p| *p.text == *r[1]).map_or(0, |i| i + 1);
+                for n in [0, codes.len()] {
+                    if n == 0 || !text {
+                        ranks.entry(n).or_default().0.push(at);
+                    }
+                }
+                ways.push(t.divisions(&input));
+                if text {
+                    // Characters of the first result at the right place. The number of characters can differ.
+                    right += paths.first().map_or(0, |p| p.text.chars().zip(r[1].chars()).filter(|(a, b)| a == b).count());
+                    chars += codes.len();
+                    sum.add(picks(m, &t, codes, &r[1], bonus));
+                } else if i % 4 == 0 {
+                    chars += codes.len();
+                    sum.add(picks(m, &t, codes, &r[1], bonus));
+                }
+            }
+            for (n, r) in &ranks {
+                println!("{name} length {}: {}", if *n == 0 { "all".into() } else { n.to_string() }, r.text());
+            }
+            if text {
+                println!("{name}: right characters in the first result={right} of {chars} ({:.1}%)", 100.0 * right as f64 / chars as f64);
+            }
+            println!("{name}: splits {}; {}", middle(ways), sum.text(chars));
+        }
+    }
+    println!("codes {:.1} s", start.elapsed().as_secs_f64());
+}
+
 fn main() {
     let start = Instant::now();
     let mut m = Model::load();
@@ -775,7 +823,10 @@ fn main() {
     if only.is_empty() || only == "taps" {
         taps(&m);
     }
-    if only == "boundary" || only == "taps" {
+    if only.is_empty() || only == "codes" {
+        code_sets(&m);
+    }
+    if only == "boundary" || only == "taps" || only == "codes" {
         return;
     }
     for (name, toneless, bonus) in [("phonetic", false, 0.75), ("phonetic", true, 0.75), ("dayi", false, 0.0), ("array", false, 0.0)] {
