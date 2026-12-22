@@ -90,12 +90,12 @@ On a touch keyboard, users usually do not type an end key for each code. The goa
 
 ### 2.3 Mode for each platform
 
-**The keyboard decides the mode (decided).** With a touch keyboard, 連打快拼 is active. With a physical keyboard, the choice of the user is active. Windows and Android use the same rule.
+**On Android, the keyboard decides the mode (decided).** With a touch keyboard, 連打快拼 is active. With a physical keyboard, the choice of the user is active. **On Windows, there is no automatic change for now (decided).** The choice of the user is active with each keyboard. The user can select 連打快拼 by hand. Section 8.4 gives the reason and the rules for later.
 
 | Platform | Keyboard | Mode |
 |---|---|---|
 | Windows (DIME) | Physical | The choice of the user in 重碼選字方式 |
-| Windows (DIME) | Touch | 連打快拼. Section 8.4 gives a main limit: Windows shows an English layout. |
+| Windows (DIME) | Touch | The choice of the user in 重碼選字方式. No automatic change for now. |
 | macOS (DIME) | Physical | 智慧選字 and 連打快拼 are choices |
 | Android (LIME) | Touch | 連打快拼 |
 | Android (LIME) | Physical keyboard attached | 智慧選字 is a choice |
@@ -581,7 +581,7 @@ So design B needs a second expected result for the writes and for the order. The
 
 ### 8.4 DIME with the Windows touch keyboard
 
-This section is a plan only. **Decided:** when the user types with the touch keyboard, 連打快拼 becomes active in DIME.
+**Decided: DIME does not change the mode automatically on Windows touch for now** (choice 3 below). The user can select 連打快拼 by hand in 重碼選字方式. The rest of this section is for later. It applies only when a usable touch keyboard exists.
 
 **Main limit: newer Windows versions ignore the touch layout of DIME.** DIME still supplies a layout: the classic Dayi layout for Dayi, the optimized phonetic layout for phonetic, and the default layout for the others (`CDIME::GetLayout`). [DIME issue 75](https://github.com/jrywu/DIME/issues/75) says that this worked in the Windows 10 time and does not work now. In [issue 358 of the Windows samples](https://github.com/microsoft/Windows-classic-samples/issues/358), another developer reports the same. It worked before version 1703. From version 1709, the touch keyboard shows only the English layout, and Windows does not ask the input method for its layout. Microsoft closed the issue without a fix. The results are:
 
@@ -589,13 +589,13 @@ This section is a plan only. **Decided:** when the user types with the touch key
 - Phonetic and Dayi also use the digit row and symbol keys. The default touch layout has them on another page. Each change of the page costs taps. So the tap numbers of section 9.4 do not apply to Windows touch.
 - 快拼 has the same problem. In phonetic, `1` (ㄅ), `2` (ㄉ), `5` (ㄓ), `8` (ㄚ), `9` (ㄞ), and `0` (ㄢ) can be first keys.
 
-| Choice (**open**) | What the user gets | Work and risk |
+| Choice | What the user gets | Work and risk |
 |---|---|---|
 | 1. Keep the Windows touch keyboard | The user selects the full layout with a digit row, if the Windows version has one. The keys have no phonetic or Dayi names. | Least work |
-| 2. A touch keyboard of DIME | Phonetic and Dayi keys with their names | Most work. It needs its own window, and tests in Store apps, protected fields, and elevated programs. |
-| 3. No automatic change on Windows until choice 1 or 2 is tested | The same as today | None now |
+| 2. A touch keyboard of DIME. It is a possible later project and is not decided. | Phonetic and Dayi keys with their names | Most work. It needs its own window, and tests in Store apps, protected fields, and elevated programs. |
+| **3. No automatic change on Windows for now (decided)** | The choice of the user in 重碼選字方式 | None now |
 
-**Test these two points first.** All other work depends on them:
+**Later, test these two points first.** All other touch work depends on them:
 
 1. Does the touch keyboard send its keys to DIME at all in current Windows 11?
 2. Can DIME see that the touch keyboard is open? DIME has no code for this today.
@@ -605,7 +605,7 @@ This section is a plan only. **Decided:** when the user types with the touch key
 | [`IFrameworkInputPane`](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-iframeworkinputpane) | It reports when the input pane opens and closes, and where it is. | Not tested in an input method |
 | [`GetCurrentInputMessageSource`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getcurrentinputmessagesource) | It reports the source of a message. Input from a program with UIAccess has the same value as input from hardware. So it is no safe way to recognize the touch keyboard. | Not tested in an input method |
 
-**Accepted by the owner:**
+**Rules for later (accepted by the owner).** They apply only when a usable touch keyboard exists:
 
 - Use the open touch keyboard as the signal, if the tests above permit it. Test `IFrameworkInputPane` first, in desktop apps, Store apps, and a process in an AppContainer.
 - Change the mode only when there is no unfinished input. If text or keys are open, finish or accept them first. The core must not guess.
@@ -831,13 +831,21 @@ These steps apply only after the owner approves the start of engine work. Phonet
 | 8 | Learning batch, one transaction | Area `learning`. Stop the process inside a transaction. Two processes at the same time. | 7 | Yes: bugs 1, 2, 5 to 7, 15 |
 | 9 | QP table and QP search | Place of a fixed phrase list, build time, two processes | 5, 8 | No |
 | 10 | 連打快拼 in DIME for phonetic | DIME test suite, 智慧選字 unchanged | 7 to 9 | Yes, through step 7 |
-| 11 | Windows touch keyboard, tests only: do its keys arrive in DIME, and can DIME see that it is open? Then the owner selects a choice of section 8.4. | Windows 11, in a desktop app, a Store app, and an AppContainer | 10 | No |
-| 12 | Automatic change to 連打快拼 on Windows touch, if step 11 permits it | Open and close the touch keyboard during input. A physical key while it is open. A private field. The saved setting does not change. | 11 | No |
-| 13 | LD for Dayi, and then for Array with short codes | New cases for short codes and for a CIN file | 5, 7, 8 | Yes, through step 7 |
-| 14 | Dayi 二碼模式, with the engine of 智慧選字 | The tests of LIME_CORE_DAYI2.md, section 6 | The values in `code3r` | No |
-| 15 | SQLite provider for Android and iOS. `ngram` in the LIME database. | The same cases on each platform | 6 | No |
-| 16 | LIME Android behind a switch | LIME tests, count of taps | 8, 9, 15 | Yes |
-| 17 | LIME iOS with the outbox | Hot and cold tests, with and without Full Access. The cases must run on iOS first. | 16 | Yes |
+| 11 | LD for Dayi, and then for Array with short codes | New cases for short codes and for a CIN file | 5, 7, 8 | Yes, through step 7 |
+| 12 | Dayi 二碼模式, with the engine of 智慧選字 | The tests of LIME_CORE_DAYI2.md, section 6 | The values in `code3r` | No |
+| 13 | SQLite provider for Android and iOS. `ngram` in the LIME database. | The same cases on each platform | 6 | No |
+| 14 | LIME Android behind a switch | LIME tests, count of taps | 8, 9, 13 | Yes |
+| 15 | LIME iOS with the outbox | Hot and cold tests, with and without Full Access. The cases must run on iOS first. | 14 | Yes |
+
+### Later: Windows touch keyboard
+
+These steps are not in the current order. They start only after a new decision of the owner.
+
+| Step | Content | Test | Depends on |
+|---|---|---|---|
+| L1 | Tests only: do the keys of the touch keyboard arrive in DIME, and can DIME see that it is open? | Windows 11, in a desktop app, a Store app, and an AppContainer | 10 |
+| L2 | A usable touch keyboard: choice 1 or choice 2 of section 8.4 | The tests of the selected choice | L1 |
+| L3 | Automatic change to 連打快拼 on Windows touch, with the rules of section 8.4 | Open and close the touch keyboard during input. A physical key while it is open. A private field. The saved setting does not change. | L2 |
 
 ## 12. Decisions
 
@@ -858,7 +866,8 @@ All decisions are from 2026-12-22.
 | 9 | Array keeps its short codes. It gets no first-and-last-key rule. |
 | 10 | LIME fixes its bugs first. lime-core then copies the fixed behavior. |
 | 11 | For LD, QP, and 二碼模式, this phase is design and measurement only, without engine code. The values in `code3r` of the Dayi table are approved work. |
-| 12 | The keyboard decides the mode. When the user types with the touch keyboard in DIME, 連打快拼 becomes active. With a physical keyboard, DIME uses the choice of the user in 重碼選字方式. Windows and Android use the same rule. |
+| 12 | On Android, the keyboard decides the mode: 連打快拼 with a touch keyboard, and the choice of the user with a physical keyboard. |
+| 13 | On Windows, DIME does not change to 連打快拼 automatically on touch for now. The user can select 連打快拼 by hand in 重碼選字方式. This replaces the earlier decision for an automatic change. A touch keyboard of DIME is not decided. |
 
 ### Proposals that the owner accepted
 
@@ -870,27 +879,32 @@ All decisions are from 2026-12-22.
 | 4 | A learned phrase is stored as text, without a code. | One use helps all input methods, LD, and QP. | 5.5, 6.2 |
 | 5 | 滿碼自動上字 and 打字時同步組字 are grey in 連打快拼. Space takes the first result. | The mode has no end at one code. | 8.1 |
 | 6 | Build phonetic first. | It has the most difficult search, and it tests all parts. | 11 |
-| 7 | On Windows touch, the mode changes only when no input is unfinished. A physical key returns to the normal mode for the next input. | The core never guesses, and no input is lost. | 8.4 |
-| 8 | The automatic change does not write the saved setting. A setting can turn off the change. | The choice of the user stays. | 8.4 |
-| 9 | On touch, the candidate window has larger rows, selection by tap, and a place that the touch keyboard does not cover. | The user selects with a finger. | 8.4 |
+| 7 | For later: on Windows touch, the mode changes only when no input is unfinished. A physical key returns to the normal mode for the next input. | The core never guesses, and no input is lost. | 8.4 |
+| 8 | For later: the automatic change does not write the saved setting. A setting can turn off the change. | The choice of the user stays. | 8.4 |
+| 9 | For later: on Windows touch, the candidate window has larger rows, selection by tap, and a place that the touch keyboard does not cover. | The user selects with a finger. | 8.4 |
 
 ### Open questions
 
 | No. | Question | Recommendation |
 |---|---|---|
-| 1 | Which choice of section 8.4 applies to the Windows touch keyboard? | None before the two tests of that section |
-| 2 | What does Dayi do on Windows touch if 二碼模式 is on? | Open. 二碼模式 also needs no end key. |
-| 3 | Is the automatic change on Windows touch on by default? | On |
-| 4 | Do the Windows touch layouts send all keys that Array and the generic input method need? | Test it with step 11. |
-| 5 | What can a user do in 二碼模式 for a character that is far down in the list? | Show more results first. A key that switches to the full code for one character is possible later. |
-| 6 | How does 二碼模式 work with a Dayi CIN file of the user? | DIME reads this file directly (decided). It calculates the two-key codes in memory (proposal in LIME_CORE_DAYI2.md, section 3.5). |
-| 7 | What is the name of the fourth choice for Dayi and Array, which have no 快拼? | 連打 |
-| 8 | Do phrase rows of existing tables stay as direct matches? | Yes. The model does not contain many phrases of `dayiunip` and `hs`. |
-| 9 | Which phrases does 快拼 show? | Learned phrases first, then built-in phrases of three or more characters. Two characters only after a real base score. |
-| 10 | Can the model builder of DIME give each phrase a real base score and an empty-context row? | Yes. Without this, 你好 has only the lowest score. |
-| 11 | Does the core complete unfinished phrases? | Yes, after step 6. It saves about two taps for each known phrase. |
-| 12 | Which platform is first? | Core tests on Windows, then phonetic LD in DIME, which needs no mobile SQLite provider. LIME Android follows. |
-| 13 | Must a new LIME database stay readable for old LIME versions? | Yes for the characters and the old rows. New phrases are not visible there. |
-| 14 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
-| 15 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
-| 16 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
+| 1 | What can a user do in 二碼模式 for a character that is far down in the list? | Show more results first. A key that switches to the full code for one character is possible later. |
+| 2 | How does 二碼模式 work with a Dayi CIN file of the user? | DIME reads this file directly (decided). It calculates the two-key codes in memory (proposal in LIME_CORE_DAYI2.md, section 3.5). |
+| 3 | What is the name of the fourth choice for Dayi and Array, which have no 快拼? | 連打 |
+| 4 | Do phrase rows of existing tables stay as direct matches? | Yes. The model does not contain many phrases of `dayiunip` and `hs`. |
+| 5 | Which phrases does 快拼 show? | Learned phrases first, then built-in phrases of three or more characters. Two characters only after a real base score. |
+| 6 | Can the model builder of DIME give each phrase a real base score and an empty-context row? | Yes. Without this, 你好 has only the lowest score. |
+| 7 | Does the core complete unfinished phrases? | Yes, after step 6. It saves about two taps for each known phrase. |
+| 8 | Which platform is first? | Core tests on Windows, then phonetic LD in DIME, which needs no mobile SQLite provider. LIME Android follows. |
+| 9 | Must a new LIME database stay readable for old LIME versions? | Yes for the characters and the old rows. New phrases are not visible there. |
+| 10 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
+| 11 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
+| 12 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
+
+### Open questions for later: Windows touch keyboard
+
+| No. | Question | Recommendation |
+|---|---|---|
+| L1 | Is choice 1 or choice 2 of section 8.4 usable? | Decide after step L1. |
+| L2 | What does Dayi do on Windows touch if 二碼模式 is on? | Open. 二碼模式 also needs no end key. |
+| L3 | Is the automatic change on Windows touch on by default? | On |
+| L4 | Do the Windows touch layouts send all keys that Array and the generic input method need? | Test it with step L1. |
