@@ -605,14 +605,14 @@ This section is a plan only. **Decided:** when the user types with the touch key
 | [`IFrameworkInputPane`](https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-iframeworkinputpane) | It reports when the input pane opens and closes, and where it is. | Not tested in an input method |
 | [`GetCurrentInputMessageSource`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getcurrentinputmessagesource) | It reports the source of a message. Input from a program with UIAccess has the same value as input from hardware. So it is no safe way to recognize the touch keyboard. | Not tested in an input method |
 
-**Proposals:**
+**Accepted by the owner:**
 
-- Use the open touch keyboard as the signal. Test `IFrameworkInputPane` first, in desktop apps, Store apps, and a process in an AppContainer.
+- Use the open touch keyboard as the signal, if the tests above permit it. Test `IFrameworkInputPane` first, in desktop apps, Store apps, and a process in an AppContainer.
 - Change the mode only when there is no unfinished input. If text or keys are open, finish or accept them first. The core must not guess.
 - If the user types on a physical keyboard while the touch keyboard is open, use the mode of the physical keyboard for the next input.
 - The change is temporary. It does not write the saved setting.
 - The candidate window needs larger rows for a finger, a tap to select, and a place that the touch keyboard does not cover.
-- A setting can turn off the automatic change.
+- A setting can turn off the automatic change. Its initial value is **open**. The recommendation is on.
 
 **A Store app needs its own data path.** In an AppContainer, DIME cannot open the personal `lime.db`. It uses the read-only model of the installation there, and it reads the Dayi table from the file. So 連打快拼 needs the tables and the QP index in a form that this process can read, or it must work without them.
 
@@ -870,6 +870,9 @@ All decisions are from 2026-12-22.
 | 4 | A learned phrase is stored as text, without a code. | One use helps all input methods, LD, and QP. | 5.5, 6.2 |
 | 5 | 滿碼自動上字 and 打字時同步組字 are grey in 連打快拼. Space takes the first result. | The mode has no end at one code. | 8.1 |
 | 6 | Build phonetic first. | It has the most difficult search, and it tests all parts. | 11 |
+| 7 | On Windows touch, the mode changes only when no input is unfinished. A physical key returns to the normal mode for the next input. | The core never guesses, and no input is lost. | 8.4 |
+| 8 | The automatic change does not write the saved setting. A setting can turn off the change. | The choice of the user stays. | 8.4 |
+| 9 | On touch, the candidate window has larger rows, selection by tap, and a place that the touch keyboard does not cover. | The user selects with a finger. | 8.4 |
 
 ### Open questions
 
@@ -877,7 +880,7 @@ All decisions are from 2026-12-22.
 |---|---|---|
 | 1 | Which choice of section 8.4 applies to the Windows touch keyboard? | None before the two tests of that section |
 | 2 | What does Dayi do on Windows touch if 二碼模式 is on? | Open. 二碼模式 also needs no end key. |
-| 3 | Is the automatic change on Windows touch on by default? | Open. Decide after the tests. |
+| 3 | Is the automatic change on Windows touch on by default? | On |
 | 4 | Do the Windows touch layouts send all keys that Array and the generic input method need? | Test it with step 11. |
 | 5 | What can a user do in 二碼模式 for a character that is far down in the list? | Show more results first. A key that switches to the full code for one character is possible later. |
 | 6 | How does 二碼模式 work with a Dayi CIN file of the user? | DIME reads this file directly (decided). It calculates the two-key codes in memory (proposal in LIME_CORE_DAYI2.md, section 3.5). |
