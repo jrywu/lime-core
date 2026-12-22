@@ -147,6 +147,8 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 25 | Dayi 二碼模式: each character has two keys, the first and the last key of its code. | Decided (section 4.6) |
 | 26 | Dayi 二碼模式: two keys need no end key. A character with a one-key code uses this key and then Space. With no open code, Space adds a blank. | Decided ([LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md), section 2) |
 | 27 | Array has no first-and-last-key rule and no QP. LD treats a short code as one more code of the character. | First part decided. Second part proposal (section 4.7). |
+| 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
+| 29 | A learning batch belongs to one input and to its table. A change of the table ends the open phrase. | Same as the LIME fix of 2026-12-23 |
 
 ## 4. How each input method saves keys
 
