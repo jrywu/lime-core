@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +15,16 @@ pub struct Entry {
     pub base: f64,
     pub uses: i32,
     pub order: i32,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            base: -100.0,
+            uses: 0,
+            order: 0,
+        }
+    }
 }
 
 impl Entry {
@@ -32,7 +42,7 @@ pub type Rows = Vec<(Vec<u16>, Entry)>;
 pub struct Model {
     pub db: Connection,
     pub valid: bool,
-    read_only: bool,
+    pub(crate) read_only: bool,
     version: i32,
     cache: HashMap<(Vec<u16>, Vec<u16>), Entry>,
 }
@@ -141,11 +151,7 @@ impl Model {
         let entry = if stmt.next()? {
             Entry::read(&stmt, 0)
         } else {
-            Entry {
-                base: -100.0,
-                uses: 0,
-                order: 0,
-            }
+            Entry::default()
         };
         self.cache.insert(key, entry);
         Ok(entry)

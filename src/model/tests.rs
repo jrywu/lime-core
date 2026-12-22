@@ -1,10 +1,10 @@
 ﻿use super::*;
 use std::path::PathBuf;
 
-struct Fixture(PathBuf);
+pub(crate) struct Fixture(PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static ID: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "lime-測試-{}-{}",
@@ -15,11 +15,11 @@ impl Fixture {
         Self(dir)
     }
 
-    fn path(&self, name: &str) -> String {
+    pub(crate) fn path(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_string()
     }
 
-    fn database(&self, name: &str) -> String {
+    pub(crate) fn database(&self, name: &str) -> String {
         let path = self.path(name);
         File::create_new(&path).unwrap();
         let db = Connection::open(&path, false).unwrap();

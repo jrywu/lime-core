@@ -14,7 +14,7 @@ The decisions below are later than the first version of this document. The text 
 
 - The Rust core is in this repository, [lime-core](https://github.com/jrywu/lime-core). DIME includes it as a Git submodule at `src/rust`. The crate is `lime_core`. All exported names use the `lime_` prefix.
 - The change from `Phrase.db` to `lime.db` is a separate first step. The DIME installer renames the file and keeps the learned data. This replaces the earlier plan to start with a fresh `lime.db` and to reset the learning in `Phrase.db`. This step is planned.
-- The generated Dayi three-code shortcuts become the `dayi` table in `lime.db`. The table uses the LIME schema. DIME generates the table one time. This replaces the separate trial database. This step is planned.
+- The generated Dayi three-code shortcuts become the `dayi` table in `lime.db`. The table uses the LIME schema. DIME generates the table one time. This replaces the separate trial database. DIME 2.0 implements this step on its development branch.
 
 ## 1. What the platforms share
 
@@ -311,7 +311,7 @@ Measure prediction quality on shortcuts absent from the learned mapping tables. 
 
 ### SQLite dictionaries
 
-Move the generated Dayi three-code shortcuts to the [`dayi` table in `lime.db`](RUST_CORE.md#dayi-shortcut-table). This work is planned. Use LIME’s `dayi` schema and generate the table one time. Keep all native lookups in Windows TTS. Compare candidate order and lookup time with the existing implementation.
+Move the generated Dayi three-code shortcuts to the [`dayi` table in `lime.db`](RUST_CORE.md#dayi-shortcut-table). DIME 2.0 implements this work on its development branch. Use LIME’s `dayi` schema and generate the table one time. Keep all native lookups in Windows TTS. Compare candidate order and lookup time with the existing implementation.
 
 Use SQLite for runtime dictionary lookup. Accept CIN as an import and export format. Support [LIME’s portable dictionary format](https://github.com/lime-ime/limeime/blob/be9fa5adf4600e74829076775bfd1ed3b8d1eb41/docs/LIMEDB_SPEC.md) and verified legacy archives. Open the extracted SQLite database after validating its format and expected tables.
 

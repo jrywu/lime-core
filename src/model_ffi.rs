@@ -128,6 +128,37 @@ unsafe extern "C" fn lime_model_lookup(
     })
 }
 
+// An empty result has no batch. Leave the output unchanged.
+unsafe fn publish(mut storage: Rows, data: *mut *const Row, count: *mut usize) -> *mut Batch {
+    if storage.is_empty() {
+        return null_mut();
+    }
+    // Visitors may start a second scan. Each batch owns its strings independently.
+    let rows: Vec<_> = storage
+        .iter_mut()
+        .map(|(word, entry)| {
+            let len = word.len();
+            word.push(0);
+            Row {
+                word: Text {
+                    data: word.as_ptr(),
+                    len,
+                },
+                entry: *entry,
+            }
+        })
+        .collect();
+    let result = Box::new(Batch {
+        _storage: storage,
+        rows,
+    });
+    unsafe {
+        data.write(result.rows.as_ptr());
+        count.write(result.rows.len());
+    }
+    Box::into_raw(result)
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_scan(
     ptr: *mut Model,
@@ -139,7 +170,7 @@ unsafe extern "C" fn lime_model_scan(
 ) -> *mut Batch {
     let mut batch = null_mut();
     call(ptr, complete == 0, |m| {
-        let mut storage = if complete == 0 {
+        let storage = if complete == 0 {
             m.scan(context.units(), head.units())?
         } else {
             #[cfg(feature = "model-tests")]
@@ -151,33 +182,7 @@ unsafe extern "C" fn lime_model_scan(
                 return Err(1);
             }
         };
-        if storage.is_empty() {
-            return Ok(());
-        }
-        // Visitors may start a second scan. Each batch owns its strings independently.
-        let rows: Vec<_> = storage
-            .iter_mut()
-            .map(|(word, entry)| {
-                let len = word.len();
-                word.push(0);
-                Row {
-                    word: Text {
-                        data: word.as_ptr(),
-                        len,
-                    },
-                    entry: *entry,
-                }
-            })
-            .collect();
-        let result = Box::new(Batch {
-            _storage: storage,
-            rows,
-        });
-        unsafe {
-            data.write(result.rows.as_ptr());
-            count.write(result.rows.len());
-        }
-        batch = Box::into_raw(result);
+        batch = unsafe { publish(storage, data, count) };
         Ok(())
     });
     batch
@@ -231,6 +236,58 @@ unsafe extern "C" fn lime_model_sync(
         let suffixes: Vec<_> = input.iter().map(Text::units).collect();
         m.sync(head.units(), &suffixes)
     })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_ready(ptr: *mut Model, version: Text) -> i32 {
+    call(ptr, false, |m| {
+        if m.dayi_ready(version.units()) {
+            Ok(())
+        } else {
+            Err(1)
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_store(
+    ptr: *mut Model,
+    version: Text,
+    source: Text,
+    data: *const Pair,
+    count: usize,
+) -> i32 {
+    call(ptr, false, |m| {
+        let input = if count == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(data, count) }
+        };
+        let rows: Vec<_> = input
+            .iter()
+            .map(|p| (p.context.units(), p.word.units()))
+            .collect();
+        m.dayi_store(version.units(), source.units(), &rows)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_lookup(
+    ptr: *mut Model,
+    version: Text,
+    code: Text,
+    current: *mut i32,
+    data: *mut *const Row,
+    count: *mut usize,
+) -> *mut Batch {
+    let mut batch = null_mut();
+    let found = call(ptr, false, |m| {
+        let rows = m.dayi_lookup(version.units(), code.units())?.ok_or(1)?;
+        batch = unsafe { publish(rows, data, count) };
+        Ok(())
+    });
+    unsafe { current.write(found) };
+    batch
 }
 
 #[cfg(feature = "model-tests")]

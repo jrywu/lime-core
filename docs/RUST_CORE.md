@@ -6,7 +6,7 @@ The decisions below are later than the first version of this document. The text 
 
 - The Rust core is in this repository, [lime-core](https://github.com/jrywu/lime-core). DIME includes it as a Git submodule at `src/rust`. The crate is `lime_core`. All exported names use the `lime_` prefix.
 - The change from `Phrase.db` to `lime.db` is a separate first step. The DIME installer renames the file and keeps the learned data. This replaces the earlier plan to start with a fresh `lime.db` and to reset the learning in `Phrase.db`. This step is planned.
-- The generated Dayi three-code shortcuts become the `dayi` table in `lime.db`. The table uses the LIME schema. DIME generates the table one time. This replaces the separate trial database. This step is planned.
+- The generated Dayi three-code shortcuts become the `dayi` table in `lime.db`. The table uses the LIME schema. DIME generates the table one time. This replaces the separate trial database. The store and lookup functions are in [src/dayi.rs](../src/dayi.rs).
 
 ## Decision
 
@@ -241,7 +241,7 @@ Upgrade LIME v105 in place under its existing `lime.db` name. Retain IM tables, 
 
 ### Dayi shortcut table
 
-This work is planned. Move the in-memory dictionary of generated Dayi shortcuts (`_dayiShortcuts`) to the `dayi` table in `lime.db`. Generate the table one time. This table replaces the separate trial database of the earlier plan. Keep the Windows Table Text Service (TTS) reader for all native mappings, including the original four-code entries.
+This work is implemented on the DIME 2.0 development branch. The core stores and reads the table in [src/dayi.rs](../src/dayi.rs). DIME generates the rows. The work moved the in-memory dictionary of generated Dayi shortcuts (`_dayiShortcuts`) to the `dayi` table in `lime.db`. Generate the table one time. This table replaces the separate trial database of the earlier plan. Keep the Windows Table Text Service (TTS) reader for all native mappings, including the original four-code entries.
 
 For example, TTS supplies `1fg. → 詩`. The shortcut dictionary adds `1f. → 詩`. Only the second mapping goes into the `dayi` table.
 
@@ -382,7 +382,7 @@ Use one installation path for local files and downloads. Follow LIME’s [Androi
 | 6. Common DBServer | For DIME 2.0, rename `Phrase.db` to `lime.db` and initialize fresh DIME profiles. Then add backup, recovery, and restore. Later, upgrade existing LIME profiles and add versioned updates, download, and import. | The maintenance cases listed for 2.0 pass before that release. Verify that the rename keeps the learned data. All cases in section 5 pass at the end of this stage. |
 | 7. Other clients | Connect macOS, Android, and iOS to the same store and maintenance workflow. | Each client retains its own test suite and passes the shared behavioral cases that apply to it. |
 
-Create the [Dayi shortcut table](#dayi-shortcut-table) once Rust can query SQLite. This work is planned.
+Create the [Dayi shortcut table](#dayi-shortcut-table) once Rust can query SQLite. This work is implemented on the DIME 2.0 development branch.
 
 Run the full existing suite at each Windows stage. Focused tests shorten diagnosis but cannot replace the full run. Stop at the first unexplained difference. If the reference has a defect, record it separately and keep the migration behavior unchanged.
 

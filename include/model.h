@@ -23,6 +23,12 @@ void lime_model_free_rows(Batch*);
 int lime_model_add(Model*, Text reading, Text word);
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
+// Generated Dayi shortcuts. Each Pair holds the code and the word in source order.
+// The version starts with "dime-shortcut-" and identifies the source text.
+int lime_model_dayi_ready(Model*, Text version);
+int lime_model_dayi_store(Model*, Text version, Text source, const Pair*, size_t count);
+// Sets current to 0 if the table is missing or has a different version.
+Batch* lime_model_dayi_lookup(Model*, Text version, Text code, int* current, const Row**, size_t*);
 #ifdef LIME_UNIT_TESTING
 int lime_model_clear(Model*);
 int lime_model_number(Model*, const char* sql);
