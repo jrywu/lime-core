@@ -229,7 +229,8 @@ The `dayi` table in `lime.db` holds the full Windows Dayi table and the generate
 - The `im` rows `native` and `amount` hold the number of source rows and the number of source rows and shortcuts together. LIME ignores the title `native`. The `im` table also holds the source name, the keys, the key names, the time, and the version.
 - The rows and the version are in one transaction. An interrupted import leaves the previous state.
 - A new version replaces all imported rows. This rule includes the former tables with a `dime-shortcut-` version, which held only the shortcuts. A nonzero `score` stays if the same mapping remains. Rows that the user added stay. The language model and the personal learning do not change.
-- A `dayi` table without a host version belongs to the user. The store does not change it.
+- An empty table needs an import, also if its version is current.
+- A `dayi` table with rows and without a host version belongs to the user. The store does not change it.
 
 LIME reads the shortcuts as usual mappings. An exact search in LIME sorts by score and then by `_id`, so the shortcuts follow the source mappings of the same code. A prefix search and a reverse lookup in LIME also show the shortcut rows. DIME excludes them from these searches.
 

@@ -141,6 +141,38 @@ fn the_two_key_code() {
     }
 }
 
+#[test]
+fn the_rule_number_decides_without_the_source() {
+    for (version, expected) in [
+        ("dime-dayi-2-490111-0d", Some(2)),
+        ("dime-dayi-12-1-2", Some(12)),
+        ("dime-dayi-2", Some(2)),
+        ("dime-dayi-", Some(0)),
+        ("dime-shortcut-1-9-00", Some(0)),
+        ("2015", None),
+        ("", None),
+    ] {
+        assert_eq!(rule(&wide(version)), expected, "{version}");
+    }
+    let tmp = Fixture::new();
+    let mut model = Model::open(&tmp.database("lime.db"), "", false, false).unwrap();
+    assert_eq!(model.dayi_rule(2), State::Outdated);
+    store(&mut model, "dime-dayi-2-1-0a", &pairs(&[("abc", "中")])).unwrap();
+    for (wanted, expected) in [(1, State::Ready), (2, State::Ready), (3, State::Outdated)] {
+        assert_eq!(model.dayi_rule(wanted), expected);
+    }
+    // An empty table needs an import, although its version is current.
+    model.db.execute(c"DELETE FROM dayi", &[]).unwrap();
+    assert_eq!(model.dayi_rule(2), State::Outdated);
+    assert_eq!(model.dayi_state(&wide("dime-dayi-2-1-0a")), State::Outdated);
+    store(&mut model, "dime-dayi-2-1-0a", &pairs(&[("abc", "中")])).unwrap();
+    assert_eq!(words(&mut model, "dime-dayi-2-1-0a", "abc").unwrap(), ["中"]);
+    model.db.execute(c"UPDATE im SET desc='2015' WHERE title='version'", &[]).unwrap();
+    assert_eq!(model.dayi_rule(2), State::Reserved);
+    model.db.execute(c"DELETE FROM im", &[]).unwrap();
+    assert_eq!(model.dayi_rule(2), State::Reserved);
+}
+
 // Two source rows of one character can have the same two-key code. Each row keeps the value.
 #[test]
 fn duplicate_two_key_codes_stay() {

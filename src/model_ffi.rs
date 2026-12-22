@@ -253,9 +253,16 @@ unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_dayi_state(ptr: *mut Model, version: Text) -> i32 {
+    dayi_state(ptr, |m| m.dayi_state(version.units()))
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_rule(ptr: *mut Model, rule: u32) -> i32 {
+    dayi_state(ptr, |m| m.dayi_rule(rule))
+}
+fn dayi_state(ptr: *mut Model, read: impl FnOnce(&mut Model) -> State) -> i32 {
     let mut state = State::Reserved;
     call(ptr, false, |m| {
-        state = m.dayi_state(version.units());
+        state = read(m);
         Ok(())
     });
     match state {

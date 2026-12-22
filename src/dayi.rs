@@ -99,25 +99,34 @@ fn version(db: &mut Connection) -> Result<Option<Vec<u16>>> {
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
 }
 
-fn from_host(version: &[u16]) -> bool {
-    [VERSION_PREFIX, SHORTCUT_PREFIX]
-        .iter()
-        .any(|prefix| version.starts_with(&wide(prefix)))
+/// The rule number in a version from the host, for example 2 in `dime-dayi-2-...`.
+/// The former shortcut table has rule 0. A table of the user has no rule.
+fn rule(version: &[u16]) -> Option<u32> {
+    let version = String::from_utf16_lossy(version);
+    if version.starts_with(SHORTCUT_PREFIX) {
+        return Some(0);
+    }
+    let number = version.strip_prefix(VERSION_PREFIX)?;
+    let end = number.find(|c: char| !c.is_ascii_digit()).unwrap_or(number.len());
+    Some(number[..end].parse().unwrap_or(0))
 }
 
 fn exists(db: &Connection, name: &std::ffi::CStr) -> Result<bool> {
     Ok(db.number(name)? != 0)
 }
 
-fn state(db: &mut Connection, wanted: &[u16]) -> Result<State> {
+fn state(db: &mut Connection, current: impl Fn(&[u16]) -> bool) -> Result<State> {
     let table = exists(db, c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dayi'")?;
     let metadata = exists(db, c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='im'")?;
     let found = if metadata { version(db)? } else { None };
+    // An empty table needs an import, also if its version is current.
+    if !table || !exists(db, c"SELECT EXISTS(SELECT 1 FROM dayi)")? {
+        return Ok(State::Outdated);
+    }
     Ok(match found {
-        Some(found) if table && found == wanted => State::Ready,
-        Some(found) if from_host(&found) => State::Outdated,
-        _ if table && exists(db, c"SELECT EXISTS(SELECT 1 FROM dayi)")? => State::Reserved,
-        _ => State::Outdated,
+        Some(found) if current(&found) => State::Ready,
+        Some(found) if rule(&found).is_some() => State::Outdated,
+        _ => State::Reserved,
     })
 }
 
@@ -132,7 +141,7 @@ pub struct Import<'a> {
 
 // The caller owns the transaction.
 fn fill(db: &mut Connection, import: &Import) -> Result<()> {
-    match state(db, import.version)? {
+    match state(db, |found| found == import.version)? {
         State::Ready => return Ok(()), // Another process finished first.
         State::Reserved => return Err(19),
         State::Outdated => {}
@@ -205,7 +214,13 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
 
 impl Model {
     pub fn dayi_state(&mut self, wanted: &[u16]) -> State {
-        state(&mut self.db, wanted).unwrap_or(State::Reserved)
+        state(&mut self.db, |found| found == wanted).unwrap_or(State::Reserved)
+    }
+
+    /// Check only the rule number. The host then does not need its source text.
+    /// A table with a newer rule is ready.
+    pub fn dayi_rule(&mut self, wanted: u32) -> State {
+        state(&mut self.db, |found| rule(found) >= Some(wanted)).unwrap_or(State::Reserved)
     }
 
     /// Replace the table in one transaction. A failure keeps the previous rows.

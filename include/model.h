@@ -28,6 +28,8 @@ int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // and identifies the source text. The metadata holds titles and values for the im table.
 // State: 1 ready, 0 missing or outdated, -1 a user table or an unavailable database.
 int lime_model_dayi_state(Model*, Text version);
+// The same result for the rule number N in "dime-dayi-N-", without the source text.
+int lime_model_dayi_rule(Model*, unsigned int rule);
 int lime_model_dayi_store(Model*, Text version, const Pair* metadata, size_t metadataCount,
     const Pair* rows, size_t count, size_t native);
 // Search: 0 exact code, 1 exact code of a shortcut, 2 code pattern with * and ?, 3 word.
