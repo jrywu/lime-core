@@ -79,6 +79,10 @@ If the text is too long for the line, the core sends the first part.
 - Digits are code keys. They select a candidate only on the numeric keypad, or after Down opens a hidden list.
 - Down shows the next page. After the last page, it shows the first page. Up shows the previous page. These keys need no Ctrl or Shift, and CapsLock must be off. On the first page, Up offers codes that are easy to confuse with the typed code.
 - A selected candidate stays fixed when the core calculates the text again.
+- A selection does not move the insertion point.
+- A selected phrase of two or more characters gets a phrase boundary on each side, if it does not start the text.
+- Each change of the text or the insertion point shows the first page.
+- A selection teaches the core at once. Enter also teaches the core each part of the text that has no selected candidate.
 
 ### 2.4 Punctuation
 
@@ -163,7 +167,7 @@ Four codes also belong to a character in the Windows table:
 | `mm` | 、 | 霈 |
 | `jm` | ？ | 肺 |
 
-**Proposal:** the mark is first, and the character is in the same list. For `jm`, the order needs a check with the product, because 肺 is a usual character.
+The mark is first, and the character is in the same list (**decided**). The single keys give the same marks.
 
 ### 3.5 Which table the mode uses
 
@@ -228,6 +232,6 @@ The weak point is names and other phrases that the model does not contain. The e
 | No. | Question | Recommendation |
 |---|---|---|
 | 1 | Does DIME need the settings for the maximum number of keys and for Space after each code? | No. The full-code mode covers them. |
-| 2 | Which is first for `,m`, `.m`, `mm`, and `jm`: the mark or the character? | The mark. Check it with the product. |
+| 2 | Which is first for `,m`, `.m`, `mm`, and `jm`: the mark or the character? | Decided: the mark. |
 | 3 | Which behavior does LIME need on touch? | Conversion after the second key, and one tap to select. |
-| 4 | Does the product learn from text that the user accepts without a selection? | Check the manual or the product. |
+| 4 | Does the product learn from text that the user accepts without a selection? | Decided: yes, when Enter sends the text (section 2.3). |
