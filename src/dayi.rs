@@ -1,7 +1,8 @@
 ﻿//! The Dayi table in the LIME v105 `dayi` table. The host supplies the rows and their version.
 //! The native rows are first, in source order. The generated shortcuts follow them.
 //! The version row commits with the data, so an interrupted import leaves no version.
-use crate::model::Model;
+use crate::maintenance;
+use crate::model::{self, Model};
 use crate::sqlite::{Connection, Result};
 
 /// Every version from the host starts with this text. Any other table belongs to the user.
@@ -209,7 +210,10 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
     db.execute(
         c"INSERT INTO im(code,title,desc) VALUES('dayi','import',datetime('now'))",
         &[],
-    )
+    )?;
+    // A table import and a restore change the generation. Earlier learning is then out of date.
+    let next = model::generation(db)?.saturating_add(1);
+    model::set_generation(db, next)
 }
 
 impl Model {
@@ -231,6 +235,11 @@ impl Model {
         if !import.version.starts_with(&wide(VERSION_PREFIX)) || import.native > import.rows.len() {
             return Err(1);
         }
+        // A backup or a restore has priority. The host tries again later.
+        let wait = std::time::Duration::from_millis(30);
+        let Ok(Some(_lock)) = maintenance::lock(&self.folder, wait) else {
+            return Err(5);
+        };
         self.db.write(|db| fill(db, import))
     }
 

@@ -197,8 +197,18 @@ unsafe extern "C" fn lime_model_free_rows(ptr: *mut Batch) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_add(ptr: *mut Model, reading: Text, word: Text) -> i32 {
-    call(ptr, false, |m| m.add(reading.units(), word.units()))
+unsafe extern "C" fn lime_model_generation(ptr: *mut Model) -> i32 {
+    if ptr.is_null() { 0 } else { unsafe { (*ptr).generation } }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_add(
+    ptr: *mut Model,
+    reading: Text,
+    word: Text,
+    generation: i32,
+) -> i32 {
+    call(ptr, false, |m| m.add(reading.units(), word.units(), generation))
 }
 
 #[unsafe(no_mangle)]
@@ -207,6 +217,7 @@ unsafe extern "C" fn lime_model_learn(
     data: *const Pair,
     count: usize,
     word_count: usize,
+    generation: i32,
 ) -> i32 {
     if count == 0 {
         return 0;
@@ -217,7 +228,7 @@ unsafe extern "C" fn lime_model_learn(
             .iter()
             .map(|p| (p.context.units(), p.word.units()))
             .collect();
-        m.learn(&values, word_count)
+        m.learn(&values, word_count, generation)
     })
 }
 
