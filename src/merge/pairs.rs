@@ -203,6 +203,9 @@ pub struct Base {
     marks: Vec<Mark>,
     /// LIME has no rows of another supplied table, so a different number of a supplied pair is always an edit.
     pub exact: bool,
+    /// Most supplied pairs have no number, as in LIME before June 2015 or in a text file. The order of `_id` counts there, and
+    /// each number of the user moves a pair up.
+    bare: bool,
     /// Too many supplied pairs have a number that no table has. So the rows are from a table that the library does not know.
     unknown: bool,
     /// For an unknown table: a pair of this list takes the number of the list.
@@ -453,7 +456,7 @@ fn parts(db: &Connection, schema: &str, which: &str) -> Result<Option<Vec<u8>>> 
 impl Base {
     fn of(list: Option<List>) -> Self {
         let (others, marks) = (Vec::new(), Vec::new());
-        Self { list, first: 0, others, fits: false, numbered: false, sure: true, mixed: Vec::new(), marks, exact: false, unknown: false, better: None }
+        Self { list, first: 0, others, fits: false, numbered: false, sure: true, mixed: Vec::new(), marks, exact: false, bare: false, unknown: false, better: None }
     }
 
     /// Find the supplied rows of a database: its own list if it describes the rows, or a known table, or its number of
@@ -495,6 +498,8 @@ impl Base {
             Some(first) if !sure(best) || tables[best].rows != first as u64 => result.first = first,
             _ => {
                 result.unknown = result.strange(&tables, &rows);
+                let known = rows.iter().filter(|row| tables.iter().any(|list| !list.find(row.0).is_empty()));
+                result.bare = known.map(|row| if row.1 > 0 { -1 } else { 1 }).sum::<i64>() > 0;
                 result.sure = tables[best].describes(counts[best]) || tables[best].describes(tables[best].count_once(&rows));
                 let list = tables.remove(best);
                 result.mixed = tables.iter().map(|other| result.sure && other.is_beside(&list, &rows)).collect();
@@ -505,10 +510,11 @@ impl Base {
         Ok(result)
     }
 
-    /// More than 1 in 10 pairs of these tables have a number that none of them has. A user does not edit so many pairs.
+    /// More than 1 in 10 pairs of these tables have a number that none of them has. A user does not edit so many pairs. A
+    /// pair without a number says nothing about its table.
     fn strange(&self, tables: &[List], rows: &[(u64, i64)]) -> bool {
         let (mut known, mut strange) = (0, 0);
-        for (hash, base) in rows.iter().filter(|row| tables.iter().any(|list| !list.find(row.0).is_empty())) {
+        for (hash, base) in rows.iter().filter(|row| row.1 > 0 && tables.iter().any(|list| !list.find(row.0).is_empty())) {
             known += 1;
             let marked = || self.mark(*hash).is_some_and(|mark| mark.value == (*base).max(0));
             strange += u64::from(!tables.iter().any(|list| list.has(*hash, *base)) && !marked());
@@ -902,7 +908,10 @@ impl Base {
             if edits.is_empty() {
                 continue;
             }
-            let lowered = |row: &Old| row.kind > Kind::Kept && tables.get(row.origin).is_some_and(|list| self.lowered(list, row.hash, row.base));
+            // Without a number of a supplied pair in this group, each number of the user is above the others.
+            let bare = self.bare && rows.iter().all(|row| row.base <= 0 || row.kind > Kind::Kept);
+            let raised = |row: &Old| bare && self.mark(row.hash).is_none();
+            let lowered = |row: &Old| row.kind > Kind::Kept && !raised(row) && tables.get(row.origin).is_some_and(|list| self.lowered(list, row.hash, row.base));
             let names: HashSet<_> = keep.iter().chain(&edits).map(|row| row.second.as_str()).collect();
             // A pair of the user with the value 0 has no place. A second merge finds such pairs of the first one.
             let counts = |row: &&New| !names.contains(row.1.as_str()) && (target.is_none() || row.2 > 0 || supplied(&row.1).is_some());

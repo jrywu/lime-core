@@ -455,6 +455,49 @@ fn an_unknown_table_takes_the_supplied_numbers() {
     assert_eq!((line.outcome, line.left), (Outcome::Merged, vec![]));
 }
 
+/// LIME before June 2015 and many text files have supplied pairs without a number. There, a number is always from the user, and
+/// the smallest one moves a pair to the first place too. The missing numbers do not make the table an unknown one.
+#[test]
+fn a_raised_pair_stays_first_in_a_table_without_numbers() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000), ("己", 2000)]);
+    let next = table(&[("乙", 700), ("甲", 600), ("丙", 500), ("丁", 400), ("戊", 300), ("己", 200)]);
+    pairs::know(&[&old, &new]);
+    let folder = Fixture::new();
+    let phone = lime(&folder, "phone.db");
+    fill(&phone, &old.iter().map(|row| (row.0.clone(), row.1.clone(), 0)).collect());
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前7' AND cword='丙'");
+    sql(&phone, "UPDATE related SET basescore=1 WHERE pword='前17' AND cword='丙'");
+    sql(&phone, "UPDATE related SET basescore=2-(cword='丁') WHERE pword='前27' AND cword IN ('丙','丁')");
+    // A supplied number in the same group shows the scale, so the number 1 is below it.
+    sql(&phone, "UPDATE related SET basescore=CASE cword WHEN '甲' THEN 40 WHEN '乙' THEN 30 ELSE 1 END WHERE pword='前37' AND cword IN ('甲','乙','丙')");
+    let supplied = Taker::Listed.make(&folder, "supplied.db", &new);
+    let later = Taker::Listed.make(&folder, "later.db", &next);
+    for taker in [Taker::Dime, Taker::Listed, Taker::Known] {
+        let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
+        assert_eq!(taker.take(&path, &phone), [], "{taker:?}");
+        let groups = || [7, 17, 27, 37].map(|first| group(&path, first));
+        let wanted = [
+            "丙9001 乙9000 甲7000 丁3000 己2000 戊0",
+            "丙9001 乙9000 甲7000 丁3000 己2000 戊0",
+            "丙9002 丁9001 乙9000 甲7000 己2000 戊0",
+            "乙9000 甲7000 丁3000 己2000 丙1999 戊0",
+        ];
+        assert_eq!(groups(), wanted, "{taker:?}");
+        update_related(&path, &later, taker != Taker::Dime).unwrap().unwrap();
+        let wanted = [
+            "丙701 乙700 甲600 丁400 戊300 己200",
+            "丙701 乙700 甲600 丁400 戊300 己200",
+            "丙702 丁701 乙700 甲600 戊300 己200",
+            "乙700 甲600 丁400 戊300 己200 丙199",
+        ];
+        assert_eq!(groups(), wanted, "{taker:?}");
+    }
+    let line = update_related(&phone, &supplied, true).unwrap().unwrap();
+    assert_eq!(line.left, []);
+    assert_eq!(group(&phone, 17), "丙9001 乙9000 甲7000 丁3000 己2000 戊0");
+}
+
 /// The user imports 5,000 own pairs from a text file. Some are also in our tables, and some have by chance the same number.
 /// No update and no merge can know that they are supplied pairs, so all of them stay, also if a later table does not have
 /// them. LIME before 2015 has supplied pairs without a number. They stay too, because nothing shows who made them.

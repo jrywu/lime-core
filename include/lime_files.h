@@ -128,7 +128,9 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * rows, the function compares the rows with these tables and with `supplied`:
  * - If the rows are nearly a complete table, a pair with its number is a supplied pair, and a pair with another number is
  *   an edit of the user. Otherwise it is not certain who made a pair, so each pair stays.
- * - LIME before 2015 had other supplied pairs, all without a number. They stay too, because nothing shows who made them.
+ * - LIME before June 2015 had other supplied pairs, all without a number. They stay too, because nothing shows who made them.
+ * - If most of the pairs have no number, each number of the user is above them, also a small one. So a pair with the number 1
+ *   gets the first place, if no supplied pair of its first word has a number.
  * - A pair of the table that fits best was deleted by the user if it is missing. If an import added a second table, the
  *   same is true for its pairs. A pair that is in both tables comes back only if an import brought it back.
  * - Both tables can be in one database, with the old or the new number for the common pairs.
