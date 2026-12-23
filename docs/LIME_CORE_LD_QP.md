@@ -157,6 +157,8 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 35 | An idle tone key belongs to the character before it and changes no result, also when more keys follow. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
 | 36 | The first entry of the list is the highlighted result. A Space that changes nothing in the list also keeps the highlight. | Decided (rule of LIME, 2026-12-23) |
 | 37 | Session of LIME: the first Space at the end never picks. A second Space commits the highlighted result. | Decided for LIME (2026-12-23). Open for DIME: open question 14. |
+| 38 | If the first five characters come from another division of the keys, five characters of each other complete front syllable that ends with a typed tone follow directly. For example, `5j 56` keeps 豬 near the start. | Decided (2026-12-24) |
+| 39 | Phonetic: the list has at most five known phrases whose last syllable is unfinished, for example 體育會 for `wu3m4cj`. They follow the characters of rules 31 and 38. If a known phrase takes exactly all keys, they follow the other phrases. They are never first if there is another result. | Decided for LIME (2026-12-24). DIME does not ask for them yet. |
 
 ## 4. How each input method saves keys
 

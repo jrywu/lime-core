@@ -28,6 +28,7 @@ pub trait Table {
 
 /// The codes of the table that the search for these keys reads, in one list. A host can then read them
 /// together. An idle key can make one more code necessary, so the list is not always complete.
+/// The list also has the codes for `Search::complete`.
 pub fn wanted(phonetic: bool, longest: usize, keys: &[u16]) -> Vec<Word> {
     let mut seen = std::collections::HashSet::new();
     let mut codes = Vec::new();
@@ -49,7 +50,47 @@ pub fn wanted(phonetic: bool, longest: usize, keys: &[u16]) -> Vec<Word> {
         }
         add(if phonetic { bare(&keys[..end]) } else { keys[..end].to_vec() });
     }
+    if phonetic {
+        for start in (1..keys.len()).rev().take(LONGEST_SYLLABLE - 1) {
+            // An earlier syllable must end here.
+            let before = &keys[..start];
+            let ends = |size: usize| before.len() >= size && syllables().any(|code| code.encode_utf16().eq(before[before.len() - size..].iter().copied()));
+            if tone(before[start - 1]) || (1..=LONGEST_SYLLABLE).any(ends) {
+                longer(&keys[start..]).into_iter().for_each(&mut add);
+            }
+        }
+    }
     codes
+}
+
+/// The number of keys of the longest syllable without its tone
+const LONGEST_SYLLABLE: usize = 3;
+/// The syllables of Chinese without their tones, with the keys of the standard keyboard. A phrase can have an
+/// unfinished last syllable. The search then asks the table for each syllable that starts with these keys.
+const SYLLABLES: &str = ", - . / 0 1/ 10 18 19 1; 1i 1j 1l 1o 1p 1u 1u, 1u/ 1u0 1ul 1up 2. 2/ 20 28 29 2; 2j 2j/ 2j0 2ji \
+    2jo 2jp 2k 2l 2o 2p 2u 2u, 2u. 2u/ 2u0 2ul 5 5. 5/ 50 58 59 5; 5j 5j/ 5j0 5j8 5j9 5j; 5ji 5jo \
+    5jp 5k 5l 5o 5p 8 9 ; a. a/ a0 a8 a9 a; ai aj ak al ao ap au au, au. au/ au0 aul aup b b. b/ b0 \
+    b; bj bj/ bj0 bji bjo bjp bk bl bp c. c/ c0 c8 c9 c; cj cj/ cj0 cj8 cj9 cj; cji cjo cjp ck cl \
+    co cp d. d/ d0 d8 d9 d; dj dj/ dj0 dj8 dj9 dj; dji djo djp dk dl dp e. e/ e0 e8 e9 e; ej ej/ \
+    ej0 ej8 ej9 ej; eji ejo ejp ek el eo ep fm fm, fm/ fm0 fmp fu fu, fu. fu/ fu0 fu8 fu; ful fup g \
+    g. g/ g0 g8 g9 g; gj gj0 gj8 gj9 gj; gji gjo gjp gk gl go gp h h. h/ h0 h8 h9 h; hj hj/ hj0 hji \
+    hjo hjp hk hl hp i j j/ j0 j8 j9 j; ji jo jp k l m m, m/ m0 mp n n. n/ n0 n8 n9 n; nj nj/ nj0 \
+    nji njo njp nk nl no np o p q. q/ q0 q8 q9 q; qi qj ql qo qp qu qu, qu/ qu0 qu8 qul qup rm rm, \
+    rm/ rm0 rmp ru ru, ru. ru/ ru0 ru8 ru; rul rup s. s/ s0 s8 s9 s; sj sj/ sj0 sji sjo sjp sk sl \
+    sm sm, so sp su su, su. su/ su0 su; sul sup t t. t/ t0 t8 t9 t; tj tj/ tj0 tj8 tj9 tj; tji tjo \
+    tjp tk tl tp u u, u. u/ u0 u8 u9 u; ui ul up vm vm, vm/ vm0 vmp vu vu, vu. vu/ vu0 vu8 vu; vul \
+    vup w. w/ w0 w8 w9 w; wj wj/ wj0 wji wjo wjp wk wl wu wu, wu/ wu0 wul x. x/ x0 x8 x9 x; xi xj \
+    xj/ xj0 xji xjp xk xl xm xm, xm0 xo xu xu, xu. xu/ xu0 xu8 xu; xul xup y y. y/ y0 y8 y9 y; yj \
+    yj/ yj0 yji yjo yjp yk yl yo yp z. z/ z0 z8 z; zi zj zo zp zul";
+
+fn syllables() -> impl Iterator<Item = &'static str> {
+    SYLLABLES.split(' ')
+}
+
+/// The longer syllables that start with these keys
+fn longer(keys: &[u16]) -> Vec<Word> {
+    let starts = |code: &&str| code.len() > keys.len() && code.encode_utf16().zip(keys).all(|(a, &b)| a == b);
+    syllables().filter(starts).map(|code| code.encode_utf16().collect()).collect()
 }
 
 /// The code without its tones
@@ -78,6 +119,11 @@ pub trait Codes {
     /// when other keys follow.
     fn idle(&mut self, _keys: &[u16]) -> Result<bool> {
         Ok(false)
+    }
+    /// The longer codes of one character that start with these keys. It is empty if the input method does not
+    /// complete a code.
+    fn longer(&self, _keys: &[u16]) -> Vec<Word> {
+        Vec::new()
     }
     /// The characters for one piece, each one time, in the order of the table.
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>>;
@@ -172,17 +218,26 @@ impl<T: Table> Codes for Phonetic<T> {
     /// Space is the first tone of the syllable before it only if the user typed the tone or Space of each
     /// earlier syllable. Otherwise the user types no tones, and Space must not remove the results.
     /// This is the rule of LIME.
+    /// Space is also idle if no character of the last syllable has the first tone.
     fn idle(&mut self, keys: &[u16]) -> Result<bool> {
         let Some((&SPACE, before)) = keys.split_last() else {
             return Ok(false);
         };
+        // Another Space has no other effect than the first one.
+        let before = &before[..before.iter().rposition(|&key| key != SPACE).map_or(0, |place| place + 1)];
         for part in before.split(|&key| tone(key)).filter(|part| !part.is_empty()) {
             // More than one syllable without a tone between them.
             if self.piece(part)?.is_empty() {
                 return Ok(true);
             }
         }
-        Ok(false)
+        // Without a last syllable, for example after a tone, the search decides.
+        let start = before.iter().rposition(|&key| tone(key)).map_or(0, |place| place + 1);
+        Ok(start < before.len() && !self.piece(&keys[start..=before.len()])?.iter().any(|(_, grade)| *grade == Match::Exact))
+    }
+
+    fn longer(&self, keys: &[u16]) -> Vec<Word> {
+        longer(keys)
     }
 
     /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some

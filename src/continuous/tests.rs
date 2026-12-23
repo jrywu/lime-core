@@ -401,7 +401,14 @@ fn earlier_keys_do_not_change_the_result() {
             keys += parts[next(parts.len())];
         }
         live.update(&mut model(), &mut phonetic(), &[], &wide(&keys)).unwrap();
-        assert_eq!(state(&live), state(&search(&mut model(), &mut phonetic(), &keys)), "{keys}");
+        let mut new = search(&mut model(), &mut phonetic(), &keys);
+        assert_eq!(state(&live), state(&new), "{keys}");
+        // The search for unfinished codes does not change the later results.
+        if next(2) == 0 {
+            live.complete(&mut model(), &mut phonetic()).unwrap();
+            new.complete(&mut model(), &mut phonetic()).unwrap();
+            assert_eq!(state(&live), state(&new), "{keys}");
+        }
     }
 }
 
@@ -434,6 +441,130 @@ fn an_error_leaves_no_partial_result() {
     let failures = (0..).take_while(|&n| live.update(&mut Broken(n), &mut phonetic(), &[], &keys) == Err(5)).count();
     assert!(failures > 2);
     assert_eq!(state(&live), state(&search(&mut model(), &mut phonetic(), "sucl")));
+
+    // The same for the unfinished codes. The next search is complete again.
+    let keys = wide("suc");
+    let mut live = Search::new(0.75);
+    live.update(&mut model(), &mut phonetic(), &[], &keys).unwrap();
+    assert_eq!(live.complete(&mut Broken(0), &mut phonetic()), Err(5));
+    assert_eq!(live.candidates(), []);
+    live.update(&mut model(), &mut phonetic(), &[], &keys).unwrap();
+    assert_eq!(state(&live), state(&search(&mut model(), &mut phonetic(), "suc")));
+}
+
+fn completed(db: &mut Words, codes: &mut impl Codes, keys: &str) -> Vec<Candidate> {
+    let mut search = search(db, codes, keys);
+    search.complete(db, codes).unwrap();
+    search.candidates()
+}
+
+/// The user typed all syllables of a phrase, but the last one has only its first keys.
+#[test]
+fn an_unfinished_last_syllable_gives_known_phrases() {
+    let mut db = model();
+    for (word, base) in [("你好嗎", -6.0), ("你好馬", -6.5), ("天氣好", -6.1), ("好天氣", -5.0)] {
+        db.0.insert((vec![], wide(word)), Entry { base, uses: 0, order: 0 });
+    }
+    let mut run = |keys: &str| completed(&mut db, &mut phonetic(), keys);
+    let has = |list: &[Candidate], text: &str| texts(list).contains(&text.to_string());
+    let done = |list: &[Candidate]| -> Vec<String> {
+        list.iter().filter(|c| c.kind == Kind::Completed).map(|c| plain(&c.text)).collect()
+    };
+    // It takes all keys. The result without a choice stays.
+    let found = run("su3c");
+    assert_eq!(texts(&found)[..4], ["你", "妳", "擬", "你好"]);
+    assert_eq!((find(&found, "你好").kind, &find(&found, "你好").cuts[..]), (Kind::Completed, &[3, 1][..]));
+    // Each part of the last code, with and without the earlier tones, in the order of the score
+    for (keys, cuts) in [("su3cl3a", [3, 3, 1]), ("sucla", [2, 2, 1]), ("su3cla", [3, 2, 1])] {
+        let found = run(keys);
+        assert_eq!(done(&found), ["你好嗎", "你好馬"], "{keys}");
+        assert_eq!((find(&found, "你好嗎").keys, &find(&found, "你好嗎").cuts[..]), (keys.len(), &cuts[..]));
+        assert_eq!(texts(&found)[0], "妳好");
+    }
+    for keys in ["wu0fu4c", "wu0 fu4c"] {
+        assert_eq!(done(&run(keys)), ["天氣好"], "{keys}");
+    }
+    // Two syllables are not complete, an earlier tone is wrong, or the last code is complete.
+    for keys in ["su3c a", "s", "c", "su6c", "su3cl4a", "su3cl3", "su3cl", "wu0fu4"] {
+        assert_eq!(done(&run(keys)), [""; 0], "{keys}");
+    }
+    // The keys are no start of a syllable with these characters.
+    assert!(!has(&run("su3a"), "你好"));
+    // Space without an effect keeps the result.
+    let found = run("suc ");
+    assert_eq!((find(&found, "你好").keys, &find(&found, "你好").cuts[..]), (4, &[2, 2][..]));
+    // The next key, and a search without this step, do not show the old results.
+    let mut live = search(&mut model(), &mut phonetic(), "su3c");
+    assert!(!has(&live.candidates(), "你好"));
+    live.complete(&mut model(), &mut phonetic()).unwrap();
+    assert!(has(&live.candidates(), "你好") && has(&live.known_candidates(), "你好"));
+    live.update(&mut model(), &mut phonetic(), &[], &wide("su3")).unwrap();
+    assert!(!has(&live.candidates(), "你好"));
+    // The other tables have no such step.
+    let mut plain = Plain(Fixed::new(&[("ab", "你"), ("cd", "好")]));
+    assert!(!has(&completed(&mut model(), &mut plain, "abc"), "你好"));
+}
+
+/// The number of these phrases has a limit. They are behind the known phrases for all keys.
+#[test]
+fn the_places_of_the_completed_phrases() {
+    let words: Vec<String> = (0..9).map(|i| char::from_u32(0x4f00 + i).unwrap().to_string()).collect();
+    let mut rows = vec![("su3", "你"), ("cj", "乎")];
+    rows.extend(words.iter().map(|word| ("cjo4", word.as_str())));
+    let mut db = model();
+    for (i, word) in words.iter().enumerate() {
+        db.0.insert((vec![], wide(&format!("你{word}"))), Entry { base: -4.0 - i as f64, uses: 0, order: 0 });
+    }
+    let expected: Vec<_> = words.iter().take(COMPLETED).map(|word| format!("你{word}")).collect();
+    let found = completed(&mut db, &mut Phonetic(Fixed::new(&rows)), "su3cj");
+    assert_eq!(texts(&found), [&["你乎".to_string(), "你".into()], &expected[..]].concat());
+    // The table has other phrases for exactly these keys.
+    rows.extend([("sucj", "甲乎"), ("sucj", "乙乎"), ("sucj", "丙乎"), ("sucj", "丁乎"), ("sucj", "你乎")]);
+    let found = completed(&mut db, &mut Phonetic(Fixed::new(&rows)), "sucj");
+    assert_eq!(texts(&found)[..6], ["甲乎", "乙乎", "丙乎", "你", "丁乎", "你乎"]);
+    assert_eq!(texts(&found)[6..], expected);
+}
+
+/// 豬 has the keys `5j` and Space. The list first divides the keys into 之 and the rest.
+#[test]
+fn a_front_syllable_with_a_typed_tone_is_near_the_start() {
+    let names: Vec<String> = (0..40).map(|i| char::from_u32(0x4f00 + i).unwrap().to_string()).collect();
+    let mut rows: Vec<_> = names.iter().map(|name| ("5", name.as_str())).collect();
+    let toned = ["豬", "諸", "珠", "朱", "株", "蛛", "誅"];
+    rows.extend(toned.map(|word| ("5j", word)));
+    rows.extend([("5j4", "住"), ("5j3", "主"), ("j", "屋"), ("j4", "物"), ("56", "直"), ("cl3", "好")]);
+    let mut db = model();
+    db.0.insert((vec![], wide(&format!("{}屋直", names[0]))), Entry { base: -2.0, uses: 0, order: 0 });
+    for (keys, words) in [("5j 56", &toned[..5]), ("5j 5", &toned[..5]), ("5j456", &["住"]), ("5j356", &["主"])] {
+        let found = search(&mut db, &mut Phonetic(Fixed::new(&rows)), keys).candidates();
+        let at = place(&found, words[0]);
+        assert!(at <= PHRASES_FIRST + CHARACTERS_FIRST, "{keys}: {at}");
+        assert_eq!(texts(&found)[at..at + words.len()], *words, "{keys}");
+        assert_eq!(find(&found, words[0]).keys, 3);
+        // Each character is in the list one time.
+        assert_eq!(texts(&found).iter().collect::<HashSet<_>>().len(), found.len());
+    }
+    // Without a typed tone, the order stays: these characters are far down.
+    let found = search(&mut db, &mut Phonetic(Fixed::new(&rows)), "5j56").candidates();
+    let near = texts(&found)[0].chars().next().unwrap() == '豬';
+    assert!(near || place(&found, "豬") > names.len());
+}
+
+/// 說 has no first tone in this table, so Space cannot be its tone.
+#[test]
+fn a_space_that_no_character_has_changes_nothing() {
+    let mut rows = vec![("gji4", "碩"), ("gji4", "朔"), ("g4", "是"), ("ji3", "我"), ("gj", "書"), ("i", "喔"), ("su3", "你")];
+    let run = |rows: &[(&str, &str)], keys: &str| search(&mut model(), &mut Phonetic(Fixed::new(rows)), keys).candidates();
+    for (keys, with) in [("gji", "gji "), ("su3gji", "su3gji "), ("gji", "gji  ")] {
+        let (a, b) = (run(&rows, keys), run(&rows, with));
+        assert_eq!(texts(&a), texts(&b), "{with}");
+        assert!(a.iter().zip(&b).all(|(a, b)| a.kind == b.kind));
+    }
+    // With such a character, Space is the first tone.
+    rows.push(("gji", "說"));
+    let found = run(&rows, "gji ");
+    assert_eq!((texts(&found)[0].as_str(), find(&found, "碩").kind), ("說", Kind::Contrary));
+    assert_eq!(texts(&run(&rows, "su3gji "))[0], "你說");
 }
 
 /// Dayi and Array codes have no end mark. These rows are written for the test.

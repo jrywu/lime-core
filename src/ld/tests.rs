@@ -110,13 +110,14 @@ fn the_wanted_codes_are_complete() {
             Ok(Vec::new())
         }
     }
-    for (keys, more) in [("su3cl3wu0", 0), ("suclwu0", 0), ("su cl wu0 ", 0), ("5 j wu0", 0), ("sucl  wu0", 0)] {
+    for (keys, more) in [("su3c", 0), ("sucl3w", 0), ("su3wu", 0), ("su3cl3wu0", 0), ("suclwu0", 0), ("su cl wu0 ", 0), ("5 j wu0", 0), ("sucl  wu0", 0)] {
         for phonetic in [true, false] {
             let mut table = Record(Vec::new());
             let mut search = Search::new(0.0);
             let keys = wide(keys);
             if phonetic {
                 search.update(&mut Record(Vec::new()), &mut Phonetic(&mut table), &[], &keys).unwrap();
+                search.complete(&mut Record(Vec::new()), &mut Phonetic(&mut table)).unwrap();
             } else {
                 search.update(&mut Record(Vec::new()), &mut Plain(&mut table), &[], &keys).unwrap();
             }

@@ -10,8 +10,8 @@ The final commit of the pull request is `427e7ab2`. Between the two commits, no 
 
 | Result | Cases |
 |---|---:|
-| Equal | 44 |
-| At least one difference | 29 |
+| Equal | 46 |
+| At least one difference | 27 |
 | Not run: Hsu and ETEN26 have no 連打 | 3 |
 
 A case counts as different if one of its inputs is different.
@@ -23,12 +23,9 @@ A case counts as different if one of its inputs is different.
 | 1 | LIME puts the first characters of the found phrases before the other characters. lime-core keeps the order of the table. | `56j4`: LIME 植 職 直, lime-core 直 值 執 | Open | The agreed rule is the order of the table. The phrases 植物 and 職務 are before these characters in both lists, so a pick of 植 is seldom necessary. |
 | 2 | lime-core knows more phrases. | `su3cl3`: 擬好 is third. `a8a87`: 麻麻, 罵罵. `rup wu0`: 金田 | LIME, a little | 你好 and 今天 stay first. The added phrases are rare. |
 | 3 | A character with a typed first tone also takes its Space. | `5 5`: 之 takes two keys, in LIME one | lime-core | The Space is the tone of 之. In LIME, the rest starts with a Space without a meaning. |
-| 4 | A division into shorter syllables puts a complete front syllable far down. | `5j 56`: 豬 is at place 388. `5j;456`: 狀 is at place 451. | LIME | The user typed a complete syllable with its tone. It must stay near the start. |
-| 5 | A Space that gives no character with the first tone changes the list. | `gjo ` starts with 式微, `gjo` with 說. Also `bj `. | LIME | The syllable has no first tone, so the user wants only a pick. |
 | 6 | The first tone after 今天 or 你好天 changes the places after the first one. | `rup wu0 `: 金天 replaces 金田 | lime-core | 田 has another tone. The first result is equal. |
 | 7 | The transition 妳 to 好好 has a high score. | `suclcl`: 妳好好 is first, 你好好 third | LIME | 你好 is much more frequent. The cause is one pair of the model. |
 | 8 | The model selects another first phrase. | `eji6cj84` with the standard table: 國畫, in LIME 國華. `wk4fm`: 特區, in LIME 特去 | lime-core for 特區. Open for 國畫 | 特去 is no usual word. LIME also gives 特區 after the Space. 國畫 and 國華 are both real words. |
-| 9 | lime-core does not complete the last syllable. | `wu3m4cj` has no 體育會, `yk3a86m` no 怎麼說, `vul3m,4e` no 小說家 | LIME | It saves keys. The plan has this step for later. |
 | 10 | A row of the table with another tone is absent if the tones contradict it. | `56j4` has no 豬 | lime-core | 豬 has the first tone, and the keys have two syllables. |
 | 11 | lime-core finds 你好 before the user used it. | `sucl` with the small table | lime-core | The model has the phrase. |
 | 12 | A phrase from parts is before the single character. | `clwu0` after the pick of 你: 好天, in LIME 好 | Open | 好天 takes all keys. |
@@ -36,10 +33,19 @@ A case counts as different if one of its inputs is different.
 
 After `cl6` and then `3`, this search shows the characters of `cl6`: 號 and 豪. The second tone key has no effect. LIME shows 蒿, and the selection engine of DIME shows 好. The owner decides this case later.
 
-**Proposals for 4 and 5. They change the shared rules, so they need a decision:**
+**Three earlier differences are gone.** The numbers 4, 5, and 9 are free now.
 
-- For 4: after the first five characters, show five characters of each other complete front syllable that ends with a typed tone.
-- For 5: Space has no effect if the last syllable has no character with the first tone.
+- Number 4: after the first five characters, the list shows five characters of each other complete front syllable that ends with a typed tone. For `5j 56`, 豬 is at place 12 (it was at 388). For `5j;456`, 狀 is at place 9 (it was at 451).
+- Number 5: Space has no effect if the last syllable has no character with the first tone. `gjo ` gives the list of `gjo`.
+- Number 9: for the phonetic table, lime-core completes the last syllable of a known phrase. `wu3m4cj` gives 體育會, `yk3a86m` gives 怎麼說, and `vul3m,4e` gives 小說家.
+
+**The rules for number 9**
+
+- All earlier syllables are complete, and their typed tones are correct. The last syllable has at least one key and no tone.
+- The list has five of these phrases at most, in the order of the score. The phrase must be in the model or in the learning file. A phrase that only the table of LIME has is not completed.
+- They follow the first characters. If a known phrase takes exactly all keys, they follow the phrases. For example, `rup wu` has 金體 as a known phrase, so 今天 comes after the other phrases.
+- The first result stays. LIME puts a longer phrase before a shorter one, so 體育會 can be first there.
+- With this step, the places of the 663 phrases in the next section do not change.
 
 ## The phrases that the model does not have
 
@@ -56,22 +62,23 @@ The large table has all of these phrases as rows, so the search finds each one. 
 
 ## Time and memory
 
-The times are for a release build on one PC (x64). Other programs ran at the same time. Each key uses the results of the earlier keys.
+The times are for a release build on one PC (x64). Each value is the median of three runs. Each key uses the results of the earlier keys.
 
 | Table | Keys | One key: median, 95%, maximum (ms) | Part of the callback | First key (ms) | All keys again: median, 95%, maximum (ms) |
 |---|---:|---|---:|---:|---|
-| `phoneticcomplete`, no tones | 309 | 2.75, 6.82, 11.04 | 18% | 0.8 | 34.54, 47.37, 52.22 |
-| `phoneticcomplete`, all tones | 453 | 1.47, 4.38, 6.82 | 12% | 0.2 | 25.14, 31.16, 33.00 |
-| `phonetic`, no tones | 309 | 1.83, 4.33, 6.16 | 16% | 0.2 | 26.11, 33.83, 39.07 |
-| `cj` | 471 | 0.46, 1.00, 2.12 | 41% | 0.2 | 7.17, 10.52, 11.67 |
+| `phoneticcomplete`, no tones | 309 | 2.12, 4.22, 6.24 | 31% | 0.3 | 21.37, 25.77, 27.14 |
+| `phoneticcomplete`, all tones | 453 | 1.39, 3.68, 5.60 | 25% | 0.2 | 20.71, 24.33, 25.46 |
+| `phonetic`, no tones | 309 | 2.00, 3.78, 5.68 | 29% | 0.2 | 21.43, 25.45, 26.70 |
+| `cj` | 471 | 0.38, 0.82, 1.67 | 40% | 0.2 | 6.12, 7.96, 9.82 |
 
 | Table | Calls of the callback for each key | Codes for each key | Rows for each key | Most codes and rows of one key | Memory after the first key and at the end (MB) |
 |---|---:|---:|---:|---|---|
-| `phoneticcomplete`, no tones | 1.00 | 6.5 | 170 | 8 and 1,207 | 2.6 and 13.5 |
-| `phoneticcomplete`, all tones | 0.68 | 2.0 | 114 | 8 and 1,207 | 2.7 and 12.1 |
-| `phonetic`, no tones | 1.00 | 6.5 | 156 | 8 and 1,099 | 1.7 and 10.1 |
-| `cj` | 1.00 | 6.5 | 3 | 8 and 10 | 1.3 and 8.4 |
+| `phoneticcomplete`, no tones | 1.00 | 11.3 | 573 | 35 and 2,765 | 2.6 and 16.0 |
+| `phoneticcomplete`, all tones | 0.68 | 5.3 | 389 | 31 and 2,765 | 3.2 and 14.8 |
+| `phonetic`, no tones | 1.00 | 11.3 | 544 | 35 and 2,557 | 1.9 and 13.7 |
+| `cj` | 1.00 | 6.5 | 3 | 8 and 10 | 1.9 and 7.9 |
 
+- The completion of the last syllable needs more time and more rows. Without it, on the same day, the times for one key were 1.70, 3.87, 5.51 ms (`phoneticcomplete`, no tones), 1.07, 3.15, 6.57 ms (all tones), and 1.61, 3.24, 5.29 ms (`phonetic`). The callback gave 170, 114, and 156 rows for each key, and 1,207 rows at most.
 - "All keys again" is a search without the results of the earlier keys. LIME needs it only after a change of the table or a pick.
 - The memory has the two SQLite connections, the search, and the rows of the table. `lime_ld_end_input` frees the search.
 - The callback of the test uses SQLite on the PC. It has no JNI. A phone is slower.

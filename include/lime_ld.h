@@ -51,7 +51,8 @@ enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
  *   use the order of LIME, for example "score DESC, basescore DESC, _id". Rows of different codes can be mixed.
  * - lime-core keeps the rows, and it does not ask again for the same code before lime_ld_table_changed. Most searches ask
  *   one time for all new codes, or not at all. A second request in one search is possible, for example after a space.
- *   One new key needs at most the longest code of one character + 2 codes. A search for more new keys, for example the
+ *   One new key needs at most the longest code of one character + 2 codes. For the table "phonetic", it can also need the
+ *   syllables that start with the last one or two keys, so one key can need 40 codes. A search for more new keys, for example the
  *   first search for a long text, asks for the codes of all keys together. Then `count` can be larger than the number of
  *   variables that SQLite permits (999 before 3.32), so use several statements.
  * - It returns LIME_LD_READ_BUSY if the database is not available now, and LIME_LD_READ_ERROR or another number for an
@@ -97,8 +98,11 @@ LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning file has a use of the text, or a row of the table has `used`.
- * OTHER_TONE: the user typed another tone. These results are at the end of the list. */
-enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2 };
+ * OTHER_TONE: the user typed another tone. These results are at the end of the list.
+ * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
+ * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. They are never the first result
+ * if another result is there. */
+enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.

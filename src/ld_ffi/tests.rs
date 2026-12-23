@@ -180,6 +180,29 @@ fn a_result_has_its_source_its_keys_and_its_use() {
     ld.close();
 }
 
+/// The keys have only the first part of the last syllable.
+#[test]
+fn an_unfinished_phrase_has_a_flag() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.into(), source, flags };
+    let found = ld.search("su3c").unwrap();
+    assert_eq!(found[0].text, "你");
+    assert_eq!(find(&found, "你好"), &one("你好", 4, &[3, 1], 2, 4));
+    // One search asks the host one time.
+    let requests = desk.requests.len();
+    ld.search("su3cl3f").unwrap();
+    assert_eq!(desk.requests.len(), requests + 1);
+    // A learned phrase, and then a removed phrase
+    let db = open_file(&learning);
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','你好氣',2)").unwrap();
+    assert_eq!(find(&ld.search("su3cl3f").unwrap(), "你好氣"), &one("你好氣", 7, &[3, 3, 1], 4, 1 | 4));
+    sql(&db, "INSERT INTO ngram(context,word,customorder) VALUES('@table','你好',-2)").unwrap();
+    assert!(!ld.texts("su3c").contains(&"你好".to_string()));
+    ld.close();
+}
+
 /// The setting 智慧組詞 is off.
 #[test]
 fn a_session_can_give_only_known_phrases() {
@@ -203,7 +226,11 @@ fn the_host_gets_one_request_for_all_new_codes() {
     for end in 1..=6 {
         ld.search(&"su3cl3"[..end]).unwrap();
     }
-    assert_eq!(desk.requests, [vec!["s"], vec!["u", "su"], vec!["c", "suc"], vec!["l", "cl", "sucl"]]);
+    // The third request also has the syllables that start with `c`, for a phrase with an unfinished last syllable.
+    let mut requests = desk.requests.clone();
+    let third = requests[2].split_off(2);
+    assert_eq!(requests, [vec!["s"], vec!["u", "su"], vec!["c", "suc"], vec!["l", "sucl"]]);
+    assert!(third.len() == 19 && third.contains(&"cl".to_string()) && third.iter().all(|code| code.starts_with('c')));
     assert!(desk.threads.iter().all(|&id| id == thread::current().id()));
     // Backspace, the same keys again, and the next input need no request.
     for keys in ["su3c", "su3cl3", "cl3"] {

@@ -252,6 +252,7 @@ pub const BUILT: u32 = 8;
 /// The flags of a result. The values are bits and a part of the C interface.
 pub const USED: u32 = 1;
 pub const OTHER_TONE: u32 = 2;
+pub const UNFINISHED: u32 = 4;
 
 #[derive(Debug, PartialEq)]
 pub struct Found {
@@ -313,7 +314,9 @@ impl Session {
         let version = [self.files.version[0], self.files.version[1], self.table];
         let source = Source { cache: &mut self.cache, host };
         if column == Column::Code3r {
-            self.search.update(&mut self.files, &mut Phonetic(source), &version, keys)?;
+            let mut codes = Phonetic(source);
+            self.search.update(&mut self.files, &mut codes, &version, keys)?;
+            self.search.complete(&mut self.files, &mut codes)?;
         } else {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
@@ -328,13 +331,18 @@ impl Session {
         let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
         let mut same = rows.iter().filter(|(row, _)| row.word == one.text).peekable();
-        let table = !matches!(one.kind, Kind::Phrase | Kind::Joined) || same.peek().is_some();
+        let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed) || same.peek().is_some();
         let mut source = 0;
         for (has, bit) in [(table, TABLE), (known(model), MODEL), (known(learned), LEARNED), (one.kind == Kind::Joined, BUILT)] {
             source |= if has { bit } else { 0 };
         }
         let used = learned.uses > 0 || same.any(|(_, used)| *used);
-        let flags = if used { USED } else { 0 } | if one.kind == Kind::Contrary { OTHER_TONE } else { 0 };
+        let kind = match one.kind {
+            Kind::Contrary => OTHER_TONE,
+            Kind::Completed => UNFINISHED,
+            _ => 0,
+        };
+        let flags = if used { USED } else { 0 } | kind;
         Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags })
     }
 

@@ -28,6 +28,8 @@ const UNKNOWN: f64 = -10.0;
 pub const PHRASES_FIRST: usize = 3;
 /// Then the characters of the first syllable follow, up to this number.
 pub const CHARACTERS_FIRST: usize = 5;
+/// The number of phrases with an unfinished last syllable
+pub const COMPLETED: usize = 5;
 /// The number of results for the full keys that are not a row of the table or a known phrase.
 pub const FULL_RESULTS: usize = 10;
 
@@ -102,6 +104,8 @@ struct Piece {
 struct Position {
     /// A result can end before the last key. This is false for a key that cannot start a code.
     starts: bool,
+    /// The last syllable has a typed tone.
+    toned: bool,
     /// The last key has no effect, also for the keys after it.
     idle: bool,
     /// The idle keys that separate two pieces.
@@ -125,6 +129,8 @@ pub enum Kind {
     Phrase,
     /// Several words. The model does not contain the text as one phrase.
     Joined,
+    /// A phrase of the model. The keys have only the first part of the code of its last character.
+    Completed,
     Character,
     /// The keys are correct, but the user typed another tone. This is no exact match.
     Contrary,
@@ -155,6 +161,8 @@ pub struct Search {
     following: HashMap<Rc<[u16]>, Rc<Following>>,
     singles: HashMap<Word, f64>,
     pieces: HashMap<Word, Rc<Piece>>,
+    /// The results of `complete` for the present keys
+    completed: Vec<Candidate>,
 }
 
 fn base(entry: Entry) -> f64 {
@@ -186,6 +194,7 @@ impl Position {
     fn with_idle_key(&self) -> Self {
         Self {
             starts: false,
+            toned: self.toned,
             idle: true,
             boundaries: self.boundaries.clone(),
             paths: self.paths.iter().map(|path| Path { cuts: longer(path.cuts), ..path.clone() }).collect(),
@@ -209,6 +218,7 @@ impl Search {
             following: HashMap::new(),
             singles: HashMap::new(),
             pieces: HashMap::new(),
+            completed: Vec::new(),
         }
     }
 
@@ -230,6 +240,7 @@ impl Search {
             self.clear();
             self.version = version.to_vec();
         }
+        self.completed.clear();
         let keys = &keys[..keys.len().min(LONGEST_INPUT)];
         let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
@@ -247,6 +258,53 @@ impl Search {
             let position = self.extend(db, codes)?;
             self.positions.push(position);
         }
+        Ok(())
+    }
+
+    /// Find the phrases for all keys whose last code is unfinished, for example 體育會 for `wu3m4cj`.
+    /// The list has them until the next `update`. Without this call, it has none.
+    pub fn complete(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
+        let result = self.find_completed(db, codes);
+        if result.is_err() {
+            self.clear();
+        }
+        result
+    }
+
+    fn find_completed(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
+        self.completed.clear();
+        let end = self.keys.len();
+        let mut found: Vec<(f64, f64, Candidate)> = Vec::new();
+        let starts: Vec<_> = (1..end).rev().filter(|&start| !self.idle(start)).take(codes.longest()).collect();
+        for start in starts {
+            if self.positions[start].pieces.is_empty() {
+                continue;
+            }
+            let longer = codes.longer(&self.active(start..end, &[]));
+            if longer.is_empty() {
+                continue;
+            }
+            self.open_heads(db, start)?;
+            let last = |p: &&Partial| p.start == 0 && p.offset + character(&p.word[p.offset..]).len() == p.word.len();
+            let partials: Vec<_> = self.positions[start].partials.iter().filter(last).cloned().collect();
+            if partials.is_empty() {
+                continue;
+            }
+            let pieces = longer.iter().map(|code| self.piece(codes, code)).collect::<Result<Vec<_>>>()?;
+            for partial in partials {
+                if pieces.iter().any(|piece| piece.grades.contains_key(&partial.word[partial.offset..])) {
+                    let front = self.single(db, character(&partial.word))?;
+                    let mut keys = partial.cuts;
+                    keys[partial.count] = (end - start) as u8;
+                    let one = Candidate { text: partial.word.to_vec(), kind: Kind::Completed, keys: end, cuts: cuts(&keys) };
+                    found.push((partial.base, front, one));
+                }
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.text.cmp(&b.2.text)));
+        let mut seen = HashSet::new();
+        let found = found.into_iter().map(|(.., one)| one).filter(|one| seen.insert(one.text.clone()));
+        self.completed = found.take(COMPLETED).collect();
         Ok(())
     }
 
@@ -330,7 +388,8 @@ impl Search {
             return Ok(self.positions[end - 1].with_idle_key());
         }
         let boundaries = self.positions[end - 1].boundaries.clone();
-        let mut out = Position { starts: codes.starts(self.keys[end - 1]), boundaries, ..Position::default() };
+        let starts = codes.starts(self.keys[end - 1]);
+        let mut out = Position { starts, toned: !starts, boundaries, ..Position::default() };
         let mut edges = Vec::new();
         let longest = codes.longest().min(usize::from(u8::MAX));
         let (mut first, mut count) = (end, 0);
@@ -594,7 +653,9 @@ impl Search {
     ///
     /// The first entry is the result that the user gets without a choice.
     /// The order is: phrases, characters of the first syllable, other phrases, other characters, and
-    /// the rows that contradict a typed tone. A phrase with more keys is before a phrase with fewer
+    /// the rows that contradict a typed tone. After the first characters, the list also shows the first
+    /// characters of a shorter or longer front syllable with a typed tone, and the phrases of `complete`.
+    /// A phrase with more keys is before a phrase with fewer
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
     /// phrases from parts. If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
@@ -664,12 +725,17 @@ impl Search {
             Some(path) if end > 0 => self.path_cuts(end, path)[0],
             _ => last,
         };
-        let (mut near, mut far) = (Vec::new(), Vec::new());
+        let (mut near, mut toned, mut far) = (Vec::new(), Vec::new(), Vec::new());
         for position in [first].into_iter().chain(ends().filter(|&p| p != first)) {
+            let mut free = if self.positions[position].toned { characters_first } else { 0 };
             for one in characters(position) {
                 match one.kind {
                     Kind::Contrary => contrary.push(one),
                     _ if position == first => near.push(one),
+                    _ if free > 0 => {
+                        toned.push(one);
+                        free -= 1;
+                    }
                     _ => far.push(one),
                 }
             }
@@ -678,11 +744,17 @@ impl Search {
         let others = near.split_off(near.len().min(characters_first));
         let mut seen = HashSet::new();
         phrases.retain(|c| seen.insert(c.text.clone()));
+        // The user probably wants a known phrase for all keys more than a longer one.
+        let full = |c: &Candidate| c.keys == last && matches!(c.kind, Kind::Row | Kind::Phrase);
+        let (mut early, mut late) = (self.completed.clone(), Vec::new());
+        if whole || phrases.iter().any(full) {
+            std::mem::swap(&mut early, &mut late);
+        }
         let more = phrases.split_off(phrases.len().min(phrases_first));
         let groups = if whole {
-            [near, phrases, others, more, far, contrary]
+            [near, toned, early, phrases, others, more, late, far, contrary]
         } else {
-            [phrases, near, more, others, far, contrary]
+            [phrases, near, toned, early, more, late, others, far, contrary]
         };
         let mut seen = HashSet::new();
         groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).collect()
