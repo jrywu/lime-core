@@ -18,6 +18,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tables:
+    name: Tables ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the rows, the order, and the licenses
+        run: python tests/test_cangjie_tables.py
+
   windows:
     name: Windows ${{ matrix.arch }}
     runs-on: windows-latest
