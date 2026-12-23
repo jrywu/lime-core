@@ -134,17 +134,19 @@ impl Fixture {
         let (file, journal) = (self.path(name), self.path(&format!("{name}-journal")));
         let clean = fs::read(&file).unwrap();
         let table = if name == "lime.db" { "ez(code,word,score)" } else { "ngram(context,word,userscore)" };
-        // The cache is small, so SQLite writes the journal and some pages of the database before the commit.
-        let mut db = self.open(name);
-        for sql in [c"PRAGMA journal_mode=DELETE", c"PRAGMA cache_size=1", c"BEGIN"] {
-            db.query(sql, &[]).unwrap().finish().unwrap();
-        }
+        // The write is complete in a copy, and the test makes its journal. SQLite does not write the journal of an open
+        // transaction at the same time on each system.
+        let copy = self.path("written.db");
+        fs::copy(&file, &copy).unwrap();
+        let db = self.open("written.db");
+        db.once(c"PRAGMA journal_mode=DELETE").unwrap().finish().unwrap();
         sql_run(&db, &format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900)
             INSERT INTO {table} SELECT 'zz','未完'||i,7 FROM n")).unwrap();
-        let (mut pages, mut old) = (fs::read(&file).unwrap(), fs::read(&journal).unwrap());
-        sql_run(&db, "ROLLBACK").unwrap();
         drop(db);
-        assert!(old.len() > 512 && old[0] != 0 && pages != clean);
+        let mut pages = fs::read(&copy).unwrap();
+        fs::remove_file(&copy).unwrap();
+        let mut old = rollback_journal(&clean);
+        assert!(pages != clean);
         match kind {
             "none" => return clean,
             "empty" => old.clear(),
@@ -191,6 +193,27 @@ impl Fixture {
             lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
         })
     }
+}
+
+/// A complete journal with all old pages, in the format of https://www.sqlite.org/fileformat.html#the_rollback_journal
+fn rollback_journal(clean: &[u8]) -> Vec<u8> {
+    const NONCE: u32 = 7;
+    let size = usize::from(u16::from_be_bytes([clean[16], clean[17]]));
+    assert!(size >= 512 && clean.len() % size == 0);
+    let count = (clean.len() / size) as u32;
+    let mut result = vec![0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+    for number in [count, NONCE, count, 512, size as u32] {
+        result.extend(number.to_be_bytes());
+    }
+    result.resize(512, 0);
+    for (number, page) in (1u32..).zip(clean.chunks(size)) {
+        let bytes = (1..).map_while(|i| (size.checked_sub(200 * i)).filter(|&place| place > 0));
+        let sum = bytes.fold(NONCE, |sum, place| sum.wrapping_add(page[place].into()));
+        result.extend(number.to_be_bytes());
+        result.extend(page);
+        result.extend(sum.to_be_bytes());
+    }
+    result
 }
 
 /// SQLite leaves a journal that is not hot next to the file, for example from the mode TRUNCATE or from a restore of LIME for
