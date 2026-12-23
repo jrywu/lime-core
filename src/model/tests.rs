@@ -124,6 +124,48 @@ fn cache_invalidation_and_failed_writes() {
 }
 
 #[test]
+fn a_repeated_scan_has_the_present_rows() {
+    let tmp = Fixture::new();
+    let file = tmp.database("profile.db");
+    let mut reader = Model::open(&file, "", false, false).unwrap();
+    let mut writer = Model::open(&file, "", false, false).unwrap();
+    let (first, word) = (wide("前"), wide("詞"));
+    let uses = |model: &mut Model, context: &[u16], head: &[u16]| {
+        model.begin().unwrap();
+        let rows = model.scan(context, head).unwrap();
+        assert_eq!(model.scan(context, head).unwrap(), rows);
+        model.end().unwrap();
+        rows.iter().map(|row| row.1.uses).sum::<i32>()
+    };
+    // A write of a different connection, and one of the same connection
+    for n in 0..3 {
+        assert_eq!(uses(&mut reader, &first, &[]), 2 * n);
+        assert_eq!(uses(&mut reader, &[], &wide("詞")), 0);
+        writer.learn(&[(&first, &word)], 0, ANY_GENERATION).unwrap();
+        assert_eq!(uses(&mut reader, &first, &[]), 2 * n + 1);
+        reader.learn(&[(&first, &word)], 0, ANY_GENERATION).unwrap();
+        assert_eq!(uses(&mut writer, &first, &[]), 2 * n + 2);
+    }
+    // The context and the start of a word are different values.
+    writer.learn(&[(&[], &wide("詞語"))], 1, ANY_GENERATION).unwrap();
+    assert_eq!((uses(&mut reader, &[], &word), uses(&mut reader, &word, &[])), (1, 0));
+    // The number of rows has a limit, and a larger result does not stay.
+    let text = |n: usize| wide(&format!("字{n}"));
+    writer.db.write(|db| (0..20_000).try_for_each(|n| db.query(c"INSERT INTO ngram(context,word,userscore) VALUES('多',?,1)", &[&text(n)])?.finish())).unwrap();
+    writer.db.write(|db| (0..SCANNED).try_for_each(|n| db.query(c"INSERT INTO ngram(context,word,userscore) VALUES('大',?,1)", &[&text(n)])?.finish())).unwrap();
+    reader.begin().unwrap();
+    for (context, count) in [("多", 20_000), ("前", 1), ("大", SCANNED), ("多", 20_000), ("前", 1)] {
+        assert_eq!(reader.scan(&wide(context), &[]).unwrap().len(), count);
+        assert!(reader.scanned <= SCANNED);
+        assert_eq!(reader.scanned, reader.scans.values().map(|rows| rows.len() + 1).sum::<usize>());
+    }
+    // A learned row clears the cache.
+    reader.end().unwrap();
+    reader.learn(&[(&first, &word)], 0, ANY_GENERATION).unwrap();
+    assert_eq!((reader.scans.len(), reader.scanned), (0, 0));
+}
+
+#[test]
 fn corrections_replace_only_the_matching_reading() {
     let tmp = Fixture::new();
     let file = tmp.database("profile.db");

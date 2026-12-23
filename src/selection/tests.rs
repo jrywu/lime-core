@@ -644,6 +644,8 @@ impl Readings {
     fn insert(&mut self, context: &str, word: &str, base: &str, uses: i32, order: &str) {
         let sql = format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},{uses},{order})");
         crate::common::run(&self.model.db, &sql).unwrap();
+        // SQLite reports only the writes of other connections.
+        self.model.clear_cache();
     }
     /// The text for the keys, and the score of a phrase of two characters. `selected` is the choice of the user for a unit.
     fn read(&mut self, keys: &str, shares: bool, selected: Option<(usize, &str)>, phrase: &str) -> (String, Vec<u64>) {

@@ -53,7 +53,16 @@ pub struct Model {
     pub(crate) generation: i32,
     version: i32,
     cache: HashMap<(Vec<u16>, Vec<u16>), Entry>,
+    /// The results of `scan`. A key reads most contexts of the keys before it again.
+    scans: HashMap<(Vec<u16>, Vec<u16>), Rows>,
+    /// The number of rows in `scans`
+    scanned: usize,
+    /// A read transaction is open. Without it, a different connection can change the rows between two scans.
+    reading: bool,
 }
+
+/// `scans` has no more rows than this. They use about 2 MB.
+const SCANNED: usize = 30_000;
 
 // Publish only a complete copy. MoveFileW cannot replace another process's winner.
 pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
@@ -185,6 +194,9 @@ impl Model {
             generation: 0,
             version: -1,
             cache: HashMap::new(),
+            scans: HashMap::new(),
+            scanned: 0,
+            reading: false,
         })
     }
 
@@ -203,14 +215,22 @@ impl Model {
             || generation != self.generation
             || self.cache.len() > 4096
         {
-            self.cache.clear();
+            self.clear_cache();
         }
         self.version = version;
         self.generation = generation;
+        self.reading = true;
         Ok(())
     }
 
+    pub(crate) fn clear_cache(&mut self) {
+        self.cache.clear();
+        self.scans.clear();
+        self.scanned = 0;
+    }
+
     pub fn end(&mut self) -> Result<()> {
+        self.reading = false;
         self.db.execute(c"ROLLBACK", &[])
     }
 
@@ -230,6 +250,28 @@ impl Model {
     }
 
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        if !self.reading {
+            return self.read_rows(context, head);
+        }
+        let key = (context.to_vec(), head.to_vec());
+        if let Some(rows) = self.scans.get(&key) {
+            return Ok(rows.clone());
+        }
+        let rows = self.read_rows(context, head)?;
+        // A result without rows counts too.
+        let count = rows.len() + 1;
+        if self.scanned + count > SCANNED {
+            self.scans.clear();
+            self.scanned = 0;
+        }
+        if count <= SCANNED {
+            self.scanned += count;
+            self.scans.insert(key, rows.clone());
+        }
+        Ok(rows)
+    }
+
+    fn read_rows(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         let mut stmt = if context.is_empty() {
             self.db.query(RANGE, &[head, &upper(head)])?
         } else {
@@ -251,7 +293,7 @@ impl Model {
             current(db, expected)?;
             phrases::add(db, reading, word).map(drop)
         })?;
-        self.cache.clear();
+        self.clear_cache();
         Ok(())
     }
 
@@ -266,7 +308,7 @@ impl Model {
         if self.read_only {
             return Err(8);
         }
-        self.cache.clear();
+        self.clear_cache();
         phrase.change(&mut self.db, change, options, expected)
     }
 
@@ -281,7 +323,7 @@ impl Model {
             return Err(1);
         }
         self.db.execute(c"PRAGMA busy_timeout=1000", &[])?;
-        self.cache.clear();
+        self.clear_cache();
         self.db.write(|db| {
             current(db, expected)?;
             for (i, &(context, word)) in changes.iter().enumerate() {
@@ -355,7 +397,7 @@ impl Model {
                 return Ok(());
             }
         }
-        self.cache.clear();
+        self.clear_cache();
         self.db.write(|db| {
             db.execute(c"UPDATE ngram SET customorder=NULL WHERE context='' AND customorder IS NOT NULL AND word>? AND word<?", bounds)?;
             db.execute(c"DELETE FROM ngram WHERE context='' AND word>? AND word<?
@@ -374,7 +416,7 @@ impl Model {
         if self.read_only {
             return Err(8);
         }
-        self.cache.clear();
+        self.clear_cache();
         self.db.write(|db| {
             db.execute(c"UPDATE ngram SET userscore=0 WHERE userscore<>0", &[])?;
             db.execute(
