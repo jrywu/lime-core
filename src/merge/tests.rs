@@ -246,6 +246,29 @@ fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
     }
 }
 
+/// The two-key mode writes the number of shared uses of a replaced phrase into a row with `!`. This row is learning.
+#[test]
+fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {
+    let folder = Fixture::new();
+    let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
+    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    sql(&computer, "INSERT INTO ngram VALUES('','甲丙',NULL,5,NULL),('!#e/k1 #e/k2','甲丙',NULL,5,NULL),('@#e/k1 #e/k2','甲丙',NULL,0,-3),('@#e/k1 #e/k2','乙丙',NULL,1,NULL)");
+    sql(&second, "INSERT INTO ngram VALUES('','甲丙',NULL,2,NULL),('!#e/k1 #e/k2','甲丙',NULL,1,NULL)");
+    let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '%#e/%' OR word='甲丙' ORDER BY context,word";
+    let wanted = ["|甲丙|5|~", "!#e/k1 #e/k2|甲丙|5|~", "@#e/k1 #e/k2|乙丙|1|~", "@#e/k1 #e/k2|甲丙|0|-3"];
+    for _ in 0..2 {
+        let lines = into_lime(&new, &model, &computer);
+        assert_eq!((all(&model, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
+        let db = open(&second);
+        run(&db, &format!("ATTACH DATABASE '{model}' AS pack")).unwrap();
+        assert_eq!(merge_model(&db, "pack").unwrap().left, []);
+        assert_eq!(all(&second, query), wanted);
+    }
+    // The list has the added phrase only.
+    let listed = phrases::list(&mut open(&second)).unwrap();
+    assert_eq!(listed.iter().map(|p| p.units.len()).collect::<Vec<_>>(), [2]);
+}
+
 #[test]
 fn learned_rows_and_phrases_of_the_model() {
     let folder = Fixture::new();

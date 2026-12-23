@@ -84,7 +84,7 @@ The file `maintenance.lock` in the folder of the database permits one backup, re
 
 The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives the locations of the database, the safety backups, the settings files, and the user tables. It also gives the SHA-256 values of its supplied tables, so that a backup contains only tables of the user.
 
-`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. The manifest has format 2. A restore also reads format 1 with `databases/dime.db`.
+`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. No entry ends in `.db` or `.limedb`, because the table import of released LIME for iOS takes such an entry. The manifest has format 2. A restore also reads format 1. It takes the path of the database from the manifest, so it also accepts the earlier name `databases/dime.db`.
 
 `lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
 

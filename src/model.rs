@@ -95,9 +95,14 @@ const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
     AND (customorder IS NOT -3 OR userscore>0 OR basescore IS NOT NULL)";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+/// The keys of the two-key mode start with this text.
+pub(crate) const TWO_KEY: [u16; 3] = [b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 pub(crate) const FORGET_ANY: u16 = b'?' as u16;
+/// The keys `!#e/xx` of a phrase that the user replaced in the two-key mode. The row keeps the number
+/// of shared uses at that time. The two-key mode ignores this number of uses.
+pub(crate) const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 
 /// Remove the learned words of these keys that are different from the selection of the user. The row of a phrase
 /// that the user added stays with the mark -3, so the selection wins and the list still has the phrase.
@@ -285,6 +290,16 @@ impl Model {
                 }
                 if i >= word_count && context.starts_with(&FORGET) {
                     forget(db, &context[1..], word)?;
+                    continue;
+                }
+                if i >= word_count && context.starts_with(&REPLACED) {
+                    db.query(
+                        c"INSERT INTO ngram(context,word,userscore)
+                        SELECT ?,word,userscore FROM ngram WHERE context='' AND word=? AND userscore>0
+                        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore",
+                        &[context, word],
+                    )?
+                    .finish()?;
                     continue;
                 }
                 if i >= word_count

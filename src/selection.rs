@@ -32,7 +32,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
-use crate::model::{Entry, FORGET_ANY, Rows};
+use crate::model::{Entry, FORGET_ANY, Rows, TWO_KEY};
 use crate::sqlite::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -158,6 +158,10 @@ pub struct Layer {
     best: usize,
     evidence: bool,
     transitions: HashMap<Word, (f64, usize)>,
+    /// The pairs without keys that the user learned, with their value before the learning.
+    unlearned: HashMap<Word, f64>,
+    /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
+    decided: HashMap<(usize, Word), Vec<Word>>,
     ready: bool,
     key: Word,
     /// A word that ends here must not start before this layer.
@@ -184,6 +188,21 @@ impl Layer {
                     } else {
                         score(pair)
                     };
+                if pair.uses != 0 {
+                    if next.starts_with(&[b'@' as u16]) {
+                        // Only the two-key mode has these keys. The other modes compare the uses.
+                        if next[1..].starts_with(&TWO_KEY)
+                            && let Some(end) = next.iter().rposition(|&ch| ch == b':' as u16)
+                        {
+                            let words = self.decided.entry((i, next[..=end].to_vec())).or_default();
+                            words.push(next[end + 1..].to_vec());
+                        }
+                    } else {
+                        let old = node.score + score(Entry { uses: 0, ..pair });
+                        let value = self.unlearned.entry(next.clone()).or_insert(old);
+                        *value = value.max(old);
+                    }
+                }
                 let hit = self.transitions.entry(next).or_insert((value, i));
                 if value > hit.0 {
                     *hit = (value, i);
@@ -259,7 +278,7 @@ impl Graph {
             let prev = &self.layers[start - 1];
             path.prior = prev.prior;
             path.score += prev.fallback;
-            let mut hit = prev.transitions.get(word);
+            let mut hit = prev.transitions.get(word).copied();
             if !out.key.is_empty() {
                 let mut query = vec![b'@' as u16];
                 for layer in &self.layers[start..] {
@@ -268,10 +287,19 @@ impl Graph {
                 }
                 query.extend(&out.key);
                 query.push(b':' as u16);
+                // In the two-key mode, a learned choice for these keys has priority over a pair that
+                // all modes share. The choice must be possible now.
+                if let Some((value, index)) = &mut hit
+                    && let Some(&old) = prev.unlearned.get(word)
+                    && let Some(words) = prev.decided.get(&(*index, query.clone()))
+                    && words.iter().any(|w| fits(&self.layers[start..], out, w))
+                {
+                    *value = old;
+                }
                 query.extend(word);
-                hit = prev.transitions.get(&query).or(hit);
+                hit = prev.transitions.get(&query).copied().or(hit);
             }
-            if let Some(&(value, index)) = hit {
+            if let Some((value, index)) = hit {
                 out.evidence = true;
                 let best = highest(path.score, value, 0.0);
                 if best > path.score {
@@ -305,6 +333,8 @@ impl Graph {
             // The table order of a two-key code has no meaning for the user.
             out.evidence = true;
         }
+        // `add` needs all choices of the unit.
+        let mut singles = Vec::new();
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize)
                 || !single(word)
@@ -313,6 +343,9 @@ impl Graph {
                 continue;
             }
             out.choices.insert(word.to_vec(), i as u32);
+            singles.push((i, word));
+        }
+        for (i, word) in singles {
             let mut e = db.lookup(word)?;
             if !unit.locked
                 && e.base > -100.0
@@ -327,6 +360,7 @@ impl Graph {
         if out.paths.is_empty() {
             return Ok(false);
         }
+        let replaced = if unit.two_key { self.replaced(db, unit.key)? } else { HashMap::new() };
         if let Some(prev) = self.layers.last() {
             // Keep unfinished words on their original layer for reuse by the graph.
             let mut matches = Vec::new();
@@ -360,7 +394,10 @@ impl Graph {
             for p in &prev.longer {
                 advance(&p.word, p.entry, p.start, p.offset);
             }
-            for (start, word, e) in matches {
+            for (start, word, mut e) in matches {
+                if let Some(uses) = replaced.get(&(start, word.clone())) {
+                    e.uses = (e.uses - uses).max(0);
+                }
                 self.add(db, &mut out, start, &word, e)?;
             }
         }
@@ -403,16 +440,19 @@ impl Graph {
                 continue;
             }
             // The phrases that the user corrected in the two-key mode. A use counts as in the empty context.
+            // The larger number counts, because both rows can come from the same selection.
             query[0] = b'*' as u16;
             for (word, corrected) in db.scan(&query, &[])? {
                 if corrected.uses == 0 || !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
                 let mut e = db.lookup(&word)?;
-                e.uses = e.uses.saturating_add(corrected.uses);
+                let old = replaced.get(&(start, word.clone())).copied().unwrap_or(0);
+                e.uses = (e.uses - old).max(corrected.uses);
                 self.add(db, &mut out, start, &word, e)?;
             }
             // Text that the user sent without a selection. A selection for the same keys has priority.
+            // The shared uses have their own path, so they do not count here again.
             if selected {
                 continue;
             }
@@ -422,13 +462,31 @@ impl Graph {
                     continue;
                 }
                 let mut e = db.lookup(&word)?;
+                e.uses = 0;
                 e.base = score(e) + accepted_bonus(accepted.uses);
-                (e.uses, e.order) = (0, 0);
+                e.order = 0;
                 self.add(db, &mut out, start, &word, e)?;
             }
         }
         self.layers.push(out);
         Ok(true)
+    }
+
+    /// The phrases that end at this unit and that the user replaced in the two-key mode. The value is
+    /// the number of shared uses before that. A later selection in any mode counts again.
+    fn replaced(&self, db: &mut impl Dictionary, key: &[u16]) -> Result<HashMap<(usize, Word), i32>> {
+        let mut result = HashMap::new();
+        let mut keys = key.to_vec();
+        for (start, layer) in self.layers.iter().enumerate().rev().take(7) {
+            if key.is_empty() || layer.key.is_empty() {
+                break;
+            }
+            keys = [layer.key.as_slice(), &[b' ' as u16], keys.as_slice()].concat();
+            for (word, e) in db.scan(&[&[b'!' as u16], keys.as_slice()].concat(), &[])? {
+                result.insert((start, word), e.uses);
+            }
+        }
+        Ok(result)
     }
 
     pub fn build(
@@ -666,13 +724,17 @@ fn learnable(u: &Unit) -> bool {
 }
 
 /// The phrases that the user corrected, for the empty context. All modes read these rows.
-/// The two-key mode has its own rows. `context_choices` gives them.
+/// The two-key mode shares only a phrase in which the user selected each character.
+/// `context_choices` gives its other phrases.
 pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
-    if units.iter().any(|u| u.two_key) {
-        return vec![];
-    }
     let words = corrected(units, phonetic).into_iter();
+    let words = words.filter(|part| !units[part.clone()].iter().any(|u| u.two_key) || shared(&units[part.clone()]));
     words.map(|part| units[part].iter().flat_map(|u| u.value).copied().collect()).collect()
+}
+
+/// The user selected each character of this phrase of the two-key mode.
+fn shared(part: &[Unit]) -> bool {
+    part.len() > 1 && part.iter().all(|u| two_key_choice(u) && u.locked)
 }
 
 fn corrected(units: &[Unit], phonetic: bool) -> Vec<Range<usize>> {
@@ -742,12 +804,13 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
     }
     if units.iter().any(|u| u.two_key) {
         for part in corrected(units, phonetic).into_iter().map(|part| &units[part]) {
-            if part.iter().all(two_key_choice) {
+            if part.iter().all(two_key_choice) && !shared(part) {
                 result.push((keys(b'*', part), part.iter().flat_map(|u| u.value).copied().collect()));
             }
         }
     }
     let mut previous = Vec::new();
+    let mut selected = false; // The user selected the previous word.
     let mut i = 0;
     while i < units.len() {
         let u = &units[i];
@@ -790,12 +853,18 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
                 result.push((query.clone(), word.clone()));
             }
             if !previous.is_empty() {
+                if u.two_key && selected {
+                    // All modes share a pair of selected words. The row with the keys stays the
+                    // choice for this code.
+                    result.push((previous.clone(), word.clone()));
+                }
                 query.push(b':' as u16);
                 query.extend(&word);
                 result.push((previous, query));
             }
         }
         previous = word;
+        selected = u.locked;
         i = end;
     }
     result
@@ -820,7 +889,9 @@ fn keys(prefix: u8, units: &[Unit]) -> Word {
 /// One selection in the two-key mode, for `Model::learn`. First, the model forgets the learned words
 /// that have a different character at the selected units. Then it learns the selection.
 /// The other units can still change, so they have no effect.
-pub fn selection_choices(units: &[Unit], start: usize) -> Vec<(Word, Word)> {
+/// `before` is the graph of the text before the selection. It has the phrases that the selection
+/// replaces. The model keeps their shared rows, and the two-key mode ignores the earlier uses.
+pub fn selection_choices(units: &[Unit], start: usize, before: Option<&Graph>) -> Vec<(Word, Word)> {
     let count = units.get(start).map_or(0, |u| u.span);
     let end = start + count;
     if count == 0 || end > units.len() || !units[start..end].iter().all(two_key_choice) {
@@ -842,6 +913,29 @@ pub fn selection_choices(units: &[Unit], start: usize) -> Vec<(Word, Word)> {
                 }
             }
             result.push((keys(b'-', part), pattern));
+        }
+    }
+    let current = before.filter(|g| g.skipped == 0 && g.layers.len() == g.fixed + units.len());
+    let mut seen = HashSet::new();
+    for (last, layer) in current.iter().flat_map(|g| g.layers[g.fixed..].iter().enumerate()) {
+        for path in &layer.paths {
+            let Some(first) = path.start.checked_sub(current.map_or(0, |g| g.fixed)) else {
+                continue;
+            };
+            let part = &units[first..=last];
+            if part.len() < 2 || first >= end || last < start || !part.iter().all(two_key_choice) {
+                continue;
+            }
+            let mut rest = path.word.as_slice();
+            let mut different = false;
+            for (i, u) in part.iter().enumerate() {
+                let ch = character(rest);
+                rest = &rest[ch.len()..];
+                different |= (start..end).contains(&(first + i)) && ch != u.value;
+            }
+            if different && seen.insert((first, &path.word)) {
+                result.push((keys(b'!', part), path.word.clone()));
+            }
         }
     }
     let word = units[start..end].iter().flat_map(|u| u.value).copied().collect();

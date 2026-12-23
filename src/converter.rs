@@ -18,6 +18,8 @@ const RULES: i32 = 1;
 pub const LIMIT: i32 = 1_000_000;
 /// `ngram` uses these signs at the start of a context or a word for other data.
 const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
+/// The start `!#e/` of a phrase that the user replaced in the two-key mode. A table can have other text after `!`.
+const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 /// The only supplied phrases with a score in the packages of LIME: code, word, and score. They are in
 /// `scj.limedb`, which a user can import into each table.
 const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000", 500)];
@@ -66,7 +68,7 @@ fn characters(text: &[u16]) -> Option<usize> {
 }
 
 fn reserved(text: &[u16]) -> bool {
-    text.first().is_some_and(|ch| SIGNS.contains(ch))
+    text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
 }
 
 impl Learning {

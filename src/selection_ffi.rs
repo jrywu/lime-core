@@ -317,9 +317,10 @@ unsafe extern "C" fn lime_graph_learning(
         let units = b.units();
         let phonetic = b.phonetic != 0;
         if pairs != 0 {
-            // 2 is one selection of the two-key mode, at the cursor. 3 is text without a selection.
+            // 2 is one selection of the two-key mode, at the cursor, with the graph before the selection.
+            // 3 is text without a selection.
             let choices = match pairs {
-                2 => selection::selection_choices(&units, b.cursor),
+                2 => selection::selection_choices(&units, b.cursor, unsafe { g.as_ref() }),
                 3 => selection::accepted_choices(&units),
                 _ => selection::context_choices(&units, phonetic, unsafe { g.as_ref() }),
             };
