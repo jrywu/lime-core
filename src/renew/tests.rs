@@ -271,8 +271,8 @@ fn with_old_text(files: &Files) {
         "CREATE TABLE earlier(x)".to_string(),
         format!("INSERT INTO earlier {numbers} SELECT printf('old-free-%06d-----------', i) FROM n"),
         format!("INSERT INTO ngram {numbers} SELECT '',printf('old-word-%06d-----------', i),-9,0,NULL FROM n"),
-        format!("INSERT INTO related(_id,pword,cword,score,basescore) {numbers} SELECT i+10,'x',printf('old-pair-%06d-----------', i),0,5 FROM n"),
-        "UPDATE metadata SET value='6010' WHERE key='related_rows'".to_string(),
+        format!("INSERT INTO related(_id,pword,cword,score,basescore) {numbers} SELECT i+2,'x',printf('old-pair-%06d-----------', i),0,5 FROM n"),
+        "UPDATE metadata SET value='6002' WHERE key='related_rows'".to_string(),
         "UPDATE ngram SET userscore=1 WHERE word LIKE 'old-word-000007%'".to_string(),
         "DROP TABLE earlier".to_string(),
     ] {
