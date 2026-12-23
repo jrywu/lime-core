@@ -74,8 +74,18 @@ impl Info {
 pub struct Shared<'a>(pub &'a RefCell<&'a mut Model>);
 
 impl Dictionary for Shared<'_> {
+    /// The search keeps each row until the end of the input, so the cache of the model is not necessary.
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
-        self.0.borrow_mut().lookup(&[], word)
+        let mut model = self.0.borrow_mut();
+        let mut found = model.db.query(
+            c"SELECT basescore,userscore,customorder FROM ngram WHERE context='' AND word=?",
+            &[word],
+        )?;
+        Ok(if found.next()? {
+            Entry { base: found.base(0), uses: found.int(1), order: found.int(2) }
+        } else {
+            Entry::default()
+        })
     }
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.0.borrow_mut().scan(context, head)

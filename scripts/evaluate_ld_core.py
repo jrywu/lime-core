@@ -10,6 +10,7 @@ Use:
 --model   a DIME model database with the change of txt/ld_qp/build_phrase_db_scores.patch
 --before  the model before the change. The script then also compares 智慧選字 and 二碼模式 with both models.
 --part    run only one part: compare, places, time, or selection
+--data    keep the data in this folder, and use it again in the next run. Delete the folder afterwards.
 """
 import argparse
 import os
@@ -43,24 +44,30 @@ def database(model, tables, target):
     db.close()
 
 
+def prepare(args, work):
+    subprocess.run([sys.executable, str(ROOT / "scripts/ld_qp_prototype/run_ld_qp_prototype.py"), "--lime", args.lime, "--model", args.model,
+                    "--only", "dump", "--keep", str(work)], check=True, stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONUTF8": "1"})
+    tables = [(name, work / f"{name}.db") for name in ("phonetic", "dayi", "array")]
+    database(args.model, tables, work / "lime.db")
+    # The table `phonetic` with phrases is a separate download of LIME with the same table name.
+    database(args.model, [("phonetic", work / "phoneticcomplete.db"), *tables[1:]], work / "complete.db")
+    if args.before:
+        database(args.before, tables, work / "before.db")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lime", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--before")
     parser.add_argument("--part", choices=PARTS)
+    parser.add_argument("--data", type=Path)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    work = Path(tempfile.mkdtemp(prefix="ld_core_"))
+    work = args.data or Path(tempfile.mkdtemp(prefix="ld_core_"))
     try:
-        subprocess.run([sys.executable, str(ROOT / "scripts/ld_qp_prototype/run_ld_qp_prototype.py"), "--lime", args.lime, "--model", args.model,
-                        "--only", "dump", "--keep", str(work)], check=True, stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONUTF8": "1"})
-        tables = [(name, work / f"{name}.db") for name in ("phonetic", "dayi", "array")]
-        database(args.model, tables, work / "lime.db")
-        # The table `phonetic` with phrases is a separate download of LIME with the same table name.
-        database(args.model, [("phonetic", work / "phoneticcomplete.db"), *tables[1:]], work / "complete.db")
-        if args.before:
-            database(args.before, tables, work / "before.db")
+        if not (work / "complete.db").exists():
+            prepare(args, work)
         env = {**os.environ, "LIME_LD_DATA": str(work)}
         command = ["cargo", "test", "--release", "--offline", "--features", "continuous", "--target", "x86_64-pc-windows-msvc"]
         subprocess.run([*command, "--no-run"], cwd=ROOT, check=True, stderr=subprocess.DEVNULL)
@@ -78,7 +85,8 @@ def main():
                     print(errors[-3000:])
         sys.exit(failed)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not args.data:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

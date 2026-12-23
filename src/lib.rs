@@ -11,14 +11,18 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(windows)]
 mod dayi;
+#[cfg(windows)]
 mod dayi2;
 #[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod codes;
 #[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod continuous;
 #[cfg(any(windows, feature = "continuous"))]
 mod entry;
 #[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod keys;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
@@ -43,6 +47,7 @@ mod session;
 #[cfg(windows)]
 mod sqlite;
 #[cfg(all(windows, feature = "continuous"))]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod table;
 #[cfg(all(test, feature = "continuous-cases"))]
 mod cases;

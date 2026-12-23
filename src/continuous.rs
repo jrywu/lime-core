@@ -71,7 +71,16 @@ struct Head {
 /// The transitions from one word.
 struct Following {
     fallback: f64,
-    next: HashMap<Word, f64>,
+    /// In the order of the words. A word can appear two times.
+    next: Vec<(Word, f64)>,
+}
+
+impl Following {
+    fn pair(&self, word: &[u16]) -> Option<f64> {
+        let first = self.next.partition_point(|(next, _)| next.as_slice() < word);
+        let same = self.next[first..].iter().take_while(|(next, _)| next == word);
+        same.map(|(_, score)| *score).reduce(f64::max)
+    }
 }
 
 /// The characters for one piece.
@@ -340,7 +349,7 @@ impl Search {
             return Ok(found.clone());
         }
         let mut mass = 0.0;
-        let mut next: HashMap<Word, f64> = HashMap::new();
+        let mut next = Vec::new();
         let mut contexts = vec![word.to_vec()];
         if count(word) == 1 {
             // The pairs of characters from the texts of the model.
@@ -355,10 +364,10 @@ impl Search {
                 if word.first() == Some(&(b'@' as u16)) || base(entry) <= UNKNOWN {
                     continue;
                 }
-                let value = next.entry(word).or_insert(f64::MIN);
-                *value = value.max(score(entry));
+                next.push((word, score(entry)));
             }
         }
+        next.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let found = Rc::new(Following { fallback: (1.0 - mass).max(0.001).log10(), next });
         self.following.insert(word.clone(), found.clone());
         Ok(found)
@@ -387,7 +396,7 @@ impl Search {
             }
             let paths = &self.positions[edge.start].paths;
             for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
-                let pair = next.next.get(&edge.word[..]).map_or(f64::MIN, |pair| path.score + pair);
+                let pair = next.pair(&edge.word).map_or(f64::MIN, |pair| path.score + pair);
                 let score = highest(path.score + edge.base, pair, next.fallback);
                 found.push(Joined { score, front: path.front, edge: i, prior });
             }
@@ -484,6 +493,7 @@ impl Search {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST)
     }
 
+    /// The same list with other limits, for the measurements.
     pub(crate) fn list(&self, phrases_first: usize, characters_first: usize) -> Vec<Candidate> {
         let last = self.positions.len() - 1;
         let (end, _) = self.results();

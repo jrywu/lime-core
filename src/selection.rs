@@ -857,5 +857,5 @@ pub fn accepted_choices(units: &[Unit]) -> Vec<(Word, Word)> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

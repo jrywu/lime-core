@@ -17,6 +17,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
+| [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`). No host uses it yet. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
 | [include/](include/) | The headers for C and C++ callers |
@@ -140,7 +141,7 @@ The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For an Android, iOS, or macOS target, the crate compiles but contains only the text test interface. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For an Android, iOS, or macOS target, the crate compiles but contains only the text test interface. With the feature `continuous`, it also contains the 連打 search without a SQLite provider. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes all modules except the text test interface only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory with `LoadLibraryExW` and `GetProcAddress`. It calls SQLite with the `system` calling convention.

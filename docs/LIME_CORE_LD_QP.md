@@ -149,6 +149,11 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 27 | Array has no first-and-last-key rule and no QP. LD treats a short code as one more code of the character. | First part decided. Second part proposal (section 4.7). |
 | 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
 | 29 | A learning batch belongs to one input and to its table. A change of the table ends the open phrase. | Same as the LIME fix of 2026-12-23 |
+| 30 | Input with tones: a phrase row matches if each of its characters has the typed syllable and tone in the table. The row itself has no tones, so the core checks the characters. | Decided (rules of LIME, 2026-12-23) |
+| 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the score decides. | Decided (rules of LIME, 2026-12-23) |
+| 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
+| 33 | A pick uses exactly the typed keys of its characters, with the tones. | Decided (rules of LIME, 2026-12-23) |
+| 34 | A neutral tone (`7`) after the first syllable of a phrase fits each tone. For example, `a8a87` gives 媽媽. | Decided (rules of LIME, 2026-12-23) |
 
 ## 4. How each input method saves keys
 
@@ -912,3 +917,137 @@ Decisions 1 to 13 are from 2026-12-22. Decisions 14 and 15 are from 2026-12-23.
 | L2 | What does Dayi do on Windows touch if 二碼模式 is on? | Open. 二碼模式 also needs no end key. |
 | L3 | Is the automatic change on Windows touch on by default? | On |
 | L4 | Do the Windows touch layouts send all keys that Array and the generic input method need? | Test it with step L1. |
+
+## 13. Result of steps 3 to 6
+
+This section records the first part of the engine work (2026-12-23). It has no session, no learning, no QP, and no C interface. The Cargo feature `continuous` contains it. A build without this feature has the same size as before (`lime_core.dll`: 381,952 bytes).
+
+### 13.1 Modules
+
+| Module | Content | Depends on |
+|---|---|---|
+| [src/keys.rs](../src/keys.rs) | Key maps for the standard keyboard, the ETEN keyboard, and tables without digits | Nothing |
+| [src/codes.rs](../src/codes.rs) | The characters for one piece and the rows for the full keys. `Phonetic` has the rules for tones. `Plain` is for all other tables. | Nothing |
+| [src/continuous.rs](../src/continuous.rs) | The search and the list. It has no rule of an input method. | `codes.rs` and the score of `selection.rs` |
+| [src/table.rs](../src/table.rs) | The LIME v105 tables and the version of the data | `sqlite.rs`. Windows only. |
+| [src/entry.rs](../src/entry.rs) | The row of the model. It moved from `model.rs` without a change. | Nothing |
+
+The first three modules and the score compile for Android and iOS. Their tests also ran on Linux.
+
+The search keeps the results for each position and adds only the new key. A test compares this with a new search for 400 random changes of the input. A write to the data starts the search again.
+
+### 13.2 The change of the model builder
+
+The file [txt/ld_qp/build_phrase_db_scores.patch](../txt/ld_qp/build_phrase_db_scores.patch) contains the change for `scripts/build_phrase_db.py` of DIME. It is a proposal. Nobody applied it to DIME.
+
+- Each phrase with only a reading row gets a row with an empty context. This adds 69,593 rows. The file grows from 16.2 MB to 18.1 MB.
+- 34,937 of these phrases get a score from the counts of McBopomofo (`phrase.occ`, the same commit that the builder already uses). A linear fit over 67,212 shared phrases changes a count to a score. The correlation is 0.82.
+- The other 34,656 phrases have the count 0. They keep −7.5.
+- The score has a deduction of 0.5. The development part of the evaluation script selected this value from 0, 0.5, 1, and 1.5. With no deduction, the test part lost 5 characters.
+
+智慧選字 and 二碼模式, right characters before and after the change:
+
+| Test | Before | After |
+|---|---|---|
+| `evaluate_phonetic.py`, development part (5,700 characters) | 4,747 | 4,755 |
+| `evaluate_phonetic.py`, test part (5,343 characters) | 4,395 | 4,395 |
+| 智慧選字, phonetic: model / table / unknown phrases / sentences | 2,726 / 2,680 / 912 / 251 | 2,727 / 2,686 / 913 / 250 |
+| 智慧選字, Dayi: the same groups | 2,746 / 2,745 / 1,337 / 262 | 2,748 / 2,748 / 1,338 / 263 |
+| 二碼模式, Dayi: the same groups | 2,721 / 2,677 / 952 / 258 | 2,725 / 2,700 / 953 / 259 |
+| 智慧選字, Array: model / table / unknown phrases | 2,748 / 2,741 / 1,330 | 2,748 / 2,743 / 1,331 |
+
+The phonetic sentences lose one character of 263. All other groups are equal or better in right characters. In the group of unknown phonetic phrases, 183 of 500 phrases are completely right after the change, and 184 before.
+
+For LD without tones, the prototype has these first places with the old and the new model: 90.8% and 89.4% for model phrases, 79.2% and 80.5% for table phrases, and 19.8% and 19.6% for unknown phrases. For 快拼, 你好 moves from position 104 to 32 of 150. Two-character QP does not improve in general: 28.2% and 28.4% of the table phrases are in the first ten.
+
+### 13.3 Comparison with the prototype
+
+Both programs used the new model. The first result is the same for 15,185 of 15,200 inputs, and the first ten results are the same for 14,624. Each cell gives first / first 5 / first 10.
+
+| Input | Group | Prototype | Engine |
+|---|---|---|---|
+| Phonetic, no tones | Model | 89.4% / 99.9% / 100% | 89.4% / 99.9% / 100% |
+| | Table | 80.5% / 98.2% / 99.3% | 80.5% / 98.2% / 99.3% |
+| | Unknown | 19.6% / 36.4% / 44.4% | 19.6% / 36.2% / 44.4% |
+| Phonetic, all tones | Model | 96.2% / 100% / 100% | 96.1% / 100% / 100% |
+| | Table | 90.8% / 99.5% / 100% | 90.7% / 99.5% / 100% |
+| | Unknown | 32.6% / 52.0% / 63.2% | 32.6% / 52.0% / 63.2% |
+| | Sentences (40) | 70.0% / 90.0% / 92.5% | 77.5% / 97.5% / 100% |
+| Dayi, full codes | Unknown | 87.2% / 99.0% / 99.8% | 87.0% / 99.0% / 99.8% |
+| Array, full codes | Unknown | 84.4% / 98.6% / 99.8% | 84.4% / 98.6% / 99.8% |
+
+The differences have two causes:
+
+1. **The neutral tone (rule 34).** The prototype did not find 什麼 for `gk6ai7`. The engine finds it, so sentences with tones are better. A few phrases lose the first place, because more phrases fit: 完了 and 甲種 are now second.
+2. **Equal scores.** The prototype has no fixed order for them. The engine uses the front character and then the text (rule 28).
+
+### 13.4 The list and the examples of LIME
+
+These are the first five results. A number of keys follows each text.
+
+| Keys | LIME expects | Engine, `phoneticcomplete` | Engine, `phonetic` |
+|---|---|---|---|
+| `56j4` | 植物 職務 植 職 直 | 植物4 職務4 拓務4 直2 值2 | The same as `phoneticcomplete` |
+| `su3cl3` | 你好 妳好 你 妳 擬 | 你好6 妳好6 擬好6 你3 妳3 | 你好6 擬好6 妳好6 你3 妳3 |
+| `sucl` | 你好 妳好 你 妳 呢 | 你好4 妳好4 擬好4 你2 呢2 | 你好4 擬好4 呢好4 你2 呢2 |
+
+- The correct phrase is first in each case. The model always fills three places, and LIME has only two matching rows. For these examples, the list of LIME is better, because 擬好 and 拓務 are rare. For phrases that the table does not contain, the third place of the engine is useful.
+- LIME puts the front characters of the phrases first (植 職, 你 妳). The engine keeps the order of the table, so a character keeps its place. A test with the front characters first changed the taps by 0.01 or less for each character.
+- The LIME tables contain simplified characters with the same score as the traditional ones. So `56` shows 執 and 执. The engine does not filter them.
+- After `56j4w`, 植物 leaves `w`. After `56j4`, 植 leaves `j4`.
+
+**Cost of the order 3 and 5.** The comparison uses a second list that starts with ten phrases. The taps for each character differ by 0.03 or less. But a wanted phrase in place 4 to 10 moves down by five places:
+
+| Phonetic, no tones | Order 3 and 5: first / 5 / 10 | Order 10 and 5: first / 5 / 10 |
+|---|---|---|
+| Model phrases | 88.9% / 98.9% / 99.9% | 88.9% / 99.7% / 100% |
+| Table phrases | 80.2% / 95.3% / 98.2% | 80.2% / 98.0% / 99.3% |
+| Unknown phrases | 19.6% / 31.0% / 36.4% | 19.6% / 36.2% / 44.4% |
+
+Rule 31 agrees with rule 28. The order uses only the keys, the table, and the model.
+
+### 13.5 Time and memory
+
+Release build, one desktop PC, all data in SQLite, one snapshot for each key. The time includes the list. Other programs ran at the same time, and the maximum changed from 8 ms to 104 ms between runs.
+
+| Input | Each key: median / 95th percentile | Memory of one input: median / largest | SQLite calls and rows for each key |
+|---|---|---|---|
+| Phonetic, no tones | 1.7 ms / 5.2 ms | 1.3 MB / 4.9 MB | 300 and 2,185 |
+| Phonetic, tones at random | 1.6 ms / 7.2 ms | 1.2 MB / 5.0 MB | 248 and 1,798 |
+| Phonetic, all tones | 0.8 ms / 4.2 ms | 1.1 MB / 5.0 MB | 206 and 1,480 |
+| Dayi, full codes | 0.4 ms / 1.1 ms | 0.7 MB / 2.8 MB | 16 and 817 |
+| Array, full codes | 0.4 ms / 1.6 ms | 0.9 MB / 2.9 MB | 17 and 1,126 |
+
+- The first key after the start takes 0.4 ms to 2.1 ms.
+- A search for the full input from the start takes 10 ms (median) and 23 ms (95th percentile) for phonetic without tones. A session must keep the search object.
+- The largest input needs 5 MB. This is more than the estimate of 4.1 MB in section 5.8.
+- The process grows by up to 8 MB in total. This includes the page cache of SQLite and freed memory that the process keeps.
+- SQLite needs 60% to 70% of the time. Most calls for phonetic read the score of one character. One statement that joins the table and the model can replace them, if a phone needs it. Nobody measured a phone.
+
+### 13.6 Choices in this part
+
+| Subject | Choice | Can it change later? |
+|---|---|---|
+| Phrase rows of a table (open question 4) | They stay as direct matches, also for the front part of a longer input. They are before the results of the model with the same keys. | Yes |
+| Base score (open question 6) | The patch of section 13.2 | Yes, before the release of the model |
+| Completion (open question 7) | Not in this part. An unfinished code gives the results for the complete codes before it. | Yes |
+| Hsu and ETEN26 (open question 10) | No LD | Yes |
+| Physical keyboards of old phones (open question 12) | The maps stay in the host | Yes |
+| The full input is one code | Its characters are before the phrases, so a single character keeps its place. For `vu0`, 西安 is sixth. | Yes |
+| Neutral tone | It fits only inside a phrase of the model or of the table. A character alone needs its exact tone. | Yes |
+| End of a result | A result never ends before a tone key. For `su3cl3`, 呢 (`su6`) is only in the last group. | Yes |
+| Bonus of 0.75 for phonetic phrases | Each phrase gets it, as in the prototype | Yes |
+| Learned rows of 智慧選字 | LD reads the counts of phrases and pairs. It ignores the corrections for one reading (`@`). | Yes |
+
+### 13.7 What the next part needs
+
+1. **The table for DIME.** DIME has no `phonetic` table in `lime.db`. An import from the CIN file must fill `code` and `code3r`. This part only reads such a table.
+2. **The table `dayi` of DIME.** It has generated shortcut rows after the native rows. LD must exclude them before Dayi uses it.
+3. **Session.** Each result has its number of keys and the keys of each character. The session can calculate the rest from them. It must remove one leading Space from the rest (rule 5), and it must limit the length of the input.
+4. **Learning.** The score of a phrase grows without a limit: 100 uses add 3.5. A score above 0 then favors more and shorter words. LD needs an upper limit, because it also selects the boundaries. A repeated pair needs the same limit.
+5. **QP.** The new scores do not solve two-character QP. So the recommendation of open question 5 stays: learned phrases first, and then phrases of three or more characters.
+6. **Mobile.** `table.rs` needs the SQLite provider of step 13. The search does not.
+
+### 13.8 Repeat the measurements
+
+[scripts/evaluate_ld_core.py](../scripts/evaluate_ld_core.py) makes the test databases in `%TEMP%`, runs the measurements, and deletes the databases. It needs the LIME repository and a copy of a model.

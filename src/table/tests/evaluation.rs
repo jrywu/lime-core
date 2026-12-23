@@ -52,7 +52,44 @@ fn samples() -> Vec<Sample> {
     text.lines().map(line).collect()
 }
 
+/// The time in SQLite and the number of calls and rows.
+#[derive(Default)]
+struct Cost {
+    seconds: f64,
+    calls: usize,
+    rows: usize,
+}
+struct Timed<'a, T>(T, &'a RefCell<Cost>);
+impl<T> Timed<'_, T> {
+    fn measure<R>(&mut self, read: impl FnOnce(&mut T) -> Result<R>, rows: impl FnOnce(&R) -> usize) -> Result<R> {
+        let begin = Instant::now();
+        let result = read(&mut self.0)?;
+        let mut cost = self.1.borrow_mut();
+        cost.seconds += begin.elapsed().as_secs_f64();
+        cost.calls += 1;
+        cost.rows += rows(&result);
+        Ok(result)
+    }
+}
+impl<T: Dictionary> Dictionary for Timed<'_, T> {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        self.measure(|db| db.lookup(word), |_| 1)
+    }
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        self.measure(|db| db.scan(context, head), Vec::len)
+    }
+}
+impl<T: Table> Table for Timed<'_, T> {
+    fn longest(&self, column: Column) -> usize {
+        self.0.longest(column)
+    }
+    fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>> {
+        self.measure(|table| table.rows(column, code), Vec::len)
+    }
+}
+
 struct Engine {
+    cost: RefCell<Cost>,
     model: Model,
     info: Info,
     phonetic: bool,
@@ -61,7 +98,7 @@ impl Engine {
     fn open(file: &str, im: &str) -> Self {
         let model = Model::open(folder().join(file).to_str().unwrap(), "", true, false).unwrap();
         let info = Info::open(&model, im).unwrap();
-        Self { model, info, phonetic: im == "phonetic" }
+        Self { cost: RefCell::default(), model, info, phonetic: im == "phonetic" }
     }
     fn search(&self) -> Search {
         Search::new(if self.phonetic { 0.75 } else { 0.0 })
@@ -70,12 +107,13 @@ impl Engine {
         self.model.begin().unwrap();
         let version = self.model.version().unwrap();
         let model = RefCell::new(&mut self.model);
-        let table = Mapping { model: &model, info: &self.info };
+        let table = Timed(Mapping { model: &model, info: &self.info }, &self.cost);
+        let mut db = Timed(Shared(&model), &self.cost);
         let keys = wide(keys);
         if self.phonetic {
-            search.update(&mut Shared(&model), &mut Phonetic(table), &version, &keys).unwrap();
+            search.update(&mut db, &mut Phonetic(table), &version, &keys).unwrap();
         } else {
-            search.update(&mut Shared(&model), &mut Plain(table), &version, &keys).unwrap();
+            search.update(&mut db, &mut Plain(table), &version, &keys).unwrap();
         }
         self.model.end().unwrap();
     }
@@ -106,10 +144,10 @@ fn middle(mut values: Vec<f64>) -> String {
 }
 
 /// Run each form on its own thread. Each thread has its own connection.
-fn each_form<T: Send>(file: &str, work: impl Fn(&mut Engine, Vec<&Sample>) -> T + Sync) -> Vec<(String, T)> {
+fn each_form<T: Send>(file: &str, wanted: &str, work: impl Fn(&mut Engine, Vec<&Sample>) -> T + Sync) -> Vec<(String, T)> {
     let samples = samples();
     let mut forms: BTreeMap<(&str, &str), Vec<&Sample>> = BTreeMap::new();
-    for sample in &samples {
+    for sample in samples.iter().filter(|s| s.im.starts_with(wanted)) {
         forms.entry((&sample.im, &sample.form)).or_default().push(sample);
     }
     std::thread::scope(|scope| {
@@ -128,7 +166,7 @@ const GROUPS: [&str; 4] = ["model", "prebuilt", "outside", "sentences"];
 fn compare() {
     println!("| Input | Group | Inputs | Prototype: first / 5 / 10 | Engine: first / 5 / 10 | Same first result | Same first ten |");
     println!("|---|---|---|---|---|---|---|");
-    for (name, rows) in each_form("lime.db", |engine, list| {
+    for (name, rows) in each_form("lime.db", "", |engine, list| {
         let mut rows = BTreeMap::new();
         for sample in list {
             let search = engine.run(&sample.codes.concat());
@@ -185,29 +223,27 @@ fn places() {
             println!("- {file} {keys}: {} ({} results)", list.iter().take(12).map(text).collect::<Vec<_>>().join(" "), list.len());
         }
     }
-    let orders = [("3 and 5", (PHRASES_FIRST, CHARACTERS_FIRST)), ("10 and 5", (10, 5)), ("all phrases", (1000, 1000))];
+    let orders = [("3 and 5", (PHRASES_FIRST, CHARACTERS_FIRST)), ("10 and 5", (10, 5))];
     println!("| Table | Input | Group | Place: first / 5 / 10, {} | Taps for each character: {} |", orders.map(|o| o.0).join("; "), orders.map(|o| o.0).join("; "));
     println!("|---|---|---|---|---|");
-    for file in ["lime.db", "complete.db"] {
-        for (name, rows) in each_form(file, |engine, list| {
-            let mut rows: BTreeMap<String, ([Ranks; 3], [usize; 3], usize)> = BTreeMap::new();
+    // Only the table `phonetic` is different in the second file.
+    for (file, wanted) in [("lime.db", ""), ("complete.db", "phonetic")] {
+        for (name, rows) in each_form(file, wanted, |engine, list| {
+            let mut rows: BTreeMap<String, ([Ranks; 2], [usize; 2], usize)> = BTreeMap::new();
             for (number, sample) in list.into_iter().enumerate() {
                 let row = rows.entry(sample.group.clone()).or_default();
                 let search = engine.run(&sample.codes.concat());
                 for (i, (_, order)) in orders.iter().enumerate() {
                     let texts: Vec<_> = search.list(order.0, order.1).iter().map(|c| String::from_utf16(&c.text).unwrap()).collect();
                     row.0[i].0.push(place(texts.iter().map(String::as_str), &sample.text));
-                    if number % 2 == 0 {
+                    if number % 8 == 0 {
                         row.1[i] += taps(engine, sample, *order);
                     }
                 }
-                row.2 += if number % 2 == 0 { sample.codes.len() } else { 0 };
+                row.2 += if number % 8 == 0 { sample.codes.len() } else { 0 };
             }
             rows
         }) {
-            if file == "complete.db" && !name.starts_with("phonetic") {
-                continue;
-            }
             for group in GROUPS {
                 let Some((ranks, taps, characters)) = rows.get(group) else { continue };
                 let ranks: Vec<_> = ranks.iter().map(Ranks::text).collect();
@@ -235,8 +271,8 @@ fn process_memory() -> usize {
 #[ignore = "needs the data of scripts/evaluate_ld_core.py"]
 fn time() {
     let samples = samples();
-    println!("| Input | Keys | Each key, ms: median / 95% / max | Full input again, ms | First key after start, ms | Memory of one input, KB: median / 95% / max | SQLite and caches, MB |");
-    println!("|---|---|---|---|---|---|---|");
+    println!("| Input | Keys | Each key, ms: median / 95% / max | Full input again, ms | First key after start, ms | Memory of one input, KB: median / 95% / max | SQLite and caches, MB | Part of SQLite in the time | Calls and rows for each key |");
+    println!("|---|---|---|---|---|---|---|---|---|");
     let mut forms: Vec<(&str, &str)> = samples.iter().map(|s| (s.im.as_str(), s.form.as_str())).collect();
     forms.dedup();
     for (im, form) in forms {
@@ -245,17 +281,21 @@ fn time() {
         let begin = Instant::now();
         engine.run(&samples.iter().find(|s| s.im == im).unwrap().codes.concat()[..1]);
         let first = begin.elapsed().as_secs_f64() * 1e3;
+        let (mut read, mut calls, mut rows) = (0.0, 0, 0);
         let (mut each, mut full, mut memory) = (vec![], vec![], vec![]);
         for sample in samples.iter().filter(|s| s.im == im && s.form == form).step_by(5) {
             let keys = sample.codes.concat();
             let start = USED.load(Relaxed);
             let mut search = engine.search();
+            engine.cost.take();
             for end in 1..=keys.len() {
                 let begin = Instant::now();
                 engine.update(&mut search, &keys[..end]);
                 std::hint::black_box(search.candidates());
                 each.push(begin.elapsed().as_secs_f64() * 1e3);
             }
+            let cost = engine.cost.take();
+            (read, calls, rows) = (read + cost.seconds, calls + cost.calls, rows + cost.rows);
             // The cache of the model also grows here, up to 4096 rows.
             let all = USED.load(Relaxed);
             drop(search);
@@ -265,8 +305,9 @@ fn time() {
             std::hint::black_box(engine.run(&keys).candidates());
             full.push(begin.elapsed().as_secs_f64() * 1e3);
         }
-        println!("| {im}, {form} | {} | {} | {} | {first:.1} | {} | {:.1} |", each.len(), middle(each), middle(full), middle(memory),
-            process_memory().saturating_sub(before) as f64 / 1048576.0);
+        let (keys, total) = (each.len(), each.iter().sum::<f64>() / 1e3);
+        println!("| {im}, {form} | {keys} | {} | {} | {first:.1} | {} | {:.1} | {:.0}% | {} and {} |", middle(each), middle(full), middle(memory),
+            process_memory().saturating_sub(before) as f64 / 1048576.0, 100.0 * read / total, calls / keys, rows / keys);
     }
 }
 
@@ -279,7 +320,9 @@ fn selection() {
     println!("| Mode | Group | Right characters: {} | Full text right: {} |", files.join(", "), files.join(", "));
     println!("|---|---|---|---|");
     let modes = [("智慧選字, phonetic", "phonetic", "all tones"), ("智慧選字, dayi", "dayi", "full codes"), ("二碼模式, dayi", "dayi", "full codes"), ("智慧選字, array", "array", "full codes")];
-    for (mode, im, form) in modes {
+    let (samples, files) = (&samples, &files);
+    let run = move |(mode, im, form): (&str, &str, &str)| -> Vec<String> {
+        let mut lines = Vec::new();
         let two_key = mode.starts_with('二');
         for group in GROUPS {
             let list: Vec<_> = samples.iter().filter(|s| s.im == im && s.form == form && s.group == group).collect();
@@ -288,7 +331,7 @@ fn selection() {
             }
             let characters: usize = list.iter().map(|s| s.codes.len()).sum();
             let (mut right, mut whole) = (vec![], vec![]);
-            for file in &files {
+            for file in files {
                 let mut engine = Engine::open(file, im);
                 let (mut hits, mut full) = (0, 0);
                 for sample in &list {
@@ -328,7 +371,12 @@ fn selection() {
                 right.push(format!("{hits} of {characters}"));
                 whole.push(format!("{full} of {}", list.len()));
             }
-            println!("| {mode} | {group} | {} | {} |", right.join(", "), whole.join(", "));
+            lines.push(format!("| {mode} | {group} | {} | {} |", right.join(", "), whole.join(", ")));
         }
-    }
+        lines
+    };
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = modes.into_iter().map(|mode| scope.spawn(move || run(mode))).collect();
+        tasks.into_iter().flat_map(|task| task.join().unwrap()).for_each(|line| println!("{line}"));
+    });
 }
