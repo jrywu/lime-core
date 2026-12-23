@@ -169,11 +169,14 @@ struct Partial {
 #[derive(Default)]
 pub struct Layer {
     choices: BTreeMap<Word, u32>,
+    /// The share of this reading for each choice, as a logarithm. Empty if the user selected the character.
+    readings: Vec<f64>,
     paths: Vec<Path>,
     longer: Vec<Partial>,
     best: usize,
     evidence: bool,
-    transitions: HashMap<Word, (f64, usize)>,
+    /// The score, the path before, and if the user taught this pair.
+    transitions: HashMap<Word, (f64, usize, bool)>,
     /// The pairs without keys that the user learned, with their value before the learning.
     unlearned: HashMap<Word, f64>,
     /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
@@ -219,9 +222,9 @@ impl Layer {
                         *value = value.max(old);
                     }
                 }
-                let hit = self.transitions.entry(next).or_insert((value, i));
+                let hit = self.transitions.entry(next).or_insert((value, i, pair.uses != 0));
                 if value > hit.0 {
-                    *hit = (value, i);
+                    *hit = (value, i, pair.uses != 0);
                 }
             };
             for (word, e) in db.scan(&node.word, &[])? {
@@ -266,6 +269,7 @@ pub struct MenuItem {
     pub score: f64,
 }
 impl Graph {
+    /// `reading` is the deduction for a rare reading of the word. A pair that the user taught has no deduction.
     fn add(
         &mut self,
         db: &mut impl Dictionary,
@@ -273,6 +277,7 @@ impl Graph {
         start: usize,
         word: &[u16],
         e: Entry,
+        reading: f64,
     ) -> Result<()> {
         if start < out.barrier {
             return Ok(());
@@ -282,7 +287,7 @@ impl Graph {
         let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {
-            score(e)
+            score(e) + reading
         };
         let mut path = Path {
             word: word.to_vec(),
@@ -307,17 +312,18 @@ impl Graph {
                 query.push(b':' as u16);
                 // In the two-key mode, a learned choice for these keys has priority over a pair that
                 // all modes share. The choice must be possible now.
-                if let Some((value, index)) = &mut hit
+                if let Some((value, index, learned)) = &mut hit
                     && let Some(&old) = prev.unlearned.get(word)
                     && let Some(words) = prev.decided.get(&(*index, query.clone()))
                     && words.iter().any(|w| fits(&self.layers[start..], out, w))
                 {
-                    *value = old;
+                    (*value, *learned) = (old, false);
                 }
                 query.extend(word);
                 hit = prev.transitions.get(&query).copied().or(hit);
             }
-            if let Some((value, index)) = hit {
+            if let Some((value, index, learned)) = hit {
+                let value = if learned { value } else { value + reading };
                 out.evidence = true;
                 let best = highest(path.score, value, 0.0);
                 if best > path.score {
@@ -339,6 +345,7 @@ impl Graph {
         let end = self.layers.len();
         let mut out = Layer {
             key: unit.key.to_vec(),
+            readings: if unit.locked { Vec::new() } else { unit.scores.to_vec() },
             boundary: unit.boundary,
             barrier: match self.layers.last() {
                 Some(prev) if prev.boundary => end,
@@ -364,16 +371,10 @@ impl Graph {
             singles.push((i, word));
         }
         for (i, word) in singles {
-            let mut e = db.lookup(word)?;
-            if !unit.locked
-                && e.base > -100.0
-                && e.uses == 0
-                && e.order == 0
-                && let Some(weight) = unit.scores.get(i)
-            {
-                e.base += weight;
-            }
-            self.add(db, &mut out, end, word, e)?;
+            let e = db.lookup(word)?;
+            let known = e.base > -100.0 && e.uses == 0 && e.order == 0;
+            let reading = if known { out.readings.get(i).copied().unwrap_or(0.0) } else { 0.0 };
+            self.add(db, &mut out, end, word, e, reading)?;
         }
         if out.paths.is_empty() {
             return Ok(false);
@@ -416,7 +417,17 @@ impl Graph {
                 if let Some(uses) = replaced.get(&(start, word.clone())) {
                     e.uses = (e.uses - uses).max(0);
                 }
-                self.add(db, &mut out, start, &word, e)?;
+                // The empty context has no reading. A phrase gets the deductions of its characters.
+                let mut reading = 0.0;
+                if e.uses == 0 && e.order == 0 {
+                    let mut rest = word.as_slice();
+                    for layer in self.layers[start..].iter().chain([&out]) {
+                        let ch = character(rest);
+                        rest = &rest[ch.len()..];
+                        reading += layer.readings.get(layer.choices[ch] as usize).unwrap_or(&0.0);
+                    }
+                }
+                self.add(db, &mut out, start, &word, e, reading)?;
             }
         }
         let mut query = Vec::new();
@@ -452,7 +463,7 @@ impl Graph {
                 } else {
                     e.base += 0.75;
                 }
-                self.add(db, &mut out, start, &word, e)?;
+                self.add(db, &mut out, start, &word, e, 0.0)?;
             }
             if !unit.two_key {
                 continue;
@@ -467,7 +478,7 @@ impl Graph {
                 let mut e = db.lookup(&word)?;
                 let old = replaced.get(&(start, word.clone())).copied().unwrap_or(0);
                 e.uses = (e.uses - old).max(corrected.uses);
-                self.add(db, &mut out, start, &word, e)?;
+                self.add(db, &mut out, start, &word, e, 0.0)?;
             }
             // Text that the user sent without a selection. A selection for the same keys has priority.
             // The shared uses have their own path, so they do not count here again.
@@ -483,7 +494,7 @@ impl Graph {
                 e.uses = 0;
                 e.base = score(e) + accepted_bonus(accepted.uses);
                 e.order = 0;
-                self.add(db, &mut out, start, &word, e)?;
+                self.add(db, &mut out, start, &word, e, 0.0)?;
             }
         }
         self.layers.push(out);
@@ -659,9 +670,9 @@ impl Graph {
                         continue;
                     }
                     if !seen.insert(&path.word) {
-                        // A learned row of the two-key mode gives the same phrase a higher score.
+                        // A learned row of the two-key mode or a reading row gives the same phrase a higher score.
                         let start = graph.skipped + path.start - graph.fixed;
-                        if units[cursor].two_key
+                        if (units[cursor].two_key || graph.phonetic)
                             && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
                         {
                             item.score = item.score.max(path.score);
