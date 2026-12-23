@@ -25,3 +25,5 @@ pub type Rows = Vec<(Vec<u16>, Entry)>;
 
 /// This character in a pattern accepts each character.
 pub(crate) const FORGET_ANY: u16 = b'?' as u16;
+/// The keys of the two-key mode start with this text.
+pub(crate) const TWO_KEY: [u16; 3] = [b'#' as u16, b'e' as u16, b'/' as u16];

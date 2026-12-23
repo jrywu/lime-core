@@ -135,7 +135,7 @@ pub struct Profile {
 
 const SCHEMA: &str = "dime";
 const SCHEMA_VERSION: i32 = 3;
-const DATABASE: &str = "databases/dime.db";
+const DATABASE: &str = "databases/dime.sqlite";
 const DATABASE_ROLE: &str = "database";
 const MAX_FILE: u64 = 256 << 20;
 /// The number of safety backups after a successful restore.
