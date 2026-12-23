@@ -1,9 +1,10 @@
 # Purpose: make the download files (.limedb) of LIME from the tables cj, cj5, phonetic, phoneticcomplete, and related.
 #   A .limedb file is a ZIP file with one SQLite file. Released LIME can import it on Android and iOS.
 #   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
-# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... [--model <lime.db> --model-license <file>]
+# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>... [--model <lime.db> --model-license <file>]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
 #   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
+#   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They select the correct present codes of phrases.
 #   --model also makes related.limedb. These rows have the license of the model, so the license file is necessary.
 #   Do not commit the generated files or the present values.
 # data/README.md explains the files, the sets, and the values.
@@ -24,11 +25,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
 import build_related_table as related
+import read_moe_dictionaries as dictionaries
 
 # The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count.
 LIME_SCALE = 0.467
-# Increase this number after a change of the rows of cj or cj5 in the packages.
+# Increase these numbers after a change of the rows in the packages.
 CANGJIE_RULES = 4
+# cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
+HKSCS_RULES = 5
+PHONETIC_RULES = 2
 HIGHEST = 1_000_000
 # The date in the ZIP files and in the table im. It is fixed, so the same input gives the same files.
 DATE = (2026, 12, 23, 0, 0, 0)
@@ -50,28 +55,38 @@ The table has the same license as the model.
 # These lines come before data/NOTICE.txt in the folder of the files.
 PACKAGE_NOTICE = '''THE DOWNLOAD FILES OF LIME
 
-The present LIME packages supply the frequency value (basescore) of each word
-that LIME already has. The order of the candidates comes mainly from these
-values. The counts of McBopomofo give the order of the other words.
-
-The tables 倉頡 also contain all codes of the present LIME tables for their
-characters, including codes that start with x. The kept codes that the projects
-below do not have come from the present LIME tables. The probable origin of
-these tables is CNS11643. No document states this origin.
+The present LIME packages supply these parts of the files:
+- the frequency value (basescore) of each word that LIME already has
+- the order of the candidates that these packages contain
+- codes of the tables 倉頡 and 注音 that the projects below do not have,
+  including 倉頡 codes that start with x
+- some phrases of the table 注音, with their codes
+The counts of McBopomofo give the value and the order of the other words.
+No document states the origin of these LIME data. The probable origin of the
+present 倉頡 tables is CNS11643.
 '''
+# These statements of data/NOTICE.txt are true for the common tables, but not for the packages.
+COMMON_TABLES_ONLY = ('''- The candidates have a new order. It comes from the counts of McBopomofo.
+''', '''- Codes for symbols and repeated codes that start with x are not included.
+''')
 # The present package of a character set. The other sets use the package with the name of the table.
-PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk'}
+PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk', ('phonetic', 'big5'): 'phoneticbig5',
+                    ('phoneticcomplete', 'big5'): 'phoneticcompletebig5'}
+# These new readings are clearly right, so they keep their value: code, character. The other new readings get the value 0.
+RIGHT_READINGS = {('dj;', '框')}
 # These files are new choices, so they contain only the characters of their set. The other files replace a present
 # package and keep all its pairs, also for characters outside the set.
 STRICT_FILES = {('cj5', 'big5'), ('cj5', 'hkscs')}
 # A present row is damaged if one of these private-use marks follows its character. They are tags of an old Apple encoding.
-DAMAGED = re.compile('.+[\uf87a-\uf87f]')
+# The packages contain the clean symbol.
+DAMAGED = re.compile('(.+)[\uf87a-\uf87f]')
 CANGJIE_KEYBOARD, PHONETIC_KEYBOARD = ('倉頡輸入法鍵盤', 'cj'), ('注音輸入法鍵盤', 'phonetic')
 # LIME uses these keys and labels for the standard 注音 keyboard. They are the settings of the present LIME package.
 SHIFTED = '\'[]\\=<>?:"{}|~!@#$%^&*()_+'
 PHONETIC_KEYS = ',-./0123456789;abcdefghijklmnopqrstuvwxyz'
 PHONETIC_LABELS = 'ㄝㄦㄡㄥㄢㄅㄉˇˋㄓˊ˙ㄚㄞㄤㄇㄖㄏㄎㄍㄑㄕㄘㄛㄨㄜㄠㄩㄙㄟㄣㄆㄐㄋㄔㄧㄒㄊㄌㄗㄈ'
 SHIFTED_LABELS = '、「」＼＝，。？：；『』│～！＠＃＄％︿＆＊（）－＋'
+RELATED_COLUMNS = ('pword', 'cword', 'score', 'basescore')
 IM_COLUMNS = ('code', 'title', 'desc', 'keyboard', 'disable', 'selkey', 'endkey', 'spacestyle')
 
 
@@ -97,8 +112,8 @@ def read_present(paths):
                     for code, word, value in rows:
                         found = True
                         value = int(value or 0)
-                        if code and word and not DAMAGED.fullmatch(word):
-                            packages.setdefault(Path(path).name.split('.')[0], {})[code, word] = None
+                        if code and word:
+                            packages.setdefault(Path(path).name.split('.')[0], {})[code, DAMAGED.sub(r'\1', word)] = None
                         if values.setdefault(word, value) != value:
                             raise ValueError(f'{path}: {word!r} has the values {values[word]} and {value}')
             if not found:
@@ -149,6 +164,28 @@ def keep_present_codes(rows, pairs, value):
     return result
 
 
+def right_pairs(pairs, found):
+    """The present pairs of 注音 without the wrong codes of phrases. found: the contents of the dictionaries.
+
+    Many present phrases have a code for each combination of the readings of their characters. A phrase without a reading
+    in McBopomofo keeps all its codes."""
+    readings, right = phonetic.phrase_readings(), {}
+    for _, word in pairs:
+        if len(word) > 1 and word in readings and word not in right:
+            right[word] = dictionaries.right_codes(word, readings[word], found)
+    return [(code, word) for code, word in pairs if word not in right or code in right[word]]
+
+
+def keep_present_readings(rows, pairs, value):
+    """Add the present pairs of 注音. They come first, in the present order. Then come the new rows.
+
+    A new reading of a character gets the value 0, so it comes after the present readings of the same code."""
+    places = dict.fromkeys(pairs)
+    present = [(code, phonetic.TONES.sub('', code), word, None, 0, value(word)) for code, word in places]
+    new = [row if len(row[2]) > 1 or (row[0], row[2]) in RIGHT_READINGS else (*row[:5], 0) for row in rows if (row[0], row[2]) not in places]
+    return present + new
+
+
 def first_words(rows):
     """The first candidate of each code: the highest value, then the first row."""
     first = {}
@@ -166,35 +203,52 @@ def check_present(rows, pairs, value):
     return missing, sorted((code, word, after.get(code)) for code, word in before.items() if after.get(code) != word)
 
 
+def check_readings(rows, pairs, value, phrase_values):
+    """The same check for 注音, also for the search without tones. A clearly right new reading can be the first candidate.
+
+    With phrase values, the order of the phrases is new, so the check of the first candidates contains only characters."""
+    missing, _ = check_present(rows, pairs, value)
+    if phrase_values:
+        rows, pairs = [row for row in rows if len(row[2]) == 1], [pair for pair in pairs if len(pair[1]) == 1]
+    _, changed = check_present(rows, pairs, value)
+    plain = [(row[1], *row[1:]) for row in rows]
+    _, more = check_present(plain, [(phonetic.TONES.sub('', code), word) for code, word in pairs], value)
+    return missing, sorted({line for line in changed + more if (line[0], line[2]) not in RIGHT_READINGS})
+
+
 def present_pairs(table, characters, packages):
     """The present pairs that the file keeps."""
     pairs = packages[PRESENT_PACKAGES.get((table, characters), table)]
+    if table == 'phonetic':
+        return [pair for pair in pairs if len(pair[1]) == 1]
     if (table, characters) not in STRICT_FILES:
         return pairs
     return [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))]
 
 
 def table_rows(table, characters, present, packages, phrase_values=False):
-    """packages: the present pairs of each package, in the present order. cj and cj5 keep these codes."""
+    """packages: the present pairs of each package, in the present order. The file keeps these codes."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
         rows = punctuation(value) + rows if table == 'cj' else rows
         return keep_present_codes(rows, present_pairs(table, characters, packages), value)
-    # A phrase that LIME already has stays if McBopomofo has a reading for it.
-    return phonetic.build(table, cangjie.SETS[characters], value, present)
+    # A phrase that LIME already has does not need the minimum count.
+    rows = phonetic.build(table, cangjie.SETS[characters], value, present)
+    return keep_present_readings(rows, present_pairs(table, characters, packages), value)
 
 
 def im_rows(table, characters, amount, phrase_values=False):
     """The rows of the table im: title, desc, keyboard."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
-        version, source = cangjie.metadata(table, amount, characters, CANGJIE_RULES)[0][2], cangjie.TABLES[table]['source']
+        rules = HKSCS_RULES if (table, characters) == ('cj', 'hkscs') else CANGJIE_RULES
+        version, source = cangjie.metadata(table, amount, characters, rules)[0][2], cangjie.TABLES[table]['source']
         version += '-lime'
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
-        version, source = f'{phonetic.version(table)}-{characters}{"-frequency" if phrase_values else ""}', phonetic.SOURCE
+        version, source = f'{phonetic.version(table, PHONETIC_RULES)}-{characters}{"-frequency" if phrase_values else ""}-lime', phonetic.SOURCE
         rows = [('selkey', '123456789', None), ('endkey', '3467' + SHIFTED, None), ('imkeys', PHONETIC_KEYS + SHIFTED, None),
                 ('imkeynames', '|'.join(PHONETIC_LABELS + SHIFTED_LABELS), None)]
         keyboard = PHONETIC_KEYBOARD
@@ -215,7 +269,7 @@ def database(path, table, rows, im):
     if table == 'related':
         db.execute('CREATE TABLE related (_id integer primary key autoincrement, pword, cword, '
                    'score integer default 0 not null, basescore integer default 0)')
-        db.executemany('INSERT INTO related(pword,cword,score,basescore) VALUES(?,?,?,?)', rows)
+        db.executemany(f'INSERT INTO related({",".join(RELATED_COLUMNS)}) VALUES(?,?,?,?)', rows)
         db.execute('CREATE INDEX related_idx_pword ON related (pword)')
     else:
         db.execute(f'CREATE TABLE {table} (_id INTEGER primary key autoincrement, code text, code3r text, word text, '
@@ -227,6 +281,11 @@ def database(path, table, rows, im):
     db.commit()
     db.execute('VACUUM')
     db.close()
+
+
+def rows_sha256(table, rows):
+    """SHA-256 of the rows as TSV text in the order of _id. It does not depend on the version of SQLite."""
+    return hashlib.sha256(cangjie.tsv(RELATED_COLUMNS if table == 'related' else cangjie.COLUMNS, rows)).hexdigest()
 
 
 def pack(folder, name, table, rows, im):
@@ -243,7 +302,7 @@ def pack(folder, name, table, rows, im):
         archive.writestr(info, content)
     (folder / f'{name}.limedb').write_bytes(target.getvalue())
     return (f'{name}.limedb', table, len(rows), len({row[2] for row in rows}) if table != 'related' else len({row[0] for row in rows}),
-            len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest())
+            len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
 def table_files(folder, table, present, packages):
@@ -254,25 +313,29 @@ def table_files(folder, table, present, packages):
             rows = table_rows(table, characters, present, packages, phrase_values)
             im = im_rows(table, characters, len(rows), phrase_values)
             line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
-            check = ('', '')
-            if table in cangjie.TABLES:
-                missing, changed = check_present(rows, present_pairs(table, characters, packages), value_function(present, False))
-                if missing or changed:
-                    raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
-                check = (len(missing), len(changed))
-            result.append((*line, *check))
+            pairs, value = present_pairs(table, characters, packages), value_function(present, False)
+            missing, changed = check_present(rows, pairs, value) if table in cangjie.TABLES else check_readings(rows, pairs, value, phrase_values)
+            if missing or changed:
+                raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
+            result.append((*line, len(missing), len(changed), sqlite3.sqlite_version))
     return result
 
 
 def notice():
     """The text of NOTICE.txt for the files."""
-    return PACKAGE_NOTICE + '\n' + (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
+    text = (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
+    for statement in COMMON_TABLES_ONLY:
+        if text.count(statement) != 1:
+            raise ValueError(f'data/NOTICE.txt does not contain once: {statement}')
+        text = text.replace(statement, '')
+    return PACKAGE_NOTICE + '\n' + text
 
 
 def main():
     parser = argparse.ArgumentParser(description='Make the download files of LIME.')
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
+    parser.add_argument('--dictionary', type=Path, nargs='+', required=True)
     parser.add_argument('--model', type=Path)
     parser.add_argument('--model-license', type=Path)
     args = parser.parse_args()
@@ -281,17 +344,22 @@ def main():
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
     with ProcessPoolExecutor(len(FILES)) as pool:
+        found = list(pool.map(dictionaries.read, args.dictionary))
+        for name in ('phoneticcomplete', 'phoneticcompletebig5'):
+            before, packages[name] = packages[name], right_pairs(packages[name], found)
+            print(f'{name}: {len(before) - len(packages[name])} present pairs with a wrong code of a phrase are not in the files')
         tasks = [pool.submit(table_files, args.folder, table, present, packages) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
     if args.model:
         rows, sha256 = related.read_model(args.model)
-        files.append(pack(args.folder, 'related', 'related', rows, []) + ('', ''))
+        files.append(pack(args.folder, 'related', 'related', rows, []) + ('', '', sqlite3.sqlite_version))
         license_text = args.model_license.read_text('utf-8-sig')
         (args.folder / 'related-LICENSE.txt').write_text(CHANGES + license_text, 'utf-8-sig', newline='\n')
         print('model', sha256)
-    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'missing present codes',
-               'changed first candidates')
+    # Another version of SQLite can write another database file for the same rows.
+    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
+               'changed first candidates', 'SQLite')
     (args.folder / 'files.tsv').write_bytes(cangjie.tsv(columns, files))
     for line in files:
         print(*line)

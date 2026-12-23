@@ -17,6 +17,7 @@ import build_phonetic_tables as phonetic
 import build_related_table as related
 import compare_lime_packages as compare
 import pack_lime_tables as pack
+import read_moe_dictionaries as dictionaries
 
 # Change these values and RULES together.
 OUTPUT = {'phonetic': (87451, '56dbe9f503d0cee863e1f1cb8f01f79b8b10deffc7118d9b26af48128f62e0bb'), 'phoneticcomplete': (178681, 'f93660fff64553e1df782b3ec299c1cfe9878446c2ba42b82a14752a9eae2aa7')}
@@ -108,7 +109,7 @@ class Packages(unittest.TestCase):
         with zipfile.ZipFile(cls.folder / 'present.zip', 'w') as archive:
             archive.write(source, 'cj.db')
         cls.present, packages = pack.read_present([source, cls.folder / 'present.zip'])
-        cls.packages = dict.fromkeys(('cjbig5', 'cj5'), packages['present'])
+        cls.packages = {**dict.fromkeys(('cjbig5', 'cj5'), packages['present']), 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好')]}
         pack.FILES = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phoneticcomplete': [('phonetic-test', 'big5')]}
         cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present, cls.packages)]
         rows, _ = related.read_model(model_file(cls.folder))
@@ -164,7 +165,9 @@ class Packages(unittest.TestCase):
                 self.assertTrue(code and word and score == 0 and type(value) is int and 0 <= value <= pack.HIGHEST, (name, code, word))
                 self.assertTrue(table == 'phonetic' or len(code) <= 5)
                 if word in PRESENT and (len(word) == 1 or 'frequency' not in name):
-                    self.assertEqual(value, PRESENT[word], (name, word))
+                    # A reading that is not in the present package has the value 0.
+                    new = table == 'phonetic' and len(word) == 1 and (code, word) not in self.packages['phoneticcompletebig5']
+                    self.assertEqual(value, 0 if new else PRESENT[word], (name, word))
 
     def test_new_values(self):
         value = pack.value_function(PRESENT, False)
@@ -203,10 +206,86 @@ class Packages(unittest.TestCase):
         self.assertEqual(pack.check_present(rows, pairs, value), ([], []))
         self.assertEqual(pack.check_present(plain, pairs, value), (
             [('oin', '㽂'), ('oin', '重'), ('z', '重')], [('oin', '重', '今'), ('z', '重', None)]))
-        self.assertEqual({line[-2:] for line in self.lines if line[1] in ('cj', 'cj5')}, {(0, 0)})
+        self.assertEqual({line[8:] for line in self.lines[:-1]}, {(0, 0, sqlite3.sqlite_version)})
         self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-4-41ff4f3dcd-lime'))
-        self.assertIn('probable origin of\nthese tables is CNS11643', pack.notice())
-        self.assertTrue(pack.notice().startswith('THE DOWNLOAD FILES OF LIME') and pack.notice().endswith(text('data/NOTICE.txt')))
+        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-5-41ff4f3dcd-lime'))
+
+    def test_notice(self):
+        notice = pack.notice()
+        self.assertTrue(notice.startswith('THE DOWNLOAD FILES OF LIME'))
+        self.assertIn('probable origin of the\npresent 倉頡 tables is CNS11643', notice)
+        # The packages have codes with x and the order of LIME, so two statements about the common tables are not there.
+        for statement in pack.COMMON_TABLES_ONLY:
+            self.assertIn(statement, text('data/NOTICE.txt'))
+            self.assertNotIn(statement, notice)
+        self.assertNotIn('\n\n\n', notice)
+        self.assertIn('41 codes come from libcangjie', notice)
+        self.assertIn('phone.cin of opendesktop.org.tw', notice)
+
+    def test_damaged_symbols(self):
+        # The package has the clean symbol of a damaged row, and it is the first candidate.
+        path = self.folder / 'damaged.db'
+        db = sqlite3.connect(path)
+        db.execute('CREATE TABLE cj (code, word, basescore)')
+        db.executemany('INSERT INTO cj VALUES(?,?,0)', [('xm', '═\uf87f'), ('oin', '，\uf87d'), ('xo', '\uf7e5')])
+        db.commit()
+        db.close()
+        present, packages = pack.read_present([path])
+        self.assertEqual(packages['damaged'], [('xm', '═'), ('oin', '，'), ('xo', '\uf7e5')])
+        rows = pack.table_rows('cj', 'hkscs', present, {'cjhk': packages['damaged']})
+        first = pack.first_words([(row[0], row[2], row[5]) for row in rows])
+        self.assertEqual((first['xm'], first['oin'], first['xo']), ('═', '，', '\uf7e5'))
+        self.assertFalse(any(pack.DAMAGED.fullmatch(row[2]) for row in rows))
+
+    def test_present_readings(self):
+        value = pack.value_function({'言': 5, '開': 9, '開口': 0, '某某詞': 0}, False)
+        pairs = [('u06', '言'), ('ddd', '某某詞'), ('dd', '開口'), ('dj;', '匡')]
+        new = [('u06', 'u0', '開', None, 0, 9), ('d9', 'd9', '開', None, 0, 9), ('dj;', 'dj;', '框', None, 0, 202),
+               ('u06', 'u0', '言', None, 0, 5), ('dd', 'dd', '看看', None, 0, 0)]
+        rows = pack.keep_present_readings(new, pairs, value)
+        # The present rows come first. A new reading has the value 0, but 框 is right for ㄎㄨㄤ.
+        self.assertEqual([(row[0], row[2]) for row in rows[:4]], pairs)
+        self.assertEqual([(row[1], row[2], row[5]) for row in rows], [
+            ('u0', '言', 5), ('ddd', '某某詞', 0), ('dd', '開口', 0), ('dj;', '匡', value('匡')), ('u0', '開', 0), ('d9', '開', 0),
+            ('dj;', '框', 202), ('dd', '看看', 0)])
+        self.assertEqual(pack.check_readings(rows, pairs, value, False), ([], []))
+        # Without the rule, 開 is the first candidate of u06 and u0.
+        plain = [*new, *rows[1:4]]
+        self.assertLess({('u0', '言', '開'), ('u06', '言', '開')}, set(pack.check_readings(plain, pairs, value, False)[1]))
+        # The file with characters gets no phrases.
+        self.assertEqual(pack.present_pairs('phonetic', 'small', {'phonetic': pairs}), [pairs[0], pairs[3]])
+
+    def test_right_codes(self):
+        # Invented contents of a dictionary: another reading of a phrase, and another reading of a character.
+        found = [({'銀行': {('up', 'vu/')}}, {('車', 'tk'): {'rm'}, ('車', 'rm'): {'tk'}})]
+        pairs = [('upc;', '銀行'), ('upvu/', '銀行'), ('uv', '銀行'), ('ucj', '銀行'), ('cjirm', '火車'), ('cr', '火車'), ('cjit', '火車'), ('zz', '沒有這個詞'), ('zz', '車')]
+        self.assertEqual(pack.right_pairs(pairs, found), [pairs[i] for i in (0, 1, 2, 4, 5, 7, 8)])
+        # The common reading ㄕㄨㄛ of 說服 is not in the dictionaries.
+        self.assertIn('gjizj', dictionaries.right_codes('說服', {('gjo', 'zj')}, []))
+
+    def test_dictionary_file(self):
+        # A small invented file with the format of the dictionaries.
+        titles = ['字詞名', '多音排序', '注音一式', '變體類型 1:變 2:又音', '變體注音', '釋義']
+        lines = [titles, ['車', '1', 'ㄔㄜ', '', '', '甲'], ['車', '2', 'ㄐㄩ', '又音 ', '', '(一)之又音。'], ['車', '3', 'ㄅㄚ', '', '', '乙'],
+                 ['火車', '0', 'ㄏㄨㄛˇ\u3000ㄔㄜ', '', 'ㄏㄨㄛˇ ㄐㄩ', '丙'], ['花兒', '0', 'ㄏㄨㄚㄦ', '', '', '丁']]
+        texts = sorted({text for line in lines for text in line})
+        space = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rows = ''.join('<row>' + ''.join(f'<c r="{column}{i}" t="s"><v>{texts.index(text)}</v></c>' for column, text in zip('ABCDEF', line)) + '</row>'
+                       for i, line in enumerate(lines, 1))
+        with zipfile.ZipFile(self.folder / 'book.xlsx', 'w') as book:
+            book.writestr('xl/sharedStrings.xml', f'<sst {space}>' + ''.join(f'<si><t>{text}</t></si>' for text in texts) + '</sst>')
+            book.writestr('xl/worksheets/sheet1.xml', f'<worksheet {space}><sheetData>{rows}</sheetData></worksheet>')
+        with zipfile.ZipFile(self.folder / 'dictionary.zip', 'w') as archive:
+            archive.write(self.folder / 'book.xlsx', 'dict_test.xlsx')
+            archive.writestr('columns.xlsx', b'')
+        self.assertEqual(dictionaries.read(self.folder / 'dictionary.zip'), (
+            {'火車': {('cji', 'tk'), ('cji', 'rm')}, '花兒': set()}, {('車', 'tk'): {'rm'}, ('車', 'rm'): {'tk'}}))
+
+    def test_rows_sha256(self):
+        for name, table, *line in self.lines:
+            columns = pack.RELATED_COLUMNS if table == 'related' else cangjie.COLUMNS
+            rows = self.rows(name, f'SELECT {",".join(columns)} FROM {table} ORDER BY _id')
+            self.assertEqual(hashlib.sha256(cangjie.tsv(columns, rows)).hexdigest(), line[5])
 
     def test_punctuation(self):
         rows = self.rows('cj-test.limedb', 'SELECT code,word FROM cj ORDER BY _id')

@@ -10,8 +10,8 @@ This product contains data from the projects below. We changed the data:
   https://gitlab.freedesktop.org/cangjie/libcangjie
   Its authors say: "The data in the table.txt file is hereby placed under the
   Public Domain".
-  A list of common characters from CNS11643 selected 41 of these codes. No
-  code and no list comes from CNS11643. The attribution of that list is:
+  A list of common characters from CNS11643 selected 41 of these codes. The
+  41 codes come from libcangjie. The attribution of that list is:
   數位發展部 2026 CNS11643中文標準交換碼全字庫
   此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
   使用者於遵守本條款各項規定之前提下，得利用之。
@@ -33,7 +33,9 @@ This product contains data from the projects below. We changed the data:
   DataTables/bpmf-ext.cin of OpenVanilla, commit
   4a5ccb74df46db6872353456acd6dae8de73651b,
   https://github.com/openvanilla/openvanilla
-  The file says: "License：Public Domain".
+  The file says that it revises phone.cin of opendesktop.org.tw and that it
+  includes characters from CNS11643 and Unicode. It also says:
+  "License：Public Domain".
 - The phrases and more readings of the table 注音 come from McBopomofo.
   The readings are converted to the keys of the standard keyboard.
 

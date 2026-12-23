@@ -87,7 +87,9 @@ def report(name, old_name, new, old):
     query = f'SELECT code,word,basescore FROM {table} WHERE code IS NOT NULL AND word IS NOT NULL ORDER BY _id'
     new_rows, old_rows = new.execute(query).fetchall(), old.execute(query).fetchall()
     new_values, old_values = ({word: value or 0 for _, word, value in rows} for rows in (new_rows, old_rows))
-    changed = [word for word, value in old_values.items() if word in new_values and new_values[word] != value]
+    # A new reading of a present character can have another value, so the comparison uses the pairs of code and word.
+    pairs = {(code, word): value or 0 for code, word, value in new_rows}
+    changed = {word for code, word, value in old_rows if pairs.get((code, word), value or 0) != (value or 0)}
     lines.append(f'rows {len(new_rows)} (present {len(old_rows)}), words {len(new_values)} (present {len(old_values)})')
     lines.append(f'present characters with another value: {sum(len(word) == 1 for word in changed)}, phrases: {sum(len(word) > 1 for word in changed)}')
     lost_words = [word for word in old_values if word not in new_values]

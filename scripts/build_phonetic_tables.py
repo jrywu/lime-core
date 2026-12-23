@@ -50,19 +50,30 @@ def keys_and_characters():
     return keys, {(code, word) for code, word in pairs if not common.private(word)}
 
 
-def phrases(keys, count, known=()):
-    """The pairs of code and phrase. A code has no tone. One form has all keys, the other form has the first key of each reading.
-
-    A phrase in known does not need the minimum count."""
-    pairs = set()
+@functools.cache
+def phrase_readings():
+    """The readings of each phrase in McBopomofo. A reading is the keys of each character, without tones."""
+    keys, _ = keys_and_characters()
+    result = {}
     for line in common.read(*PHRASES).splitlines():
         word, *readings = line.split()
         if len(readings) != len(word):
             raise ValueError(f'unknown phrase row: {line!r}')
+        codes = tuple(TONES.sub('', ''.join(keys[symbol] for symbol in reading)) for reading in readings)
+        result.setdefault(word, set()).add(codes)
+    return result
+
+
+def phrases(count, known=()):
+    """The pairs of code and phrase. A code has no tone. One form has all keys, the other form has the first key of each reading.
+
+    A phrase in known does not need the minimum count."""
+    pairs = set()
+    for word, readings in phrase_readings().items():
         if 2 <= len(word) <= LONGEST_PHRASE and (count.get(word, 0) >= MINIMUM_COUNT or word in known):
-            codes = [TONES.sub('', ''.join(keys[symbol] for symbol in reading)) for reading in readings]
-            pairs.add((''.join(codes), word))
-            pairs.add((''.join(code[0] for code in codes), word))
+            for codes in readings:
+                pairs.add((''.join(codes), word))
+                pairs.add((''.join(code[0] for code in codes), word))
     return pairs
 
 
@@ -73,7 +84,7 @@ def build(table, keep=lambda word: True, value=None, known=()):
     A phrase in known does not need the minimum count."""
     count = common.counts()
     value = value or (lambda word: common.basescore(word, count.get(word, 0)))
-    keys, characters = keys_and_characters()
+    _, characters = keys_and_characters()
 
     def order(pair):
         code, word = pair
@@ -83,13 +94,13 @@ def build(table, keep=lambda word: True, value=None, known=()):
     characters = sorted((pair for pair in characters if keep(pair[1])), key=order)
     rows = [(code, TONES.sub('', code), word, None, 0, value(word)) for code, word in characters]
     if table == 'phoneticcomplete':
-        found = sorted((pair for pair in phrases(keys, count, known) if all(map(keep, pair[1]))), key=order)
+        found = sorted((pair for pair in phrases(count, known) if all(map(keep, pair[1]))), key=order)
         rows += [(code, code, word, None, 0, value(word)) for code, word in found]
     return rows
 
 
-def version(table):
-    return f'lime-core-{table}-{RULES}-{MCBOPOMOFO[:10]}'
+def version(table, rules=RULES):
+    return f'lime-core-{table}-{rules}-{MCBOPOMOFO[:10]}'
 
 
 def main():
