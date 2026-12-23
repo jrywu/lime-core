@@ -3,10 +3,13 @@
 #   A .limedb file is a ZIP file with one SQLite file. Released LIME can import it on Android and iOS.
 #   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
 # Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>...
+#     --model <model lime.db> --model-license <license file of the model> [<file with the authors>]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
 #   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
 #   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
 #   The files keep these codes too, after all other candidates.
+#   --model is the language model of DIME. It gives the order of the phrases in the files of phoneticcomplete without -frequency.
+#   NOTICE-phoneticcomplete-mcb.txt belongs to these files. NOTICE.txt belongs to all other files.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
 # data/README.md explains the files, the sets, and the values.
 import argparse
@@ -33,7 +36,9 @@ LIME_SCALE = 0.467
 CANGJIE_RULES = 4
 # cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
 HKSCS_RULES = 5
-PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 3}
+PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 4}
+# The files with phrase values have their own number, because the language model does not change them.
+FREQUENCY_RULES = 3
 HIGHEST = 1_000_000
 # The date in the ZIP files and in the table im. It is fixed, so the same input gives the same files.
 DATE = (2026, 12, 23, 0, 0, 0)
@@ -62,6 +67,20 @@ present 倉頡 tables is CNS11643.
 COMMON_TABLES_ONLY = ('''- The candidates have a new order. It comes from the counts of McBopomofo.
 ''', '''- Codes for symbols and repeated codes that start with x are not included.
 ''')
+# The notice of the files with the order of the language model has these statements in place of those above.
+MODEL_TITLE = 'DIME 智慧選字詞庫 (order of the phrases of the table 注音)'
+MODEL_STATEMENTS = (
+    ('- the order of the candidates that these packages contain\n', '- the order of the characters that these packages contain\n'),
+    ('The counts of McBopomofo give the value and the order of the other words.\n', '''The counts of McBopomofo give the value and the order of the other characters.
+The language model of DIME gives the order of the phrases. The phrases of the
+present packages come first. We read the score of each phrase and sorted the
+phrases. The files do not contain the scores. Section 4 has the license and
+the sources of the model. Phrases without a score, or with the same score, have
+the order of the present packages. If they are new, the counts of McBopomofo
+give their order.
+'''),
+    ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (phrases, readings, and counts for the order of characters and of\nnew phrases without a different score)'),
+)
 # The present package of a character set. The other sets use the package with the name of the table.
 PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk', ('phonetic', 'big5'): 'phoneticbig5',
                     ('phoneticcomplete', 'big5'): 'phoneticcompletebig5'}
@@ -169,16 +188,38 @@ def wrong_pairs(pairs, found):
     return {(code, word) for code, word in pairs if word in right and code not in right[word]}
 
 
-def keep_present_readings(rows, pairs, value, wrong=frozenset()):
-    """Add the present pairs of 注音. They come first, in the present order. Then come the new rows, then the wrong pairs.
+def read_scores(path):
+    """The score of each word in the language model, and the SHA-256 value of the model. The model does not change."""
+    with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro&immutable=1', uri=True)) as db:
+        scores = dict(db.execute("SELECT word,basescore FROM ngram WHERE context='' AND basescore IS NOT NULL"))
+    if not scores:
+        raise ValueError(f'{path} has no words')
+    return scores, hashlib.sha256(path.read_bytes()).hexdigest()
 
+
+def common_first(scores):
+    """The sort key of a phrase: the highest score first. A phrase without a score comes last."""
+    return lambda word: -scores.get(word, float('-inf'))
+
+
+def sort_phrases(rows, key):
+    """Sort the phrases. The characters keep their places. Phrases with the same key keep their order."""
+    phrases = iter(sorted((row for row in rows if len(row[2]) > 1), key=lambda row: key(row[2])))
+    return [next(phrases) if len(row[2]) > 1 else row for row in rows]
+
+
+def keep_present_readings(rows, pairs, value, wrong=frozenset(), key=None):
+    """Add the present pairs of 注音. They come first. Then come the new rows, then the wrong pairs.
+
+    The characters have the present order. key sorts the present phrases and the new phrases, each group for itself.
     A new reading of a character gets the value 0, so it comes after the present readings of the same code.
     A wrong pair always has the value 0, so it comes after all other candidates of the same code."""
     places = dict.fromkeys(pairs)
     present = [(code, phonetic.TONES.sub('', code), word, None, 0, value(word)) for code, word in places if (code, word) not in wrong]
     new = [row if len(row[2]) > 1 or (row[0], row[2]) in RIGHT_READINGS else (*row[:5], 0) for row in rows if (row[0], row[2]) not in places]
     last = [(code, code, word, None, 0, 0) for code, word in places if (code, word) in wrong]
-    # For an order of the phrases by count, sort the phrases of present + new here. The wrong pairs must stay last.
+    if key:
+        present, new = sort_phrases(present, key), sort_phrases(new, key)
     return present + new + last
 
 
@@ -199,11 +240,12 @@ def check_present(rows, pairs, value):
     return missing, sorted((code, word, after.get(code)) for code, word in before.items() if after.get(code) != word)
 
 
-def check_readings(rows, pairs, value, phrase_values, wrong=frozenset()):
+def check_readings(rows, pairs, value, phrase_values, wrong=frozenset(), key=None):
     """The same check for 注音, also for the search without tones. A clearly right new reading can be the first candidate.
 
     A wrong pair must be in the file, but another word can replace it as the first candidate.
-    With phrase values, the order of the phrases is new, so the check of the first candidates contains only characters."""
+    With phrase values, the order of the phrases is new, so the check of the first candidates contains only characters.
+    key: the sort key of the phrases. A phrase can replace only a phrase that does not come before it in this order."""
     missing, _ = check_present(rows, pairs, value)
     pairs = [pair for pair in pairs if pair not in wrong]
     if phrase_values:
@@ -211,7 +253,9 @@ def check_readings(rows, pairs, value, phrase_values, wrong=frozenset()):
     _, changed = check_present(rows, pairs, value)
     plain = [(row[1], *row[1:]) for row in rows]
     _, more = check_present(plain, [(phonetic.TONES.sub('', code), word) for code, word in pairs], value)
-    return missing, sorted({line for line in changed + more if (line[0], line[2]) not in RIGHT_READINGS})
+    def right(code, old, new):
+        return (code, new) in RIGHT_READINGS or bool(key) and min(len(old), len(new or '')) > 1 and key(new) <= key(old)
+    return missing, sorted({line for line in changed + more if not right(*line)})
 
 
 def present_pairs(table, characters, packages):
@@ -224,10 +268,10 @@ def present_pairs(table, characters, packages):
     return [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))]
 
 
-def table_rows(table, characters, present, packages, phrase_values=False, wrong=frozenset()):
+def table_rows(table, characters, present, packages, phrase_values=False, wrong=frozenset(), key=None):
     """packages: the present pairs of each package, in the present order. The file keeps these codes.
 
-    wrong: the present pairs of phrases with a wrong code."""
+    wrong: the present pairs of phrases with a wrong code. key: the sort key of the phrases."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
@@ -235,11 +279,11 @@ def table_rows(table, characters, present, packages, phrase_values=False, wrong=
         return keep_present_codes(rows, present_pairs(table, characters, packages), value)
     # A phrase that LIME already has does not need the minimum count.
     rows = phonetic.build(table, cangjie.SETS[characters], value, present)
-    return keep_present_readings(rows, present_pairs(table, characters, packages), value, wrong)
+    return keep_present_readings(rows, present_pairs(table, characters, packages), value, wrong, key)
 
 
-def im_rows(table, characters, amount, phrase_values=False):
-    """The rows of the table im: title, desc, keyboard."""
+def im_rows(table, characters, amount, phrase_values=False, model=''):
+    """The rows of the table im: title, desc, keyboard. model: the SHA-256 value of the model that gives the order."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
         rules = HKSCS_RULES if (table, characters) == ('cj', 'hkscs') else CANGJIE_RULES
@@ -248,7 +292,7 @@ def im_rows(table, characters, amount, phrase_values=False):
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
-        version, source = f'{phonetic.version(table, PHONETIC_RULES[table])}-{characters}{"-frequency" if phrase_values else ""}-lime', phonetic.SOURCE
+        version, source = f'{phonetic.version(table, FREQUENCY_RULES if phrase_values else PHONETIC_RULES[table])}-{characters}{"-frequency" if phrase_values else ""}{"-model-" + model[:8] if model else ""}-lime', phonetic.SOURCE
         rows = [('selkey', '123456789', None), ('endkey', '3467' + SHIFTED, None), ('imkeys', PHONETIC_KEYS + SHIFTED, None),
                 ('imkeynames', '|'.join(PHONETIC_LABELS + SHIFTED_LABELS), None)]
         keyboard = PHONETIC_KEYBOARD
@@ -305,17 +349,19 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
-def table_files(folder, table, present, packages, wrong=frozenset()):
-    """Write the files of one table. Return their lines for the list of files."""
+def table_files(folder, table, present, packages, wrong=frozenset(), scores=None, model=''):
+    """Write the files of one table. Return their lines for the list of files. scores and model: the results of read_scores()."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            rows = table_rows(table, characters, present, packages, phrase_values, wrong)
-            im = im_rows(table, characters, len(rows), phrase_values)
+            sort = bool(scores) and table == 'phoneticcomplete' and not phrase_values
+            key = common_first(scores) if sort else None
+            rows = table_rows(table, characters, present, packages, phrase_values, wrong, key)
+            im = im_rows(table, characters, len(rows), phrase_values, model if sort else '')
             line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
             pairs, value = present_pairs(table, characters, packages), value_function(present, False)
             missing, changed = check_present(rows, pairs, value) if table in cangjie.TABLES else check_readings(
-                rows, pairs, value, phrase_values, wrong)
+                rows, pairs, value, phrase_values, wrong, key)
             if missing or changed:
                 raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
             result.append((*line, len(missing), len(changed), sqlite3.sqlite_version))
@@ -332,21 +378,37 @@ def notice():
     return PACKAGE_NOTICE + '\n' + text
 
 
+def model_notice(license_paths):
+    """The notice of the files with the order of the language model: notice() with other statements, and the license of the model."""
+    text = notice()
+    for old, new in MODEL_STATEMENTS:
+        if text.count(old) != 1:
+            raise ValueError(f'the notice does not contain once: {old}')
+        text = text.replace(old, new)
+    line = '-' * 72
+    texts = [path.read_text('utf-8-sig').strip('\n') for path in license_paths]
+    return f'{text.rstrip()}\n\n{line}\n4. {MODEL_TITLE}\n\n' + f'\n\n{line}\n'.join(texts) + '\n'
+
+
 def main():
     parser = argparse.ArgumentParser(description='Make the download files of LIME.')
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
     parser.add_argument('--dictionary', type=Path, nargs='+', required=True)
+    parser.add_argument('--model', type=Path, required=True)
+    parser.add_argument('--model-license', type=Path, nargs='+', required=True)
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
+    scores, model = read_scores(args.model)
     with ProcessPoolExecutor(len(FILES)) as pool:
         found = list(pool.map(dictionaries.read, args.dictionary))
         wrong = set().union(*(wrong_pairs(packages[name], found) for name in ('phoneticcomplete', 'phoneticcompletebig5')))
         print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
-        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong) for table in FILES]
+        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, scores, model) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
+    (args.folder / 'NOTICE-phoneticcomplete-mcb.txt').write_text(model_notice(args.model_license), 'utf-8-sig', newline='\n')
     # Another version of SQLite can write another database file for the same rows.
     columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
                'changed first candidates', 'SQLite')

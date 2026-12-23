@@ -300,6 +300,32 @@ class Packages(unittest.TestCase):
         self.assertIn('41 codes come from libcangjie', notice)
         self.assertIn('phone.cin of opendesktop.org.tw', notice)
 
+    def test_model_notice(self):
+        license_file, authors = self.folder / 'model-license.txt', self.folder / 'authors.txt'
+        license_file.write_text('invented license\n', 'utf-8-sig')
+        authors.write_text('invented authors\n', 'utf-8-sig')
+        notice = pack.model_notice([license_file, authors])
+        self.assertIn('The language model of DIME gives the order of the phrases.', notice)
+        self.assertNotIn('the order of the other words', notice)
+        self.assertIn('The phrases and more readings of the table 注音 come from McBopomofo.', notice)
+        self.assertIn(f'4. {pack.MODEL_TITLE}\n\ninvented license\n', notice)
+        self.assertTrue(notice.endswith('invented authors\n'))
+        self.assertEqual(notice.count('\ufeff'), 0)
+
+    def test_model_order(self):
+        # The score of the model changes only the file without phrase values. The model stays the same.
+        folder = self.folder / 'model'
+        folder.mkdir()
+        path = model_file(folder)
+        before = path.read_bytes()
+        scores, sha256 = pack.read_scores(path)
+        self.assertEqual((scores['電影'], sha256), (-3, hashlib.sha256(before).hexdigest()))
+        self.assertEqual(path.read_bytes(), before)
+        lines = pack.table_files(folder, 'phoneticcomplete', self.present, self.packages, self.wrong, scores, sha256)
+        self.assertNotEqual(lines[0][6:8], self.lines[2][6:8])
+        self.assertEqual(lines[1], self.lines[3])
+        self.assertTrue(pack.im_rows('phoneticcomplete', 'big5', 1, False, sha256)[1][2].endswith(f'-big5-model-{sha256[:8]}-lime'))
+
     def test_damaged_symbols(self):
         # The package has the clean symbol of a damaged row, and it is the first candidate.
         path = self.folder / 'damaged.db'
@@ -327,6 +353,20 @@ class Packages(unittest.TestCase):
             ('u0', '言', 5), ('ddd', '某某詞', 0), ('dd', '開口', 0), ('dj;', '匡', value('匡')), ('u0', '開', 0), ('d9', '開', 0),
             ('dj;', '框', 202), ('dd', '看看', 0)])
         self.assertEqual(pack.check_readings(rows, pairs, value, False), ([], []))
+        # The present phrases have the order of the model, then the new ones. The characters and phrases without a score keep their order.
+        key = pack.common_first({'天氣': -3.5, '微球': -7.5, '我們': -2, '看看': -4})
+        pairs2 = [('wf', '某某詞'), ('wf', '微球'), ('u06', '言'), ('wf', '某詞'), ('wf', '天氣')]
+        new2 = [('wf', 'wf', '看看', None, 0, 0), ('d9', 'd9', '開', None, 0, 9), ('wf', 'wf', '我們', None, 0, 0)]
+        value2 = pack.value_function({**{word: 0 for _, word in pairs2}, '言': 5}, False)
+        rows2 = pack.keep_present_readings(new2, pairs2, value2, {('wf', '某詞')}, key)
+        self.assertEqual([row[2] for row in rows2], ['天氣', '微球', '言', '某某詞', '我們', '開', '看看', '某詞'])
+        self.assertEqual({row[5] for row in rows2 if len(row[2]) > 1}, {0})
+        self.assertEqual(pack.check_readings(rows2, pairs2, value2, False, {('wf', '某詞')}, key), ([], []))
+        # The files with phrase values have no key and keep the order.
+        rows2 = pack.keep_present_readings(new2, pairs2, value2)
+        self.assertEqual([row[2] for row in rows2], ['某某詞', '微球', '言', '某詞', '天氣', '看看', '開', '我們'])
+        # A phrase with a lower score is not a right first candidate.
+        self.assertEqual(pack.check_readings(rows2, [('wf', '天氣'), ('wf', '某某詞')], value2, False, key=key), ([], [('wf', '天氣', '某某詞')]))
         # Without the rule, 開 is the first candidate of u06 and u0.
         plain = [*new, *rows[1:4]]
         self.assertLess({('u0', '言', '開'), ('u06', '言', '開')}, set(pack.check_readings(plain, pairs, value, False)[1]))
