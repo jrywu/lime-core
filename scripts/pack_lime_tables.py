@@ -9,6 +9,7 @@
 #   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
 #   The files keep these codes too, after all other candidates.
 #   --model is the language model of DIME. It gives the order of the phrases in the files of phoneticcomplete without -frequency.
+#   data/phrase_corrections.tsv corrects this order for single phrases. It does not change the model.
 #   NOTICE-phoneticcomplete-mcb.txt belongs to these files. NOTICE.txt belongs to all other files.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
 # data/README.md explains the files, the sets, and the values.
@@ -202,6 +203,30 @@ def common_first(scores):
     return lambda word: -scores.get(word, float('-inf'))
 
 
+def read_corrections(path):
+    """The corrections of the order by hand: {phrase: ('before' or 'after', other phrase)}. An empty line or a line with # is a comment."""
+    corrections = {}
+    for number, line in enumerate(path.read_text('utf-8-sig').splitlines(), 1):
+        if not line.strip() or line.startswith('#'):
+            continue
+        match = re.fullmatch(r'(\S{2,})\t(before|after) (\S{2,})', line)
+        if not match or match[1] == match[3] or match[1] in corrections:
+            raise ValueError(f'{path.name}, line {number}: wrong or repeated correction: {line}')
+        corrections[match[1]] = match[2], match[3]
+    return corrections
+
+
+def corrected(key, corrections):
+    """The sort key with the corrections: a phrase gets the place directly before or after the other phrase.
+
+    The other phrase counts with its place before all corrections. Several phrases at the same place have the order of the file."""
+    if not corrections:
+        return key
+    places = {word: (key(other), -1 if side == 'before' else 1, number)
+              for number, (word, (side, other)) in enumerate(corrections.items())}
+    return lambda word: places.get(word) or (key(word), 0, 0)
+
+
 def sort_phrases(rows, key):
     """Sort the phrases. The characters keep their places. Phrases with the same key keep their order."""
     phrases = iter(sorted((row for row in rows if len(row[2]) > 1), key=lambda row: key(row[2])))
@@ -349,14 +374,20 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
-def table_files(folder, table, present, packages, wrong=frozenset(), scores=None, model=''):
-    """Write the files of one table. Return their lines for the list of files. scores and model: the results of read_scores()."""
+def table_files(folder, table, present, packages, wrong=frozenset(), scores=None, model='', corrections=None):
+    """Write the files of one table. Return their lines for the list of files.
+
+    scores and model: the results of read_scores(). corrections: the result of read_corrections()."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
             sort = bool(scores) and table == 'phoneticcomplete' and not phrase_values
-            key = common_first(scores) if sort else None
+            key = corrected(common_first(scores), corrections) if sort else None
             rows = table_rows(table, characters, present, packages, phrase_values, wrong, key)
+            if sort and corrections and characters != 'big5':    # Big5 has fewer phrases.
+                unknown = {word for word, (_, other) in corrections.items() for word in (word, other)} - {row[2] for row in rows}
+                if unknown:
+                    raise ValueError(f'phrase_corrections.tsv has phrases that are not in {name}: {sorted(unknown)[:9]}')
             im = im_rows(table, characters, len(rows), phrase_values, model if sort else '')
             line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
             pairs, value = present_pairs(table, characters, packages), value_function(present, False)
@@ -401,11 +432,12 @@ def main():
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
     scores, model = read_scores(args.model)
+    corrections = read_corrections(cangjie.DATA / 'phrase_corrections.tsv')
     with ProcessPoolExecutor(len(FILES)) as pool:
         found = list(pool.map(dictionaries.read, args.dictionary))
         wrong = set().union(*(wrong_pairs(packages[name], found) for name in ('phoneticcomplete', 'phoneticcompletebig5')))
         print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
-        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, scores, model) for table in FILES]
+        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, scores, model, corrections) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
     (args.folder / 'NOTICE-phoneticcomplete-mcb.txt').write_text(model_notice(args.model_license), 'utf-8-sig', newline='\n')

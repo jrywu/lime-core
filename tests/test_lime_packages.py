@@ -362,6 +362,12 @@ class Packages(unittest.TestCase):
         self.assertEqual([row[2] for row in rows2], ['天氣', '微球', '言', '某某詞', '我們', '開', '看看', '某詞'])
         self.assertEqual({row[5] for row in rows2 if len(row[2]) > 1}, {0})
         self.assertEqual(pack.check_readings(rows2, pairs2, value2, False, {('wf', '某詞')}, key), ([], []))
+        # A correction by hand moves one phrase inside its group. No correction gives the same key.
+        self.assertIs(pack.corrected(key, {}), key)
+        fixed = pack.corrected(key, {'某某詞': ('before', '天氣'), '看看': ('before', '我們'), '微球': ('after', '看看')})
+        rows2 = pack.keep_present_readings(new2, pairs2, value2, {('wf', '某詞')}, fixed)
+        self.assertEqual([row[2] for row in rows2], ['某某詞', '天氣', '言', '微球', '看看', '開', '我們', '某詞'])
+        self.assertEqual(pack.check_readings(rows2, pairs2, value2, False, {('wf', '某詞')}, fixed), ([], []))
         # The files with phrase values have no key and keep the order.
         rows2 = pack.keep_present_readings(new2, pairs2, value2)
         self.assertEqual([row[2] for row in rows2], ['某某詞', '微球', '言', '某詞', '天氣', '看看', '開', '我們'])
@@ -380,6 +386,18 @@ class Packages(unittest.TestCase):
         rows = pack.keep_present_readings(new, pairs, value, wrong)
         self.assertEqual(pack.check_readings(rows, pairs, value, False, wrong), ([], []))
         self.assertEqual(pack.check_readings(rows[:-1], pairs, value, False, wrong), ([('dd', '開口')], []))
+
+    def test_phrase_corrections(self):
+        # The file of the repository is empty until the owner decides about corrections.
+        self.assertEqual(pack.read_corrections(pack.cangjie.DATA / 'phrase_corrections.tsv'), {})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'corrections.tsv'
+            path.write_text('# comment\n\n關係\tbefore 國小\n公路\tafter 管理\n', 'utf-8-sig')
+            self.assertEqual(pack.read_corrections(path), {'關係': ('before', '國小'), '公路': ('after', '管理')})
+            for line in ('關係', '關係\t國小', '關係\tbefore 關係', '關\tbefore 國小', '關係\tbefore 國小\n關係\tafter 高雄'):
+                path.write_text(line + '\n', 'utf-8-sig')
+                with self.assertRaises(ValueError):
+                    pack.read_corrections(path)
 
     def test_no_missing_pairs(self):
         # Each file has all present pairs. A wrong pair is after each other candidate, or it is the only one.
