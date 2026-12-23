@@ -408,6 +408,48 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
     assert!(fs::read(f.path("lime.db")).unwrap() == file);
 }
 
+/// The two released tables in each order, with changes of a user. The variables are the same as above.
+#[test]
+#[ignore = "needs LIME_TEST_LIME and LIME_TEST_RELATED"]
+fn the_real_tables_in_each_order() {
+    use crate::merge::pairs::stored_number;
+    let f = Fixture::new();
+    let copy = |name: &str, to: &str| fs::copy(std::env::var(name).expect(name), f.path(to)).unwrap();
+    let user = |name: &str| crate::fixture::rows(&f.open(name), "SELECT pword||cword||score FROM related WHERE score>0 ORDER BY 1");
+    for (start, supplied, code, number) in [
+        ("LIME_TEST_LIME", "LIME_TEST_LIME", 0, 1), ("LIME_TEST_LIME", "LIME_TEST_RELATED", 0, 2),
+        ("LIME_TEST_RELATED", "LIME_TEST_RELATED", 0, 2), ("LIME_TEST_RELATED", "LIME_TEST_LIME", 7, -1),
+    ] {
+        copy(start, "lime.db");
+        copy(supplied, "supplied.db");
+        for text in [
+            "UPDATE related SET score=_id WHERE _id%1000=7 AND cword<>''",
+            "UPDATE related SET basescore=5000 WHERE _id%1000=8 AND cword<>''",
+            "DELETE FROM related WHERE _id%1000=9",
+        ] {
+            sql_run(&f.open("lime.db"), text).unwrap();
+        }
+        let scores = user("lime.db");
+        let count = || f.count("lime.db", "SELECT count(*) FROM related");
+        for call in 0..2 {
+            let (file, before, time) = (fs::read(f.path("lime.db")).unwrap(), count(), std::time::Instant::now());
+            let mut seen = Seen::default();
+            assert_eq!(f.update(&mut seen, "supplied.db").code, code);
+            let equal = fs::read(f.path("lime.db")).unwrap() == file;
+            println!("{start} <- {supplied}, call {call}: {:?}, {before} to {} rows, equal file {equal}, {} ms", seen.lines, count(), time.elapsed().as_millis());
+            assert!(equal || call == 0 && code == 0);
+            assert_eq!((stored_number(&f.path("lime.db")), user("lime.db") == scores), (number, true));
+        }
+        // The database has its list now, or it never had one.
+        if number == 2 {
+            copy("LIME_TEST_LIME", "supplied.db");
+            let file = fs::read(f.path("lime.db")).unwrap();
+            assert_eq!(f.update(&mut Seen::default(), "supplied.db").code, 7);
+            assert!(fs::read(f.path("lime.db")).unwrap() == file);
+        }
+    }
+}
+
 /// Tables without a number have no order. The rows of the user stay in both directions.
 #[test]
 fn an_older_supplied_table_without_a_number_replaces_a_newer_one() {
