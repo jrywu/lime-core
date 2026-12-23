@@ -64,6 +64,8 @@ struct Partial {
     start: usize,
     word: Rc<[u16]>,
     base: f64,
+    /// The user selected or added this phrase before.
+    learned: bool,
     /// The number of UTF-16 units and of characters that the keys contain.
     offset: usize,
     count: usize,
@@ -147,6 +149,17 @@ pub struct Candidate {
     pub cuts: Vec<usize>,
 }
 
+/// A result of `complete`
+struct Completed {
+    one: Candidate,
+    learned: bool,
+    /// The table has the phrase with a code that starts with these keys.
+    table: bool,
+}
+
+/// A phrase of the dictionary, its score, and the mark `learned`
+type Known = (Rc<[u16]>, f64, bool);
+
 /// The search for one input. Drop it at the end of the input.
 pub struct Search {
     keys: Word,
@@ -157,12 +170,12 @@ pub struct Search {
     /// The addition to the score of each known phrase. It depends on the input method.
     bonus: f64,
     /// Rows of the model for this input. They depend on the data only.
-    phrases: HashMap<Word, Rc<[(Rc<[u16]>, f64)]>>,
+    phrases: HashMap<Word, Rc<[Known]>>,
     following: HashMap<Rc<[u16]>, Rc<Following>>,
     singles: HashMap<Word, f64>,
     pieces: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
-    completed: Vec<Candidate>,
+    completed: Vec<Completed>,
 }
 
 fn base(entry: Entry) -> f64 {
@@ -187,6 +200,13 @@ fn longer(mut keys: Cuts) -> Cuts {
         *last += 1;
     }
     keys
+}
+
+impl Completed {
+    /// The phrase is from the user or from the table of the user.
+    fn own(&self) -> bool {
+        self.table || self.learned
+    }
 }
 
 impl Position {
@@ -274,7 +294,7 @@ impl Search {
     fn find_completed(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
         self.completed.clear();
         let end = self.keys.len();
-        let mut found: Vec<(f64, f64, Candidate)> = Vec::new();
+        let mut found: Vec<(f64, f64, Completed)> = Vec::new();
         let starts: Vec<_> = (1..end).rev().filter(|&start| !self.idle(start)).take(codes.longest()).collect();
         for start in starts {
             if self.positions[start].pieces.is_empty() {
@@ -291,21 +311,42 @@ impl Search {
                 continue;
             }
             let pieces = longer.iter().map(|code| self.piece(codes, code)).collect::<Result<Vec<_>>>()?;
+            let before = self.active(0..start, &[]);
+            let mut rows = HashSet::new();
+            for code in &longer {
+                rows.extend(codes.direct(&[&before[..], code].concat())?.into_iter().map(|(word, _)| word));
+            }
             for partial in partials {
                 if pieces.iter().any(|piece| piece.grades.contains_key(&partial.word[partial.offset..])) {
                     let front = self.single(db, character(&partial.word))?;
                     let mut keys = partial.cuts;
                     keys[partial.count] = (end - start) as u8;
                     let one = Candidate { text: partial.word.to_vec(), kind: Kind::Completed, keys: end, cuts: cuts(&keys) };
+                    let table = rows.contains(&one.text);
+                    let one = Completed { one, learned: partial.learned, table };
                     found.push((partial.base, front, one));
                 }
             }
         }
-        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.text.cmp(&b.2.text)));
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.one.text.cmp(&b.2.one.text)));
         let mut seen = HashSet::new();
-        let found = found.into_iter().map(|(.., one)| one).filter(|one| seen.insert(one.text.clone()));
-        self.completed = found.take(COMPLETED).collect();
+        let mut found: Vec<_> = found.into_iter().map(|(.., one)| one).filter(|one| seen.insert(one.one.text.clone())).collect();
+        // The phrases of the user have places in the list, also behind many better phrases of the model.
+        let own = found.iter().filter(|one| one.own()).count().min(PHRASES_FIRST);
+        let (mut own, mut other) = (own, COMPLETED - own);
+        found.retain(|one| {
+            let free = if one.own() && own > 0 { &mut own } else { &mut other };
+            let keep = *free > 0;
+            *free -= usize::from(keep);
+            keep
+        });
+        self.completed = found;
         Ok(())
+    }
+
+    /// Does the table have this result of `complete`?
+    pub fn completed_in_table(&self, text: &[u16]) -> bool {
+        self.completed.iter().any(|one| one.table && one.one.text == text)
     }
 
     /// The characters for one piece. It has no idle keys.
@@ -360,15 +401,16 @@ impl Search {
                         let known = entry.base > -100.0 || entry.uses != 0 || entry.order != 0;
                         known && count(word) <= LONGEST_PHRASE && !db.blocked(word)
                     });
-                    let rows = rows.map(|(word, entry)| (word.into(), base(entry))).collect();
+                    let rows = rows.map(|(word, entry)| (word.into(), base(entry), entry.uses != 0 || entry.order != 0)).collect();
                     self.phrases.insert(first.clone(), rows);
                 }
                 let mut cuts = Cuts::default();
                 cuts[0] = (position - head.start) as u8;
-                let partials = self.phrases[&first].iter().map(|(word, base)| Partial {
+                let partials = self.phrases[&first].iter().map(|(word, base, learned)| Partial {
                     start: head.start,
                     word: word.clone(),
                     base: *base,
+                    learned: *learned,
                     offset: first.len(),
                     count: 1,
                     cuts,
@@ -653,7 +695,8 @@ impl Search {
     ///
     /// The first entry is the result that the user gets without a choice.
     /// The order is: phrases, characters of the first syllable, other phrases, other characters, and
-    /// the rows that contradict a typed tone. After the first characters, the list also shows the first
+    /// the rows that contradict a typed tone. The characters that start the first phrases are the first ones
+    /// of their syllable. After the first characters, the list also shows the first
     /// characters of a shorter or longer front syllable with a typed tone, and the phrases of `complete`.
     /// A phrase with more keys is before a phrase with fewer
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
@@ -741,20 +784,64 @@ impl Search {
             }
         }
 
-        let others = near.split_off(near.len().min(characters_first));
         let mut seen = HashSet::new();
         phrases.retain(|c| seen.insert(c.text.clone()));
+        let new = self.completed.iter().filter(|c| !seen.contains(&c.one.text));
+        let mut completed: Vec<_> = new.map(|c| (c.own(), c.one.clone())).collect();
         // The user probably wants a known phrase for all keys more than a longer one.
         let full = |c: &Candidate| c.keys == last && matches!(c.kind, Kind::Row | Kind::Phrase);
-        let (mut early, mut late) = (self.completed.clone(), Vec::new());
-        if whole || phrases.iter().any(full) {
+        let full = whole || phrases.iter().any(full);
+        // With a typed tone, an unfinished phrase is probably the wanted one, so the first group can have some of them.
+        let mut middle = Vec::new();
+        if !whole && self.positions.iter().any(|position| position.toned) {
+            if let Some(keys) = phrases.first().map(|c| c.keys) {
+                // They follow the first phrase and the known phrases with the same keys.
+                let same = |c: &&Candidate| c.keys == keys && matches!(c.kind, Kind::Row | Kind::Phrase);
+                let place = phrases.iter().take_while(same).count().max(1);
+                let rest = completed.split_off(completed.len().min(phrases_first.saturating_sub(place)));
+                phrases.splice(place..place, completed.into_iter().map(|(_, one)| one));
+                completed = rest;
+            } else {
+                // Only characters are complete. A phrase of the user comes before them. A phrase that only the model has
+                // is never first, so it follows the first character.
+                let mut free = phrases_first;
+                for own in [true, false] {
+                    let (mut taken, mut rest) = (Vec::new(), Vec::new());
+                    for one in completed {
+                        if one.0 == own && free > 0 {
+                            free -= 1;
+                            taken.push(one.1);
+                        } else {
+                            rest.push(one);
+                        }
+                    }
+                    if own { phrases = taken } else { middle = taken }
+                    completed = rest;
+                }
+            }
+        }
+        let (mut early, mut late) = (completed.into_iter().map(|(_, one)| one).collect(), Vec::new());
+        if full {
             std::mem::swap(&mut early, &mut late);
         }
         let more = phrases.split_off(phrases.len().min(phrases_first));
+        if !whole {
+            // The user most likely picks the characters that start the first phrases.
+            let known = phrases.iter().filter(|c| c.kind != Kind::Joined);
+            let mut fronts: Vec<&[u16]> = Vec::new();
+            for one in known.map(|c| character(&c.text)) {
+                if !fronts.contains(&one) {
+                    fronts.push(one);
+                }
+            }
+            near.sort_by_key(|c| fronts.iter().position(|front| *front == c.text).unwrap_or(fronts.len()));
+        }
+        let others = near.split_off(near.len().min(characters_first));
+        let rest = near.split_off(near.len().min(1));
         let groups = if whole {
-            [near, toned, early, phrases, others, more, late, far, contrary]
+            [near, middle, rest, toned, early, phrases, others, more, late, far, contrary]
         } else {
-            [phrases, near, toned, early, more, late, others, far, contrary]
+            [phrases, near, middle, rest, toned, early, more, late, others, far, contrary]
         };
         let mut seen = HashSet::new();
         groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).collect()

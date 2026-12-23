@@ -91,7 +91,7 @@ fn find<'a>(list: &'a [Candidate], text: &str) -> &'a Candidate {
 fn typed_tones_select_the_characters_of_a_phrase() {
     // `5j` is also the code of 住, and 殖 is not in the table.
     let found = list("56j4");
-    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "直", "職"]);
+    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "植", "職"]);
     assert_eq!(find(&found, "植物").kind, Kind::Row);
     assert_eq!(find(&found, "殖吾").kind, Kind::Contrary);
     assert!(place(&found, "殖吾") > place(&found, "植"));
@@ -472,7 +472,7 @@ fn an_unfinished_last_syllable_gives_known_phrases() {
     };
     // It takes all keys. The result without a choice stays.
     let found = run("su3c");
-    assert_eq!(texts(&found)[..4], ["你", "妳", "擬", "你好"]);
+    assert_eq!(texts(&found)[..4], ["你", "你好", "妳", "擬"]);
     assert_eq!((find(&found, "你好").kind, &find(&found, "你好").cuts[..]), (Kind::Completed, &[3, 1][..]));
     // Each part of the last code, with and without the earlier tones, in the order of the score
     for (keys, cuts) in [("su3cl3a", [3, 3, 1]), ("sucla", [2, 2, 1]), ("su3cla", [3, 2, 1])] {
@@ -517,12 +517,85 @@ fn the_places_of_the_completed_phrases() {
     }
     let expected: Vec<_> = words.iter().take(COMPLETED).map(|word| format!("你{word}")).collect();
     let found = completed(&mut db, &mut Phonetic(Fixed::new(&rows)), "su3cj");
+    // Two of them are in the first group, because the user typed a tone.
+    assert_eq!(texts(&found), [&["你乎".to_string()], &expected[..2], &["你".into()], &expected[2..]].concat());
+    // Without a typed tone, all of them follow the characters.
+    let found = completed(&mut db, &mut Phonetic(Fixed::new(&rows)), "sucj");
     assert_eq!(texts(&found), [&["你乎".to_string(), "你".into()], &expected[..]].concat());
     // The table has other phrases for exactly these keys.
     rows.extend([("sucj", "甲乎"), ("sucj", "乙乎"), ("sucj", "丙乎"), ("sucj", "丁乎"), ("sucj", "你乎")]);
     let found = completed(&mut db, &mut Phonetic(Fixed::new(&rows)), "sucj");
     assert_eq!(texts(&found)[..6], ["甲乎", "乙乎", "丙乎", "你", "丁乎", "你乎"]);
     assert_eq!(texts(&found)[6..], expected);
+}
+
+/// The examples of LIME for the two rules (2026-12-24). The table and the model are written for the test.
+#[test]
+fn the_first_phrases_decide_the_first_characters() {
+    let mut codes = Phonetic(Fixed::new(&[
+        ("56", "直"), ("56", "值"), ("56", "執"), ("56", "職"), ("56", "質"), ("56", "植"), ("5", "之"), ("5j4", "住"),
+        ("j4", "物"), ("j4", "務"), ("jo4", "位"), ("m06", "園"), ("wu3", "體"), ("m4", "育"), ("cjo4", "會"), ("cj", "呼"),
+        ("a8", "嗎"), ("a8", "媽"), ("a87", "嗎"), ("a86", "麻"), ("a84", "罵"), ("vul3", "小"), ("gji", "說"), ("ru8", "家"),
+        ("rup", "斤"), ("rup", "金"), ("rup", "今"), ("wu3", "體"), ("wu0", "天"), ("wu", "梯"),
+    ]));
+    let mut db = Words::new(&[
+        ("", "植物", -3.0), ("", "職務", -4.0), ("", "職位", -4.5), ("", "植物園", -5.0), ("", "植物體", -5.5), ("", "體育", -4.0),
+        ("", "體育會", -5.0), ("", "媽媽", -4.0), ("", "麻麻", -5.0), ("", "罵罵", -5.5), ("", "小說", -4.0), ("", "小說家", -5.0),
+        ("", "金體", -7.0), ("", "今天", -3.0),
+    ]);
+    for (keys, expected) in [
+        ("56j4", &["植物", "職務", "植", "職", "直", "值", "執"][..]),
+        ("56j", &["植物", "職務", "職位", "植", "職", "直"]),
+        ("56j4m06", &["植物園", "植物", "職務", "植", "職", "直"]),
+        ("56j4m", &["植物", "職務", "植物園", "植", "職", "直"]),
+        ("wu3m4c", &["體育", "體育會", "體"]),
+        ("vul3gjir", &["小說", "小說家", "小"]),
+        ("a8a8", &["媽媽", "麻麻", "罵罵", "媽", "麻", "罵", "嗎"]),
+        // 今天 needs one more key, and 金體 has all keys.
+        ("rup wu", &["金體", "今天"]),
+        // One code: the order of the table
+        ("56", &["直", "值", "執", "職", "質"]),
+    ] {
+        // The examples are for the setting without phrases from parts.
+        let mut search = search(&mut db, &mut codes, keys);
+        search.complete(&mut db, &mut codes).unwrap();
+        let found = search.known_candidates();
+        assert_eq!(texts(&found)[..expected.len()], *expected, "{keys}: {:?}", texts(&found));
+    }
+    // A phrase from parts does not decide the characters, but a use of a phrase does.
+    let joined = completed(&mut db, &mut codes, "56wu3");
+    assert_eq!((joined[0].kind, texts(&joined)[PHRASES_FIRST].as_str()), (Kind::Joined, "直"));
+    db.0.insert((vec![], wide("職務")), Entry { base: -4.0, uses: 9, order: 0 });
+    let found = completed(&mut db, &mut codes, "56j4");
+    assert_eq!(texts(&found)[..2], ["職務", "植物"]);
+    assert_eq!(texts(&found)[PHRASES_FIRST..PHRASES_FIRST + 2], ["職", "植"]);
+    // A phrase from parts takes all keys. The unfinished phrase is directly behind it.
+    let found = completed(&mut db, &mut codes, "wu3m4cj");
+    assert_eq!((texts(&found)[..2].concat(), found[0].kind), ("體育呼體育會".into(), Kind::Joined));
+}
+
+/// Only the first syllable is complete. The final rule of LIME (2026-12-24).
+#[test]
+fn a_phrase_of_the_user_can_be_first_before_its_last_syllable() {
+    let characters = [("su3", "你"), ("su3", "妳"), ("su3", "擬"), ("su4", "泥"), ("cjo4", "會"), ("cl3", "好"), ("c96", "孩")];
+    let with_phrases = [&characters[..], &[("sucjo", "你會"), ("sucl", "你好"), ("sucl", "妳好")]].concat();
+    let mut db = model();
+    for (word, base) in [("你會", -3.5), ("你好", -4.0), ("擬好", -4.5), ("妳會", -5.0), ("妳好", -6.0), ("你孩", -7.0)] {
+        db.0.insert((vec![], wide(word)), Entry { base, uses: 0, order: 0 });
+    }
+    let run = |db: &mut Words, rows: &[(&str, &str)], keys: &str| completed(db, &mut Phonetic(Fixed::new(rows)), keys);
+    // 妳好 is in the table, so it is in the list before 擬好, although four phrases have a better score.
+    let found = run(&mut db, &with_phrases, "su3c");
+    assert_eq!(texts(&found)[..7], ["你會", "你好", "妳好", "你", "妳", "擬", "擬好"]);
+    // The table has only characters. The first result is a character.
+    let found = run(&mut db, &characters, "su3c");
+    assert_eq!(texts(&found)[..8], ["你", "你會", "你好", "擬好", "妳", "擬", "妳會", "妳好"]);
+    // Without a typed tone, the characters stay together.
+    assert_eq!(texts(&run(&mut db, &with_phrases, "suc"))[..4], ["你", "妳", "擬", "泥"]);
+    // The user selected 你孩 before, also with a bad score.
+    db.0.insert((vec![], wide("你孩")), Entry { base: -9.0, uses: 1, order: 0 });
+    let found = run(&mut db, &characters, "su3c");
+    assert_eq!(texts(&found)[..5], ["你孩", "你", "你會", "你好", "妳"]);
 }
 
 /// 豬 has the keys `5j` and Space. The list first divides the keys into 之 and the rest.

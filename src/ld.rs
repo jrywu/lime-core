@@ -331,7 +331,9 @@ impl Session {
         let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
         let mut same = rows.iter().filter(|(row, _)| row.word == one.text).peekable();
-        let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed) || same.peek().is_some();
+        let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed)
+            || same.peek().is_some()
+            || (one.kind == Kind::Completed && self.search.completed_in_table(&one.text));
         let mut source = 0;
         for (has, bit) in [(table, TABLE), (known(model), MODEL), (known(learned), LEARNED), (one.kind == Kind::Joined, BUILT)] {
             source |= if has { bit } else { 0 };

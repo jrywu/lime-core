@@ -52,7 +52,7 @@ enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
  * - lime-core keeps the rows, and it does not ask again for the same code before lime_ld_table_changed. Most searches ask
  *   one time for all new codes, or not at all. A second request in one search is possible, for example after a space.
  *   One new key needs at most the longest code of one character + 2 codes. For the table "phonetic", it can also need the
- *   syllables that start with the last one or two keys, so one key can need 40 codes. A search for more new keys, for example the
+ *   syllables that start with the last one or two keys, with and without the keys before them. So one key can need 70 codes. A search for more new keys, for example the
  *   first search for a long text, asks for the codes of all keys together. Then `count` can be larger than the number of
  *   variables that SQLite permits (999 before 3.32), so use several statements.
  * - It must not wait for the database. During a backup, a restore, an import, or an export, LIME can wait for up to 5
@@ -102,8 +102,9 @@ enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT 
 /* The flags of a result, as a sum. USED: the learning file has a use of the text, or a row of the table has `used`.
  * OTHER_TONE: the user typed another tone. These results are at the end of the list.
  * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
- * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. They are never the first result
- * if another result is there. */
+ * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
+ * only if no complete phrase is there, the user typed a tone, and LIME_LD_TABLE or LIME_LD_LEARNED is set. For example,
+ * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase. */
 enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
