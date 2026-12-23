@@ -211,7 +211,7 @@ fn backup_and_restore_on_a_second_computer() {
     assert_eq!(
         lines,
         [
-            "Database Done dime.db",
+            "Database Done dime.sqlite",
             "Table Done Dayi.cin",
             "Settings Done DayiConfig.ini",
             "Package Done copy.limedb"
@@ -229,7 +229,7 @@ fn backup_and_restore_on_a_second_computer() {
         lines,
         [
             "Safety Done safety.limedb",
-            "Database Done dime.db",
+            "Database Done dime.sqlite",
             "Table Done Dayi.cin",
             "Settings Done DayiConfig.ini",
             "Table Kept Phrase.cin",
@@ -277,7 +277,7 @@ fn the_package_has_no_supplied_file_and_no_path() {
     assert!(lines.contains(&"Table Supplied Phrase.cin".to_string()));
     let reader = Reader::open(File::open(&file).unwrap()).unwrap();
     let names: Vec<_> = reader.entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["databases/dime.db", "manifest.json"]);
+    assert_eq!(names, ["databases/dime.sqlite", "manifest.json"]);
     let mut manifest = Vec::new();
     reader.extract(&reader.entries[1], &mut manifest).unwrap();
     let manifest = String::from_utf8(manifest).unwrap();
@@ -295,6 +295,56 @@ fn the_package_has_no_supplied_file_and_no_path() {
     computer.write("Array.cin", b"supplied array with a change");
     let (_, lines) = computer.backup(&file);
     assert!(lines.contains(&"Table Done Array.cin".to_string()));
+}
+
+/// The table import of released LIME for iOS takes the first entry with one of these endings.
+#[test]
+fn no_entry_looks_like_a_table_of_lime() {
+    let computer = Computer::new(&[("天氣", 40)]);
+    for name in ["Dayi.cin", "Array.cin", "Phrase.cin", "DayiConfig.ini"] {
+        computer.write(name, b"data of the user");
+    }
+    let file = computer.path("one.limedb");
+    // SQLite can add a file next to a damaged database, so the count is a minimum.
+    let check = |file: &Path, count: usize| {
+        let reader = Reader::open(File::open(file).unwrap()).unwrap();
+        assert!(reader.entries.len() >= count);
+        for entry in &reader.entries {
+            let name = entry.name.to_lowercase();
+            assert!(!name.ends_with(".db") && !name.ends_with(".limedb") && !name.contains(".db-"), "{name}");
+        }
+    };
+    computer.backup(&file).0.unwrap();
+    check(&file, 6);
+    // The safety backup of a damaged database also has the files next to it.
+    fs::write(computer.path("data/lime.db"), [0; 8192]).unwrap();
+    fs::write(computer.path("data/lime.db-wal"), b"old wal").unwrap();
+    computer.restore(&file).0.unwrap();
+    let safety = files::safety_backups(&computer.path("data/Backup"));
+    check(&safety[0].1, 7);
+    for side in SIDES {
+        let name = format!("{DATABASE}{side}");
+        assert!(!name.ends_with(".db") && !name.contains(".db-"), "{name}");
+    }
+}
+
+/// Trial 2.0.804 wrote the name `databases/dime.db`.
+#[test]
+fn a_restore_accepts_the_old_name_of_the_database() {
+    let old = Computer::new(&[("天氣", 40)]);
+    let data = fs::read(old.path("data/lime.db")).unwrap();
+    let mut m = manifest(&data, &[("tables/Dayi.cin", "dayi-main", b"my table")]);
+    let name = "databases/dime.db";
+    m.database = name.into();
+    m.files[0].path = name.into();
+    let file = old.path("old.limedb");
+    build(&file, &[(name, &data), ("tables/Dayi.cin", b"my table"), (package::MANIFEST, &m.write())]);
+    let new = Computer::new(&[("天氣", 1)]);
+    let (result, lines) = new.restore(&file);
+    result.unwrap();
+    assert!(lines.contains(&"Database Done dime.sqlite".to_string()));
+    assert_eq!(new.uses("天氣"), 40);
+    assert_eq!(new.read("Dayi.cin"), b"my table");
 }
 
 /// Build a package from parts. The tests use it for damaged and unsafe packages.
