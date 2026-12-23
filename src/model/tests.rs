@@ -234,3 +234,40 @@ fn a_new_generation_rebuilds_the_graph() {
     graph.extend(&mut db, &unit()).unwrap();
     assert!(graph.layers[0].fallback < kept - 1.0);
 }
+
+#[test]
+fn added_phrases_keep_their_mark() {
+    use crate::phrases::{Change, Method, Phrase, State};
+    let tmp = Fixture::new();
+    let file = tmp.database("live.db");
+    let unit = |key: &str, ch: &str| (key.to_string(), ch.to_string());
+    let phrase = Phrase::new(Method::DayiTwoKey, &[unit("ab", "天"), unit("cd", "氣")]).unwrap();
+    let keys = wide("@#e/ab #e/cd");
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    // The function of DIME writes the same mark.
+    model.add(&keys, &wide("天氣"), ANY_GENERATION).unwrap();
+    model.add(&wide("@one"), &wide("甲乙"), ANY_GENERATION).unwrap();
+    assert_eq!(model.scan(&keys, &[]).unwrap()[0].1, Entry { base: -100.0, uses: 0, order: -1 });
+    assert_eq!(phrase.state(&mut model.db), Ok(State::Added));
+    // The import of Phrase.cin
+    model.sync(&wide("天"), &[&wide("晴"), &wide("氣")]).unwrap();
+    model.sync(&wide("天"), &[]).unwrap();
+    assert_eq!(phrase.state(&mut model.db), Ok(State::Added));
+    // A correction in the two-key mode removes other learned words, but only the learning of the phrase.
+    model.learn(&[(&keys, &wide("甜器")), (&keys, &wide("天氣"))], 0, ANY_GENERATION).unwrap();
+    assert_eq!(model.scan(&keys, &[]).unwrap()[0].1.uses, 1);
+    model.learn(&[(&wide("-#e/ab #e/cd"), &wide("甲?"))], 0, ANY_GENERATION).unwrap();
+    let left = model.scan(&keys, &[]).unwrap();
+    assert_eq!(left, [(wide("天氣"), Entry { base: -100.0, uses: 0, order: -1 })]);
+    #[cfg(feature = "model-tests")]
+    model.clear().unwrap();
+    assert_eq!(phrase.state(&mut model.db), Ok(State::Added));
+    // The cache of the model has no old row.
+    assert_eq!(model.change_phrase(&phrase, Change::Remove, 0, ANY_GENERATION), Ok(State::Added));
+    assert_eq!(model.scan(&keys, &[]).unwrap(), []);
+    assert_eq!(model.change_phrase(&phrase, Change::Add, 0, 5), Err(OUTDATED));
+    drop(model);
+    let mut reader = Model::open(&file, "", true, false).unwrap();
+    assert_eq!(reader.change_phrase(&phrase, Change::Add, 0, ANY_GENERATION), Err(8));
+    assert_eq!(reader.change_phrase(&phrase, Change::Remove, 0, ANY_GENERATION), Err(8));
+}

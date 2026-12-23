@@ -41,6 +41,10 @@ mod model;
 mod model_ffi;
 #[cfg(feature = "backup")]
 mod package;
+#[cfg(any(windows, feature = "backup"))]
+mod phrases;
+#[cfg(feature = "backup")]
+mod phrases_ffi;
 #[cfg(feature = "backup")]
 mod progress;
 #[cfg(windows)]

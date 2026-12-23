@@ -97,9 +97,9 @@ jobs:
           rustup default "$RUST_VERSION"
       - name: Run the Rust tests
         run: cargo test --locked --all-features
-      - name: Compile the header as C and as C++
+      - name: Compile the headers for LIME as C and as C++
         run: |
-          printf '#include "lime_files.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
+          printf '#include "lime_phrases.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
           cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
           c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
 

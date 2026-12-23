@@ -83,6 +83,7 @@ mod native {
         pub fn sqlite3_column_bytes16(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_column_int(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_progress_handler(db: Ptr, steps: i32, handler: Progress, context: Ptr);
+        pub fn sqlite3_file_control(db: Ptr, name: *const c_char, operation: i32, value: Ptr) -> i32;
         #[cfg(test)]
         pub fn sqlite3_column_count(stmt: Ptr) -> i32;
     }
@@ -113,6 +114,7 @@ linked! {
     column_bytes16 = sqlite3_column_bytes16(Ptr, i32) -> i32;
     column_int = sqlite3_column_int(Ptr, i32) -> i32;
     progress_handler = sqlite3_progress_handler(Ptr, i32, Progress, Ptr) -> ();
+    file_control = sqlite3_file_control(Ptr, *const c_char, i32, Ptr) -> i32;
     #[cfg(test)]
     column_count = sqlite3_column_count(Ptr) -> i32;
 }
@@ -149,6 +151,8 @@ provider! {
     errcode(Ptr) -> i32;
     #[cfg(feature = "backup")]
     progress_handler(Ptr, i32, Progress, Ptr) -> ();
+    #[cfg(feature = "backup")]
+    file_control(Ptr, *const c_char, i32, Ptr) -> i32;
 }
 
 fn check(code: i32) -> Result<()> {
@@ -184,7 +188,23 @@ impl Connection {
             prepared: HashMap::new(),
         };
         check(rc)?;
+        // The own copy of SQLite has foreign keys on. The other providers have them off, and LIME data can
+        // have rows without their parent.
+        #[cfg(not(windows))]
+        connection.execute(c"PRAGMA foreign_keys=OFF", &[])?;
         Ok(connection)
+    }
+
+    /// Change the journal to one file that SQLite deletes after each transaction. Return false if another
+    /// connection uses the file.
+    #[cfg(feature = "backup")]
+    pub fn delete_journal(&mut self) -> Result<bool> {
+        // The library of Apple systems keeps the WAL file after the last connection closes. A later open
+        // then uses the WAL again. SQLITE_FCNTL_PERSIST_WAL has the number 10.
+        let mut keep = 0i32;
+        unsafe { (self.api.file_control)(self.db, null(), 10, (&raw mut keep).cast()) };
+        let mut stmt = self.query(c"PRAGMA journal_mode=DELETE", &[])?;
+        Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "delete")
     }
 
     /// Ask the host during long statements if the work must continue.

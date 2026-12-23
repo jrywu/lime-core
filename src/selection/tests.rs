@@ -342,3 +342,35 @@ fn only_parts_without_a_selection_are_accepted() {
     units.iter_mut().for_each(|u| u.two_key = false);
     assert_eq!(context_choices(&units, false, None), [row("@#e/b", "乙"), row("甲", "@#e/b:乙")]);
 }
+
+#[test]
+fn an_added_phrase_has_the_same_score_with_each_mark() {
+    let mut results = Vec::new();
+    for mark in ["NULL", "1", "-1"] {
+        let mut db = Learning::new();
+        crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('@#e/k1 #e/k2','乙丁',NULL,0,{mark})")).unwrap();
+        let keys = KEYS.map(wide);
+        let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let units: Vec<_> = (0..2)
+            .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][0], key: &keys[i], two_key: true, ..Default::default() })
+            .collect();
+        let mut graph = Graph::default();
+        graph.build(&mut db.model, &[], &units, false).unwrap();
+        let paths: Vec<_> = graph.layers[1].paths.iter().map(|p| (p.word.clone(), p.score.to_bits())).collect();
+        results.push((db.best(true), db.best(false), paths));
+    }
+    assert_eq!(results[1], results[2]);
+    assert_eq!((results[1].0.as_str(), results[1].1.as_str()), ("乙丁", "乙丁"));
+    assert_ne!(results[0], results[1]);
+}
+
+#[test]
+fn a_correction_keeps_the_added_phrase() {
+    let mut db = Learning::new();
+    db.model.add(&wide("@#e/k1 #e/k2"), &wide("乙丁"), crate::model::ANY_GENERATION).unwrap();
+    db.select("甲丙", 0);
+    // The score of an added phrase does not change, so one correction is not sufficient to replace it.
+    assert_eq!((db.best(true).as_str(), db.best(false).as_str()), ("乙丁", "乙丁"));
+    assert_eq!(db.rows(), ["*#e/k1 #e/k2=甲丙:1", "@#e/k1=甲:1"]);
+    assert_eq!(db.model.scan(&wide("@#e/k1 #e/k2"), &[]).unwrap()[0].1.order, -1);
+}

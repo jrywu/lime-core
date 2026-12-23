@@ -64,6 +64,7 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     unknown-scores: the supplied scores are not known, so the scores of the target stay.
 //     only-in-tables: learning in the tables of LIME that is not in its model, for example after a downgrade.
 //     supplied-pairs: pairs of the supplied LIME table without learning.
+//     unknown-mark: a later version gave the phrase a state that this version does not know.
 //     not-usable, wrong-type: the rows have wrong data.
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
 // Status::Ignored with "interrupted-change" means that LIME did not complete its last change of the database.

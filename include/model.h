@@ -29,6 +29,26 @@ void lime_model_free_rows(Batch*);
 int lime_model_generation(Model*);
 // The write fails if the database has a different generation. The value -1 accepts each generation.
 int lime_model_add(Model*, Text reading, Text word, int generation);
+// The phrases that the user adds. Each Pair holds the key and the character of one unit. A phrase has 2 to 8
+// units. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/"). A key that has a prefix
+// keeps it. The host checks first if the field permits learning.
+enum class PhraseMethod : int { Phonetic, Dayi, Array, DayiTwoKey, Other };
+// The value 2 is reserved for a blocked phrase. Handle another value as a phrase that is not added.
+enum class PhraseState : int { Failed = -1, None, Added };
+// Add and remove return the state before the change. Failed: a read-only database, a different generation,
+// wrong units, or an error of SQLite. For the undo of an add, remove the phrase only if the old state was None.
+// CountUse also counts one use of the text, as the automatic learning does. It counts only if the phrase was not
+// added before. Give the same option to the undo, which then takes back this use.
+enum class PhraseOption : int { None, CountUse };
+PhraseState lime_model_phrase_add(Model*, PhraseMethod, const Pair* units, size_t count, PhraseOption, int generation);
+// Take back the mark. The scores stay. The row goes away only if it has no score.
+PhraseState lime_model_phrase_remove(Model*, PhraseMethod, const Pair* units, size_t count, PhraseOption,
+    int generation);
+PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, size_t count);
+// List the added phrases, sorted by their keys. The keys have their prefixes, and the other functions accept
+// these units again. The method is that of the first unit. Returns 0 after a failure. The visitor must not throw.
+typedef void (*PhraseVisit)(void* context, PhraseMethod, PhraseState, const Pair* units, size_t count);
+int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the

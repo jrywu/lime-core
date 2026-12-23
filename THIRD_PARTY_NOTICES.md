@@ -42,7 +42,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Crates for backup and restore
 
-A build with the Cargo feature `backup` contains the crates below. `DIMESettings.exe` of DIME is such a build. A build without this feature, for example `DIME.dll`, contains no crate. This project uses each crate under the MIT License.
+A build with the Cargo feature `backup` contains the crates below. `DIMESettings.exe` of DIME is such a build. A build without this feature, for example `DIME.dll`, contains no crate. This project uses each crate under the MIT License. The crate `libsqlite3-sys` contains the source of SQLite, which is in the public domain.
 
 | Crate | Version | Copyright notice |
 |---|---|---|
@@ -56,6 +56,7 @@ A build with the Cargo feature `backup` contains the crates below. `DIMESettings
 | [flate2](https://github.com/rust-lang/flate2-rs) | 1.1.11 | Copyright (c) 2014-2026 Alex Crichton |
 | [hybrid-array](https://github.com/RustCrypto/hybrid-array) | 0.4.16 | Copyright (c) 2022-2026 The RustCrypto Project Developers |
 | [itoa](https://github.com/dtolnay/itoa) | 1.0.19 | The licence file of the crate has no copyright line. |
+| [libsqlite3-sys](https://github.com/rusqlite/rusqlite) (Android and Linux only) | 0.35.0 | Copyright (c) 2014 The rusqlite developers |
 | [memchr](https://github.com/BurntSushi/memchr) | 2.8.4 | Copyright (c) 2015 Andrew Gallant |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln |
 | [serde_core](https://github.com/serde-rs/serde) | 1.0.230 | The licence file of the crate has no copyright line. |

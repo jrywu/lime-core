@@ -144,6 +144,7 @@ fn convert_makes_the_learning_file_one_time() {
     assert_eq!(f.convert(&mut seen), OK);
     assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
     assert_eq!(f.count("learning.db", "SELECT total(userscore) FROM ngram"), 5);
+    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
     assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [1, 1], "the file is still in the mode WAL");
     // Learning that is only in the tables stays there, and the report has the number.
     sql_run(&f.open("lime.db"), "UPDATE ez SET score=8 WHERE code='ab'").unwrap();

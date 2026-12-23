@@ -22,23 +22,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Utf8 {
-    data: *const u8,
-    size: usize,
+    pub(crate) data: *const u8,
+    pub(crate) size: usize,
 }
 
 impl Utf8 {
-    fn view(text: &str) -> Self {
+    pub(crate) fn view(text: &str) -> Self {
         Self { data: text.as_ptr(), size: text.len() }
     }
 
-    fn path(&self) -> Result<PathBuf> {
+    /// A text that is not empty. `name` is for the error.
+    pub(crate) fn text(&self, name: &str) -> Result<&str> {
         if self.data.is_null() || self.size == 0 || self.size > isize::MAX as usize {
-            return fail(Code::Argument, "path");
+            return fail(Code::Argument, name);
         }
         match std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.data, self.size) }) {
-            Ok(text) if !text.contains('\0') => Ok(text.into()),
-            _ => fail(Code::Argument, "path"),
+            Ok(text) if !text.contains('\0') => Ok(text),
+            _ => fail(Code::Argument, name),
         }
+    }
+
+    pub(crate) fn path(&self) -> Result<PathBuf> {
+        Ok(self.text("path")?.into())
     }
 }
 
@@ -51,7 +56,7 @@ pub struct FileResult {
     pub sqlite: i32,
 }
 
-const INTERNAL: i32 = 100;
+pub(crate) const INTERNAL: i32 = 100;
 /// The parts and the status values of the report. `lime_files.h` has the same numbers.
 const PART_PACKAGE: i32 = 4;
 const PART_ROWS: i32 = 5;
@@ -157,8 +162,7 @@ fn open(path: &Path) -> Result<Connection> {
 }
 
 fn set_journal(db: &mut Connection) -> Result<()> {
-    let mut stmt = db.query(c"PRAGMA journal_mode=DELETE", &[])?;
-    if stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "delete" { Ok(()) } else { fail(Code::DatabaseBusy, "journal") }
+    if db.delete_journal()? { Ok(()) } else { fail(Code::DatabaseBusy, "journal") }
 }
 
 fn number(db: &Connection, sql: &std::ffi::CStr) -> Result<i32> {

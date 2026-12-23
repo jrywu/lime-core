@@ -217,6 +217,28 @@ fn learned_rows_and_phrases_of_the_model() {
 }
 
 #[test]
+fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
+    let folder = Fixture::new();
+    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    sql(&computer, "INSERT INTO ngram VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
+        ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('','匯入',NULL,0,7)");
+    sql(&model, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
+    let query = "SELECT * FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
+    for _ in 0..2 {
+        let lines = into_lime(&new, &model, &computer);
+        // The import order has its own numbers. A state of a later version stays out.
+        assert_eq!(left(&lines, "ngram"), [(1, "unknown-mark")]);
+        assert_eq!(all(&model, query), ["|先有|~|0|3", "|匯入|~|0|4", "@a b|新的|~|0|-1", "@c d|試用|~|3|-1",
+            "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@k l|目標|~|0|-1"]);
+    }
+    // The way back
+    let mut db = open(&computer);
+    attach(&db, "pack", &model).unwrap();
+    db.write(|db| merge_model(db, "pack").map(drop)).unwrap();
+    assert_eq!(crate::phrases::list(&mut db).unwrap().len(), 5);
+}
+
+#[test]
 fn a_stop_between_the_two_files_of_lime() {
     let folder = Fixture::new();
     let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));

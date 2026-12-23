@@ -13,12 +13,15 @@ This repository contains source code only. It contains no dictionary, language m
 | Path | Content |
 |---|---|
 | [src/lib.rs](src/lib.rs) | The crate root and the text test interface |
-| [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for Windows |
+| [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for each system |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
 | [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
 | [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
+| [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The C interface with file paths for LIME, and its progress and cancellation (feature `backup`) |
+| [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds, and their C interface for LIME |
+| [src/check.rs](src/check.rs), [src/failure.rs](src/failure.rs) | The checks of a package and the result codes (feature `backup`) |
 | [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
@@ -32,15 +35,17 @@ This repository contains source code only. It contains no dictionary, language m
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16. Each length counts UTF-16 code units. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The two headers for LIME use UTF-8 with a length in bytes. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
-| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows`, `lime_model_phrase_add`, `lime_model_phrase_remove`, `lime_model_phrase_state`, `lime_model_phrase_list` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
+| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_merge_files`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
+| [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
 
@@ -90,7 +95,17 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 
 The report has a line with `Part::Rows` for each table. It says "merged" only if the table took all rows. If not, the status is `Partial`, and the detail has the numbers and the reasons. `dbserver.h` lists them. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
 
-`merge_into_lime` and `convert` do the work for the two files of LIME. No C function exports them yet.
+### Files of LIME
+
+LIME gives the paths of private copies to the functions of [lime_files.h](include/lime_files.h). The functions work in the calling thread and close each file. The databases then have the journal mode DELETE, and no other file is next to them. After an error, LIME deletes the copies. A callback gets the progress and can stop the work, also in a long SQL statement. `merge_into_lime` and `convert` do the work.
+
+### Phrases of the user
+
+A phrase has 2 to 8 characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. DIME 2.0 trial versions wrote 1 there, and such a row is also an added phrase. The import order of Phrase.cin is only in rows with an empty context.
+
+`lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. A correction in the two-key mode can reset the learning of an added phrase, but the phrase stays. A merge keeps a phrase that was added on one side.
+
+### Safety backups
 
 Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
 
@@ -159,16 +174,17 @@ The tests that compare this core with the C++ implementation of DIME are in the 
 | `i686-pc-windows-msvc` | Built and tested |
 | `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
 | `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| Android, iOS, macOS | Not supported |
+| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with the feature `backup` for the files of LIME. Not run on a device. |
+| Linux, macOS | The tests of the same parts run in the workflow. |
 
 The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For an Android, iOS, or macOS target, the crate compiles but contains only the text test interface. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface and, with the feature `backup`, the functions of `lime_files.h` and `lime_phrases.h`. The parts below prevent a complete build for these targets.
 
-- [src/lib.rs](src/lib.rs) includes all modules except the text test interface only when the target is Windows.
-- [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory with `LoadLibraryExW` and `GetProcAddress`. It calls SQLite with the `system` calling convention.
+- [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
+- [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite and the numbers with a fraction are only in the Windows part.
 - [src/model.rs](src/model.rs) publishes the first copy of a profile with `MoveFileW` and uses `std::os::windows::ffi::OsStrExt`.
 - [src/maintenance.rs](src/maintenance.rs) and [src/dbserver.rs](src/dbserver.rs) use the share modes and the file attributes of Windows.
 - The headers [model.h](include/model.h), [selection.h](include/selection.h), [session.h](include/session.h), and [dbserver.h](include/dbserver.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.

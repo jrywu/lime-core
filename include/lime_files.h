@@ -41,6 +41,7 @@ enum {
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
     LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. */
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
+    LIME_OUTDATED = 20,        /* A restore or an import changed the generation. Only for lime_phrases.h. */
     LIME_INTERNAL = 100
 };
 

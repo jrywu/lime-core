@@ -57,6 +57,45 @@ fn step(_name: &str) {
     tests::step(_name);
 }
 
+/// The error for learning that belongs to an earlier generation. SQLite does not use this value.
+pub const OUTDATED: i32 = -1;
+/// Accept each generation.
+pub const ANY_GENERATION: i32 = -1;
+
+/// A database without this key has generation 0.
+pub(crate) fn generation(db: &mut Connection) -> Result<i32> {
+    let read = |db: &mut Connection| {
+        let mut stmt = db.query(c"SELECT value FROM metadata WHERE key='generation'", &[])?;
+        Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })
+    };
+    match read(db) {
+        Err(1) => Ok(0), // The table does not exist.
+        result => result,
+    }
+}
+
+/// The caller makes sure that the live database never had this value.
+#[cfg(windows)]
+pub(crate) fn set_generation(db: &mut Connection, value: i32) -> Result<()> {
+    let value: Vec<_> = value.to_string().encode_utf16().collect();
+    db.execute(
+        c"CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT)",
+        &[],
+    )?;
+    db.execute(
+        c"INSERT INTO metadata(key,value) VALUES('generation',?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        &[&value],
+    )
+}
+
+pub(crate) fn current(db: &mut Connection, expected: i32) -> Result<()> {
+    if expected != ANY_GENERATION && generation(db)? != expected {
+        return Err(OUTDATED);
+    }
+    Ok(())
+}
+
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
@@ -191,6 +230,8 @@ pub(crate) fn create_learning(db: &mut Connection) -> Result<()> {
     for sql in [
         "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
         userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
+        // The supplied model has the same index. It finds the marks of the user without a scan.
+        "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL",
         "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
         "INSERT INTO metadata VALUES('model','3'),('ngram_schema','3')",
         "PRAGMA user_version=3",

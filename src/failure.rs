@@ -1,4 +1,5 @@
 ﻿//! The results of the maintenance functions. The numbers are a part of the C interface.
+use crate::common;
 use std::io;
 
 /// The values are a part of the C interface.
@@ -34,6 +35,8 @@ pub enum Code {
     Argument,
     /// The package is from the same product. A full restore is the correct function.
     SameProduct,
+    /// A restore or an import changed the generation.
+    Outdated,
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,8 +79,10 @@ impl From<i32> for Failure {
             5 | 6 => Code::DatabaseBusy,
             11 | 26 => Code::Damaged,
             13 => Code::DiskFull,
+            21 => Code::Argument,
             8 => Code::ReadOnly,
             9 => Code::Cancelled,
+            _ if error == common::OUTDATED => return Self { code: Code::Outdated, sqlite: 0, detail: String::new() },
             _ => Code::Sqlite,
         };
         Self {

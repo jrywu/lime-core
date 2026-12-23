@@ -1,4 +1,8 @@
 ﻿//! DIME v3 model storage. The host selects the profile, seed, and access policy.
+#[cfg(test)]
+pub(crate) use crate::common::{ANY_GENERATION, OUTDATED};
+pub(crate) use crate::common::{current, generation, set_generation};
+use crate::phrases;
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -92,7 +96,8 @@ const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FRO
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 pub(crate) const FORGET_ANY: u16 = b'?' as u16;
 
-/// Remove the learned words of these keys that are different from the selection of the user.
+/// Remove the learned words of these keys that are different from the selection of the user. A phrase that
+/// the user added loses only its learning.
 fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
     for prefix in [b'@', b'*', b'+'].map(u16::from) {
         let context = [&[prefix], keys].concat();
@@ -105,49 +110,16 @@ fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
         }
         for word in words.iter().filter(|word| !matches(pattern, word)) {
             db.query(
-                c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL",
+                c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL AND customorder IS NULL",
+                &[&context, word],
+            )?
+            .finish()?;
+            db.query(
+                c"UPDATE ngram SET userscore=0 WHERE context=? AND word=? AND customorder IS NOT NULL",
                 &[&context, word],
             )?
             .finish()?;
         }
-    }
-    Ok(())
-}
-
-/// The error for learning that belongs to an earlier generation. SQLite does not use this value.
-pub const OUTDATED: i32 = -1;
-/// Accept each generation.
-pub const ANY_GENERATION: i32 = -1;
-
-/// A database without this key has generation 0.
-pub(crate) fn generation(db: &mut Connection) -> Result<i32> {
-    let read = |db: &mut Connection| {
-        let mut stmt = db.query(c"SELECT value FROM metadata WHERE key='generation'", &[])?;
-        Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })
-    };
-    match read(db) {
-        Err(1) => Ok(0), // The table does not exist.
-        result => result,
-    }
-}
-
-/// The caller makes sure that the live database never had this value.
-pub(crate) fn set_generation(db: &mut Connection, value: i32) -> Result<()> {
-    let value: Vec<_> = value.to_string().encode_utf16().collect();
-    db.execute(
-        c"CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT)",
-        &[],
-    )?;
-    db.execute(
-        c"INSERT INTO metadata(key,value) VALUES('generation',?)
-        ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        &[&value],
-    )
-}
-
-fn current(db: &mut Connection, expected: i32) -> Result<()> {
-    if expected != ANY_GENERATION && generation(db)? != expected {
-        return Err(OUTDATED);
     }
     Ok(())
 }
@@ -271,14 +243,25 @@ impl Model {
         }
         self.db.write(|db| {
             current(db, expected)?;
-            db.execute(
-                c"INSERT INTO ngram(context,word,customorder) VALUES(?,?,1)
-                ON CONFLICT(context,word) DO UPDATE SET customorder=1",
-                &[reading, word],
-            )
+            phrases::add(db, reading, word).map(drop)
         })?;
         self.cache.clear();
         Ok(())
+    }
+
+    /// Add or remove a phrase of the user. Return the state before the change.
+    pub fn change_phrase(
+        &mut self,
+        phrase: &phrases::Phrase,
+        change: phrases::Change,
+        options: i32,
+        expected: i32,
+    ) -> Result<phrases::State> {
+        if self.read_only {
+            return Err(8);
+        }
+        self.cache.clear();
+        phrase.change(&mut self.db, change, options, expected)
     }
 
     /// `expected` is the generation that the user saw, or `ANY_GENERATION`.

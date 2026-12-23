@@ -6,6 +6,7 @@ use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
+use crate::phrases::{self, Change, Method, Phrase};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
@@ -276,6 +277,78 @@ unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16
         .iter()
         .map(|p| (p.context.units(), p.word.units()))
         .collect()
+}
+
+unsafe fn phrase(method: i32, units: *const Pair, count: usize) -> Result<Phrase> {
+    if units.is_null() || count > 64 {
+        return Err(phrases::MISUSE);
+    }
+    let units: Vec<_> = unsafe { pairs(units, count) }
+        .iter()
+        .map(|(key, ch)| (String::from_utf16_lossy(key), String::from_utf16_lossy(ch)))
+        .collect();
+    Method::from_number(method).and_then(|m| Phrase::new(m, &units)).ok_or(phrases::MISUSE)
+}
+
+fn phrase_state(ptr: *mut Model, work: impl FnOnce(&mut Model) -> Result<phrases::State>) -> i32 {
+    let mut state = -1;
+    call(ptr, false, |m| {
+        state = work(m)? as i32;
+        Ok(())
+    });
+    state
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_phrase_add(
+    ptr: *mut Model,
+    method: i32,
+    units: *const Pair,
+    count: usize,
+    options: i32,
+    generation: i32,
+) -> i32 {
+    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(method, units, count) }?, Change::Add, options, generation))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_phrase_remove(
+    ptr: *mut Model,
+    method: i32,
+    units: *const Pair,
+    count: usize,
+    options: i32,
+    generation: i32,
+) -> i32 {
+    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(method, units, count) }?, Change::Remove, options, generation))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_phrase_state(ptr: *mut Model, method: i32, units: *const Pair, count: usize) -> i32 {
+    phrase_state(ptr, |m| unsafe { phrase(method, units, count) }?.state(&mut m.db))
+}
+
+type PhraseVisit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, i32, *const Pair, usize);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_phrase_list(
+    ptr: *mut Model,
+    visit: PhraseVisit,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        for phrase in phrases::list(&mut m.db)? {
+            let texts: Vec<_> = phrase
+                .units
+                .iter()
+                .map(|(key, ch)| (key.encode_utf16().collect::<Vec<_>>(), ch.encode_utf16().collect::<Vec<_>>()))
+                .collect();
+            let units: Vec<_> =
+                texts.iter().map(|(key, ch)| Pair { context: Text::view(key), word: Text::view(ch) }).collect();
+            unsafe { visit(context, phrase.method as i32, phrases::State::Added as i32, units.as_ptr(), units.len()) };
+        }
+        Ok(())
+    })
 }
 
 #[unsafe(no_mangle)]

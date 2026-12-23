@@ -5,6 +5,7 @@
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
+use crate::phrases;
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use scores::Known;
@@ -134,19 +135,36 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
         ),
     )?;
     // The phrases of the package follow the phrases of the target.
-    let last = count(db, "SELECT coalesce(max(customorder),0) FROM main.ngram WHERE customorder IS NOT NULL")?;
+    let phrase = phrases::ANY_MARK;
+    let last = count(db, &format!("SELECT coalesce(max(customorder),0) FROM main.ngram WHERE NOT ({phrase})"))?;
     all += changed(
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,customorder)
             SELECT context,word,{last}+row_number() OVER (ORDER BY customorder,context,word) FROM {from}.ngram AS p
-            WHERE typeof(customorder)='integer' AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
+            WHERE typeof(customorder)='integer' AND {good} AND NOT ({phrase}) AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
+                WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
+            ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
+        ),
+    )?;
+    // A phrase that the user added on one side is an added phrase in the result.
+    let (added, mark) = (phrases::IS_ADDED, phrases::ADDED);
+    all += changed(
+        db,
+        &format!(
+            "INSERT INTO main.ngram(context,word,customorder)
+            SELECT context,word,{mark} FROM {from}.ngram AS p
+            WHERE {added} AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
                 WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
     )?;
     line.added = rows()? - before;
     line.changed = all - line.added;
+    line.leave(
+        count(db, &format!("SELECT count(*) FROM {from}.ngram WHERE {phrase} AND typeof(customorder)='integer' AND {good} AND NOT ({added})"))?,
+        "unknown-mark",
+    );
     let bad = format!(
         "SELECT count(*) FROM {from}.ngram WHERE typeof(userscore) NOT IN ('integer','null')
         OR typeof(customorder) NOT IN ('integer','null') OR NOT ({good}) AND (userscore>0 OR customorder IS NOT NULL)"
