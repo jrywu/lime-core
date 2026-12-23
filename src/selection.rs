@@ -32,8 +32,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
-use crate::model::{Entry, FORGET_ANY, Rows};
-use crate::sqlite::Result;
+use crate::entry::{Entry, FORGET_ANY, Result, Rows};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -97,10 +96,10 @@ pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
     &s[start..]
 }
 
-fn single(s: &[u16]) -> bool {
+pub(crate) fn single(s: &[u16]) -> bool {
     !s.is_empty() && tail(s, 1) == s
 }
-fn character(s: &[u16]) -> &[u16] {
+pub(crate) fn character(s: &[u16]) -> &[u16] {
     match s.first() {
         Some(0xd800..=0xdbff) if s.len() > 1 => &s[..2],
         Some(_) => &s[..1],
@@ -108,7 +107,7 @@ fn character(s: &[u16]) -> &[u16] {
     }
 }
 
-fn score(e: Entry) -> f64 {
+pub(crate) fn score(e: Entry) -> f64 {
     let base = if (e.order != 0 || e.uses != 0) && e.base < -10.0 {
         -6.0
     } else {

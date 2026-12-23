@@ -1,4 +1,6 @@
 ﻿//! DIME v3 model storage. The host selects the profile, seed, and access policy.
+pub use crate::entry::{Entry, Rows};
+pub(crate) use crate::entry::FORGET_ANY;
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -9,24 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Entry {
-    pub base: f64,
-    pub uses: i32,
-    pub order: i32,
-}
-
-impl Default for Entry {
-    fn default() -> Self {
-        Self {
-            base: -100.0,
-            uses: 0,
-            order: 0,
-        }
-    }
-}
-
 impl Entry {
     fn read(stmt: &Statement<'_>, index: i32) -> Self {
         Self {
@@ -36,8 +20,6 @@ impl Entry {
         }
     }
 }
-
-pub type Rows = Vec<(Vec<u16>, Entry)>;
 
 pub struct Model {
     pub db: Connection,
@@ -90,7 +72,6 @@ const FOLLOWING: &std::ffi::CStr =
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
-pub(crate) const FORGET_ANY: u16 = b'?' as u16;
 
 /// Remove the learned words of these keys that are different from the selection of the user.
 fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {

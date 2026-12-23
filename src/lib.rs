@@ -12,6 +12,10 @@ const INTERNAL_ERROR: i32 = 5;
 #[cfg(windows)]
 mod dayi;
 mod dayi2;
+#[cfg(any(windows, feature = "continuous"))]
+mod entry;
+#[cfg(feature = "continuous")]
+mod keys;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]
@@ -26,7 +30,7 @@ mod model;
 mod model_ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod package;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "continuous"))]
 mod selection;
 #[cfg(windows)]
 mod selection_ffi;
@@ -34,6 +38,8 @@ mod selection_ffi;
 mod session;
 #[cfg(windows)]
 mod sqlite;
+#[cfg(all(test, feature = "continuous-cases"))]
+mod cases;
 
 #[derive(Default)]
 struct Registry {
