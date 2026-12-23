@@ -58,7 +58,7 @@ fn the_functions_of_the_c_interface() {
         // A wrong call changes nothing.
         let long = units(&[("a", "天"), ("b", "")]);
         for (method, list, count, generation, code) in [
-            (1, two.as_ptr(), 0, -1, 18), (5, two.as_ptr(), 2, -1, 18), (1, std::ptr::null(), 2, -1, 18),
+            (1, two.as_ptr(), 0, -1, 18), (6, two.as_ptr(), 2, -1, 18), (1, std::ptr::null(), 2, -1, 18),
             (1, two.as_ptr(), usize::MAX, -1, 18), (1, long.as_ptr(), 2, -1, 18), (1, two.as_ptr(), 2, 3, 20),
         ] {
             state = 9;
@@ -72,6 +72,27 @@ fn the_functions_of_the_c_interface() {
         let missing = folder.path("missing.db");
         assert_eq!(lime_phrase_add(Utf8::view(&missing), 1, two.as_ptr(), 2, 0, -1, &mut state), FileResult { code: 12, sqlite: 14 });
         assert!(!std::path::Path::new(&missing).exists());
+    }
+}
+
+/// The numbers of `lime_phrases.h` and the prefixes that they write
+#[test]
+fn each_number_of_the_header_writes_its_prefix() {
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    let file = Utf8::view(&path);
+    let two = units(&[("ab", "明"), ("a", "日")]);
+    for (method, first) in [(0, "ab"), (1, "#d/ab"), (2, "#a/ab"), (3, "#e/ab"), (4, "#g/ab"), (5, "#c/ab")] {
+        let mut state = 9;
+        let mut seen = Seen::default();
+        unsafe {
+            assert_eq!(lime_phrase_add(file, method, two.as_ptr(), 2, 0, -1, &mut state), OK);
+            assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
+            assert_eq!(lime_phrase_remove(file, method, two.as_ptr(), 2, 0, -1, &mut state), OK);
+        }
+        assert_eq!(state, 1);
+        assert_eq!(seen.0.len(), 1);
+        assert!(seen.0[0].starts_with(&format!("{method} 1 {first}=明 ")), "{:?}", seen.0);
     }
 }
 

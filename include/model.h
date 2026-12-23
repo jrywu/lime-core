@@ -41,9 +41,9 @@ int lime_model_generation(Model*);
 int lime_model_add(Model*, Text reading, Text word, int generation);
 // The phrases that the user adds. Each Pair holds the key and the character of one unit. A new phrase has 2 to 8
 // units with one Chinese character each, without punctuation. Remove and state accept each phrase of the list, also
-// a phrase of an earlier version with one unit or with punctuation. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/"). A key that has a prefix
+// a phrase of an earlier version with one unit or with punctuation. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/", "#c/"). A key that has a prefix
 // keeps it. The host checks first if the field permits learning.
-enum class PhraseMethod : int { Phonetic, Dayi, Array, DayiTwoKey, Other };
+enum class PhraseMethod : int { Phonetic, Dayi, Array, DayiTwoKey, Other, Cangjie };
 // Reserved: a later version gave the phrase a mark, for example for a blocked phrase. Handle other values as Reserved.
 // In the two-key mode, a newer correction of the same keys replaces an added phrase. The phrase then has no effect
 // until the user selects or adds it again. Its state stays Added, and the list has it.

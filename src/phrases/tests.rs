@@ -28,6 +28,7 @@ fn units_become_one_context_and_one_word() {
         (Method::Array, "@#a/ab #a/c;"),
         (Method::DayiTwoKey, "@#e/ab #e/c;"),
         (Method::Other, "@#g/ab #g/c;"),
+        (Method::Cangjie, "@#c/ab #c/c;"),
     ] {
         assert_eq!(phrase(method, &two), Some((context.into(), "天氣".into())));
         assert_eq!(Method::from_number(method as i32), Some(method));
@@ -45,7 +46,7 @@ fn units_become_one_context_and_one_word() {
     for (count, good) in [(0, false), (1, false), (2, true), (8, true), (9, false)] {
         assert_eq!(phrase(Method::Dayi, &vec![("a", "天"); count]).is_some(), good, "{count}");
     }
-    assert_eq!((Method::from_number(-1), Method::from_number(5)), (None, None));
+    assert_eq!((Method::from_number(-1), Method::from_number(6)), (None, None));
 }
 
 #[cfg(windows)]
@@ -154,6 +155,31 @@ fn state_and_remove_accept_each_listed_phrase() {
     assert_eq!(Phrase::stored(Method::Dayi, &same).unwrap().state(&mut db), Ok(State::Added));
     assert_eq!(Phrase::stored(Method::Phonetic, &same).unwrap().state(&mut db), Ok(State::None));
     assert_eq!((Phrase::stored(Method::Dayi, &[]), Phrase::stored(Method::Dayi, &units(&[("a", "")]))), (None, None));
+}
+
+/// 倉頡 has its own prefix. The other tables keep `#g/`, and no method finds the phrase of another one.
+#[test]
+fn a_phrase_of_cangjie_does_not_mix_with_other_tables() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    let keys = units(&[("AB", "明"), ("a", "日")]);
+    let make = |method| Phrase::new(method, &keys).unwrap();
+    let methods = [Method::Phonetic, Method::Dayi, Method::Array, Method::DayiTwoKey, Method::Other];
+    assert_eq!(change(&mut db, &make(Method::Cangjie), Change::Add), State::None);
+    assert_eq!(rows(&db, "SELECT context,word FROM ngram WHERE word='明日'"), ["@#c/ab #c/a|明日"]);
+    assert_eq!(make(Method::Cangjie).state(&mut db), Ok(State::Added));
+    for method in methods {
+        assert_eq!(make(method).state(&mut db), Ok(State::None), "{method:?}");
+        assert_eq!(change(&mut db, &make(method), Change::Remove), State::None);
+    }
+    assert_eq!(change(&mut db, &make(Method::Other), Change::Add), State::None);
+    let found: Vec<_> = list(&mut db).unwrap().into_iter().map(|p| (p.method, p.units)).collect();
+    let listed = |method, prefix: &str| {
+        (method, units(&[(&format!("{prefix}ab"), "明"), (&format!("{prefix}a"), "日")]))
+    };
+    assert_eq!(found, [listed(Method::Cangjie, "#c/"), listed(Method::Other, "#g/")]);
+    assert_eq!(change(&mut db, &make(Method::Cangjie), Change::Remove), State::Added);
+    assert_eq!(rows(&db, "SELECT context FROM ngram WHERE word='明日'"), ["@#g/ab #g/a"]);
 }
 
 /// The host makes an undo only after the state None. Thus the undo does not delete a mark of a later version.

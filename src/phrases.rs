@@ -39,16 +39,26 @@ pub enum Method {
     Dayi,
     Array,
     DayiTwoKey,
+    /// All other tables. The prefix does not tell them apart.
     Other,
+    /// The table `cj`
+    Cangjie,
 }
 
 /// The start of a stored key. A phonetic key has no prefix.
-const PREFIXES: [(Method, &str); 4] =
-    [(Method::Dayi, "#d/"), (Method::Array, "#a/"), (Method::DayiTwoKey, "#e/"), (Method::Other, "#g/")];
+const PREFIXES: [(Method, &str); 5] = [
+    (Method::Dayi, "#d/"),
+    (Method::Array, "#a/"),
+    (Method::DayiTwoKey, "#e/"),
+    (Method::Other, "#g/"),
+    (Method::Cangjie, "#c/"),
+];
 
 impl Method {
     pub fn from_number(number: i32) -> Option<Self> {
-        [Self::Phonetic, Self::Dayi, Self::Array, Self::DayiTwoKey, Self::Other].into_iter().find(|m| *m as i32 == number)
+        [Self::Phonetic, Self::Dayi, Self::Array, Self::DayiTwoKey, Self::Other, Self::Cangjie]
+            .into_iter()
+            .find(|m| *m as i32 == number)
     }
 
     fn of(key: &str) -> Self {
