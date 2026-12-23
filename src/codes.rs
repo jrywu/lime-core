@@ -43,6 +43,10 @@ pub trait Codes {
     fn starts(&self, _key: u16) -> bool {
         true
     }
+    /// The number of keys at the end of the input that have no effect while no other key follows.
+    fn idle_end(&mut self, _keys: &[u16]) -> Result<usize> {
+        Ok(0)
+    }
     /// The characters for one piece, each one time, in the order of the table.
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>>;
     /// The rows for these keys as one code. A row can be a character, a symbol, or a phrase.
@@ -131,6 +135,22 @@ impl<T: Table> Codes for Phonetic<T> {
 
     fn starts(&self, key: u16) -> bool {
         !tone(key)
+    }
+
+    /// Space at the end is the first tone of the last syllable only if the user typed the tone of each
+    /// earlier syllable. Otherwise the user types no tones, and Space must not remove the results.
+    /// This is the rule of LIME.
+    fn idle_end(&mut self, keys: &[u16]) -> Result<usize> {
+        let spaces = keys.iter().rev().take_while(|&&key| key == SPACE).count();
+        if spaces > 0 {
+            for part in keys.split(|&key| tone(key)).filter(|part| !part.is_empty()) {
+                // More than one syllable without a tone between them.
+                if self.piece(part)?.is_empty() {
+                    return Ok(spaces);
+                }
+            }
+        }
+        Ok(0)
     }
 
     /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some

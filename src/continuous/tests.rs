@@ -177,6 +177,57 @@ fn an_idle_tone_key_belongs_to_the_character_before_it() {
     assert_eq!(find(&list("sucl4"), "妳好").kind, Kind::Contrary);
 }
 
+/// The rule of LIME for Space without a tone before it.
+#[test]
+fn a_space_at_the_end_is_a_tone_only_after_typed_tones() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現")].map(|(code, word)| (wide(code), wide(word))));
+    let mut run = |keys: &str| search(&mut model(), &mut table, keys).candidates();
+    let same = |a: &[Candidate], b: &[Candidate]| {
+        assert_eq!(texts(a), texts(b));
+        assert!(a.iter().zip(b).all(|(a, b)| a.kind == b.kind));
+    };
+    // One syllable: the first tone. Without such a character, the list stays.
+    let found = run("vu0 ");
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys), ("先", 4));
+    assert_eq!(find(&found, "現").kind, Kind::Contrary);
+    same(&run("su"), &run("su "));
+    // Several syllables without tones: Space changes nothing, although 蒿 has the first tone.
+    let found = run("sucl ");
+    same(&run("sucl"), &found);
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys, &found[0].cuts[..]), ("妳好", 5, &[2, 3][..]));
+    same(&run("sucl"), &run("sucl  "));
+    same(&run("su3a8cl"), &run("su3a8cl "));
+    // Each earlier syllable has a tone or Space.
+    assert_eq!(texts(&run("su3cl "))[0], "你蒿");
+    assert_eq!(texts(&run("vu cl "))[0], "西蒿");
+    // Space between two syllables stays the first tone.
+    let found = run("sucl a8");
+    assert!(texts(&found)[0].contains('蒿'), "{:?}", texts(&found));
+    assert!(!texts(&found).iter().any(|t| t.contains("好媽")));
+    // Dayi has no tones.
+    let mut plain = Plain(Fixed::new(&[("a", "甲"), ("b", "乙"), ("b ", "丙")]));
+    assert_eq!(texts(&search(&mut model(), &mut plain, "ab ").candidates())[0], "甲丙");
+}
+
+/// Two faults of LIME: a phrase from parts before a known phrase, and another first entry after Space.
+#[test]
+fn a_known_phrase_is_before_a_phrase_from_parts() {
+    let mut db = Words::new(&[
+        ("", "工", -2.0), ("", "公", -3.0), ("", "開", -3.0), ("", "賽", -3.5), ("", "開賽", -3.0), ("", "公開賽", -7.5),
+        ("工", "開賽", -0.5),
+    ]);
+    let rows = [("ej/", "工"), ("ej/", "公"), ("d9", "開"), ("n94", "賽")];
+    let mut run = |keys: &str| search(&mut db, &mut Phonetic(Fixed::new(&rows)), keys);
+    // The score of the parts is higher.
+    assert_eq!(plain(run("ej/d9n94").results().1.next().unwrap().0), "工開賽");
+    for keys in ["ej/d9n9", "ej/d9n9 ", "ej/d9n94", "ej/d9n94 ", "ej/ d9 n94"] {
+        let found = run(keys).candidates();
+        assert_eq!(texts(&found)[..2], ["公開賽", "工開賽"], "{keys}");
+        assert_eq!((found[0].kind, found[1].kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
+    }
+}
+
 #[test]
 fn a_character_outside_the_main_blocks_can_be_in_a_phrase() {
     let mut table = Phonetic(Fixed::new(&[("xu/6", "〇"), ("xu/6", "零"), ("s", "ㄋ"), ("u6", "一")]));
@@ -262,7 +313,7 @@ fn earlier_keys_do_not_change_the_result() {
         random ^= random << 17;
         (random >> 33) as usize % n
     };
-    let parts = ["su3", "su", "cl3", "cl", "56", "5", "j4", "j", "a8", "a87", "wu0", "wu", "0", "0 ", "vu", "fu", "s", "7"];
+    let parts = [" ", "su3", "su", "cl3", "cl", "56", "5", "j4", "j", "a8", "a87", "wu0", "wu", "0", "0 ", "vu", "fu", "s", "7"];
     let mut live = Search::new(0.75);
     let mut keys = String::new();
     for _ in 0..400 {

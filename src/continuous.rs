@@ -140,6 +140,8 @@ pub struct Search {
     keys: Word,
     /// The position after each key. The first position is before the first key.
     positions: Vec<Position>,
+    /// The last position while its keys have no effect. The next key replaces it.
+    idle: Option<Position>,
     /// The version of the data. Another version starts the search again.
     version: Vec<i32>,
     /// The addition to the score of each known phrase. It depends on the input method.
@@ -195,6 +197,7 @@ impl Search {
         Self {
             keys: Word::new(),
             positions: vec![Position::default()],
+            idle: None,
             version: Vec::new(),
             bonus,
             phrases: HashMap::new(),
@@ -226,17 +229,31 @@ impl Search {
         let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
         self.positions.truncate(same + 1);
-        for &key in &keys[same..] {
+        self.idle = None;
+        let result = self.add_keys(db, codes, &keys[same..]);
+        if result.is_err() {
+            self.clear();
+        }
+        result
+    }
+
+    fn add_keys(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes, keys: &[u16]) -> Result<()> {
+        for &key in keys {
             self.keys.push(key);
-            match self.extend(db, codes) {
-                Ok(position) => self.positions.push(position),
-                Err(error) => {
-                    self.clear();
-                    return Err(error);
-                }
-            }
+            let position = self.extend(db, codes)?;
+            self.positions.push(position);
+        }
+        let count = codes.idle_end(&self.keys)?;
+        for _ in 0..count {
+            let before = self.idle.as_ref().unwrap_or(&self.positions[self.keys.len() - count]);
+            self.idle = Some(before.with_idle_key());
         }
         Ok(())
+    }
+
+    /// The results for the keys before this position.
+    fn at(&self, position: usize) -> &Position {
+        self.idle.as_ref().filter(|_| position + 1 == self.positions.len()).unwrap_or(&self.positions[position])
     }
 
     fn single(&mut self, db: &mut impl Dictionary, word: &[u16]) -> Result<f64> {
@@ -490,7 +507,7 @@ impl Search {
             _ => word.len() - 1,
         };
         before = &before[..last];
-        let found = self.positions[end].pieces.iter().find_map(|(start, piece)| {
+        let found = self.at(end).pieces.iter().find_map(|(start, piece)| {
             let grade = *piece.grades.get(&word[last..])?;
             if before.is_empty() {
                 return (*start == 0 && grade == Match::Exact).then(|| vec![end]);
@@ -524,16 +541,18 @@ impl Search {
     /// The results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
-        let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
+        let end = (1..self.positions.len()).rev().find(|&end| !self.at(end).paths.is_empty());
         let end = end.unwrap_or(0);
-        (end, self.positions[end].paths.iter().map(|path| (&path.text[..], path.score)))
+        (end, self.at(end).paths.iter().map(|path| (&path.text[..], path.score)))
     }
 
     /// The list for the user. Each text appears one time.
     ///
+    /// The first entry is the result that the user gets without a choice.
     /// The order is: phrases, characters of the first syllable, other phrases, other characters, and
     /// the rows that contradict a typed tone. A phrase with more keys is before a phrase with fewer
-    /// keys. If the full input is one code, its characters are before the phrases.
+    /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
+    /// phrases from parts. If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST)
     }
@@ -546,7 +565,7 @@ impl Search {
         let mut phrases = Vec::new();
         let mut contrary = Vec::new();
         for position in ends() {
-            let here = &self.positions[position];
+            let here = self.at(position);
             for (word, grade) in here.rows.iter().filter(|(word, _)| count(word) > 1) {
                 let cuts = self.align(word, position, &mut HashSet::new());
                 let fits = *grade == Match::Exact || cuts.is_some();
@@ -554,25 +573,27 @@ impl Search {
                 let row = Candidate { text: word.clone(), kind, keys: position, cuts: cuts.unwrap_or_default() };
                 if fits { phrases.push(row) } else { contrary.push(row) }
             }
+            let known = |text: &[u16]| here.words.iter().any(|(word, ..)| **word == *text);
             let phrase = |text: &[u16], cuts| {
-                let known = here.words.iter().any(|(word, ..)| **word == *text);
-                let kind = if known { Kind::Phrase } else { Kind::Joined };
+                let kind = if known(text) { Kind::Phrase } else { Kind::Joined };
                 Candidate { text: text.to_vec(), kind, keys: position, cuts }
             };
-            if position == end {
-                let full = here.paths.iter().filter(|path| count(&path.text) > 1).take(FULL_RESULTS);
-                phrases.extend(full.map(|path| phrase(&path.text, self.path_cuts(position, path))));
-            }
             let mut words: Vec<_> = here.words.iter().collect();
             words.sort_by(|a, b| {
                 let front = |word: &[u16]| self.singles.get(character(word)).copied().unwrap_or(UNKNOWN);
                 b.2.total_cmp(&a.2).then_with(|| front(&b.0).total_cmp(&front(&a.0))).then_with(|| a.0.cmp(&b.0))
             });
             phrases.extend(words.into_iter().map(|(word, keys, _)| phrase(word, cuts(keys))));
+            // A phrase that the model knows as a whole is before each phrase from parts.
+            if position == end {
+                let joined = here.paths.iter().filter(|path| count(&path.text) > 1 && !known(&path.text));
+                let joined = joined.take(FULL_RESULTS);
+                phrases.extend(joined.map(|path| phrase(&path.text, self.path_cuts(position, path))));
+            }
         }
 
         let characters = |position: usize| -> Vec<Candidate> {
-            let here = &self.positions[position];
+            let here = self.at(position);
             let piece = here.pieces.iter().find(|(start, _)| *start == 0);
             // The rows for the full input also contain the symbols.
             let list = if position == last { Some(&here.rows) } else { piece.map(|(_, piece)| &piece.list) };
@@ -587,8 +608,10 @@ impl Search {
             .collect()
         };
         let whole = last > 0 && characters(last).iter().any(|c| c.kind == Kind::Character);
-        let first = match self.positions[end].paths.first() {
+        let known = phrases.iter().find(|c| c.kind == Kind::Phrase && c.keys == end);
+        let first = match self.at(end).paths.first() {
             _ if whole => last,
+            Some(_) if known.is_some() => known.map_or(last, |c| c.cuts[0]),
             Some(path) if end > 0 => self.path_cuts(end, path)[0],
             _ => last,
         };
