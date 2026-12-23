@@ -8,7 +8,7 @@ extern "C" {
 #endif
 
 enum {
-    LIME_OK = 0,
+    LIME_TEXT_OK = 0,             // LIME_OK is in lime_files.h.
     LIME_INVALID_ARGUMENT = 1,
     LIME_INVALID_HANDLE = 2,
     LIME_INVALID_UTF16 = 3,

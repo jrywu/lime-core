@@ -101,8 +101,9 @@ unsafe extern "C" fn lime_phrase_state(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Visit, context: *mut c_void) -> FileResult {
+unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
     run(|| {
+        let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         // The file is closed before the first call, so the host can use the other functions there.
         let phrases = phrases::list(&mut open(learning, true)?)?;
         for phrase in &phrases {

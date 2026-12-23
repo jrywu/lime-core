@@ -40,8 +40,10 @@ fn the_functions_of_the_c_interface() {
         assert_eq!(lime_phrase_state(file, Utf8::view("dayi"), two.as_ptr(), 2, &mut state), OK);
         assert_eq!(state, 1);
         let mut seen = Seen::default();
-        assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
+        assert_eq!(lime_phrase_list(file, Some(on_phrase), (&mut seen as *mut Seen).cast()), OK);
         assert_eq!(seen.0, ["dayi 1 #d/a1=天 #d/b;=氣"]);
+        // Without a callback, the list has no use.
+        assert_eq!(lime_phrase_list(file, None, std::ptr::null_mut()), FileResult { code: 18, sqlite: 0 });
         assert_eq!(rows(&live, "PRAGMA journal_mode"), ["wal"]);
 
         // An earlier version stored these phrases. The functions accept the units of the list, but not for an add.
@@ -103,7 +105,7 @@ fn each_table_has_its_own_prefix() {
     }
     let list = || {
         let mut seen = Seen::default();
-        assert_eq!(unsafe { lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()) }, OK);
+        assert_eq!(unsafe { lime_phrase_list(file, Some(on_phrase), (&mut seen as *mut Seen).cast()) }, OK);
         seen.0.sort();
         seen.0
     };
@@ -129,7 +131,7 @@ fn a_phrase_with_an_unknown_prefix_stays_in_the_list() {
     let same = units(&[("#new9/ab", "明"), ("#new9/a", "日")]);
     let mut state = 9;
     unsafe {
-        assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
+        assert_eq!(lime_phrase_list(file, Some(on_phrase), (&mut seen as *mut Seen).cast()), OK);
         assert_eq!(seen.0, ["? 1 #new9/ab=明 #new9/a=日"]);
         for table in ["", "phonetic", "cj5"] {
             assert_eq!(lime_phrase_add(file, Utf8::view(table), same.as_ptr(), 2, 0, -1, &mut state).code, 18);

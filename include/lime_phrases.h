@@ -72,7 +72,7 @@ LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
  * first unit. The keys have their prefixes. lime_phrase_state and lime_phrase_remove accept this name and these units.
  * A later version can write other prefixes. The name is then empty (size 0), and the two functions accept the empty
  * name for these units. The texts are valid until the callback returns. The file is closed before the first
- * callback. */
+ * callback. This callback cannot be null: the result is then LIME_ARGUMENT. */
 typedef void (*LimePhraseVisit)(void *context, LimeUtf8 table, int32_t state, const LimeUnit *units, size_t count);
 LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
 
