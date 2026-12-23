@@ -610,9 +610,29 @@ A user can still make a ZIP file by hand from the DIME file `lime.db`. Released 
 
 ### 8.6 Phrases that the user adds
 
-A user can add a phrase in 智慧選字. DIME and LIME use the same functions of lime-core for it: add, remove, tell the state, and list. The headers are `include/model.h` for DIME and `include/lime_phrases.h` for LIME.
+A user can add a phrase in 智慧選字. DIME and LIME use the same functions of lime-core for it: add, remove, tell the state, and list. The headers are `include/model.h` for DIME and `include/lime_phrases.h` for LIME. DIME gives the input method, and LIME gives the name of the table.
 
-**The row.** One phrase is one row of `ngram`. A new phrase has 2 to 8 Chinese characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, of the table `cj` with `#c/`, and of another table with `#g/`. A phonetic key has no prefix. A key of `cj` starts with `#c/` for each 倉頡 file that the table can contain. LIME uses `LIME_METHOD_CANGJIE` for this table.
+**The row.** One phrase is one row of `ngram`. A new phrase has 2 to 8 Chinese characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. Each key starts with the prefix of its table.
+
+**The prefixes.** The automatic learning sets the uses of the other words with the same keys to 0. With a shared prefix, one table could erase the learning of another table. Thus each table has its own prefix:
+
+| Table of LIME | Input method of DIME | Prefix |
+|---|---|---|
+| `phonetic` | 注音 | None |
+| `dayi` | 大易 | `#d/` |
+| `dayi`, in 二碼模式 | 二碼模式 | `#e/` |
+| `array` | 行列 | `#a/` |
+| `cj` | 倉頡 | `#c/` |
+| `custom` | The own table of the user | `#g/` |
+| Each other table: `array10`, `cj4`, `cj5`, `scj`, `ecj`, `ez`, `hs`, `pinyin`, `tricode`, `wb`, and `imtable2` to `imtable10` | None | `#`, the name, and `/`, for example `#cj5/` |
+
+- A key of `cj` starts with `#c/` for each 倉頡 file that the table can contain.
+- The functions of `lime_phrases.h` take the name of the table, and the list gives it back. The name for 二碼模式 is `dayi_two_key`. Each other name is an error. A key with the prefix of another table is also an error.
+- LIME must use the same prefixes for all keys that it gives to the learning of lime-core.
+- A backup keeps each row. A merge handles a row with an unknown prefix in the same way as each other row. The list of LIME gives an empty name for such a phrase, and the user can remove it.
+- The list of DIME shows the phrase of a LIME table such as `cj5` with the method 注音 and with the prefix in its keys. DIME can remove it.
+- The converter for old LIME learning (section 9) writes rows without keys. A row of a LIME table has only the joined code of all characters, so the keys of each character are not known. These rows have no prefix, and all tables share them.
+- The rows with an empty context and the pairs of words also have no keys. All tables share them.
 
 **The mark is a negative number in `customorder`.** No new column is necessary.
 
