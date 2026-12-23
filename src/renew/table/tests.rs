@@ -77,6 +77,43 @@ fn a_selection_between_two_parts_stays_and_a_reader_can_continue() {
     assert_eq!(rows(&open_file(&files.old), "SELECT score,basescore FROM cj WHERE word='日'"), ["1|15718"]);
 }
 
+/// The step already found the old rows, and then the user selects one of them. A learned row must not go away.
+#[test]
+fn a_selection_of_an_old_row_before_the_deletion_stays() {
+    let files = Files::new();
+    let path = files.old.clone();
+    let done = with_hook(
+        move |name| {
+            if name == "old rows" {
+                run(&open_file(&path), "UPDATE cj SET score=score+1 WHERE word='舊'").unwrap();
+            }
+        },
+        || renew_parts(&files.old, &files.new, 100, Duration::ZERO),
+    );
+    assert_eq!(done, Ok(true));
+    let db = open_file(&files.old);
+    assert_eq!(rows(&db, "SELECT word,score FROM cj WHERE code='c'"), ["舊|1"]);
+    run(&db, "DELETE FROM cj WHERE word='舊'").unwrap();
+    files.check();
+}
+
+/// The file with the new rows is a download file of LIME, or the database has two versions of DIME.
+#[test]
+fn only_one_version_of_dime_on_both_sides_starts_the_step() {
+    for (seed, sql) in [
+        (true, "UPDATE im SET desc=desc||'-lime' WHERE title='version'"),
+        (false, "INSERT INTO im(code,title,desc) VALUES('cj','version','lime-core-cj-4-41ff4f3dcd')"),
+        (true, "INSERT INTO im(code,title,desc) VALUES('cj','version','lime-core-cj-7-41ff4f3dcd')"),
+    ] {
+        let files = Files::new();
+        run(&open_file(if seed { &files.new } else { &files.old }), sql).unwrap();
+        let before = fs::read(&files.old).unwrap();
+        assert_eq!(needed(&files.old, &files.new), Ok(false), "{sql}");
+        assert_eq!(renew(&files.old, &files.new), Ok(false), "{sql}");
+        assert!(fs::read(&files.old).unwrap() == before, "{sql}");
+    }
+}
+
 #[test]
 fn a_stop_leaves_a_usable_table_and_the_next_call_continues() {
     for stop in ["table", "version"] {

@@ -79,7 +79,9 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
     }
     run(&db, "INSERT INTO temp.put(_id) SELECT _id FROM main.cj AS m WHERE coalesce(score,0)=0
         AND NOT EXISTS(SELECT 1 FROM seed.cj AS s WHERE s.code=m.code AND s.word=m.word)")?;
+    step("old rows");
     write(&mut db, Duration::ZERO, |db| {
+        // The user can have selected one of these rows in the meantime.
         run(db, "DELETE FROM main.cj WHERE _id IN (SELECT _id FROM temp.put) AND coalesce(score,0)=0")?;
         // The keyboard of the row `keyboard` can be a choice of the user.
         run(db, "UPDATE main.im SET desc=(SELECT s.desc FROM seed.im AS s WHERE s.code='cj' AND s.title=main.im.title)
