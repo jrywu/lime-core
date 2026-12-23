@@ -49,7 +49,7 @@ ORDER = {
     'tmlc': '黃', 'jmso': '家', 'onl': '伄氕㲴𠇁', 'ahhaf': '鶍𪃌', 'atc': '显晎𮲡', 'i': '戈丶',
 }
 # Codes with an additional code of cj. For equal values it comes after the codes of the source.
-ORDER_CJ = {'hgi': '丟丢', 'cl': '丫鈡钟', 'cta': '错', 'ls': '冂门'}
+ORDER_CJ = {'hgi': '丟丢', 'cl': '丫鈡𠔈钟', 'cta': '錯错', 'ls': '冂㐄门'}
 
 
 def text(path):
