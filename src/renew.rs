@@ -18,6 +18,9 @@ use crate::sqlite::{Connection, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+pub mod table;
+
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.
 /// With 4000 rows, the longest lock was about 30 ms on one PC. One part for all rows had a lock of 550 ms.
 pub(crate) const PART: usize = 4000;

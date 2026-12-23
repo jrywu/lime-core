@@ -23,7 +23,8 @@ enum {
     LIME_METHOD_DAYI = 1,
     LIME_METHOD_ARRAY = 2,
     LIME_METHOD_DAYI_TWO_KEY = 3,
-    LIME_METHOD_OTHER = 4      /* All other tables. The file does not tell them apart. */
+    LIME_METHOD_OTHER = 4,     /* All other tables. The file does not tell them apart. */
+    LIME_METHOD_CANGJIE = 5    /* The table cj. Do not use LIME_METHOD_OTHER for it. */
 };
 
 /* The state of a phrase. RESERVED: a later version gave the phrase a mark, for example for a blocked phrase. Accept
@@ -64,7 +65,7 @@ LimeResult lime_phrase_state(LimeUtf8 learning, int32_t method, const LimeUnit *
 
 /* List all added phrases, sorted by their keys. A phrase of an earlier version can have a different number of keys
  * and characters. It is then one unit with all keys and the complete text. `method` is the input method of the first unit. The keys have
- * their prefixes ("#d/", "#a/", "#e/", "#g/"), and the other functions accept these units again. The text is
+ * their prefixes ("#d/", "#a/", "#e/", "#g/", "#c/"), and the other functions accept these units again. The text is
  * valid until the callback returns. The file is closed before the first callback. */
 typedef void (*LimePhraseVisit)(void *context, int32_t method, int32_t state, const LimeUnit *units, size_t count);
 LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
