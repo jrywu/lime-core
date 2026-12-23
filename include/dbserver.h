@@ -68,6 +68,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     only-in-tables: learning in the tables of LIME that is not in its model, for example after a downgrade.
 //     unknown-mark: a later version gave the phrase a state that this version does not know.
 //     not-usable, wrong-type: the rows have wrong data.
+//     unknown-table=<rows>: only for "related". The package has pairs of a table that the library does not know, and no list.
+//       These pairs have another basescore, but the user probably did not edit them. They take the supplied basescore.
 //   <reason>=<rows>, information: a complete merge can have these numbers too, so the status stays Done.
 //     only-in-lime-table: the rows are in lime_cj, lime_cj5, or lime_dayi, and not in the table of DIME.
 //     windows-table: the rows are from the Windows Dayi table.

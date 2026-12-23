@@ -79,6 +79,8 @@ jobs:
         run: python tests/test_common_seed.py
       - name: Check the artificial model
         run: python tests/test_artificial_model.py
+      - name: Test the list of the supplied pairs
+        run: python tests/test_related_list.py
 
   # The tests without Windows parts. Linux uses the same SQLite source as Android, and macOS uses the system
   # library, as iOS does.
@@ -101,7 +103,7 @@ jobs:
         run: cargo test --locked --all-features
       - name: Compile the headers for LIME as C and as C++
         run: |
-          printf '#include "lime_phrases.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
+          printf '#include "lime_core.h"\n#include "lime_phrases.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
           cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
           c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
 

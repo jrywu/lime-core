@@ -272,9 +272,15 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         // This version cannot tell which pairs the user changed.
         lines.push(Line::new("related", Outcome::Newer));
     } else {
-        let (pack, mut own) = (Base::find(db, "pack", None)?, Base::find(db, "main", None)?);
+        let mut own = Base::find(db, "main", None)?;
         own.complete(db)?;
-        lines.push(merge_related(db, &pack, &own)?);
+        let mut pack = Base::find(db, "pack", Some(&own))?;
+        let unknown = pack.prefer(db, "pack", &own)?;
+        let changes = pack.places(db, &own)?;
+        let mut line = merge_related(db, &pack, &own, &changes.placed)?;
+        line.leave(unknown, UNKNOWN);
+        own.take_marks(db, &changes)?;
+        lines.push(line);
     }
     merge_use(db, target, &mut lines)?;
     if exists(db, "pack", "im")? && !has(db, "pack", "im", &["code", "title", "desc"])? {
@@ -667,9 +673,12 @@ fn add_rows(db: &Connection, from: &str, to: &str, every: bool, known: bool) -> 
     )
 }
 
+/// The reason for a pair that takes the supplied number, because its table is not known
+const UNKNOWN: &str = "unknown-table";
+
 /// Merge the pairs. A supplied pair without a score stays out if the user did not edit it. `pack` and `own` tell
-/// which rows are supplied and which `basescore` the user wrote.
-fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
+/// which rows are supplied and which `basescore` the user wrote. `places` has the numbers that replace such a `basescore`.
+fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, String, i64)]) -> Result<Line> {
     let mut line = Line::new("related", Outcome::Merged);
     let Some([score, base]) = common::pair_scores(db, "pack")?.filter(|_| has(db, "pack", "related", &["_id"]) == Ok(true)) else {
         line.outcome = Outcome::Failed;
@@ -696,6 +705,13 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
             WHERE place=1"
         ),
     )?;
+    if !places.is_empty() {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let mut stmt = db.once(c"UPDATE temp.pairs SET base=CAST(? AS INTEGER) WHERE pword=? AND cword=?")?;
+        for (first, second, value) in places {
+            stmt.again(&[&wide(&value.to_string()), &wide(first), &wide(second)])?;
+        }
+    }
     let left = format!("SELECT count(*) FROM pack.related WHERE NOT ({good}) AND {score}>0 OR typeof({score}) NOT IN ('integer','null')");
     line.leave(count(db, &left)?, "wrong-type");
     const PAIR: &str = "p.pword=t.pword AND p.cword=t.cword";
@@ -806,6 +822,7 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
         let mut pack = Base::find(db, "live", Some(own))?;
         pack.exact = lime;
+        let unknown = pack.prefer(db, "pack", own)?;
         let listed = own.is_in(db, "live")?;
         // A database that started from this supplied file has only the number of the rows.
         let started = own.is_numbered(db, "live")? && equal_rows(db)?;
@@ -819,7 +836,8 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
             run(db, &format!("DELETE FROM main.related WHERE _id={id}"))?;
         }
         // The new rows have no marks.
-        let merged = merge_related(db, &pack, own)?;
+        let mut merged = merge_related(db, &pack, own, &[])?;
+        merged.leave(unknown, UNKNOWN);
         let marked = if current {
             own.keep_marks(&pack, &mut changes)
         } else {

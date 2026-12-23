@@ -68,6 +68,8 @@ impl Database {
             let db = Connection::create(&f.path(name)).unwrap();
             create_tables(&db).unwrap();
             fill(&db, keys(table).map(|key| (key, number(table, key).unwrap())));
+            drop(db);
+            f.publish(name);
         }
         let db = f.open("lime.db");
         sql_run(&db, "DELETE FROM related").unwrap();

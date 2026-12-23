@@ -14,7 +14,10 @@
  * - After an error, the copies have no defined content. Delete them. The function deletes its own files.
  * - All text is UTF-8 with a length in bytes. No text ends with a zero. The library borrows the input until
  *   the return. The text in a callback is valid until the callback returns.
- * - A callback must not throw, and it must not use the files of the call. Each callback can be null. */
+ *   Kotlin: give the bytes of text.toByteArray(Charsets.UTF_8), and read a text with String(bytes, Charsets.UTF_8). The
+ *   functions GetStringUTFChars and NewStringUTF of JNI use a different form for characters above U+FFFF, for example
+ *   U+20BB7. The library refuses this form with LIME_ARGUMENT.
+ * - A callback must not throw, and it must not use the files of the call. Each callback of this header can be null. */
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,7 +42,7 @@ enum {
     LIME_SQLITE = 12,
     LIME_READ_ONLY = 16,
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
-    LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. */
+    LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. Or `supplied` has no list. */
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
     LIME_OUTDATED = 20,        /* A restore or an import changed the generation. Only for lime_phrases.h. */
     LIME_INTERNAL = 100
@@ -85,7 +88,9 @@ LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, Li
 /* Merge a backup of DIME. If the learning file is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
- * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it. */
+ * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it.
+ * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
+ * gets a new number and keeps its place, as in lime_related_update. The deletions of the package have no effect. */
 LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);
 
@@ -105,7 +110,9 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  *   1 in 20 of its supplied rows is missing since the last call. An import probably replaced such a table.
  * - The next calls keep the direction of an edit: a pair that the user moved up counts its place from the first pair,
  *   and a pair that the user moved down counts it from the last pair.
- * The change is one transaction. A stop leaves the old or the new table. A second call changes nothing.
+ * The change is one transaction. A stop leaves the old or the new table. A second call changes nothing, but it compares
+ * all rows and needs nearly the same time as the first one, about 2 seconds on a PC. So do not call the function at each
+ * start of LIME. Call it only after an import of `related`, a restore of a full backup, or an update of LIME.
  *
  * Only the edit page of Android writes `basescore` (0 to 9,999). The page of iOS writes `score`.
  * Android: the rows get a new `_id`. Open the database again and clear the cache of the suggestions after the call.
@@ -115,7 +122,7 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * first call uses the file that `lime` started from. The function writes a list of the supplied rows into the table
  * lime_related_base of `lime`, without text, also if there is no other work. The next call and a restore in DIME find
  * the pairs of the user with this list, so the number of supplied rows can change. The table also has marks for the
- * edited and deleted pairs.
+ * edited and deleted pairs. lime_merge_files can write marks too, also into a database without a list.
  *
  * The library knows the tables of LIME 6.1.38 and of d9466e7. If the list is missing, is damaged, or does not describe the
  * rows, the function compares the rows with these tables and with `supplied`:
@@ -123,8 +130,27 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * - A pair of the table that fits best was deleted by the user if it is missing. If an import added a second table, the
  *   same is true for its pairs. A pair that is in both tables comes back only if an import brought it back.
  * - Both tables can be in one database, with the old or the new number for the common pairs.
- * An edit that has by chance the number of one of the tables is lost. For a table that the library does not know, the
- * list is necessary.
+ * An edit that has by chance the number of one of the tables is lost. This is only possible without a good list, so make
+ * the first call before the user can edit a pair. docs/LIME_CORE_DBSERVER.md on the branch jrywu/ld-qp-spec has numbers.
+ *
+ * For a table that the library does not know, the list is necessary. Without it, more than 1 in 10 pairs usually have a
+ * number that no table has. The function then cannot find the edits of the user. A pair that looks edited gets the number
+ * of `supplied`, and its score stays. A pair that `supplied` does not have stays. The line of "related" then has
+ * LIME_STATUS_PARTIAL and "unknown-table=<rows>". lime_merge_files does the same for the pairs of a package.
+ *
+ * `supplied` must be a table from us, because all its rows count as supplied. A pair of a user in it, without a score, would
+ * go away with the next table. The function accepts only
+ * - a file with a list of exactly its rows in lime_related_base. For each table that we publish, make the list with
+ *   "python -I scripts/build_related_base.py --into <database>" as the last step.
+ * - the table of LIME 6.1.38 or of d9466e7, without a list.
+ * For another file, the result is LIME_ARGUMENT with the detail "no-list", and nothing changes. A changed row, a new row, or
+ * a missing row makes the list wrong, so an exported table with changes of the user is refused.
+ *
+ * To import a table of a user, also from a text file: put its rows into `related` of `lime`. In the same transaction,
+ * replace the content of lime_related_base with the rows of the same table in the file. If the file does not have this
+ * table, delete lime_related_base. Then call this function with the newest table from us. It compares the imported rows
+ * with the list or with the known tables, and keeps the pairs of the user. The supplied pairs that the import did not
+ * have come too, except the deleted pairs.
  *
  * LIME_NEWER: `lime` is from a later version. The detail "lime_related_base" means that only the list is. Nothing
  * changes. lime_merge_files then merges the other tables, and the line of "related" has "newer-list".
@@ -137,7 +163,8 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
  * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
  *   away ("kept-for-user" in the report).
- * - If both databases have the table `related`, it changes as in lime_related_update. The rule for the first call is
+ * - If both databases have the table `related`, it changes as in lime_related_update. Here `supplied` needs no list,
+ *   because it is the database of the installation. Never give a database of a user. The rule for the first call is
  *   also the same: call this function with the supplied file of the installation before the user can edit a pair. If the
  *   numbers are equal, the call only writes the list of the supplied pairs.
  * - The change has many short transactions. After an error or a stop, the rule for private copies does not apply:

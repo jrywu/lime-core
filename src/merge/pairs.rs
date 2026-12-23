@@ -15,6 +15,7 @@
 //! Therefore the table also has marks for these pairs. See `Mark`.
 use super::places::{Edit, place as new_places};
 use crate::common::{self, exists, run};
+use crate::progress::again;
 use crate::sqlite::{Connection, Result};
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, DeflateEncoder};
@@ -28,9 +29,14 @@ use std::io::Read;
 /// here. THIRD_PARTY_NOTICES.md has the licenses.
 const KNOWN: [&[u8]; 2] = [include_bytes!("related_base.bin"), include_bytes!("related_d9466e7.bin")];
 pub const TABLE: &str = "lime_related_base";
-/// A list in a package is untrusted. These limits are far above each real list.
-const MAX_ROWS: u64 = 4_000_000;
-const MAX_BYTES: u64 = 64 << 20;
+/// A list in a package is untrusted. These limits are far above each real list: the largest one has 93,301 rows and
+/// 362,000 bytes. `MAX_ROWS` is also the limit for the marks, and `MAX_BYTES` counts the stored or the unpacked data.
+const MAX_ROWS: u64 = 1_000_000;
+const MAX_BYTES: u64 = 32 << 20;
+/// The number of entries at one place. LIME 6.1.38 has some pairs two times. Each row reads all entries at its place.
+const MAX_SAME: usize = 16;
+/// A loop tells the host after this number of rows that the work continues, so the host can stop it.
+const STEP: usize = 4096;
 /// SQLite refuses a statement with more than 1,000,000 bytes, and one byte of data has two digits.
 const PART: usize = 200_000;
 
@@ -44,11 +50,14 @@ pub const NEWER: i32 = 1 << 24 | 1;
 
 /// A smaller list always describes its database, because a few edits can change most of its rows.
 const SMALL: u64 = 1000;
+/// The largest number on the edit page of Android. The user wants the first place.
+const LARGEST: i64 = 9_999;
 /// The number of rows before and after a pair that show its origin
 const NEAR: usize = 32;
 
 /// The last number of a supplied row in `related` of released LIME. Before 2015, LIME had other rows, all without a
-/// `basescore`, and the list does not have them. This number is only for a database without its own list.
+/// `basescore`, and the list does not have them. This number is only for a database without its own list that has at least
+/// `SMALL` such rows. Fewer rows are pairs of the user, for example from a text file without numbers.
 const OLD_PAIRS: i32 = 64_326;
 
 /// The marks start at this part of the table. A version without marks reads all parts as one stream, and it ignores the
@@ -102,10 +111,7 @@ fn write_marks(marks: &[Mark]) -> Result<Vec<u8>> {
 
 /// Damaged data gives no marks.
 fn read_marks(packed: &[u8]) -> Vec<Mark> {
-    let mut data = Vec::new();
-    if DeflateDecoder::new(packed).take(MAX_BYTES).read_to_end(&mut data).is_err() {
-        return Vec::new();
-    }
+    let Some(data) = unpack(packed) else { return Vec::new() };
     let (mut data, mut marks) = (data.into_iter().peekable(), Vec::new());
     while data.peek().is_some() {
         let mut next = || take(&mut data);
@@ -117,7 +123,7 @@ fn read_marks(packed: &[u8]) -> Vec<Mark> {
             3 => Note::Deleted,
             _ => return Vec::new(),
         };
-        if rows == 0 || rows > NO_LIST || value > i32::MAX as u64 {
+        if rows == 0 || rows > NO_LIST || value > i32::MAX as u64 || marks.len() as u64 == MAX_ROWS {
             return Vec::new();
         }
         marks.push(Mark { rows, place, note, value: value as i64 });
@@ -148,6 +154,13 @@ fn unseal(data: &[u8]) -> Result<Option<(&[u8], bool)>> {
     }
 }
 
+/// Return `None` for damaged data and for too much data.
+fn unpack(packed: &[u8]) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    DeflateDecoder::new(packed).take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= MAX_BYTES).then_some(data)
+}
+
 fn pack(data: &[u8]) -> Result<Vec<u8>> {
     let mut packed = Vec::new();
     DeflateEncoder::new(data, Compression::best()).read_to_end(&mut packed).map_err(|_| 1)?;
@@ -163,9 +176,10 @@ struct List {
 
 /// The table `lime_related_base` of a database
 struct Carried {
-    list: List,
+    /// A merge can write marks into a database without a list.
+    list: Option<List>,
     marks: Vec<Mark>,
-    /// The list has a start with the checksum.
+    /// The data has a start with the checksum.
     sealed: bool,
 }
 
@@ -190,6 +204,10 @@ pub struct Base {
     marks: Vec<Mark>,
     /// LIME has no rows of another supplied table, so a different number of a supplied pair is always an edit.
     pub exact: bool,
+    /// Too many supplied pairs have a number that no table has. So the rows are from a table that the library does not know.
+    unknown: bool,
+    /// For an unknown table: a pair of this list takes the number of the list.
+    better: Option<List>,
 }
 
 fn hash(first: &str, second: &str) -> u64 {
@@ -246,9 +264,7 @@ impl List {
     }
 
     fn read(packed: &[u8]) -> Option<Self> {
-        let mut data = Vec::new();
-        DeflateDecoder::new(packed).take(MAX_BYTES).read_to_end(&mut data).ok()?;
-        let mut data = data.into_iter();
+        let mut data = unpack(packed)?.into_iter();
         let rows = take(&mut data).filter(|rows| (1..=MAX_ROWS).contains(rows))?;
         let mut last = 0;
         let mut entries = Vec::new();
@@ -259,7 +275,8 @@ impl List {
         for entry in &mut entries {
             entry.1 = take(&mut data)? as i64;
         }
-        data.next().is_none().then_some(Self { rows, entries })
+        let few = entries.chunk_by(|a, b| a.0 == b.0).all(|same| same.len() <= MAX_SAME);
+        (few && data.next().is_none()).then_some(Self { rows, entries })
     }
 
     /// The base scores of all rows at the place of this pair. Two pairs can have one place.
@@ -288,13 +305,16 @@ impl List {
     }
 
     /// How many rows have a pair of this list, and how many of them have its number
-    fn count(&self, rows: &[(u64, i64)], marks: &Base) -> (u64, u64) {
+    fn count(&self, rows: &[(u64, i64)], marks: &Base) -> Result<(u64, u64)> {
         let (mut known, mut equal) = (0, 0);
-        for (hash, base) in rows.iter().filter(|row| !self.find(row.0).is_empty()) {
-            known += 1;
-            equal += u64::from(self.has(*hash, *base) || marks.mark(*hash).is_some_and(|mark| mark.value == (*base).max(0)));
+        for part in rows.chunks(STEP) {
+            again()?;
+            for (hash, base) in part.iter().filter(|row| !self.find(row.0).is_empty()) {
+                known += 1;
+                equal += u64::from(self.has(*hash, *base) || marks.mark(*hash).is_some_and(|mark| mark.value == (*base).max(0)));
+            }
         }
-        (known, equal)
+        Ok((known, equal))
     }
 
     /// The rows come from this list: at least half of its pairs are there, and 9 of 10 of them have its number.
@@ -325,7 +345,12 @@ fn pairs(db: &Connection, schema: &str, mut visit: impl FnMut(i32, String, Strin
         WHERE typeof(pword)='text' AND typeof(cword)='text' AND pword<>'' AND cword<>'' ORDER BY _id"
     );
     let mut stmt = db.once(&CString::new(sql).map_err(|_| 1)?)?;
+    let mut done = 0_usize;
     while stmt.next()? {
+        done += 1;
+        if done % STEP == 0 {
+            again()?;
+        }
         let text = |column| stmt.text(column).map(|t| String::from_utf16_lossy(&t));
         visit(stmt.int(0), text(1)?, text(2)?, i64::from(stmt.int(3)));
     }
@@ -342,17 +367,19 @@ fn list(db: &Connection, schema: &str, last: i32) -> Result<List> {
     Ok(List::new(&rows))
 }
 
-/// The list that a database carries. A damaged list has no effect, and damaged marks have no effect. A list or marks of a
-/// later version give the error `NEWER`.
+/// The list and the marks that a database carries. A damaged list has no effect, and damaged marks have no effect. A list
+/// or marks of a later version give the error `NEWER`.
 fn carried(db: &Connection, schema: &str) -> Result<Option<Carried>> {
     if !regular(db, schema)? {
         return Ok(None);
     }
     let (list, marks) = (parts(db, schema, &format!("part<{MARKS}"))?, parts(db, schema, &format!("part>={MARKS}"))?);
     let (list, marks) = (list.as_deref().map(unseal).transpose()?.flatten(), marks.as_deref().map(unseal).transpose()?.flatten());
-    let Some((packed, sealed)) = list else { return Ok(None) };
+    let list = list.and_then(|(packed, sealed)| Some((List::read(packed)?, sealed)));
+    // Without a list, only marks with a checksum are certain.
+    let sealed = list.as_ref().is_none_or(|list| list.1);
     let marks = marks.filter(|marks| marks.1 == sealed).map_or(Vec::new(), |marks| read_marks(marks.0));
-    Ok(List::read(packed).map(|list| Carried { list, marks, sealed }))
+    Ok(Some(Carried { list: list.map(|list| list.0), marks, sealed }))
 }
 
 /// A later version wrote the list.
@@ -365,7 +392,14 @@ pub fn is_newer(db: &Connection, schema: &str) -> Result<bool> {
 
 /// The database has a list that this version can read.
 pub fn is_readable(db: &Connection, schema: &str) -> Result<bool> {
-    Ok(carried(db, schema)?.is_some())
+    Ok(carried(db, schema)?.is_some_and(|own| own.list.is_some()))
+}
+
+/// The table `related` of this file is from us: it has a list of exactly its rows, or it is exactly a known table. A file
+/// without a pair is a different error.
+pub fn is_supplied(db: &Connection, schema: &str) -> Result<bool> {
+    let rows = Base::all(db, schema)?;
+    Ok(rows.list.as_ref().is_some_and(|list| list.rows == 0) || rows.is_in(db, schema)? || known()?.into_iter().any(|list| Some(list) == rows.list))
 }
 
 /// The table has the two columns and no other ones.
@@ -374,34 +408,40 @@ fn regular(db: &Connection, schema: &str) -> Result<bool> {
     Ok(all == 2 && common::columns(db, schema, TABLE, &["part", "data"])?.len() == 2)
 }
 
-/// The bytes of these parts. Return `None` for too much data.
+/// The bytes of these parts. Return `None` for too much data, for a part that is larger than each written one, and for
+/// text. SQLite knows the length of a part before it reads the part.
 fn parts(db: &Connection, schema: &str, which: &str) -> Result<Option<Vec<u8>>> {
+    let wrong = format!(
+        "SELECT total(length(data))>{MAX_BYTES} OR total(typeof(data)<>'blob' OR length(data)>{PART})>0 FROM {schema}.{TABLE} WHERE {which}"
+    );
+    if common::count(db, &wrong)? != 0 {
+        return Ok(None);
+    }
     let mut data = Vec::new();
     let sql = CString::new(format!("SELECT hex(data) FROM {schema}.{TABLE} WHERE {which} ORDER BY part")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
     while stmt.next()? {
         let digits: Vec<_> = stmt.text(0)?.iter().map(|unit| char::from(*unit as u8).to_digit(16).unwrap_or(0) as u8).collect();
         data.extend(digits.chunks(2).map(|pair| pair[0] << 4 | pair[1]));
-        if data.len() as u64 > MAX_BYTES {
-            return Ok(None);
-        }
     }
     Ok(Some(data))
 }
 
 impl Base {
     fn of(list: Option<List>) -> Self {
-        Self { list, first: 0, others: Vec::new(), fits: false, numbered: false, old: 0, marks: Vec::new(), exact: false }
+        let (others, marks) = (Vec::new(), Vec::new());
+        Self { list, first: 0, others, fits: false, numbered: false, old: 0, marks, exact: false, unknown: false, better: None }
     }
 
     /// Find the supplied rows of a database: its own list if it describes the rows, or a known table, or its number of
-    /// rows. `new` is the new supplied table of an update. The database can have its rows already.
+    /// rows. `new` is the new supplied table of an update, or the table of the target of a merge. The database can have its
+    /// rows already.
     pub fn find(db: &Connection, schema: &str, new: Option<&Self>) -> Result<Self> {
         let mut result = Self::of(None);
         let mut tables = Vec::new();
-        let own = carried(db, schema)?.map(|own| {
+        let own = carried(db, schema)?.and_then(|own| {
             result.marks = own.marks;
-            tables.push(own.list);
+            own.list.map(|list| tables.push(list))
         });
         let new = new.and_then(|new| new.list.clone());
         for list in known()?.into_iter().chain(new.clone()) {
@@ -409,14 +449,17 @@ impl Base {
                 tables.push(list);
             }
         }
-        let mut rows = Vec::new();
-        pairs(db, schema, |_, first, second, base| rows.push((hash(&first, &second), base)))?;
-        if own.is_some() && (tables[0].rows < SMALL || tables[0].describes(tables[0].count(&rows, &result))) {
+        let (mut rows, mut old) = (Vec::new(), 0);
+        pairs(db, schema, |id, first, second, base| {
+            rows.push((hash(&first, &second), base));
+            old += usize::from(id <= OLD_PAIRS);
+        })?;
+        if own.is_some() && (tables[0].rows < SMALL || tables[0].describes(tables[0].count(&rows, &result)?)) {
             (result.list, result.fits) = (Some(tables.remove(0)), true);
             result.others = tables;
             return Ok(result);
         }
-        let counts: Vec<_> = tables.iter().map(|list| list.count(&rows, &result)).collect();
+        let counts = tables.iter().map(|list| list.count(&rows, &result)).collect::<Result<Vec<_>>>()?;
         let sure = |i: usize| tables[i].rows >= SMALL && tables[i].describes(counts[i]);
         // For equal numbers of rows, the smaller table has fewer missing pairs.
         let mut best = 0;
@@ -430,10 +473,41 @@ impl Base {
         match first {
             // The number of a table that the library does not know is better than a similar table.
             Some(first) if !sure(best) || tables[best].rows != first as u64 => result.first = first,
-            _ => (result.list, result.old) = (Some(tables.remove(best)), OLD_PAIRS),
+            _ => {
+                let absent = |row: &&(u64, i64)| row.1 <= 0 && tables.iter().all(|list| list.find(row.0).is_empty());
+                if rows[..old].iter().filter(absent).count() as u64 >= SMALL {
+                    result.old = OLD_PAIRS;
+                }
+                result.unknown = result.strange(&tables, &rows);
+                result.list = Some(tables.remove(best));
+            }
         }
         result.others = tables;
         Ok(result)
+    }
+
+    /// More than 1 in 10 pairs of these tables have a number that none of them has. A user does not edit so many pairs.
+    fn strange(&self, tables: &[List], rows: &[(u64, i64)]) -> bool {
+        let (mut known, mut strange) = (0, 0);
+        for (hash, base) in rows.iter().filter(|row| tables.iter().any(|list| !list.find(row.0).is_empty())) {
+            known += 1;
+            let marked = || self.mark(*hash).is_some_and(|mark| mark.value == (*base).max(0));
+            strange += u64::from(!tables.iter().any(|list| list.has(*hash, *base)) && !marked());
+        }
+        known >= SMALL && strange * 10 > known
+    }
+
+    /// If the table of these rows is not known, a pair that looks edited takes the number of `new`. A pair that `new` does
+    /// not have stays as it is. Return the number of such rows.
+    pub fn prefer(&mut self, db: &Connection, schema: &str, new: &Self) -> Result<i32> {
+        let Some(list) = new.list.as_ref().filter(|_| self.unknown) else { return Ok(0) };
+        let mut found = 0;
+        pairs(db, schema, |id, first, second, base| {
+            let edited = self.kind(id, &first, &second, base) == Kind::Edited;
+            found += i32::from(edited && !list.find(hash(&first, &second)).is_empty());
+        })?;
+        self.better = Some(list.clone());
+        Ok(found)
     }
 
     /// The rows have the numbers of this table already.
@@ -472,21 +546,58 @@ impl Base {
         if std::mem::take(&mut self.numbered) { self.write(db, "main") } else { Ok(()) }
     }
 
-    /// Write the list into a database.
+    /// Write the list and the marks into a database.
     pub fn write(&self, db: &Connection, schema: &str) -> Result<()> {
         let Some(list) = &self.list else { return Ok(()) };
+        self.put(db, schema, 0, &list.write()?)?;
+        self.write_marks(db, schema)
+    }
+
+    fn write_marks(&self, db: &Connection, schema: &str) -> Result<()> {
+        self.put(db, schema, MARKS, &if self.marks.is_empty() { Vec::new() } else { write_marks(&self.marks)? })
+    }
+
+    /// Replace the parts from `start` with this packed data. The start 0 replaces all parts.
+    fn put(&self, db: &Connection, schema: &str, start: i32, packed: &[u8]) -> Result<()> {
         if exists(db, schema, TABLE)? && !regular(db, schema)? {
             run(db, &format!("DROP TABLE {schema}.{TABLE}"))?;
         }
         run(db, &format!("CREATE TABLE IF NOT EXISTS {schema}.{TABLE}(part INTEGER PRIMARY KEY, data BLOB NOT NULL)"))?;
-        run(db, &format!("DELETE FROM {schema}.{TABLE}"))?;
-        let marks = if self.marks.is_empty() { Vec::new() } else { seal(FORMAT, &write_marks(&self.marks)?) };
-        let list = seal(FORMAT, &list.write()?);
-        for (part, data) in (0..).zip(list.chunks(PART)).chain((MARKS..).zip(marks.chunks(PART))) {
+        // A damaged list can also have a part below 0.
+        run(db, &format!("DELETE FROM {schema}.{TABLE} WHERE part>={start} OR {start}=0"))?;
+        let data = if packed.is_empty() { Vec::new() } else { seal(FORMAT, packed) };
+        for (part, data) in (start..).zip(data.chunks(PART)) {
             let digits: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
             run(db, &format!("INSERT INTO {schema}.{TABLE} VALUES({part},x'{digits}')"))?;
         }
         Ok(())
+    }
+
+    /// After a merge into `main`: keep the marks of the package for each number that is now in the table. The deletions of
+    /// the package have no effect here. A database without a list then has only marks, because its rows can be from
+    /// several tables.
+    pub fn take_marks(&mut self, db: &Connection, changes: &Changes) -> Result<()> {
+        let marks: HashMap<_, _> = changes.marks.iter().filter(|mark| mark.note != Note::Deleted).map(|mark| (mark.place, *mark)).collect();
+        if marks.is_empty() {
+            return Ok(());
+        }
+        let mut taken = HashMap::new();
+        pairs(db, "main", |_, first, second, base| {
+            let hash = hash(&first, &second);
+            let same = |mark: &&Mark| mark.value == base.max(0);
+            if let Some(mark) = marks.get(&scale(NO_LIST, hash)).filter(same) {
+                if self.mark(hash).filter(same).is_none() {
+                    taken.insert(mark.place, *mark);
+                }
+            }
+        })?;
+        if taken.is_empty() {
+            return Ok(());
+        }
+        self.marks.retain(|mark| mark.rows != NO_LIST || !taken.contains_key(&mark.place));
+        self.marks.extend(taken.into_values());
+        self.marks.sort_unstable();
+        self.write_marks(db, "main")
     }
 
     /// The last mark that an update wrote for a pair in the table
@@ -506,10 +617,10 @@ impl Base {
 
     /// The origin of each row. `rows` has the pairs in the order of their `_id`. An import adds its rows together, so the
     /// rows near a pair have the same origin. This is important only for a pair that is in several tables.
-    fn origins(&self, rows: &[(u64, i64)]) -> Vec<usize> {
+    fn origins(&self, rows: &[(u64, i64)]) -> Result<Vec<usize>> {
         let tables = self.tables();
         if tables.len() < 2 {
-            return vec![0; rows.len()];
+            return Ok(vec![0; rows.len()]);
         }
         // Only a pair in several tables shows which of them gave the numbers here. LIME 6 can add the pairs of the new table
         // and also change the numbers of the present pairs. The pairs that only the old table has then keep the old number.
@@ -518,15 +629,19 @@ impl Base {
         let sums: Vec<Vec<u32>> = tables
             .iter()
             .map(|list| {
+                again()?;
                 let mut sum = 0;
                 let equal = rows.iter().zip(&shared).map(|(row, shared)| {
                     sum += u32::from(*shared && list.has(row.0, row.1));
                     sum
                 });
-                std::iter::once(0).chain(equal).collect()
+                Ok(std::iter::once(0).chain(equal).collect())
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let origin = |(i, row): (usize, &(u64, i64))| {
+            if i % STEP == 0 {
+                again()?;
+            }
             let (from, to) = (i.saturating_sub(NEAR), (i + NEAR + 1).min(rows.len()));
             let mut possible: Vec<_> = (0..tables.len()).filter(|t| tables[*t].has(row.0, row.1)).collect();
             // LIME 6 calculates a number in the scale of the new table for an edited pair, also if the new table does not have
@@ -535,7 +650,7 @@ impl Base {
                 possible = (0..tables.len()).collect();
             }
             let votes = |t: usize| (sums[t][to] - sums[t][from], !tables[t].find(row.0).is_empty());
-            possible.into_iter().max_by_key(|t| (votes(*t), std::cmp::Reverse(*t))).unwrap_or(0)
+            Ok(possible.into_iter().max_by_key(|t| (votes(*t), std::cmp::Reverse(*t))).unwrap_or(0))
         };
         rows.iter().enumerate().map(origin).collect()
     }
@@ -554,7 +669,7 @@ impl Base {
 
     /// The database carries this list in the present format.
     pub fn is_in(&self, db: &Connection, schema: &str) -> Result<bool> {
-        Ok(carried(db, schema)?.is_some_and(|own| own.sealed && Some(own.list) == self.list))
+        Ok(carried(db, schema)?.is_some_and(|own| own.sealed && own.list.is_some() && own.list == self.list))
     }
 
     /// The database has no list, and its first rows are these supplied rows.
@@ -574,6 +689,8 @@ impl Base {
             Kind::Supplied
         } else if self.tables().iter().all(|list| list.find(hash).is_empty()) {
             Kind::Added
+        } else if self.better.as_ref().is_some_and(|list| !list.find(hash).is_empty()) {
+            Kind::Supplied
         } else {
             Kind::Edited
         }
@@ -612,22 +729,36 @@ struct Old {
     origin: usize,
 }
 
+/// The rows of each first word
+type Groups<T> = HashMap<String, Vec<T>>;
+/// One row of the table that takes the data of the user: `_id`, the second word, and `basescore`
+type New = (i32, String, i64);
+
+fn present(db: &Connection) -> Result<Groups<New>> {
+    let mut result = Groups::new();
+    pairs(db, "main", |id, first, second, base| result.entry(first).or_insert_with(Vec::new).push((id, second, base)))?;
+    Ok(result)
+}
+
 /// The old pairs of each first word. For duplicate rows, the merge uses the same row.
-fn old_pairs(db: &Connection, base: &Base) -> Result<HashMap<String, Vec<Old>>> {
+fn old_pairs(db: &Connection, base: &Base) -> Result<Groups<Old>> {
     let mut scores = HashMap::new();
-    let mut stmt = db.once(c"SELECT _id,score FROM pack.related WHERE typeof(score)='integer' AND score>0")?;
+    // An old package has other names for the scores.
+    let Some([score, _]) = common::pair_scores(db, "pack")? else { return Ok(HashMap::new()) };
+    let sql = format!("SELECT _id,{score} FROM pack.related WHERE typeof({score})='integer' AND {score}>0");
+    let mut stmt = db.once(&CString::new(sql).map_err(|_| 1)?)?;
     while stmt.next()? {
         scores.insert(stmt.int(0), stmt.int(1));
     }
-    let mut result: HashMap<String, Vec<Old>> = HashMap::new();
+    let mut result = Groups::new();
     let mut rows = Vec::new();
     pairs(db, "pack", |_, first, second, number| rows.push((hash(&first, &second), number)))?;
-    let mut origins = rows.iter().zip(base.origins(&rows));
+    let mut origins = rows.iter().zip(base.origins(&rows)?);
     pairs(db, "pack", |id, first, second, number| {
         let kind = base.kind(id, &first, &second, number);
         let (hash, origin) = origins.next().map_or((0, 0), |(row, origin)| (row.0, origin));
         let row = Old { id, second, score: scores.get(&id).copied().unwrap_or(0), base: number, kind, hash, origin };
-        result.entry(first).or_default().push(row);
+        result.entry(first).or_insert_with(Vec::new).push(row);
     })?;
     for rows in result.values_mut() {
         rows.sort_by_key(|row| (std::cmp::Reverse((row.kind as i32, row.score, row.base)), row.id));
@@ -670,14 +801,54 @@ impl Base {
         let new: Vec<_> = tables.iter().map(|list| same || Some(*list) == new.list.as_ref()).collect();
         let own = |row: &Old| new.get(row.origin).copied().unwrap_or(same);
         let old = old_pairs(db, self)?;
-        let mut new: HashMap<String, Vec<(i32, String, i64)>> = HashMap::new();
-        pairs(db, "main", |id, first, second, base| new.entry(first).or_default().push((id, second, base)))?;
+        let mut new = present(db)?;
         let (deleted, marks) = self.deleted(&old, &new);
         let mut changes = Changes { deleted, placed: Vec::new(), marks };
         let deleted: HashSet<_> = changes.deleted.iter().copied().collect();
-        for (first, rows) in &old {
-            let group: Vec<_> = new.get(first).into_iter().flatten().filter(|row| !deleted.contains(&row.0)).collect();
-            let supplied = |second: &str| group.iter().find(|row| row.1 == second).map(|row| row.2);
+        new.values_mut().for_each(|rows| rows.retain(|row| !deleted.contains(&row.0)));
+        self.place(&old, &new, None, &own, &mut changes)?;
+        Ok(changes)
+    }
+
+    /// Find the new numbers and the marks for the edits of a package. `own` describes the database that takes them. Its
+    /// supplied table can have another scale: 1 to 725 in LIME 6.1.38, and up to 625,018 in a later one. A raised pair with
+    /// its old number would then go behind the others. The merge does not transfer deletions.
+    pub fn places(&mut self, db: &Connection, own: &Self) -> Result<Changes> {
+        let mut changes = Changes::default();
+        if common::columns(db, "pack", "related", &["_id"])?.is_empty() {
+            return Ok(changes);
+        }
+        if self.first > 0 {
+            (self.list, self.fits) = (Some(list(db, "pack", self.first)?), true);
+            self.first = 0;
+        }
+        let target = own.list.as_ref().filter(|_| !own.unknown);
+        let tables = self.tables();
+        if self.marks.is_empty() && target.is_some() && tables.iter().all(|list| Some(*list) == target) {
+            return Ok(changes);
+        }
+        let same: Vec<_> = tables.iter().map(|list| Some(*list) == target).collect();
+        let scaled = |row: &Old| same.get(row.origin) == Some(&true);
+        self.place(&old_pairs(db, self)?, &present(db)?, Some(target), &scaled, &mut changes)?;
+        Ok(changes)
+    }
+
+    /// Give each edited pair of the old table a number for its place in the new table, and a mark. `own` is true for a row
+    /// that has the scale of the new table. In a merge, the new table can have pairs of the user. `target` is then the list
+    /// of its supplied pairs, if it is known.
+    fn place(&self, old: &Groups<Old>, new: &Groups<New>, target: Option<Option<&List>>, own: &dyn Fn(&Old) -> bool, changes: &mut Changes) -> Result<()> {
+        let tables = self.tables();
+        for (number, (first, rows)) in old.iter().enumerate() {
+            if number % STEP == 0 {
+                again()?;
+            }
+            let group = new.get(first).map_or(&[][..], Vec::as_slice);
+            let mut numbers = HashMap::new();
+            group.iter().for_each(|row| _ = numbers.entry(row.1.as_str()).or_insert(row.2));
+            let supplied = |second: &str| match target.flatten() {
+                Some(list) => list.find(hash(first, second)).first().map(|entry| entry.1),
+                None => numbers.get(second).copied(),
+            };
             // The old mark is correct for a number that stays.
             changes.marks.extend(rows.iter().filter(|row| own(row)).filter_map(|row| self.mark(row.hash).filter(|mark| mark.value == row.base)));
             let zero = |row: &&Old| row.base == 0 && !own(row) && (row.kind == Kind::Marked || row.kind == Kind::Edited && row.score == 0);
@@ -685,13 +856,21 @@ impl Base {
                 changes.marks.push(Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Lowered, value: 0 });
             }
             let edited = |row: &&Old| row.base > 0 && (row.kind != Kind::Supplied || row.score > 0 && supplied(&row.second).is_none());
-            let (keep, edits): (Vec<_>, Vec<_>) = rows.iter().filter(edited).partition(|row| own(row));
+            // LIME 6 can have the pairs of the new table beside the old numbers. There, the largest number of the edit page
+            // was the first one, and it is not the first one in the new table.
+            let largest = rows.iter().map(|row| row.base).max();
+            let first_place = |row: &&Old| {
+                row.base == LARGEST && largest == Some(LARGEST) && row.kind != Kind::Supplied && group.iter().any(|other| other.1 != row.second && other.2 > LARGEST)
+            };
+            let (keep, edits): (Vec<_>, Vec<_>) = rows.iter().filter(edited).partition(|row| own(row) && !first_place(row));
             if edits.is_empty() {
                 continue;
             }
             let lowered = |row: &Old| row.kind != Kind::Supplied && tables.get(row.origin).is_some_and(|list| self.lowered(list, row.hash, row.base));
             let names: HashSet<_> = keep.iter().chain(&edits).map(|row| row.second.as_str()).collect();
-            let mut others: Vec<_> = group.iter().filter(|row| !names.contains(row.1.as_str())).map(|row| row.2).collect();
+            // A pair of the user with the value 0 has no place. A second merge finds such pairs of the first one.
+            let counts = |row: &&New| !names.contains(row.1.as_str()) && (target.is_none() || row.2 > 0 || supplied(&row.1).is_some());
+            let mut others: Vec<_> = group.iter().filter(counts).map(|row| row.2).collect();
             others.extend(keep.iter().map(|row| row.base));
             let mut placed = Vec::new();
             // Only numbers of one table have the same scale.
@@ -709,6 +888,8 @@ impl Base {
                 placed.extend(edits.into_iter().zip(found));
             }
             for (row, value) in placed {
+                // In a merge, the value 0 of a pair with a score is not from the user.
+                let value = if target.is_some() { value.max(1) } else { value };
                 changes.placed.push((first.clone(), row.second.clone(), value));
                 let note = match row.kind {
                     Kind::Supplied => Note::Learned,
@@ -718,7 +899,7 @@ impl Base {
                 changes.marks.push(Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note, value });
             }
         }
-        Ok(changes)
+        Ok(())
     }
 
     /// Find the new rows whose pair was in the old supplied table and is not in the old table now. Also return a mark
@@ -726,7 +907,7 @@ impl Base {
     ///
     /// A row comes if there is a doubt: two new pairs fit one missing entry, or the old table has so few of its
     /// supplied rows that an import probably replaced it. The deletions with a mark do not count for this limit.
-    fn deleted(&self, old: &HashMap<String, Vec<Old>>, new: &HashMap<String, Vec<(i32, String, i64)>>) -> (Vec<i32>, Vec<Mark>) {
+    fn deleted(&self, old: &Groups<Old>, new: &Groups<New>) -> (Vec<i32>, Vec<Mark>) {
         let Some(list) = &self.list else { return Default::default() };
         let mut known = HashMap::new();
         for (first, rows) in old {
@@ -823,6 +1004,13 @@ pub fn carry(path: &str, rows: &[(&str, &str, i64)]) {
     base.write(&Connection::open(path, false).unwrap(), "main").unwrap();
 }
 
+/// Give a generated file the list of all its rows, as scripts/add_related_list.py does.
+#[cfg(test)]
+pub fn publish(path: &str) {
+    let db = Connection::open(path, false).unwrap();
+    Base::all(&db, "main").unwrap().write(&db, "main").unwrap();
+}
+
 /// The packed list of generated rows, as d21a50a wrote it
 #[cfg(test)]
 pub fn packed(rows: &[(String, String, i64)]) -> Vec<u8> {
@@ -897,6 +1085,93 @@ mod tests {
             wrong.into_iter().for_each(|value| put(&mut data, value));
             assert_eq!(read_marks(&pack(&data).unwrap()), []);
         }
+    }
+
+    /// Each list here is correct except for one limit.
+    #[test]
+    fn a_list_from_a_package_has_limits() {
+        let packed = |numbers: &mut dyn Iterator<Item = u64>| {
+            let mut data = Vec::new();
+            numbers.for_each(|number| put(&mut data, number));
+            pack(&data).unwrap()
+        };
+        // The number of rows. Each entry is one place behind the last one.
+        let list = |rows: u64| List::read(&packed(&mut std::iter::once(rows).chain((0..rows * 2).map(|_| 1)))).map(|list| list.rows);
+        assert_eq!([list(MAX_ROWS), list(MAX_ROWS + 1)], [Some(MAX_ROWS), None]);
+        // The entries at one place
+        let same = |rows: u64| List::read(&packed(&mut [rows, 5].into_iter().chain((1..rows * 2).map(|_| 0)))).is_some();
+        assert_eq!([same(MAX_SAME as u64), same(MAX_SAME as u64 + 1)], [true, false]);
+        // The number of marks
+        let marks = |count: u64| read_marks(&packed(&mut (0..count * 4).map(|_| 1))).len() as u64;
+        assert_eq!([marks(MAX_ROWS), marks(MAX_ROWS + 1)], [MAX_ROWS, 0]);
+        // The unpacked bytes
+        let zeros = |size: u64| unpack(&pack(&vec![0; size as usize]).unwrap()).is_some();
+        assert_eq!([zeros(MAX_BYTES), zeros(MAX_BYTES + 1)], [true, false]);
+    }
+
+    /// SQLite must not read a large part, because the text of its digits needs four times the memory.
+    #[test]
+    fn the_stored_parts_have_limits() {
+        let db = Connection::create(":memory:").unwrap();
+        let read = |sql: &str| {
+            run(&db, &format!("DROP TABLE IF EXISTS {TABLE}")).unwrap();
+            run(&db, &format!("CREATE TABLE {TABLE}(part INTEGER PRIMARY KEY, data)")).unwrap();
+            run(&db, &format!("INSERT INTO {TABLE} {sql}")).unwrap();
+            parts(&db, "main", "part<1000").unwrap().map(|data| data.len())
+        };
+        assert_eq!(read(&format!("VALUES(0,zeroblob({PART})),(1,x'01')")), Some(PART + 1));
+        assert_eq!(read(&format!("VALUES(0,zeroblob({PART}+1))")), None);
+        assert_eq!(read("VALUES(0,'text')"), None);
+        assert_eq!(read("VALUES(0,NULL)"), None);
+        let many = MAX_BYTES as usize / PART + 1;
+        assert_eq!(read(&format!("WITH n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{many}) SELECT i,zeroblob({PART}) FROM n")), None);
+        assert_eq!(read("SELECT 1,x'' WHERE 0"), Some(0));
+    }
+
+    #[test]
+    fn a_list_describes_a_table_with_half_of_its_pairs() {
+        let list = List { rows: 2000, entries: Vec::new() };
+        assert_eq!([(1000, 900), (999, 999), (1000, 899)].map(|counts| list.describes(counts)), [true, false, false]);
+    }
+
+    /// The loops over the rows are not in SQLite, so they must ask the host themselves.
+    #[test]
+    fn the_host_can_stop_a_loop_over_the_rows() {
+        unsafe extern "C" fn stop(_: *mut std::ffi::c_void, _: i32, _: u64, _: u64) -> i32 {
+            1
+        }
+        let rows: Vec<_> = (0..STEP as i64 * 2).map(|n| (format!("甲{n}"), "乙".to_string(), n)).collect();
+        let hashes: Vec<_> = rows.iter().map(|(first, second, base)| (hash(first, second), *base)).collect();
+        let base = Base { others: vec![List::new(&rows[1..])], ..Base::of(Some(List::new(&rows))) };
+        let db = Connection::create(":memory:").unwrap();
+        run(&db, "CREATE TABLE related(_id INTEGER PRIMARY KEY, pword, cword, score, basescore)").unwrap();
+        let count = rows.len();
+        run(&db, &format!("WITH n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<{count}) INSERT INTO related SELECT i,'甲'||i,'乙',0,i FROM n")).unwrap();
+        let work = || {
+            [
+                base.others[0].count(&hashes, &base).map(|_| ()),
+                base.origins(&hashes).map(|_| ()),
+                base.sort(&db, "main", "kinds"),
+                Base::all(&db, "main").map(|_| ()),
+            ]
+        };
+        assert_eq!(work(), [Ok(()); 4]);
+        let _active = crate::progress::Active::new(Some(stop), std::ptr::null_mut());
+        assert_eq!(work(), [Err(9); 4]);
+    }
+
+    /// scripts/build_related_base.py wrote this list for 甲乙 5, 甲丙 300, and 𠮷字 625018.
+    #[test]
+    fn the_script_writes_the_same_format() {
+        let db = Connection::create(":memory:").unwrap();
+        run(&db, "CREATE TABLE related(_id INTEGER PRIMARY KEY, pword, cword, score, basescore)").unwrap();
+        run(&db, "INSERT INTO related(pword,cword,score,basescore) VALUES('甲','乙',0,5),('甲','丙',0,300),('𠮷','字',0,625018)").unwrap();
+        run(&db, &format!("CREATE TABLE {TABLE}(part INTEGER PRIMARY KEY, data BLOB NOT NULL)")).unwrap();
+        assert!(!is_supplied(&db, "main").unwrap());
+        run(&db, &format!("INSERT INTO {TABLE} VALUES(0,x'4c524201dcae5dc16c56a23892e1dba6cb8ebd244cf2e8eebf2ea311042cf330fabafd5a637edacf79b88d71f779c65f93d458d7300100')")).unwrap();
+        assert!(is_supplied(&db, "main").unwrap());
+        run(&db, "UPDATE related SET basescore=6 WHERE basescore=5").unwrap();
+        assert!(!is_supplied(&db, "main").unwrap());
     }
 
     /// Two new pairs can have the place of one missing entry. Then the deleted pair is not known, so both come.

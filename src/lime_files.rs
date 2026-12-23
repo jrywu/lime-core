@@ -304,6 +304,10 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
+    // The rows of `supplied` count as supplied, so a pair of the user in it would lose its protection.
+    if merge::pairs::is_supplied(&db, "main").map(|ours| !ours)? {
+        return fail(Code::Argument, "no-list");
+    }
     db.close()?;
     let Some(line) = merge::update_related(text(lime)?, text(supplied)?, true)? else {
         return fail(Code::OtherSchema, "related");

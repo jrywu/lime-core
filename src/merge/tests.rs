@@ -245,7 +245,8 @@ fn a_backup_with_a_known_table_and_no_list_brings_only_the_data_of_the_user() {
         sql(&computer, &format!("INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','{}')", seed.len()));
         let mut wanted: Vec<_> = seed.iter().map(|(first, second, base)| match &second[..] {
             "後300" => format!("{first}|{second}|5|{base}"),
-            "後301" => format!("{first}|{second}|0|9999"),
+            // The edit was the first pair of 後300 to 後303.
+            "後301" => format!("{first}|{second}|0|{}", if name == "same.db" { 9999 } else { 300 + 303 * 7 + 1 }),
             _ => format!("{first}|{second}|0|{base}"),
         }).chain(["前|自訂|2|0".to_string()]).collect();
         wanted.sort_unstable();
@@ -280,10 +281,204 @@ fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
     pairs::carry(&new, &[("甲", "一", 10), ("甲", "二", 20), ("甲", "三", 30), ("甲", "四", 45)]);
     for _ in 0..2 {
         into_lime(&new, &model, &computer);
-        // DIME has no list for 甲四, so its value looks like a value of the user. DIME knows the released table of LIME.
-        // A pair of the user with the value 0 and without a score says nothing about a supplied value.
-        assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|99", "甲|三|2|88", "甲|四|3|40", "甲|二|0|20", "甲|六|0|7"]);
+        // The numbers have the scale of the new table, and the pairs have the same order. DIME has no list for 甲四, so its
+        // value looks like a value of the user. A mark in DIME shows that the user gave 甲二 the value 0.
+        assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|48", "甲|三|2|47", "甲|四|3|45", "甲|六|0|21", "甲|二|0|0"]);
     }
+}
+
+type Table = Vec<(String, String, i64)>;
+
+/// 300 first words with the same second words and numbers
+fn table(words: &[(&str, i64)]) -> Table {
+    (0..300).flat_map(|first| words.iter().map(move |(second, base)| (format!("前{first}"), second.to_string(), *base))).collect()
+}
+
+fn fill(path: &str, rows: &Table) {
+    let values: Vec<_> = rows.iter().enumerate().map(|(i, (first, second, base))| format!("({},'{first}','{second}',0,{base})", i + 1)).collect();
+    sql(path, &format!("INSERT INTO related(_id,pword,cword,score,basescore) VALUES {}", values.join(",")));
+}
+
+/// The pairs of one first word in the order of LIME
+fn group(path: &str, first: usize) -> String {
+    all(path, &format!("SELECT cword||basescore FROM related WHERE pword='前{first}' ORDER BY basescore DESC,_id")).join(" ")
+}
+
+/// A target for a merge: DIME, LIME with a list, and LIME with a known table and no list
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taker {
+    Dime,
+    Listed,
+    Known,
+}
+
+impl Taker {
+    fn make(self, folder: &Fixture, name: &str, rows: &Table) -> String {
+        let path = if self == Self::Dime { dime(folder, name) } else { lime(folder, name) };
+        sql(&path, "DELETE FROM related");
+        fill(&path, rows);
+        match self {
+            Self::Dime => sql(&path, &format!("INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','{}')", rows.len())),
+            Self::Listed => pairs::publish(&path),
+            Self::Known => {}
+        }
+        path
+    }
+
+    fn take(self, path: &str, pack: &str) -> Vec<(i32, &'static str)> {
+        let work = |db: &mut Connection| merge_tables(db, if self == Self::Dime { Target::Dime } else { Target::Lime });
+        left(&with_package(&mut open(path), pack, work).unwrap(), "related")
+    }
+}
+
+/// The table of LIME 6.1.38 and a later one have different scales. An edited pair keeps its place in both directions, and a
+/// mark keeps the direction of the edit for the next table.
+#[test]
+fn an_edited_pair_keeps_its_place_in_a_database_with_another_table() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000), ("己", 2000)]);
+    let next = table(&[("乙", 700), ("甲", 600), ("丙", 500), ("丁", 400), ("戊", 300), ("己", 200)]);
+    pairs::know(&[&old, &new]);
+    let folder = Fixture::new();
+    let supplied = lime(&folder, "next.db");
+    fill(&supplied, &next);
+    // To the first place, to the second one, to the last one, and to the first place with the largest number of the page. A
+    // learned pair that the target does not have. A pair of the user, and a pair that LIME learned.
+    let cases = [
+        (&old, &new, ["丙'41", "丙'35", "甲'1", "戊'5", "新'25"], [
+            "丙9001 乙9000 甲7000 丁3000 己2000",
+            "乙9000 丙7001 甲7000 丁3000 己2000",
+            "乙9000 丙5000 丁3000 己2000 甲1999",
+            "乙9000 甲7000 丙5000 丁3000 戊2001 己2000",
+            "乙9000 甲7000 新5001 丙5000 丁3000 己2000 空0",
+            "丁9001 乙9000 甲7000 丙5000 己2000",
+        ]),
+        (&new, &old, ["丙'9001", "丙'8000", "甲'1", "己'2000", "新'6000"], [
+            "丙41 甲40 乙30 丁10 戊5",
+            "甲40 丙31 乙30 丁10 戊5",
+            "乙30 丙20 丁10 戊5 甲4",
+            "甲40 乙30 丙20 丁10 己6 戊5",
+            "甲40 乙30 新21 丙20 丁10 戊5 空0",
+            "丁41 甲40 乙30 丙20 戊5",
+        ]),
+    ];
+    for (n, (from, to, edits, wanted)) in cases.into_iter().enumerate() {
+        let phone = Taker::Known.make(&folder, &format!("phone{n}.db"), from);
+        for (kind, edit) in edits.iter().chain(["丁'9999"].iter()).enumerate() {
+            let (second, base) = edit.split_once('\'').unwrap();
+            // Ten first words for each kind, from 0, 10, 20 ...
+            let what = format!("CAST(substr(pword,2) AS INTEGER)/10={kind}");
+            match kind {
+                3 => sql(&phone, &format!("UPDATE related SET score=6 WHERE cword='{second}' AND {what}")),
+                4 => sql(&phone, &format!("INSERT INTO related(pword,cword,score,basescore) SELECT DISTINCT pword,'新',0,{base} FROM related WHERE {what}
+                    UNION ALL SELECT DISTINCT pword,'空',3,0 FROM related WHERE {what}")),
+                _ => sql(&phone, &format!("UPDATE related SET basescore={base} WHERE cword='{second}' AND {what}")),
+            }
+        }
+        for taker in [Taker::Dime, Taker::Listed, Taker::Known] {
+            let text = format!("{n} {taker:?}");
+            let path = taker.make(&folder, &format!("{text}.db"), to);
+            assert_eq!(taker.take(&path, &phone), [], "{text}");
+            let check = || {
+                for first in 0..70 {
+                    let plain = to.iter().filter(|row| row.0 == "前99").map(|row| format!("{}{}", row.1, row.2)).collect::<Vec<_>>().join(" ");
+                    assert_eq!(group(&path, first), *wanted.get(first / 10).unwrap_or(&plain.as_str()), "{text} {first}");
+                }
+            };
+            check();
+            // A second restore changes nothing.
+            let before = state(&path);
+            taker.take(&path, &phone);
+            check();
+            assert!(state(&path) == before, "{text}");
+
+            // The next table has a third scale. Without a mark, a raised pair looks like a lowered one or the other way round.
+            update_related(&path, &supplied, taker != Taker::Dime).unwrap().unwrap();
+            let wanted = [
+                "丙701 乙700 甲600 丁400 戊300 己200",
+                "乙700 丙601 甲600 丁400 戊300 己200",
+                "乙700 丙500 丁400 戊300 己200 甲199",
+                "乙700 甲600 丙500 丁400 戊300 己200",
+                "乙700 甲600 新501 丙500 丁400 戊300 己200 空0",
+                "丁701 乙700 甲600 丙500 戊300 己200",
+                "乙700 甲600 丙500 丁400 戊300 己200",
+            ];
+            for first in (0..70).step_by(5) {
+                assert_eq!(group(&path, first), wanted[first / 10], "{text} {first}");
+            }
+        }
+    }
+}
+
+/// A table that the library does not know, without a list: the numbers of our table are better than thousands of edits that
+/// the user did not make. No pair and no score goes away.
+#[test]
+fn an_unknown_table_takes_the_supplied_numbers() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000), ("己", 2000)]);
+    let unknown = table(&[("丁", 777), ("甲", 666), ("乙", 555), ("戊", 444), ("庚", 333)]);
+    pairs::know(&[&old]);
+    let folder = Fixture::new();
+    let phone = Taker::Known.make(&folder, "phone.db", &unknown);
+    sql(&phone, "UPDATE related SET score=6 WHERE pword='前7' AND cword IN ('丁','戊','庚')");
+    sql(&phone, "INSERT INTO related(pword,cword,score,basescore) VALUES('前7','新',0,700)");
+    // 甲, 乙, and 丁 are in the new table too.
+    for taker in [Taker::Dime, Taker::Listed] {
+        let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
+        assert_eq!(taker.take(&path, &phone), [(900, "unknown-table")]);
+        assert_eq!(all(&path, "SELECT count(*) FROM related AS r WHERE cword IN ('甲','乙','丙','丁','己') AND basescore IN (9000,7000,5000,3000,2000)"), ["1500"]);
+        assert_eq!(all(&path, "SELECT cword||score FROM related WHERE pword='前7' AND score>0 ORDER BY 1"), ["丁6", "庚6", "戊6"]);
+        assert_eq!(all(&path, "SELECT count(*) FROM related WHERE cword='新'"), ["1"]);
+    }
+    let supplied = Taker::Listed.make(&folder, "supplied.db", &new);
+    let line = update_related(&phone, &supplied, true).unwrap().unwrap();
+    assert_eq!(line.left, [(900, "unknown-table")]);
+    assert_eq!(all(&phone, "SELECT count(*) FROM related WHERE cword IN ('甲','乙','丙','丁','己') AND basescore IN (9000,7000,5000,3000,2000)"), ["1500"]);
+    assert_eq!(all(&phone, "SELECT cword||score FROM related WHERE pword='前7' AND score>0 ORDER BY 1"), ["丁6", "庚6", "戊6"]);
+    // The database has the list now.
+    let line = update_related(&phone, &supplied, true).unwrap().unwrap();
+    assert_eq!((line.outcome, line.left), (Outcome::Merged, vec![]));
+}
+
+/// A user can import a text file without numbers. LIME before 2015 also has supplied pairs without a number.
+#[test]
+fn only_a_table_with_many_pairs_without_a_number_is_an_old_one() {
+    let known = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    pairs::know(&[&known]);
+    let folder = Fixture::new();
+    let supplied = Taker::Listed.make(&folder, "supplied.db", &known);
+    for (count, stay) in [(999, 999), (1000, 0)] {
+        let phone = lime(&folder, &format!("{count}.db"));
+        let rows: Vec<_> = (0..count).map(|n| format!("('舊{n}','字')")).collect();
+        sql(&phone, &format!("INSERT INTO related(pword,cword) VALUES {}", rows.join(",")));
+        sql(&phone, "INSERT INTO related(_id,pword,cword) VALUES(64327,'後來','的')");
+        update_related(&phone, &supplied, true).unwrap().unwrap();
+        assert_eq!(all(&phone, "SELECT count(*) FROM related WHERE pword LIKE '舊%'"), [stay.to_string()]);
+        assert_eq!(all(&phone, "SELECT count(*) FROM related WHERE pword='後來'"), ["1"]);
+    }
+}
+
+/// An import of LIME 6 can add the pairs of the new table beside the old numbers. The largest number of the edit page is then
+/// the first one, and the update must keep it there.
+#[test]
+fn the_largest_number_of_the_edit_page_is_the_first_place() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("甲", 60000), ("乙", 50000), ("己", 900), ("庚", 800), ("辛", 700)]);
+    pairs::know(&[&old, &new]);
+    let folder = Fixture::new();
+    let supplied = Taker::Listed.make(&folder, "supplied.db", &new);
+    let phone = lime(&folder, "phone.db");
+    let more = new.iter().filter(|row| row.2 < 1000).cloned();
+    fill(&phone, &old.iter().cloned().chain(more).collect());
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前7' AND cword='庚'");
+    for _ in 0..2 {
+        update_related(&phone, &supplied, true).unwrap().unwrap();
+        assert_eq!([group(&phone, 7), group(&phone, 8)], ["庚60001 甲60000 乙50000 己900 辛700", "甲60000 乙50000 己900 庚800 辛700"]);
+    }
+    // With the numbers of the new table, 9,999 is behind the larger ones. The user sees this on the edit page.
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前8' AND cword='庚'");
+    update_related(&phone, &supplied, true).unwrap().unwrap();
+    assert_eq!(group(&phone, 8), "甲60000 乙50000 庚9999 己900 辛700");
 }
 
 /// The two-key mode writes the number of shared uses of a replaced phrase into a row with `!`. This row is learning.
@@ -603,7 +798,7 @@ fn new_supplied_pairs_keep_the_learning_of_the_old_database() {
     sql(&new, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'電','影',0,900),(2,'電','話',0,800),(3,'電','視',0,700),(4,'我','們',0,600)");
     pairs::carry(&new, &[("電", "影", 900), ("電", "話", 800), ("電", "視", 700), ("我", "們", 600)]);
     let query = "SELECT pword,cword,score,basescore FROM related ORDER BY pword,score DESC,basescore DESC";
-    let wanted = ["我|家|3|0", "我|們|0|600", "電|扇|5|1", "電|視|2|700", "電|路|1|0", "電|影|0|900", "電|話|0|800"];
+    let wanted = ["我|家|3|0", "我|們|0|600", "電|扇|5|699", "電|視|2|700", "電|路|1|0", "電|影|0|900", "電|話|0|800"];
     for _ in 0..2 {
         let lines = into(&new, &old);
         assert_eq!(all(&new, query), wanted);

@@ -144,6 +144,13 @@ impl Fixture {
         for (word, base) in rows {
             sql_run(&db, &format!("INSERT INTO related(pword,cword,basescore) VALUES('前','{word}',{base})")).unwrap();
         }
+        drop(db);
+        self.publish(name);
+    }
+
+    /// Give a file the list of its rows, as we do for each table that we publish.
+    fn publish(&self, name: &str) {
+        merge::pairs::publish(&self.path(name));
     }
 
     fn merge(&self, seen: &mut Seen) -> FileResult {
@@ -151,6 +158,17 @@ impl Fixture {
             lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
         })
     }
+}
+
+/// A database of the user can have each content. A view or a trigger in it must not call a function with an effect, and a
+/// row can be without its parent.
+#[test]
+fn a_database_of_the_user_opens_with_the_safe_settings() {
+    let f = Fixture::new();
+    let db = open(Path::new(&f.path("lime.db"))).unwrap();
+    assert_eq!(count(&db, "SELECT trusted_schema FROM pragma_trusted_schema").unwrap(), 0);
+    // SQLite of Windows and of Apple has this setting without the line in sqlite.rs.
+    assert_eq!(count(&db, "SELECT foreign_keys FROM pragma_foreign_keys").unwrap(), 0);
 }
 
 #[test]
@@ -469,6 +487,7 @@ fn an_edited_pair_without_new_pairs_keeps_its_number() {
     p.sql("UPDATE related SET basescore=77 WHERE cword='丁'");
     p.0.supplied("other.db", &[("字", 9)]);
     sql_run(&p.0.open("other.db"), "UPDATE related SET pword='別'").unwrap();
+    p.0.publish("other.db");
     assert_eq!(p.0.update(&mut Seen::default(), "other.db"), OK);
     assert_eq!(crate::fixture::rows(&p.0.open("lime.db"), "SELECT pword,cword,score,basescore FROM related"), ["別|字|0|9", "前|丁|0|77"]);
 }
@@ -603,6 +622,74 @@ fn a_pair_can_be_absent_from_one_table() {
     assert_eq!(p.update(&[("甲", 50), ("丙", 30), ("乙", 5)]), "甲50 丙30 乙5");
 }
 
+/// LIME imports a table that a user exported. The pairs of the user are only safe if LIME puts the rows into `related` and
+/// then calls the function with the table from us.
+#[test]
+fn an_exported_table_is_not_a_supplied_table() {
+    let next = [("甲", 500), ("乙", 400), ("丙", 300)];
+    let export = |p: &Pairs| {
+        // Added, renamed, and moved. No pair has a score.
+        p.sql("INSERT INTO related(pword,cword,score,basescore) VALUES('前','新',0,25)");
+        p.sql("UPDATE related SET cword='改' WHERE cword='丁'");
+        p.sql("UPDATE related SET basescore=60 WHERE cword='戊'");
+    };
+    let source = Pairs::new(&FIVE);
+    export(&source);
+    let call = |f: &Fixture, supplied: &str| {
+        let mut seen = Seen::default();
+        (f.update(&mut seen, supplied), seen.lines)
+    };
+    let refused = || (FileResult { code: 18, sqlite: 0 }, vec!["4 1  0/0/0 no-list".to_string()]);
+
+    // The export has a list, and the list does not have its rows.
+    let user = Pairs::new(&FIVE);
+    fs::copy(source.0.path("lime.db"), user.0.path("export.db")).unwrap();
+    let before = fs::read(user.0.path("lime.db")).unwrap();
+    assert_eq!(call(&user.0, "export.db"), refused());
+    // LIME 6 exports no list.
+    sql_run(&user.0.open("export.db"), "DROP TABLE lime_related_base").unwrap();
+    assert_eq!(call(&user.0, "export.db"), refused());
+    assert!(fs::read(user.0.path("lime.db")).unwrap() == before);
+    // The reason: with a list, the three pairs would count as supplied and go away with the next table.
+    user.0.publish("export.db");
+    assert_eq!(call(&user.0, "export.db").0, OK);
+    assert_eq!(user.update(&next), "甲500 乙400 丙300");
+
+    // The correct way: LIME copies the rows and the list of the export, and the supplied file is from us.
+    let user = Pairs::new(&FIVE);
+    fs::copy(source.0.path("lime.db"), user.0.path("export.db")).unwrap();
+    let db = user.0.open("lime.db");
+    sql_run(&db, &format!("ATTACH DATABASE '{}' AS e", user.0.path("export.db"))).unwrap();
+    for table in ["related", "lime_related_base"] {
+        sql_run(&db, &format!("DELETE FROM main.{table}")).unwrap();
+        sql_run(&db, &format!("INSERT INTO main.{table} SELECT * FROM e.{table}")).unwrap();
+    }
+    drop(db);
+    assert_eq!(user.update(&next), "戊503 甲500 乙400 丙300 新299 改298");
+
+    // One other number, one more pair, or one missing pair
+    for sql in ["UPDATE related SET basescore=401 WHERE cword='乙'", "INSERT INTO related(pword,cword) VALUES('前','新')", "DELETE FROM related WHERE cword='乙'"] {
+        user.0.supplied("ours.db", &next);
+        assert_eq!(call(&user.0, "ours.db").0, OK);
+        sql_run(&user.0.open("ours.db"), sql).unwrap();
+        assert_eq!(call(&user.0, "ours.db"), refused(), "{sql}");
+        fs::remove_file(user.0.path("ours.db")).unwrap();
+    }
+}
+
+/// A known table needs no list. Released LIME has it without one.
+#[test]
+fn a_known_table_is_a_supplied_table() {
+    let f = Fixture::new();
+    let rows: Vec<_> = (0..1200).map(|n| ("前".to_string(), format!("後{n}"), 5000 - n)).collect();
+    merge::pairs::know(&[&rows]);
+    f.supplied("known.db", &rows.iter().map(|row| (row.1.as_str(), row.2 as i32)).collect::<Vec<_>>());
+    sql_run(&f.open("known.db"), "DROP TABLE lime_related_base").unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "known.db"), OK);
+    sql_run(&f.open("known.db"), "UPDATE related SET basescore=9999 WHERE cword='後7'").unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "known.db").code, 18);
+}
+
 /// Many deletions over several updates are not an import. The second call of `update` does not count them again.
 #[test]
 fn known_deletions_do_not_look_like_an_import() {
@@ -636,13 +723,17 @@ fn the_first_call_writes_the_list() {
             }
             sql_run(&db, &format!("INSERT OR REPLACE INTO metadata VALUES('ngram_data','{number}'),('related_rows','{}')", rows.len())).unwrap();
             sql_run(&db, "COMMIT").unwrap();
+            drop(db);
+            // The copy starts without a list.
+            fs::copy(f.path(name), f.path(&format!("start-{name}"))).unwrap();
+            f.publish(name);
         };
         let words: Vec<_> = (0..40).map(|n| format!("字{n}")).collect();
         let rows = |scale: i32| words.iter().zip(1..).map(|(word, n)| (word.as_str(), n * scale)).collect::<Vec<_>>();
         make("seed1.db", 1, &rows(1));
         make("seed2.db", 2, &rows(100));
         fs::remove_file(f.path("lime.db")).unwrap();
-        fs::copy(f.path("seed1.db"), f.path("lime.db")).unwrap();
+        fs::copy(f.path("start-seed1.db"), f.path("lime.db")).unwrap();
         let call = |supplied: &str| {
             let (supplied, mut seen) = (f.path(supplied), Seen::default());
             let result = f.call(&mut seen, |p, c| unsafe {
@@ -676,7 +767,7 @@ fn the_first_call_writes_the_list() {
         assert_eq!(f.count("lime.db", "SELECT count(*) FROM related"), 38);
         // The first call has another table with the same number of rows. All old rows count as unchanged, and the call
         // writes the list.
-        fs::copy(f.path("seed1.db"), f.path("lime.db")).unwrap();
+        fs::copy(f.path("start-seed1.db"), f.path("lime.db")).unwrap();
         call("seed2.db");
         assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE basescore=100*_id"), 40);
         assert_eq!(f.count("lime.db", "SELECT count(*) FROM lime_related_base"), 1);
@@ -717,6 +808,7 @@ fn edits_and_deletions_stay_over_many_random_updates() {
             }
             sql_run(&db, "COMMIT").unwrap();
             drop(db);
+            f.publish(&name);
             if round == 0 {
                 sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
             }
