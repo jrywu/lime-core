@@ -275,6 +275,8 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let mut own = Base::find(db, "main", None)?;
         own.complete(db)?;
         let mut pack = Base::find(db, "pack", Some(&own))?;
+        // The other side is LIME.
+        (own.exact, pack.exact) = (!dime, dime);
         let unknown = pack.prefer(db, "pack", &own)?;
         let changes = pack.places(db, &own)?;
         let mut line = merge_related(db, &pack, &own, &changes.placed)?;

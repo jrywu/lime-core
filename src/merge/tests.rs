@@ -410,6 +410,21 @@ fn an_edited_pair_keeps_its_place_in_a_database_with_another_table() {
     }
 }
 
+/// With a good list, an edit is an edit also if its number is by chance the number of the pair in the other table.
+#[test]
+fn the_list_of_lime_finds_an_edit_with_the_number_of_the_other_table() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000), ("己", 2000)]);
+    let folder = Fixture::new();
+    let phone = Taker::Listed.make(&folder, "phone.db", &old);
+    sql(&phone, "UPDATE related SET basescore=5000 WHERE pword='前7' AND cword='丙'");
+    let computer = Taker::Dime.make(&folder, "computer.db", &new);
+    for _ in 0..2 {
+        Taker::Dime.take(&computer, &phone);
+        assert_eq!(group(&computer, 7), "丙9001 乙9000 甲7000 丁3000 己2000");
+    }
+}
+
 /// A table that the library does not know, without a list: the numbers of our table are better than thousands of edits that
 /// the user did not make. No pair and no score goes away.
 #[test]
@@ -470,15 +485,16 @@ fn the_largest_number_of_the_edit_page_is_the_first_place() {
     let phone = lime(&folder, "phone.db");
     let more = new.iter().filter(|row| row.2 < 1000).cloned();
     fill(&phone, &old.iter().cloned().chain(more).collect());
-    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前7' AND cword='庚'");
+    // The rows near this one are only in the new table.
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前207' AND cword='庚'");
     for _ in 0..2 {
         update_related(&phone, &supplied, true).unwrap().unwrap();
-        assert_eq!([group(&phone, 7), group(&phone, 8)], ["庚60001 甲60000 乙50000 己900 辛700", "甲60000 乙50000 己900 庚800 辛700"]);
+        assert_eq!([group(&phone, 207), group(&phone, 208)], ["庚60001 甲60000 乙50000 己900 辛700", "甲60000 乙50000 己900 庚800 辛700"]);
     }
     // With the numbers of the new table, 9,999 is behind the larger ones. The user sees this on the edit page.
-    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前8' AND cword='庚'");
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE pword='前208' AND cword='庚'");
     update_related(&phone, &supplied, true).unwrap().unwrap();
-    assert_eq!(group(&phone, 8), "甲60000 乙50000 庚9999 己900 辛700");
+    assert_eq!(group(&phone, 208), "甲60000 乙50000 庚9999 己900 辛700");
 }
 
 /// The two-key mode writes the number of shared uses of a replaced phrase into a row with `!`. This row is learning.
