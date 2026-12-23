@@ -234,8 +234,8 @@ The rows come from the word probabilities of the model file. Give the model to t
 |---|---|
 | `cj3plus`, `cj5plus` | The small set |
 | `cj3plus-full`, `cj5plus-full` | The full set |
-| `cj3plus-big5`, `cj5plus-big5` | Only characters of Big5 |
-| `cj3plus-hkscs`, `cj5plus-hkscs` | Only characters of Big5 and HKSCS |
+| `cj3plus-big5`, `cj5plus-big5` | Characters of Big5 |
+| `cj3plus-hkscs`, `cj5plus-hkscs` | Characters of Big5 and HKSCS. `cj3plus-hkscs` also has all other characters of the present `cjhk.zip`. |
 | `phonetic-ov`, `-full`, `-big5` | The same sets of `phonetic` |
 | `phoneticcomplete-mcb`, `-full`, `-big5` | The same sets of `phoneticcomplete`. The phrases have the value 0, as in the present file. |
 | The same names with `-frequency` | The phrases have a value |
@@ -249,7 +249,7 @@ The rows come from the word probabilities of the model file. Give the model to t
 - `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
 - A phrase that LIME has stays, whatever its count, if `BPMFMappings.txt` has a reading for it.
 
-**Present codes:** `cj` and `cj5` also get each code of the present LIME package that belongs to a character of the set. The x codes of `cj5` are part of these codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. The script stops if a present code is missing or a first candidate changes. `files.tsv` has both counts for each file. The version ends with `-lime`.
+**Present codes:** each file that replaces a present download keeps every pair of that download, also for characters outside its set. `cj3plus` and `cj3plus-full` keep `cj.zip`, `cj3plus-big5` keeps `cjbig5.zip`, `cj3plus-hkscs` keeps `cjhk.zip`, and `cj5plus` and `cj5plus-full` keep `cj5.zip`. `cj5plus-big5` and `cj5plus-hkscs` are new choices. They keep only the present pairs of the characters of their set. The only rows that the script omits are 22 damaged rows of `cjhk.zip`: a private-use mark (U+F87D to U+F87F) follows their symbol. The x codes of `cj5` are part of these codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. The script stops if a present code is missing or a first candidate changes. `files.tsv` has both counts for each file. The version ends with `-lime`.
 
 `NOTICE.txt` in the folder of the files starts with a statement about the present LIME values and codes. The probable origin of the present 倉頡 tables is CNS11643, because 95% of their pairs are in a table with that name in its header. No document states this origin. The rest is [NOTICE.txt](NOTICE.txt).
 

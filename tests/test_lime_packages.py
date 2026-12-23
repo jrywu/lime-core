@@ -178,6 +178,8 @@ class Packages(unittest.TestCase):
 
     def test_keep_present_codes(self):
         self.assertEqual(self.packages['cj5'], [('x', word) for word in PRESENT])
+        # A private-use mark after a symbol is damage. A full-width space and a single private-use character are not.
+        self.assertEqual([bool(pack.DAMAGED.fullmatch(word)) for word in ('，\uf87d', '╞\uf87f', '，', '\u3000', '\uf7ed')], [True, True, False, False, False])
         # 重 has the code hjwg in the source. The present first word of oin is an invented one.
         present = {'今': 9000, '㽂': 0, '重': 50}
         pairs = [('oin', '㽂'), ('z', '重'), ('oin', '重')]
@@ -190,9 +192,10 @@ class Packages(unittest.TestCase):
         self.assertIn(('omn', '今', 9000), [(row[0], row[2], row[5]) for row in rows])
         self.assertEqual([row for row in rows if row[0] not in ('oin', 'z')], [row for row in plain if row[0] not in ('oin', 'z')])
         self.assertTrue(all(row[5] <= value(row[2]) for row in rows))
-        # A smaller set gets only its own characters.
-        big5 = pack.table_rows('cj', 'big5', present, {'cjbig5': pairs})
-        self.assertNotIn('㽂', [row[2] for row in big5 if row[0] == 'oin'])
+        # A file that replaces a present package keeps all its pairs. A new choice gets only the characters of its set.
+        for table, characters, name, kept in (('cj', 'big5', 'cjbig5', True), ('cj', 'hkscs', 'cjhk', True), ('cj5', 'big5', 'cj5', False)):
+            found = pack.table_rows(table, characters, {**present, '𠄏': 0}, {name: [*pairs, ('nnz', '𠄏')]})
+            self.assertEqual([(code, word) in {(row[0], row[2]) for row in found} for code, word in (('oin', '重'), ('nnz', '𠄏'))], [True, kept])
         # The x codes of cj5 stay.
         five = pack.table_rows('cj5', 'small', {'已': 7}, {'cj5': [('xsu', '已')]})
         self.assertIn(('xsu', '已', 7), [(row[0], row[2], row[5]) for row in five])

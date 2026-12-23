@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
 
-PAIRS = [('cj3plus', 'cj'), ('cj3plus', 'cjhk'), ('cj3plus-full', 'cj'), ('cj3plus-big5', 'cjbig5'), ('cj5plus', 'cj5'), ('cj5plus-full', 'cj5'),
+PAIRS = [('cj3plus', 'cj'), ('cj3plus', 'cjhk'), ('cj3plus-full', 'cj'), ('cj3plus-big5', 'cjbig5'), ('cj3plus-hkscs', 'cjhk'), ('cj5plus', 'cj5'), ('cj5plus-full', 'cj5'),
          ('phonetic-ov', 'phonetic'), ('phonetic-ov-full', 'phonetic'), ('phonetic-ov-big5', 'phoneticbig5'),
          ('phoneticcomplete-mcb', 'phoneticcomplete'), ('phoneticcomplete-mcb-frequency', 'phoneticcomplete'),
          ('phoneticcomplete-mcb-full', 'phoneticcomplete'), ('phoneticcomplete-mcb-big5', 'phoneticcompletebig5')]

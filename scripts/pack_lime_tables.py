@@ -10,6 +10,7 @@
 import argparse
 import hashlib
 import io
+import re
 import sqlite3
 import sys
 import tempfile
@@ -58,6 +59,11 @@ these tables is CNS11643. No document states this origin.
 '''
 # The present package of a character set. The other sets use the package with the name of the table.
 PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk'}
+# These files are new choices, so they contain only the characters of their set. The other files replace a present
+# package and keep all its pairs, also for characters outside the set.
+STRICT_FILES = {('cj5', 'big5'), ('cj5', 'hkscs')}
+# A present row is damaged if one of these private-use marks follows its character. They are tags of an old Apple encoding.
+DAMAGED = re.compile('.+[\uf87a-\uf87f]')
 CANGJIE_KEYBOARD, PHONETIC_KEYBOARD = ('倉頡輸入法鍵盤', 'cj'), ('注音輸入法鍵盤', 'phonetic')
 # LIME uses these keys and labels for the standard 注音 keyboard. They are the settings of the present LIME package.
 SHIFTED = '\'[]\\=<>?:"{}|~!@#$%^&*()_+'
@@ -89,7 +95,7 @@ def read_present(paths):
                     for code, word, value in rows:
                         found = True
                         value = int(value or 0)
-                        if code.strip() and word.strip():
+                        if code and word and not DAMAGED.fullmatch(word):
                             packages.setdefault(Path(path).name.split('.')[0], {})[code, word] = None
                         if values.setdefault(word, value) != value:
                             raise ValueError(f'{path}: {word!r} has the values {values[word]} and {value}')
@@ -159,13 +165,15 @@ def check_present(rows, pairs, value):
 
 
 def present_pairs(table, characters, packages):
-    """The present pairs for the characters of the set."""
+    """The present pairs that the file keeps."""
     pairs = packages[PRESENT_PACKAGES.get((table, characters), table)]
+    if (table, characters) not in STRICT_FILES:
+        return pairs
     return [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))]
 
 
 def table_rows(table, characters, present, packages, phrase_values=False):
-    """packages: the present pairs of each package, in the present order. cj and cj5 keep these codes for the characters of the set."""
+    """packages: the present pairs of each package, in the present order. cj and cj5 keep these codes."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
