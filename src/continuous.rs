@@ -100,6 +100,10 @@ struct Piece {
 struct Position {
     /// A result can end before the last key. This is false for a key that cannot start a code.
     starts: bool,
+    /// The last key has no effect, also for the keys after it.
+    idle: bool,
+    /// The idle keys that separate two pieces.
+    boundaries: Vec<usize>,
     paths: Vec<Path>,
     partials: Vec<Partial>,
     heads: Vec<Head>,
@@ -140,8 +144,6 @@ pub struct Search {
     keys: Word,
     /// The position after each key. The first position is before the first key.
     positions: Vec<Position>,
-    /// The last position while its keys have no effect. The next key replaces it.
-    idle: Option<Position>,
     /// The version of the data. Another version starts the search again.
     version: Vec<i32>,
     /// The addition to the score of each known phrase. It depends on the input method.
@@ -182,6 +184,8 @@ impl Position {
     fn with_idle_key(&self) -> Self {
         Self {
             starts: false,
+            idle: true,
+            boundaries: self.boundaries.clone(),
             paths: self.paths.iter().map(|path| Path { cuts: longer(path.cuts), ..path.clone() }).collect(),
             partials: self.partials.iter().map(|p| Partial { cuts: longer(p.cuts), ..p.clone() }).collect(),
             heads: self.heads.clone(),
@@ -197,7 +201,6 @@ impl Search {
         Self {
             keys: Word::new(),
             positions: vec![Position::default()],
-            idle: None,
             version: Vec::new(),
             bonus,
             phrases: HashMap::new(),
@@ -229,7 +232,6 @@ impl Search {
         let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
         self.positions.truncate(same + 1);
-        self.idle = None;
         let result = self.add_keys(db, codes, &keys[same..]);
         if result.is_err() {
             self.clear();
@@ -243,17 +245,41 @@ impl Search {
             let position = self.extend(db, codes)?;
             self.positions.push(position);
         }
-        let count = codes.idle_end(&self.keys)?;
-        for _ in 0..count {
-            let before = self.idle.as_ref().unwrap_or(&self.positions[self.keys.len() - count]);
-            self.idle = Some(before.with_idle_key());
-        }
         Ok(())
     }
 
-    /// The results for the keys before this position.
-    fn at(&self, position: usize) -> &Position {
-        self.idle.as_ref().filter(|_| position + 1 == self.positions.len()).unwrap_or(&self.positions[position])
+    /// The characters for one piece. It has no idle keys.
+    fn piece(&mut self, codes: &mut impl Codes, keys: &[u16]) -> Result<Rc<Piece>> {
+        if let Some(piece) = self.pieces.get(keys) {
+            return Ok(piece.clone());
+        }
+        let list = codes.piece(keys)?;
+        let grades = list.iter().cloned().collect();
+        let piece = Rc::new(Piece { list, grades });
+        self.pieces.insert(keys.to_vec(), piece.clone());
+        Ok(piece)
+    }
+
+    fn idle(&self, key: usize) -> bool {
+        self.positions.get(key + 1).is_some_and(|position| position.idle)
+    }
+
+    /// The keys of this range without the idle keys that `keep` does not contain.
+    fn active(&self, range: std::ops::Range<usize>, keep: &[usize]) -> Word {
+        range.filter(|key| !self.idle(*key) || keep.contains(key)).map(|key| self.keys[key]).collect()
+    }
+
+    /// An idle key is a boundary if the parts before and after it are complete pieces. Without the key,
+    /// they would join to one other piece.
+    fn boundary(&mut self, codes: &mut impl Codes, start: usize, end: usize) -> Result<Option<usize>> {
+        for key in (start + 1..end - 1).filter(|key| self.idle(*key)).collect::<Vec<_>>() {
+            let (before, after) = (self.active(start..key, &[]), self.active(key + 1..end, &[]));
+            let complete = |piece: Rc<Piece>| !piece.list.is_empty();
+            if !before.is_empty() && !after.is_empty() && complete(self.piece(codes, &before)?) && complete(self.piece(codes, &after)?) {
+                return Ok(Some(key));
+            }
+        }
+        Ok(None)
     }
 
     fn single(&mut self, db: &mut impl Dictionary, word: &[u16]) -> Result<f64> {
@@ -296,30 +322,44 @@ impl Search {
     /// The results for the position after the last key.
     fn extend(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<Position> {
         let end = self.keys.len();
-        let mut out = Position { starts: codes.starts(self.keys[end - 1]), ..Position::default() };
+        // A key without an effect now also has no effect later, so the next key does not change the list
+        // in a way that the user cannot expect.
+        if codes.idle(&self.keys)? {
+            return Ok(self.positions[end - 1].with_idle_key());
+        }
+        let boundaries = self.positions[end - 1].boundaries.clone();
+        let mut out = Position { starts: codes.starts(self.keys[end - 1]), boundaries, ..Position::default() };
         let mut edges = Vec::new();
         let longest = codes.longest().min(usize::from(u8::MAX));
-        for start in end.saturating_sub(longest)..end {
-            if start > 0 && self.positions[start].pieces.is_empty() {
+        let (mut first, mut count) = (end, 0);
+        while first > 0 && count < longest {
+            first -= 1;
+            count += usize::from(!self.idle(first));
+        }
+        // Idle keys before the first piece belong to it.
+        if (0..first).all(|key| self.idle(key)) {
+            first = 0;
+        }
+        for start in first..end {
+            // An idle key belongs to the piece before it.
+            if start > 0 && (self.idle(start) || self.positions[start].pieces.is_empty()) {
                 continue;
             }
-            let keys = &self.keys[start..end];
-            let piece = match self.pieces.get(keys) {
-                Some(piece) => piece.clone(),
-                None => {
-                    let list = codes.piece(keys)?;
-                    let grades = list.iter().cloned().collect();
-                    let piece = Rc::new(Piece { list, grades });
-                    self.pieces.insert(keys.to_vec(), piece.clone());
-                    piece
-                }
-            };
+            let keys = self.active(start..end, &[]);
+            let piece = self.piece(codes, &keys)?;
             if !piece.list.is_empty() {
+                if let Some(key) = self.boundary(codes, start, end)? {
+                    if !out.boundaries.contains(&key) {
+                        out.boundaries.push(key);
+                    }
+                    continue;
+                }
                 self.join(db, start, end, &piece, &mut edges, &mut out)?;
                 out.pieces.push((start, piece));
             }
         }
-        out.rows = codes.direct(&self.keys)?;
+        let keys = self.active(0..end, &out.boundaries);
+        out.rows = codes.direct(&keys)?;
         // Two divisions of the keys can give the same phrase.
         let mut seen = HashSet::new();
         out.partials.retain(|p| seen.insert((p.start, p.word.clone(), p.offset)));
@@ -507,7 +547,7 @@ impl Search {
             _ => word.len() - 1,
         };
         before = &before[..last];
-        let found = self.at(end).pieces.iter().find_map(|(start, piece)| {
+        let found = self.positions[end].pieces.iter().find_map(|(start, piece)| {
             let grade = *piece.grades.get(&word[last..])?;
             if before.is_empty() {
                 return (*start == 0 && grade == Match::Exact).then(|| vec![end]);
@@ -541,9 +581,9 @@ impl Search {
     /// The results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
-        let end = (1..self.positions.len()).rev().find(|&end| !self.at(end).paths.is_empty());
+        let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
         let end = end.unwrap_or(0);
-        (end, self.at(end).paths.iter().map(|path| (&path.text[..], path.score)))
+        (end, self.positions[end].paths.iter().map(|path| (&path.text[..], path.score)))
     }
 
     /// The list for the user. Each text appears one time.
@@ -565,7 +605,7 @@ impl Search {
         let mut phrases = Vec::new();
         let mut contrary = Vec::new();
         for position in ends() {
-            let here = self.at(position);
+            let here = &self.positions[position];
             for (word, grade) in here.rows.iter().filter(|(word, _)| count(word) > 1) {
                 let cuts = self.align(word, position, &mut HashSet::new());
                 let fits = *grade == Match::Exact || cuts.is_some();
@@ -593,7 +633,7 @@ impl Search {
         }
 
         let characters = |position: usize| -> Vec<Candidate> {
-            let here = self.at(position);
+            let here = &self.positions[position];
             let piece = here.pieces.iter().find(|(start, _)| *start == 0);
             // The rows for the full input also contain the symbols.
             let list = if position == last { Some(&here.rows) } else { piece.map(|(_, piece)| &piece.list) };
@@ -609,7 +649,7 @@ impl Search {
         };
         let whole = last > 0 && characters(last).iter().any(|c| c.kind == Kind::Character);
         let known = phrases.iter().find(|c| c.kind == Kind::Phrase && c.keys == end);
-        let first = match self.at(end).paths.first() {
+        let first = match self.positions[end].paths.first() {
             _ if whole => last,
             Some(_) if known.is_some() => known.map_or(last, |c| c.cuts[0]),
             Some(path) if end > 0 => self.path_cuts(end, path)[0],

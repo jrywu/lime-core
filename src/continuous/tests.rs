@@ -201,13 +201,91 @@ fn a_space_at_the_end_is_a_tone_only_after_typed_tones() {
     // Each earlier syllable has a tone or Space.
     assert_eq!(texts(&run("su3cl "))[0], "你蒿");
     assert_eq!(texts(&run("vu cl "))[0], "西蒿");
-    // Space between two syllables stays the first tone.
-    let found = run("sucl a8");
-    assert!(texts(&found)[0].contains('蒿'), "{:?}", texts(&found));
-    assert!(!texts(&found).iter().any(|t| t.contains("好媽")));
     // Dayi has no tones.
     let mut plain = Plain(Fixed::new(&[("a", "甲"), ("b", "乙"), ("b ", "丙")]));
     assert_eq!(texts(&search(&mut model(), &mut plain, "ab ").candidates())[0], "甲丙");
+}
+
+/// The rule of LIME for Space with more keys after it.
+#[test]
+fn a_space_between_syllables_keeps_its_effect() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現"), ("a8", "嗎"), ("5", "知")].map(|(code, word)| (wide(code), wide(word))));
+    let mut run = |keys: &str| search(&mut model(), &mut table, keys).candidates();
+    // The Space belongs to the character before it. `at` is the number of keys before the Space.
+    let mut same = |keys: &str, at: usize| {
+        let with = format!("{} {}", &keys[..at], &keys[at..]);
+        let (expected, found) = (run(keys), run(&with));
+        assert_eq!(texts(&expected), texts(&found), "{with}");
+        for (a, b) in expected.iter().zip(&found) {
+            assert_eq!((a.kind, a.keys + usize::from(a.keys >= at)), (b.kind, b.keys), "{with}: {}", plain(&a.text));
+        }
+    };
+    // 蒿 has the first tone, but the first syllable has no tone. Each next key keeps 你好.
+    for keys in ["sucl", "sucla", "sucla8", "sucla87", "sucla8wu0", "sucla8wu0fu4"] {
+        same(keys, 4);
+    }
+    // After a typed tone, Space has no effect.
+    for (keys, at) in [("su3cl3", 3), ("sucl3a8", 5), ("wu0fu4su3", 6), ("su3cl", 3)] {
+        same(keys, at);
+    }
+    // No character has the syllable with the first tone.
+    same("sucl", 2);
+    // The syllable is not complete, or the tone follows the Space.
+    same("sucl", 3);
+    same("sucl3", 4);
+    // 直 and 蒿 have the first tone, and all earlier syllables have a tone or Space.
+    let found = run("5 j4");
+    assert!(texts(&found).iter().any(|t| t == "知物") && !texts(&found).iter().any(|t| t == "住"));
+    // One character with the first tone in the last syllable is enough. The phrase is from parts.
+    assert_eq!((texts(&run("su3cl "))[0].as_str(), run("su3cl ")[0].kind), ("你蒿", Kind::Joined));
+    let found = run("su3cl a8");
+    assert!(texts(&found)[0].starts_with("你蒿"), "{:?}", texts(&found));
+    // Without the Space, `vu` and `0` are also one syllable. The Space is a boundary, also for later keys.
+    assert!(texts(&run("suvu0")).contains(&"你先".into()));
+    for keys in ["suvu 0", "suvu 0cl", "suvu 04"] {
+        let found = run(keys);
+        let fits = found.iter().filter(|c| c.kind != Kind::Contrary);
+        assert!(fits.clone().all(|c| !plain(&c.text).contains(['先', '現'])), "{keys}: {:?}", texts(&found));
+        if keys != "suvu 04" {
+            assert!(fits.clone().any(|c| plain(&c.text).starts_with("你西安")), "{keys}: {:?}", texts(&found));
+        }
+    }
+    // The boundary is no tone: 西 has the first tone here, and a syllable with another tone also fits.
+    let mut other = Phonetic(Fixed::new(&[("su3", "你"), ("vu3", "洗"), ("vu", "西"), ("0", "安"), ("vu0", "先")]));
+    assert!(texts(&search(&mut model(), &mut other, "suvu 0").candidates()).contains(&"你洗安".into()));
+    // Space before the first syllable has no effect.
+    assert_eq!(texts(&run(" sucl")), texts(&run("sucl")));
+}
+
+/// Key by key: if Space changes nothing, the list after each next key is the list without the Space.
+#[test]
+fn a_space_without_effect_has_no_effect_later() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現")].map(|(code, word)| (wide(code), wide(word))));
+    let syllables: HashSet<String> = table.0.0.iter().filter(|(_, w)| count(w) == 1 && *w != wide("ㄋ")).map(|(code, _)| plain(&bare(code))).collect();
+    let parts = ["su3", "su", "cl3", "cl", "5", "j4", "j", "a8", "wu0", "0", "vu", "fu"];
+    let mut checked = 0;
+    for number in 0..parts.len().pow(3) {
+        let part = |n: usize| parts[number / parts.len().pow(n as u32) % parts.len()];
+        let (first, rest) = (format!("{}{}", part(0), part(1)), part(2));
+        // The table shows if Space is a tone or a boundary here.
+        let toned = |text: &str| text.ends_with(['3', '4']);
+        if !toned(&first) && toned(part(0)) || (0..first.len()).any(|i| syllables.contains(&first[..i]) && syllables.contains(&format!("{}{}", &first[i..], rest.trim_end_matches(['3', '4'])))) {
+            continue;
+        }
+        if syllables.contains(&first) || (1..=2).any(|n| first.len() >= n && (1..=rest.len()).any(|m| syllables.contains(&format!("{}{}", &first[first.len() - n..], &rest[..m])))) {
+            continue;
+        }
+        let (mut with, mut without) = (Search::new(0.75), Search::new(0.75));
+        for end in 0..=rest.len() {
+            with.update(&mut model(), &mut table, &[], &wide(&format!("{first} {}", &rest[..end]))).unwrap();
+            without.update(&mut model(), &mut table, &[], &wide(&format!("{first}{}", &rest[..end]))).unwrap();
+            assert_eq!(texts(&with.candidates()), texts(&without.candidates()), "{first} {}", &rest[..end]);
+            checked += 1;
+        }
+    }
+    assert!(checked > 500, "{checked}");
 }
 
 /// Two faults of LIME: a phrase from parts before a known phrase, and another first entry after Space.
