@@ -11,6 +11,7 @@ use crate::failure::{Code, Failure, Result, fail};
 use crate::merge::{self, Line, Outcome};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::progress::{Active, Callback, Phase, tell};
+use crate::renew;
 use crate::sqlite::Connection;
 use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
@@ -310,6 +311,27 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     Ok(())
 }
 
+fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
+    if database == supplied {
+        return fail(Code::Argument, "The paths are equal.");
+    }
+    let db = open(database)?;
+    if number(&db, c"PRAGMA user_version")? > common::VERSION {
+        return fail(Code::Newer, "database");
+    }
+    db.close()?;
+    let mut db = Connection::open(text(supplied)?, true)?;
+    check::check_objects(&mut db, false)?;
+    check::check_pages(&mut db)?;
+    db.close()?;
+    match renew::renew(text(database)?, text(supplied)?) {
+        Ok(renewal) => renewal.iter().flat_map(|renewal| &renewal.lines).for_each(|line| report.line(line, "")),
+        Err(1) => return fail(Code::OtherSchema, "ngram"),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
 fn write(lime: &Path, learning: &Path, settings: Option<&Path>, output: &Path, report: &Reporter) -> Result<()> {
     if [Some(lime), Some(learning), settings].contains(&Some(output)) {
         return fail(Code::Argument, "The paths are equal.");
@@ -412,6 +434,17 @@ unsafe extern "C" fn lime_related_update(
     context: *mut c_void,
 ) -> FileResult {
     run(report, progress, context, |report| update_related(&lime.path()?, &supplied.path()?, report))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_renew(
+    database: Utf8,
+    supplied: Utf8,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| renew_model(&database.path()?, &supplied.path()?, report))
 }
 
 #[unsafe(no_mangle)]

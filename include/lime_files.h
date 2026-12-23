@@ -109,6 +109,18 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
 LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
+/* Replace the supplied model rows of `database` with the rows of `supplied`, the newer database from the
+ * installation. `database` has the model in the table `ngram`. A database with learning only does not need this
+ * function. The function works if the number `ngram_data` in `metadata` of `supplied` is larger.
+ * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
+ * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
+ *   away ("kept-for-user" in the report).
+ * - If both databases have the table `related`, it changes as in lime_related_update.
+ * - The change has many short transactions. After an error or a stop, the rule for private copies does not apply:
+ *   `database` is usable, with old and new scores, and the next call continues.
+ * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
+LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
+
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
  * `output` must not exist. The package is not encrypted. */
 LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,

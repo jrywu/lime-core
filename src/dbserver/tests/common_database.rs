@@ -32,8 +32,8 @@ fn read(file: &Path) -> (Manifest, String) {
 fn a_package_of_the_common_database() {
     let first = upgraded(&[("天氣", 40)]);
     sql(&first.path("data/lime.db"), "UPDATE cj SET score=6 WHERE word='冐'");
-    // The upgraded profile still has the old model rows.
-    assert_eq!(common::ngram_data(&open(&first.path("data/lime.db"))), Ok(0));
+    // The upgraded profile has the number of the seed.
+    assert_eq!(common::ngram_data(&open(&first.path("data/lime.db"))), Ok(2));
     sql(&first.path("data/lime.db"), "UPDATE metadata SET value='7' WHERE key='ngram_data'");
     let file = first.path("one.limedb");
     first.backup(&file).0.unwrap();

@@ -231,6 +231,12 @@ impl Base {
         Ok(exists(db, schema, TABLE)? && carried(db, schema)? == self.list)
     }
 
+    /// The database has no list, and its first rows are these supplied rows.
+    pub fn is_numbered(&self, db: &Connection, schema: &str) -> Result<bool> {
+        let rows = self.list.as_ref().map(|list| list.rows);
+        Ok(!exists(db, schema, TABLE)? && common::related_rows(db, schema)?.map(|rows| rows.max(0) as u64) == rows)
+    }
+
     fn kind(&self, id: i32, first: &str, second: &str, base: i64) -> Kind {
         let equal = |found: &[(u64, i64)]| found.iter().any(|entry| entry.1 == base.max(0));
         let found = self.list.as_ref().map_or(&[][..], |list| list.find(first, second));

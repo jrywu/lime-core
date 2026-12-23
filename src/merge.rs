@@ -115,6 +115,7 @@ fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
 
 const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
+
 /// Attach the database of the package. A transaction cannot do this.
 pub fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
     let path: Vec<_> = path.encode_utf16().collect();
@@ -735,11 +736,27 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
 /// Replace the supplied rows of `related` in the database `lime` with the rows of `supplied`. The new rows are the
 /// target of a merge in memory, and the old table is its source. Then the result replaces the old table in one
 /// transaction. The other tables do not change.
+///
+/// The merge needs most of the time, and other processes can write during it. If one of them changed `related`, the
+/// merge starts again. The third merge is in the transaction.
 pub fn update_related(lime: &str, supplied: &str) -> Result<Option<Line>> {
+    for _ in 0..2 {
+        match replace_pairs(lime, supplied, false) {
+            Err(5) => {}
+            result => return result,
+        }
+    }
+    replace_pairs(lime, supplied, true)
+}
+
+/// Return error 5 if another process changed `related` during the merge.
+fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line>> {
     tell(Phase::Tables, 0, 1)?;
     let mut db = Connection::create(":memory:")?;
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
     db.watch();
     run(&db, "CREATE TABLE main.related(_id INTEGER PRIMARY KEY, pword, cword, score INTEGER, basescore INTEGER)")?;
     attach(&db, "new", supplied)?;
@@ -753,24 +770,32 @@ pub fn update_related(lime: &str, supplied: &str) -> Result<Option<Line>> {
     )?;
     run(&db, "CREATE INDEX main.pair ON related(pword,cword)")?;
     run(&db, "DETACH DATABASE new")?;
-    attach(&db, "pack", lime)?;
-    let known = common::pair_scores(&db, "pack")?.is_some_and(|names| names == ["score", "basescore"]);
-    if !known || !has(&db, "pack", "related", &["_id"])? || !filled(&db, "main", "related")? {
+    attach(&db, "live", lime)?;
+    let known = common::pair_scores(&db, "live")?.is_some_and(|names| names == ["score", "basescore"]);
+    if !known || !has(&db, "live", "related", &["_id"])? || !filled(&db, "main", "related")? {
         return Ok(None);
     }
+    // The merge reads a copy. A long read of the live database would stop the learning and then the keys.
+    attach(&db, "pack", ":memory:")?;
+    run(&db, "CREATE TABLE pack.related(_id INTEGER PRIMARY KEY, pword, cword, score, basescore)")?;
     let own = Base::all(&db, "main")?;
     let mut line = Line::new("related", Outcome::Replaced);
-    db.write(|db| {
-        let pack = Base::find(db, "pack")?.and(&own);
+    // Return false if the table has these rows already.
+    let mut prepare = |db: &mut Connection| -> Result<bool> {
+        run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
+        run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
+        let pack = Base::find(db, "live")?.and(&own);
         let merged = merge_related(db, &pack, &own)?;
         (line.left, line.notes) = (merged.left, merged.notes);
         let pairs = |schema: &str| format!("SELECT pword,cword FROM {schema}.related");
         line.added = count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", pairs("main"), pairs("pack")))?;
         let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
         let other = |a: &str, b: &str| count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", rows(a), rows(b)));
-        if other("main", "pack")? + other("pack", "main")? == 0 && own.is_in(db, "pack")? {
+        // Without a list, the number of supplied rows is sufficient while the user edited none of them.
+        let equal = other("main", "pack")? + other("pack", "main")? == 0;
+        if equal && (own.is_in(db, "live")? || own.is_numbered(db, "live")?) {
             line.outcome = Outcome::Merged;
-            return Ok(());
+            return Ok(false);
         }
         line.changed = count(
             db,
@@ -778,9 +803,29 @@ pub fn update_related(lime: &str, supplied: &str) -> Result<Option<Line>> {
             AND NOT EXISTS(SELECT 1 FROM pack.related AS o WHERE o.pword=n.pword AND o.cword=n.cword
                 AND coalesce(o.score,0)=n.score AND coalesce(o.basescore,0)=n.basescore)",
         )?;
-        run(db, "DELETE FROM pack.related")?;
-        run(db, &format!("INSERT INTO pack.related(_id,pword,cword,score,basescore) {} ORDER BY _id", rows("main")))?;
-        own.write(db, "pack")
+        Ok(true)
+    };
+    let different = locked || prepare(&mut db)?;
+    if !different {
+        tell(Phase::Tables, 1, 1)?;
+        return Ok(Some(line));
+    }
+    #[cfg(test)]
+    crate::renew::tests::step("pairs");
+    db.write(|db| {
+        if locked && !prepare(db)? {
+            return Ok(());
+        }
+        let same = "SELECT (SELECT count(*) FROM pack.related)=(SELECT count(*) FROM live.related) AND NOT EXISTS(
+            SELECT 1 FROM live.related AS l LEFT JOIN pack.related AS p ON p._id=l._id WHERE p._id IS NULL
+            OR p.pword IS NOT l.pword OR p.cword IS NOT l.cword OR p.score IS NOT l.score OR p.basescore IS NOT l.basescore)";
+        if !locked && count(db, same)? == 0 {
+            return Err(5);
+        }
+        let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
+        run(db, "DELETE FROM live.related")?;
+        run(db, &format!("INSERT INTO live.related(_id,pword,cword,score,basescore) {} ORDER BY _id", rows("main")))?;
+        own.write(db, "live")
     })?;
     tell(Phase::Tables, 1, 1)?;
     Ok(Some(line))

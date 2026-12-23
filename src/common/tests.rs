@@ -49,7 +49,14 @@ impl Files {
     }
 }
 
+/// `ngram_data` after the complete upgrade. A build without `backup` only adds the tables.
+const NEW_ROWS: &str = if cfg!(feature = "backup") { "2" } else { "0" };
+
 fn check(live: &str) {
+    check_rows(live, NEW_ROWS);
+}
+
+fn check_rows(live: &str, ngram_data: &str) {
     let db = open(live);
     assert!(is_common(&db).unwrap());
     assert_eq!(rows(&db, "PRAGMA integrity_check"), ["ok"]);
@@ -61,7 +68,7 @@ fn check(live: &str) {
     let learned = "SELECT context,word,userscore,customorder FROM ngram WHERE userscore>0 ORDER BY word";
     assert_eq!(rows(&db, learned), ["|天|7|~", "@wu0|添|2|~", "|自己的詞|3|1"]);
     assert_eq!(rows(&db, "SELECT basescore FROM ngram WHERE context='~天'"), ["-4.0"]);
-    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["4", "3", "0", "2"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["4", "3", ngram_data, "2"]);
 }
 
 #[test]
@@ -170,7 +177,40 @@ fn simultaneous_upgrades_make_one_change() {
         tasks.into_iter().map(|t| t.join().unwrap()).collect()
     });
     assert_eq!(results.iter().filter(|r| **r == Ok(true)).count(), 1, "{results:?}");
-    check(&files.live);
+    check_rows(&files.live, "0");
+}
+
+/// The second program gets error 5 or finds nothing to do. Both try again until the end.
+#[cfg(feature = "backup")]
+#[test]
+fn each_version_gets_the_new_model_rows() {
+    for version in [1, 2, 3, 105] {
+        let files = Files::new(version.min(3));
+        if version == 105 {
+            assert_eq!(upgrade_private(&files.live, &files.seed), Ok(true));
+        }
+        run(&open(&files.live), "INSERT INTO ngram VALUES('','舊',-9,0,NULL)").unwrap();
+        run(&open(&files.seed), "INSERT INTO ngram VALUES('','新',-5,0,NULL)").unwrap();
+        run(&open(&files.seed), "UPDATE ngram SET basescore=-2 WHERE word='天氣'").unwrap();
+        let changes: usize = std::thread::scope(|scope| {
+            let task = || {
+                (0..500).find_map(|_| match files.upgrade() {
+                    Err(5) => {
+                        std::thread::sleep(Duration::from_millis(20));
+                        None
+                    }
+                    result => Some(usize::from(result.unwrap())),
+                })
+            };
+            let tasks: Vec<_> = (0..4).map(|_| scope.spawn(task)).collect();
+            tasks.into_iter().map(|t| t.join().unwrap().unwrap()).sum()
+        });
+        assert_eq!(changes, 1, "version {version}");
+        let supplied = "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL ORDER BY 1,2";
+        assert_eq!(rows(&open(&files.live), supplied), rows(&open(&files.seed), supplied), "version {version}");
+        assert_eq!(rows(&open(&files.live), "SELECT basescore,userscore FROM ngram WHERE word='天'"), ["~|7", "-1.0|0"]);
+        assert!(!exists(&open(&files.live), "main", "lime_related_base").unwrap());
+    }
 }
 
 #[test]

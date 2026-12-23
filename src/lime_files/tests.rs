@@ -383,6 +383,36 @@ fn the_real_supplied_pairs() {
 }
 
 #[test]
+fn a_new_model_for_a_database_with_the_model() {
+    let f = Fixture::new();
+    let renew = |seen: &mut Seen, supplied: &str| {
+        let supplied = f.path(supplied);
+        f.call(seen, |p, c| unsafe { lime_model_renew(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c) })
+    };
+    f.package();
+    // LIME without a model
+    assert_eq!(renew(&mut Seen::default(), "dime.db"), OK);
+    sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
+    assert_eq!(renew(&mut Seen::default(), "dime.db").code, Code::OtherSchema as i32);
+    fs::copy(f.path("dime.db"), f.path("lime.db")).unwrap();
+    for sql in ["UPDATE ngram SET userscore=0,basescore=-3 WHERE word='天氣'", "DELETE FROM ngram WHERE word='供應'",
+        "UPDATE metadata SET value='3' WHERE key='ngram_data'"] {
+        sql_run(&f.open("dime.db"), sql).unwrap();
+    }
+    assert_eq!(renew(&mut Seen { stop_after: Some(0), ..Default::default() }, "dime.db").code, Code::Cancelled as i32);
+    let mut seen = Seen::default();
+    assert_eq!(renew(&mut seen, "dime.db"), OK);
+    assert_eq!(seen.lines, ["5 0 ngram 0/1/0 replaced removed=1"]);
+    let db = f.open("lime.db");
+    assert_eq!(crate::fixture::rows(&db, "SELECT word,basescore,userscore FROM ngram"), ["天氣|-3.0|7"]);
+    drop(db);
+    let mut seen = Seen::default();
+    assert_eq!(renew(&mut seen, "dime.db"), OK);
+    assert!(seen.lines.is_empty());
+    assert_eq!(renew(&mut seen, "lime.db").code, Code::Argument as i32);
+}
+
+#[test]
 fn write_a_package_that_dime_can_read() {
     let f = Fixture::new();
     fs::write(f.path("prefs.json"), b"{}").unwrap();

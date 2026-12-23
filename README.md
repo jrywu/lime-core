@@ -44,7 +44,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
-| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_merge_files`, `lime_related_update`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
+| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
@@ -63,9 +63,16 @@ The key `generation` in the table `metadata` is an integer. A restore and an imp
 
 ### Common database
 
-A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. `ngram_data` is the version of the supplied model rows. An upgrade does not replace these rows, so an upgraded database keeps its number or gets 0. The number 105 alone does not show that a database has a model.
+A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. `ngram_data` is the version of the supplied model rows. The number 105 alone does not show that a database has a model.
 
-`lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. All changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
+`lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. These changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
+
+Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a larger number, it replaces the supplied rows of `ngram` and `related`. This part needs the feature `backup`. The function `lime_model_renew` in `lime_files.h` does the same for LIME.
+
+- A supplied row has a value in `basescore`. The step never changes `userscore` and `customorder`.
+- A row that the new model does not have goes away. If the user has data for this row, only the value in `basescore` goes away.
+- The step compares 4,000 rows at a time without a write lock, and then writes the differences in one short transaction. A stop leaves a mix of old and new scores. The next call continues, because `ngram_data` changes at the end.
+- With 509,252 old and 618,487 new rows and 93,301 pairs, it took 5 to 6 seconds on one PC. The longest write transaction for `ngram` had about 30 ms. The longest wait was 63 ms for a read and 171 ms for learning. A slow disk was not measured.
 
 [scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file. [scripts/build_scj_scores.py](scripts/build_scj_scores.py) makes `src/merge/scj_scores.bin`.
 

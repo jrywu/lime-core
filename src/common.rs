@@ -246,10 +246,11 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
     create(db, |_| Ok(()))
 }
 
-/// Upgrade a personal database. Return false if it is a common database already.
+/// Upgrade a personal database: add the missing tables, and then replace the supplied model rows if the seed has a
+/// larger `ngram_data`. Return false if there was nothing to do.
 ///
-/// All changes are in one transaction, so a failure keeps the old database. The caller tries again
-/// later. Error 5 means that another maintenance task is active. Do not call this function from the
+/// The tables come in one transaction, and `renew` explains the second part. After a failure or a stop, the
+/// database is usable, and the caller tries again later. Error 5 means that another maintenance task is active. Do not call this function from the
 /// thread that handles keys.
 #[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
@@ -257,10 +258,18 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     let Ok(Some(_lock)) = maintenance::lock(folder, Duration::from_millis(30)) else {
         return Err(5);
     };
-    upgrade_private(path, seed)
+    let tables = upgrade_private(path, seed);
+    // A build without this feature has no code for the pairs of `related`.
+    #[cfg(feature = "backup")]
+    if (tables.is_ok() || tables == Err(14)) && Path::new(seed).is_file() {
+        // A supplied database without the LIME tables can have a newer model too.
+        let rows = crate::renew::renew(path, seed)?.is_some();
+        return if rows { Ok(true) } else { tables };
+    }
+    tables
 }
 
-/// The same upgrade for a file that no other process uses, or for a caller with the lock.
+/// Add the missing tables only. The caller has the lock, or no other process uses the file.
 #[cfg(windows)]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     let mut db = Connection::open(path, false)?;

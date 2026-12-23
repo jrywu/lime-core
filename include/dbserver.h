@@ -67,6 +67,7 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     only-in-lime-table: the rows are in lime_cj, lime_cj5, or lime_dayi, and not in the table of DIME.
 //     windows-table: the rows are from the Windows Dayi table.
 //     supplied-pairs: pairs of the supplied LIME table without learning.
+//     removed, kept-for-user: supplied rows that a new model does not have. Only lime_model_renew uses these words.
 //     larger-score: the target keeps its larger score. The package has a lower score for the same row.
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
 // A LIME package can have the rollback journal of a change that LIME did not complete. The line of this file says:

@@ -13,9 +13,13 @@ struct Row { Text word; Entry entry; };
 
 extern "C" {
 Model* lime_model_open(Text file, Text seed, int readOnly, int firstUse);
-// Add the LIME tables to a personal database. Returns 0 after a failure, 1 if the database has them, and
-// 2 after an upgrade. A failure keeps the old database, so try again later. Open models can stay open.
-// Call this function from a worker, because it can take longer than one key press.
+// Upgrade a personal database. First add the LIME tables in one transaction. Then, if `ngram_data` in the metadata of
+// the seed is larger, replace the supplied rows of `ngram` and `related`. All data of the user stays. Returns 0 after
+// a failure, 1 if there was nothing to do, and 2 after a change.
+// The second part has many short transactions and needs about 6 seconds for a new model. A key can read and learn
+// during this time. A failure or a stop leaves a usable database with old and new scores, and the next call
+// continues. So call this function at each start and after each restore, from a worker. Open models can stay open.
+// Only one process works. The others get 0 and try again later. The second part needs the Cargo feature "backup".
 int lime_model_upgrade(Text file, Text seed);
 void lime_model_close(Model*);
 int lime_model_valid(Model*);

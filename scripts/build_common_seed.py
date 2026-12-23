@@ -55,14 +55,17 @@ def tables(db):
     return {name for name in names if not name.startswith(('sqlite_', 'emoji_fts'))}
 
 
-def check_model(db):
+def check_model(db, ngram_data):
     if one(db, 'PRAGMA user_version') != 3 or one(db, "SELECT value FROM metadata WHERE key='model'") != '3':
         raise ValueError('the model does not have the version 3')
     if tables(db) != {'ngram', 'metadata'}:
         raise ValueError('the model has other tables')
     if one(db, 'SELECT count(*) FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL'):
         raise ValueError('the model has learned words')
-    if one(db, 'SELECT count(*) FROM metadata') != 1:
+    metadata = dict(db.execute("SELECT key,value FROM metadata WHERE key<>'model'"))
+    if metadata.pop('ngram_data', str(ngram_data)) != str(ngram_data):
+        raise ValueError('the model has another ngram_data')
+    if metadata:
         raise ValueError('the model has other metadata')
 
 
@@ -151,7 +154,7 @@ def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5
     source = sqlite3.connect(f'{model.resolve().as_uri()}?mode=ro', uri=True)
     db = sqlite3.connect('file::memory:', uri=True)
     try:
-        check_model(source)
+        check_model(source, ngram_data)
         source.backup(db)
         db.isolation_level = None
         db.execute('BEGIN')
@@ -169,7 +172,7 @@ def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5
         for sql in late:
             db.execute(sql)
         db.execute("INSERT INTO metadata VALUES('ngram_schema','3')")
-        db.execute("INSERT INTO metadata VALUES('ngram_data',?)", (str(ngram_data),))
+        db.execute("INSERT OR REPLACE INTO metadata VALUES('ngram_data',?)", (str(ngram_data),))
         # The merge identifies the pairs of the user with this number.
         db.execute("INSERT INTO metadata SELECT 'related_rows',count(*) FROM related")
         db.execute(f'PRAGMA user_version={VERSION}')

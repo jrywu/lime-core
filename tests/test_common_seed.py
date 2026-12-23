@@ -101,8 +101,14 @@ class Seed(unittest.TestCase):
         # The trial version has no table related and no number.
         self.build(number=1, previous=self.folder / 'model.db')
 
+    def test_model_with_its_own_number(self):
+        self.run_sql('model.db', "INSERT INTO metadata VALUES('ngram_data','2')")
+        self.refuse(number=1)
+        self.assertEqual(self.rows(self.build(number=2), "SELECT value FROM metadata WHERE key='ngram_data'"), [('2',)])
+
     def test_refused_models(self):
-        for sql in ("INSERT INTO ngram VALUES('','我的詞',NULL,1,NULL)", 'CREATE TABLE dayi(x)', 'PRAGMA user_version=2'):
+        for sql in ("INSERT INTO ngram VALUES('','我的詞',NULL,1,NULL)", 'CREATE TABLE dayi(x)', 'PRAGMA user_version=2',
+                    "INSERT INTO metadata VALUES('generation','1')"):
             with self.subTest(sql):
                 self.setUp()
                 self.run_sql('model.db', sql)
