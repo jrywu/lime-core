@@ -11,7 +11,7 @@
 //! A build without the feature `backup` cannot identify the pairs of the user in `related`, because the list of the
 //! supplied pairs needs a hash. Only a merge makes such a list. If a database has it, this build leaves `related` for a
 //! build with the feature, and `related_data` in `metadata` keeps the old number of these rows.
-use crate::common::{self, NGRAM_SCHEMA, VERSION, attach, changed, count, run};
+use crate::common::{self, NGRAM_SCHEMA, VERSION, attach_read_only, changed, count, run};
 #[cfg(feature = "backup")]
 use crate::merge::{self, Line, Outcome};
 use crate::sqlite::{Connection, Result};
@@ -24,6 +24,14 @@ const PART: usize = 4000;
 /// Other processes get the database between two parts. A key waits 30 ms for a lock, and SQLite tries again after at
 /// most 10 ms at the start of this time.
 const PAUSE: Duration = Duration::from_millis(15);
+/// On a slow disk, a write locks the database for a longer time. The pause is two times as long as the last write, so
+/// other processes can use the database most of the time. The limit keeps the sum of all pauses below about two
+/// minutes, because a model has about 115 parts.
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
+
+fn pause_after(write: Duration, shortest: Duration) -> Duration {
+    (write * 2).min(LONGEST_PAUSE).max(shortest)
+}
 
 /// The result of one step, in rows
 #[derive(Debug, Default)]
@@ -105,7 +113,7 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
     let db = Connection::open(path, read_only)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
-    attach(&db, "seed", seed)?;
+    attach_read_only(&db, "seed", seed)?;
     let (new, old) = (number(&db, "seed", "ngram_data")?, number(&db, "main", "ngram_data")?);
     // An earlier step without the feature `backup` can have left the pairs.
     let left = count(&db, "SELECT count(*) FROM main.metadata WHERE key='related_data'");
@@ -119,6 +127,13 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
 pub fn needed(path: &str, seed: &str) -> Result<bool> {
     let (_, work) = open(path, seed, true)?;
     Ok(work.ngram || work.pairs)
+}
+
+/// Both databases have a model of the current form.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn usable(path: &str, seed: &str) -> Result<bool> {
+    let (db, _) = open(path, seed, true)?;
+    Ok(has_model(&db, "seed")? && has_model(&db, "main")?)
 }
 
 /// Replace the supplied rows of `path` if `seed` has a larger `ngram_data`. Return `None` if there is nothing to do.
@@ -135,11 +150,14 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<O
     db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
     // Other processes can read until the commit, because no page goes to the file before it.
     db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
+    common::erase_deleted(&mut db)?;
     #[cfg(feature = "backup")]
     db.watch();
     if !has_model(&db, "seed")? || !has_model(&db, "main")? {
         return Err(1);
     }
+    check_seed(&mut db)?;
+    let old_free = count(&db, "PRAGMA main.freelist_count")?;
     let mut result = Renewal::default();
     if work.ngram {
         renew_ngram(&mut db, part, pause, &mut result)?;
@@ -149,6 +167,10 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<O
     if common::filled(&db, "seed", "related")? && common::exists(&db, "main", "related")? {
         left = !renew_pairs(&mut db, path, seed, part, &mut result)?;
         step("related");
+    }
+    if old_free != 0 {
+        erase_free_pages(&mut db)?;
+        step("free");
     }
     db.write(|db| {
         if left {
@@ -161,7 +183,30 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<O
         step("number");
         Ok(())
     })?;
+    // A database of LIME can have a write-ahead log. Its main file has the old pages until a checkpoint. An open read
+    // stops this work, and then a later checkpoint does it.
+    let _ = count(&db, "PRAGMA main.wal_checkpoint(TRUNCATE)");
     Ok(Some(result))
+}
+
+/// Find a damaged supplied file before the first change. This check does not find a wrong character or score.
+fn check_seed(db: &mut Connection) -> Result<()> {
+    let mut stmt = db.query(c"PRAGMA seed.integrity_check(1)", &[])?;
+    if stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "ok" { Ok(()) } else { Err(11) }
+}
+
+/// Pages that were free before this step can have old text, because an earlier version did not erase it. Use all of
+/// them for one value. The deletion then writes zeros.
+fn erase_free_pages(db: &mut Connection) -> Result<()> {
+    db.write(|db| {
+        let size = i64::from(count(db, "PRAGMA main.freelist_count")?) * i64::from(count(db, "PRAGMA main.page_size")?);
+        if size == 0 {
+            return Ok(());
+        }
+        // SQLite has a limit of 1,000,000,000 bytes for one value.
+        run(db, &format!("INSERT INTO main.metadata(key,value) VALUES('erase',zeroblob({}))", size.min(900_000_000)))?;
+        run(db, "DELETE FROM main.metadata WHERE key='erase'")
+    })
 }
 
 /// The supplied pairs are the first rows of `related`. Return their number if the table has only these rows and no
@@ -270,14 +315,15 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut R
                     AND userscore=0 AND customorder IS NULL")?;
                 Ok(())
             })?;
-            result.longest = result.longest.max(begin.elapsed());
+            let write = begin.elapsed();
+            result.longest = result.longest.max(write);
             result.changed += put;
             result.removed += removed;
             result.kept += gone - removed;
             run(db, "DELETE FROM temp.put")?;
             run(db, "DELETE FROM temp.gone")?;
             step("part");
-            std::thread::sleep(pause);
+            std::thread::sleep(pause_after(write, pause));
         }
         done += part as u64;
         match end {

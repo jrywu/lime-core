@@ -67,10 +67,12 @@ A common database has the tables of LIME version 105 and the model of DIME. Its 
 
 `lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. These changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
 
-Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a larger number, it replaces the supplied rows of `ngram` and `related`. A build without the feature `backup` does this too. But it leaves `related` if the user learned or changed a pair, or if a restore merged this table. The next call of a build with the feature replaces these rows. If there is nothing to do, the function only reads. If another process does the work, it returns 0 at once. The function `lime_model_renew` in `lime_files.h` does the same for LIME.
+Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a larger number, it replaces the supplied rows of `ngram` and `related`. A build without the feature `backup` does this too. But it leaves `related` if the user learned or changed a pair, or if a restore merged this table. The next call of a build with the feature replaces these rows. If there is nothing to do, the function only reads. If another process does the work, it returns 0 at once. It attaches the installed database for reads only, and it stops before the first change if SQLite finds damage in this file. SQLite does not find each wrong character or score. The function `lime_model_renew` in `lime_files.h` does the same for LIME.
 
 - A supplied row has a value in `basescore`. The step never changes `userscore` and `customorder`.
 - A row that the new model does not have goes away. If the user has data for this row, only the value in `basescore` goes away.
+- After each write, the step waits two times as long as the write, but at least 15 ms and at most 1 second. So other processes can use the database most of the time on a slow disk too. All pauses together need less than about two minutes.
+- SQLite writes zeros over the deleted rows (`secure_delete`). At the end, the step also overwrites the pages that were free before it. SQLite can leave a copy of a few rows in the unused part of a page. A package does not contain them, because `lime_backup_create` runs `VACUUM` on its copy.
 - The step compares 4,000 rows at a time without a write lock, and then writes the differences in one short transaction. A stop leaves a mix of old and new scores. The next call continues, because `ngram_data` changes at the end.
 - With 509,252 old and 618,487 new rows and 93,301 pairs, it took 5 to 6 seconds on one PC. The longest write transaction for `ngram` had about 30 ms. The longest wait was 63 ms for a read and 171 ms for learning. A slow disk was not measured.
 
@@ -78,7 +80,7 @@ Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a
 
 ### Maintenance lock
 
-The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. The holder opens it without sharing. Windows deletes it when the process ends. Reads and learning do not use this lock. `lime_model_dayi_store` returns 0 if another task holds the lock.
+The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. The holder opens it without sharing. Windows deletes it when the process ends. Reads and learning do not use this lock. `lime_model_upgrade` also holds the file `database-update.lock`. A backup or a restore waits 5 seconds for the lock, and 15 seconds more during such an update. Then it returns `Updating`, and the user can try again after one minute. `lime_model_dayi_store` returns 0 if another task holds the lock.
 
 ### Backup and restore
 

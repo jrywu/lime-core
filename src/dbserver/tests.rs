@@ -697,6 +697,59 @@ fn busy_files_and_the_lock() {
 }
 
 #[test]
+fn a_task_during_an_update_of_the_database() {
+    let computer = Computer::new(&[("天氣", 3)]);
+    let (file, data) = (computer.path("one.limedb"), computer.path("data"));
+    computer.backup(&file).0.unwrap();
+    let state = computer.state();
+    // The update needs more time than the task waits.
+    let held = (lock(&data, Duration::ZERO).unwrap(), crate::maintenance::mark_update(&data));
+    assert!(held.1.is_some());
+    std::thread::scope(|scope| {
+        let backup = scope.spawn(|| code(computer.backup(&computer.path("two.limedb")).0));
+        let restore = scope.spawn(|| code(computer.restore(&file).0));
+        assert_eq!((backup.join().unwrap(), restore.join().unwrap()), (Code::Updating, Code::Updating));
+    });
+    assert_eq!(Code::Updating as i32, 21);
+    // The update is ready in the additional time.
+    std::thread::scope(|scope| {
+        let backup = scope.spawn(|| computer.backup(&computer.path("two.limedb")).0);
+        std::thread::sleep(LOCK_WAIT + UPDATE_WAIT / 3);
+        drop(held);
+        backup.join().unwrap().unwrap();
+    });
+    assert_eq!(computer.state(), state);
+    // A mark that stayed after a power failure
+    fs::write(data.join("database-update.lock"), b"").unwrap();
+    assert!(!updating(&data));
+    assert!(!data.join("database-update.lock").exists());
+}
+
+/// SQLite copies complete pages, also with the deleted rows.
+#[test]
+fn a_package_does_not_contain_deleted_rows() {
+    let computer = Computer::new(&[("天氣", 3)]);
+    let live = computer.path("data/lime.db");
+    let find = |data: &[u8]| data.windows(12).filter(|w| w == b"deleted-word").count();
+    for sql in [
+        c"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000) INSERT INTO ngram SELECT '','deleted-word'||i,-9,0,NULL FROM n",
+        c"DELETE FROM ngram WHERE word LIKE 'deleted%'",
+    ] {
+        open(&live).execute(sql, &[]).unwrap();
+    }
+    assert!(find(&fs::read(&live).unwrap()) > 2000);
+    let file = computer.path("one.limedb");
+    computer.backup(&file).0.unwrap();
+    let reader = Reader::open(File::open(&file).unwrap()).unwrap();
+    let mut data = Vec::new();
+    reader.extract(reader.entries.iter().find(|e| e.name == DATABASE).unwrap(), &mut data).unwrap();
+    assert_eq!(find(&data), 0);
+    computer.restore(&file).0.unwrap();
+    assert_eq!(computer.uses("天氣"), 3);
+    assert_eq!(find(&fs::read(&live).unwrap()), 0);
+}
+
+#[test]
 fn a_damaged_live_database_can_be_restored() {
     let computer = Computer::new(&[("天氣", 40)]);
     let file = computer.path("one.limedb");

@@ -5,7 +5,7 @@ use crate::common;
 use crate::converter;
 pub use crate::failure::{Code, Failure, Result, fail};
 use crate::files::{self, Identity};
-use crate::maintenance::{Lock, lock};
+use crate::maintenance::{Lock, lock, updating};
 use crate::merge::{self, Learned, Line, Outcome, Target};
 use crate::model::{self, Model};
 use crate::package::{self, Manifest, Reader, Writer};
@@ -82,6 +82,8 @@ const MAX_FILE: u64 = 256 << 20;
 /// The number of safety backups after a successful restore.
 const SAFETY_BACKUPS: usize = 5;
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// The additional wait for an update of the database. On a usual disk, the update is ready after this time.
+const UPDATE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const BUSY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
 /// The time for other tasks to release a database. A test can select a longer time for its child process.
@@ -106,9 +108,15 @@ impl Profile {
 
     fn lock(&self) -> Result<Lock> {
         fs::create_dir_all(self.folder())?;
-        match lock(self.folder(), LOCK_WAIT)? {
+        if let Some(lock) = lock(self.folder(), LOCK_WAIT)? {
+            return Ok(lock);
+        }
+        if !updating(self.folder()) {
+            return fail(Code::Busy, "maintenance");
+        }
+        match lock(self.folder(), UPDATE_WAIT)? {
             Some(lock) => Ok(lock),
-            None => fail(Code::Busy, "maintenance"),
+            None => fail(Code::Updating, "maintenance"),
         }
     }
 
@@ -328,7 +336,13 @@ fn copy_live(
     let mut copy = Connection::create(text(target)?)?;
     copy_database(&source, &mut copy)?;
     match inspect(&mut copy) {
-        Ok(version) => Ok(Some((version, true))),
+        Ok(version) => {
+            // The copy also has the deleted rows of the live database. The package must not contain their text.
+            match copy.execute(c"VACUUM", &[]) {
+                Err(e) if e & 255 == 13 => return Err(e.into()),
+                _ => Ok(Some((version, true))),
+            }
+        }
         Err(e) if exact => fail(Code::Damaged, &e.detail),
         Err(_) => Ok(Some((copy.number(c"PRAGMA user_version").unwrap_or(0), false))),
     }

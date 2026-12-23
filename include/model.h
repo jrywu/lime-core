@@ -16,8 +16,10 @@ Model* lime_model_open(Text file, Text seed, int readOnly, int firstUse);
 // Upgrade a personal database. First add the LIME tables in one transaction. Then, if `ngram_data` in the metadata of
 // the seed is larger, replace the supplied rows of `ngram` and `related`. All data of the user stays. Returns 0 after
 // a failure, 1 if there was nothing to do, and 2 after a change.
-// The second part has many short transactions and needs about 6 seconds for a new model. A key can read and learn
-// during this time. A failure or a stop leaves a usable database with old and new scores, and the next call
+// The second part has many short transactions and needs about 6 seconds for a new model. After each write, it waits
+// two times as long as the write, but at most 1 second. So it needs some minutes on a slow disk. A key can read and
+// learn during this time. The text of the old supplied rows does not stay in the file, except for single copies in
+// unused parts of pages. A backup does not contain these copies. A failure or a stop leaves a usable database with old and new scores, and the next call
 // continues. So call this function at each start and after each restore, from a worker. Open models can stay open.
 // Only one process works. The others get 0 at once and try again later. If there is nothing to do, the function only
 // reads. A process that cannot write, for example in an app container, gets 0 and must not call it.

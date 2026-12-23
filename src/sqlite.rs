@@ -167,7 +167,7 @@ pub struct Connection {
 
 impl Connection {
     pub fn open(path: &str, read_only: bool) -> Result<Self> {
-        // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create a blank database.
+        // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create an empty database.
         Self::with_flags(path, if read_only { 1 } else { 2 })
     }
 
@@ -181,7 +181,8 @@ impl Connection {
         let api = Api::load()?;
         let path = CString::new(path).map_err(|_| 14)?;
         let mut db = null_mut();
-        let rc = unsafe { (api.open_v2)(path.as_ptr(), &mut db, flags, null()) };
+        // SQLITE_OPEN_URI permits a mode in the name of an attached file. No path of a host starts with "file:".
+        let rc = unsafe { (api.open_v2)(path.as_ptr(), &mut db, flags | 0x40, null()) };
         let connection = Self {
             api,
             db,

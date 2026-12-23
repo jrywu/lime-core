@@ -766,6 +766,7 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
     run(&db, "CREATE INDEX main.pair ON related(pword,cword)")?;
     run(&db, "DETACH DATABASE new")?;
     attach(&db, "live", lime)?;
+    common::erase_deleted(&mut db)?;
     let known = common::pair_scores(&db, "live")?.is_some_and(|names| names == ["score", "basescore"]);
     if !known || !has(&db, "live", "related", &["_id"])? || !filled(&db, "main", "related")? {
         return Ok(None);

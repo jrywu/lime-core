@@ -19,7 +19,7 @@ pub fn step(name: &str) {
 }
 
 /// Run `hook` at each step of this thread.
-fn with_hook<T>(hook: impl FnMut(&str) + 'static, work: impl FnOnce() -> T) -> T {
+pub(crate) fn with_hook<T>(hook: impl FnMut(&str) + 'static, work: impl FnOnce() -> T) -> T {
     HOOK.replace(Some(Box::new(hook)));
     let result = work();
     HOOK.take();
@@ -213,6 +213,133 @@ fn a_later_build_replaces_the_pairs_that_stayed() {
 }
 
 #[test]
+fn the_pause_follows_the_last_write() {
+    let ms = Duration::from_millis;
+    assert_eq!(pause_after(ms(2), PAUSE), ms(15));
+    assert_eq!(pause_after(ms(30), PAUSE), ms(60));
+    assert_eq!(pause_after(ms(400), PAUSE), ms(800));
+    assert_eq!(pause_after(ms(3000), PAUSE), ms(1000));
+}
+
+/// The number of these texts in the bytes of a file
+fn found(path: &str, texts: impl Iterator<Item = String>) -> usize {
+    let data = fs::read(path).unwrap();
+    // Each text has 25 bytes or more, so a set of the parts is faster than a search for each text.
+    let parts: std::collections::HashSet<_> = data.windows(24).filter(|part| part.starts_with(b"old-")).collect();
+    texts.filter(|text| parts.contains(&text.as_bytes()[..24])).count()
+}
+
+/// Fill the database with supplied rows that the new model does not have. Rows of an earlier version are in its free
+/// pages.
+fn with_old_text(files: &Files) {
+    let db = open(&files.old);
+    let numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<6000)";
+    for sql in [
+        "CREATE TABLE earlier(x)".to_string(),
+        format!("INSERT INTO earlier {numbers} SELECT printf('old-free-%06d-----------', i) FROM n"),
+        format!("INSERT INTO ngram {numbers} SELECT '',printf('old-word-%06d-----------', i),-9,0,NULL FROM n"),
+        format!("INSERT INTO related(_id,pword,cword,score,basescore) {numbers} SELECT i+10,'x',printf('old-pair-%06d-----------', i),0,5 FROM n"),
+        "UPDATE metadata SET value='6010' WHERE key='related_rows'".to_string(),
+        "UPDATE ngram SET userscore=1 WHERE word LIKE 'old-word-000007%'".to_string(),
+        "DROP TABLE earlier".to_string(),
+    ] {
+        run(&db, &sql).unwrap();
+    }
+}
+
+fn old_texts(kind: &'static str) -> impl Iterator<Item = String> {
+    (1..=6000).map(move |i| format!("old-{kind}-{i:06}-----------"))
+}
+
+#[test]
+fn the_text_of_old_supplied_rows_does_not_stay_in_the_file() {
+    // With a used pair, only a build with `backup` can replace the pairs.
+    for (log, used) in [(false, false), (true, false), (false, cfg!(feature = "backup"))] {
+        let files = Files::new();
+        only_supplied_pairs(&files);
+        with_old_text(&files);
+        run(&open(&files.old), &format!("UPDATE related SET score={} WHERE _id=11", i32::from(used))).unwrap();
+        for kind in ["free", "word", "pair"] {
+            assert!(found(&files.old, old_texts(kind)) > 5900, "{kind}");
+        }
+        if log {
+            assert_eq!(rows(&open(&files.old), "PRAGMA journal_mode=WAL"), ["wal"]);
+        }
+        // This connection keeps the write-ahead log.
+        let reader = open(&files.old);
+        count(&reader, "SELECT count(*) FROM ngram").unwrap();
+        files.renew(1000).unwrap().unwrap();
+        for file in [files.old.clone(), format!("{}-wal", files.old), format!("{}-journal", files.old)] {
+            if Path::new(&file).exists() {
+                assert_eq!(found(&file, old_texts("free")), 0, "{file}");
+                assert!(found(&file, old_texts("pair")) < 10, "{file}");
+                // The row with a use belongs to the user. SQLite can also leave a copy of a few keys in the unused part
+                // of a page that is in use.
+                assert!(found(&file, old_texts("word")) < 10, "{file}");
+            }
+        }
+        let db = open(&files.old);
+        assert_eq!(rows(&db, "SELECT userscore,basescore FROM ngram WHERE word LIKE 'old%'"), ["1|~"]);
+        assert_eq!(rows(&db, "SELECT count(*) FROM metadata WHERE key='erase'"), ["0"]);
+        assert_eq!(rows(&db, "PRAGMA integrity_check"), ["ok"]);
+    }
+}
+
+#[test]
+fn a_damaged_supplied_file_changes_nothing() {
+    let files = Files::new();
+    run(&open(&files.new), "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900)
+        INSERT INTO ngram SELECT '','詞'||i,-9,0,NULL FROM n").unwrap();
+    let root = count(&open(&files.new), "SELECT rootpage FROM sqlite_schema WHERE name='ngram'").unwrap();
+    let mut data = fs::read(&files.new).unwrap();
+    // A wrong character that changes the order of the keys. A read of the rows does not find it.
+    let mut wrong = data.clone();
+    let text = "詞505".as_bytes();
+    let places: Vec<_> = (0..data.len() - text.len()).filter(|&i| data[i..].starts_with(text)).collect();
+    places.iter().for_each(|i| wrong[i + 3] = b'8');
+    fs::write(&files.new, wrong).unwrap();
+    let before = fs::read(&files.old).unwrap();
+    assert_eq!(files.renew(2).map(|_| ()).map_err(|e| e & 255), Err(11));
+    assert!(fs::read(&files.old).unwrap() == before);
+    // The row pointers of the root page of `ngram`
+    let start = (root as usize - 1) * 4096 + 12;
+    data[start..start + 8].fill(0);
+    fs::write(&files.new, data).unwrap();
+    assert_eq!(files.renew(2).map(|_| ()).map_err(|e| e & 255), Err(11));
+    assert!(fs::read(&files.old).unwrap() == before);
+}
+
+/// A write transaction must not lock the supplied file, and no second journal can stay.
+#[test]
+fn the_supplied_file_is_only_open_for_reads() {
+    let files = Files::new();
+    let new = files.new.clone();
+    let hook = move |name: &str| {
+        if name == "number" {
+            let db = open(&new);
+            run(&db, "BEGIN IMMEDIATE").unwrap();
+            run(&db, "ROLLBACK").unwrap();
+        }
+    };
+    with_hook(hook, || files.renew(2)).unwrap().unwrap();
+    files.check();
+}
+
+/// These characters have a meaning in the name of an attached file.
+#[test]
+fn a_supplied_file_can_have_each_name() {
+    let files = Files::new();
+    let folder = Path::new(&files.new).parent().unwrap().join("a#b%20c 詞&mode=rw");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("50%#seed.db").to_str().unwrap().to_string();
+    fs::rename(&files.new, &path).unwrap();
+    #[cfg(windows)]
+    assert_eq!(needed(&files.old, &format!(r"\\?\{path}")), Ok(true));
+    assert!(renew(&files.old, &path).unwrap().is_some());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn only_a_newer_supplied_database_has_an_effect() {
     let files = Files::new();
     let before = fs::read(&files.old).unwrap();
@@ -308,11 +435,16 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
         return;
     }
     std::thread::scope(|scope| {
-        for stop in ["read 1", "read 2", "part 1", "part 3", "ngram 1", if cfg!(feature = "backup") { "pairs 1" } else { "part 2" }, "related 1", "number 1", "replace 1"] {
+        for stop in ["read 1", "read 2", "part 1", "part 3", "ngram 1", if cfg!(feature = "backup") { "pairs 1" } else { "part 2" }, "related 1", "number 1", "replace 1", "free 1"] {
             scope.spawn(move || {
                 let files = Files::new();
                 if stop == "replace 1" {
                     only_supplied_pairs(&files);
+                }
+                if stop == "free 1" {
+                    run(&open(&files.old), "CREATE TABLE x(y)").unwrap();
+                    run(&open(&files.old), "INSERT INTO x VALUES(zeroblob(400000))").unwrap();
+                    run(&open(&files.old), "DROP TABLE x").unwrap();
                 }
                 let pairs = rows(&open(&files.old), "related");
                 let status = Command::new(std::env::current_exe().unwrap())

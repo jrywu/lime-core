@@ -37,6 +37,8 @@ pub enum Code {
     SameProduct,
     /// A restore or an import changed the generation.
     Outdated,
+    /// Another process replaces the supplied rows of the database. This can need some minutes on a slow disk.
+    Updating,
 }
 
 #[derive(Debug, PartialEq)]

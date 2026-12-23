@@ -9,6 +9,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const NAME: &str = "maintenance.lock";
+/// This file is open while the holder of the lock changes the database to a new version.
+const UPDATE: &str = "database-update.lock";
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const DELETE: u32 = 0x0001_0000;
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
@@ -25,15 +27,8 @@ pub struct Lock {
 pub fn lock(folder: &Path, wait: Duration) -> Result<Option<Lock>> {
     let end = Instant::now() + wait;
     loop {
-        let result = OpenOptions::new()
-            .access_mode(GENERIC_WRITE | DELETE)
-            .write(true)
-            .create(true)
-            .share_mode(0)
-            .custom_flags(DELETE_ON_CLOSE)
-            .open(folder.join(NAME));
-        match result {
-            Ok(file) => return Ok(Some(Lock { _file: file })),
+        match hold(folder, NAME) {
+            Ok(lock) => return Ok(Some(lock)),
             Err(e) if busy(&e) && Instant::now() < end => {
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -41,6 +36,29 @@ pub fn lock(folder: &Path, wait: Duration) -> Result<Option<Lock>> {
             Err(e) => return Err(e),
         }
     }
+}
+
+fn hold(folder: &Path, name: &str) -> Result<Lock> {
+    let file = OpenOptions::new()
+        .access_mode(GENERIC_WRITE | DELETE)
+        .write(true)
+        .create(true)
+        .share_mode(0)
+        .custom_flags(DELETE_ON_CLOSE)
+        .open(folder.join(name))?;
+    Ok(Lock { _file: file })
+}
+
+/// Show other tasks that the holder of the lock updates the database. The work can continue without this mark.
+pub fn mark_update(folder: &Path) -> Option<Lock> {
+    hold(folder, UPDATE).ok()
+}
+
+/// The holder of the lock updates the database.
+#[cfg(feature = "backup")]
+pub fn updating(folder: &Path) -> bool {
+    // After a power failure, a file without an owner can stay. This call then deletes it.
+    folder.join(UPDATE).exists() && hold(folder, UPDATE).is_err_and(|e| busy(&e))
 }
 
 fn busy(error: &Error) -> bool {

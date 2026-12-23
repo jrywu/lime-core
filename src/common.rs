@@ -103,6 +103,29 @@ pub(crate) fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
     db.execute(&sql, &[&path])
 }
 
+/// Attach a database file that SQLite must not write. A usual ATTACH opens it for writes if the process can write it.
+/// Then each write transaction locks this file too, and makes one more journal file.
+#[cfg(any(windows, feature = "backup"))]
+pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Result<()> {
+    let mut uri = String::from(if path.starts_with("//") { "file://" } else { "file:" });
+    for c in path.chars() {
+        match c {
+            '%' => uri.push_str("%25"),
+            '?' => uri.push_str("%3f"),
+            '#' => uri.push_str("%23"),
+            c => uri.push(c),
+        }
+    }
+    attach(db, name, &(uri + "?mode=ro"))
+}
+
+/// Let SQLite write zeros over each deleted row and page, so that the old text does not stay in the file. SQLite can
+/// still leave a copy of a few rows in the unused part of a page, when it moves rows between pages. Only VACUUM removes
+/// them, and it would lock the database for too long. `dbserver` uses it for the copy in a package.
+pub(crate) fn erase_deleted(db: &mut Connection) -> Result<()> {
+    db.query(c"PRAGMA secure_delete=ON", &[])?.finish()
+}
+
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
@@ -253,8 +276,8 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// larger `ngram_data`. Return false if there was nothing to do.
 ///
 /// The tables come in one transaction, and `renew` explains the second part. After a failure or a stop, the
-/// database is usable, and the caller tries again later. Error 5 means that another maintenance task is active. Do not call this function from the
-/// thread that handles keys.
+/// database is usable, and the caller tries again later. Error 5 means that another maintenance task is active. Do not
+/// call this function from the thread that handles keys.
 #[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
@@ -266,11 +289,15 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     let Ok(Some(_lock)) = maintenance::lock(folder, Duration::ZERO) else {
         return Err(5);
     };
+    // A backup or a restore then knows why it must wait.
+    let _update = maintenance::mark_update(folder);
     let tables = upgrade_private(path, seed);
     if (tables.is_ok() || tables == Err(14)) && Path::new(seed).is_file() {
         // A supplied database without the LIME tables can have a newer model too.
         let rows = crate::renew::renew(path, seed)?.is_some();
-        return if rows { Ok(true) } else { tables };
+        // Such a database cannot give the tables. If its model is in use already, there is nothing to do.
+        let ready = tables == Err(14) && !rows && crate::renew::usable(path, seed)?;
+        return if rows || ready { Ok(rows) } else { tables };
     }
     tables
 }
@@ -289,8 +316,8 @@ pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     if !Path::new(seed).is_file() {
         return Err(14);
     }
-    let seed: Vec<_> = seed.encode_utf16().collect();
-    db.execute(c"ATTACH DATABASE ? AS seed", &[&seed])?;
+    attach_read_only(&db, "seed", seed)?;
+    erase_deleted(&mut db)?;
     if !common_seed(&db)? {
         return Err(14);
     }

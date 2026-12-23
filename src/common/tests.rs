@@ -117,7 +117,7 @@ fn a_failure_keeps_the_old_database() {
         assert_eq!(upgrade(&files.live, &files.folder.path("missing.db")), Err(14));
         assert!(!Path::new(&files.folder.path("missing.db")).exists());
         let old = files.folder.database("old.db");
-        assert_eq!(upgrade(&files.live, &old), Err(14));
+        assert_eq!(upgrade(&files.live, &old), if version == 3 { Ok(false) } else { Err(14) });
         run(&open(&old), "PRAGMA user_version=105").unwrap();
         assert_eq!(upgrade(&files.live, &old), Err(14));
         // The seed has no table `cj`, so the copy of its rows fails after other changes.
@@ -232,6 +232,33 @@ fn other_processes_skip_the_work_at_once() {
     assert_eq!(files.upgrade(), Ok(false));
     fs::remove_file(&files.seed).unwrap();
     assert_eq!(files.upgrade(), Ok(false));
+}
+
+#[cfg(feature = "backup")]
+#[test]
+fn other_tasks_can_see_the_update() {
+    let files = Files::new(3);
+    let folder = Path::new(&files.live).parent().unwrap().to_path_buf();
+    run(&open(&files.seed), "UPDATE ngram SET basescore=-2.5 WHERE word='天氣'").unwrap();
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (count, place) = (seen.clone(), folder.clone());
+    let hook = move |_: &str| count.set(count.get() + i32::from(maintenance::updating(&place)));
+    assert!(!maintenance::updating(&folder));
+    crate::renew::tests::with_hook(hook, || files.upgrade()).unwrap();
+    assert!(seen.get() > 0);
+    assert!(!maintenance::updating(&folder));
+}
+
+/// A model without the LIME tables cannot upgrade the database. After its rows are there, nothing is left to do.
+#[test]
+fn a_supplied_model_without_the_lime_tables_is_ready_after_one_call() {
+    let files = Files::new(3);
+    for sql in ["DROP TABLE related", "DELETE FROM metadata WHERE key IN ('ngram_schema','related_rows')", "PRAGMA user_version=3"] {
+        run(&open(&files.seed), sql).unwrap();
+    }
+    assert_eq!(files.upgrade(), Ok(true));
+    assert_eq!(files.upgrade(), Ok(false));
+    assert_eq!(rows(&open(&files.live), "PRAGMA user_version"), ["3"]);
 }
 
 /// A process that can only read the database, as in an app container
