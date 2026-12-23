@@ -142,6 +142,45 @@ fn different_rows_start_again() {
     assert_eq!(count(&open(&files.live), "SELECT count(*) FROM cj"), Ok(0));
 }
 
+/// Another process finishes the table while this one removes old rows, before it drops the empty table, and while it adds
+/// rows. Then the rows belong to the user, and this process must not change them.
+#[test]
+fn a_table_that_another_process_finished_stays() {
+    // With one row in each part, the third call finds no old row.
+    for (name, call) in [("clear", 1), ("clear", 3), ("part", 1)] {
+        let files = Files::new(3);
+        stop_in_a_table(&files.live, &files.seed);
+        if name == "clear" {
+            run(&open(&files.live), "UPDATE cj SET word='暗' WHERE word='明'").unwrap();
+        } else {
+            run(&open(&files.live), "DELETE FROM cj").unwrap();
+        }
+        let (live, seed) = (files.live.clone(), files.seed.clone());
+        let calls = Rc::new(Cell::new(0));
+        let seen = calls.clone();
+        let hook = move |step: &str| {
+            seen.set(seen.get() + i32::from(step == name));
+            if step != name || seen.get() != call {
+                return;
+            }
+            // The hook belongs to this thread, so the other upgrade runs without it.
+            let (live, seed) = (live.clone(), seed.clone());
+            std::thread::spawn(move || {
+                assert_eq!(upgrade_tables(&live, &seed, 100, Duration::ZERO), Ok(true));
+                // Now the table has as many rows as the stopped process knows.
+                run(&open(&live), "DELETE FROM cj WHERE _id>(SELECT min(_id) FROM cj)").unwrap();
+                run(&open(&live), "UPDATE cj SET score=9").unwrap();
+            })
+            .join()
+            .unwrap();
+        };
+        assert_eq!(with_hook(hook, || upgrade_tables(&files.live, &files.seed, 1, Duration::ZERO)), Ok(false), "{name} {call}");
+        assert_eq!(calls.get(), call, "{name}");
+        assert_eq!(rows(&open(&files.live), "SELECT word,score FROM cj"), ["日|9"], "{name} {call}");
+        assert_eq!(is_common(&open(&files.live)), Ok(true));
+    }
+}
+
 /// Only a table with the mark of the upgrade can get new rows.
 #[test]
 fn a_table_of_the_user_stays() {

@@ -488,6 +488,7 @@ fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) ->
                     left = changed(db, &format!("DELETE FROM main.[{table}] WHERE _id IN (SELECT _id FROM main.[{table}] LIMIT {part})"))?;
                     Ok(())
                 })?;
+                step("clear");
                 if left == 0 {
                     break;
                 }
