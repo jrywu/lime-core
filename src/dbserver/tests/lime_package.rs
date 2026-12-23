@@ -484,3 +484,21 @@ fn a_large_backup() {
     computer.restore(&file).0.unwrap();
     assert_eq!(state(), first);
 }
+
+/// The merge first completes the tables of an upgrade that stopped.
+#[test]
+fn a_merge_after_a_stop_in_a_table() {
+    let computer = new_release(&[("天氣", 40)]);
+    let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p).to_str().unwrap().to_string());
+    common::tests::parts::stop_in_a_table(&live, &seed);
+    let folder = Folder::new();
+    let file = package(&folder, ["databases/lime.db", "shared_prefs.bak", "preferences/lime_prefs.json"]);
+    computer.restore(&file).0.unwrap();
+    let whole = new_release(&[("天氣", 40)]);
+    whole.restore(&file).0.unwrap();
+    let content = |computer: &Computer| rows(&open(&computer.path("data/lime.db")), "SELECT _id,code,word,score,basescore FROM cj ORDER BY _id");
+    assert_eq!(content(&computer), content(&whole));
+    let live = open(&computer.path("data/lime.db"));
+    assert!(common::is_common(&live).unwrap());
+    assert_eq!(rows(&live, "SELECT word FROM cj WHERE code='ab' ORDER BY _id"), ["明", "冐"]);
+}

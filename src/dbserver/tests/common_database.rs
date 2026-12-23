@@ -146,3 +146,44 @@ fn an_entry_without_compression() {
         assert_eq!(found, data);
     }
 }
+
+/// An upgrade stopped in a table. The package has no such part, and a restore or a merge completes the tables.
+#[test]
+fn a_part_of_a_table_never_counts_as_a_table() {
+    let stopped = |words: &[(&str, i32)]| {
+        let computer = new_release(words);
+        let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p).to_str().unwrap().to_string());
+        common::tests::parts::stop_in_a_table(&live, &seed);
+        computer
+    };
+    let complete = |computer: &Computer| {
+        let live = open(&computer.path("data/lime.db"));
+        assert!(common::is_common(&live).unwrap());
+        assert_eq!(rows(&live, "SELECT word FROM cj WHERE code IN ('a','ab') ORDER BY _id"), ["日", "明", "冐"]);
+        assert_eq!(rows(&live, "SELECT count(*) FROM related"), ["2"]);
+    };
+    let first = stopped(&[("天氣", 40)]);
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    let (manifest, _) = read(&file);
+    assert_eq!((manifest.schema_version, manifest.tables.len()), (3, 0));
+    let copy = first.path("copy.db");
+    let reader = Reader::open(File::open(&file).unwrap()).unwrap();
+    let entry = reader.entries.iter().find(|e| e.name == manifest.database).unwrap();
+    reader.extract(entry, &mut File::create(&copy).unwrap()).unwrap();
+    // The table `dayi` is from the user. The upgrade adds no part of the other tables to the package.
+    assert_eq!(rows(&open(&copy), "SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1"), ["dayi", "metadata", "ngram", "sqlite_sequence"]);
+    assert_eq!(rows(&open(&copy), "SELECT key FROM metadata WHERE key LIKE 'unfin%'"), [""; 0]);
+
+    // The package of the stopped computer goes to a second stopped computer.
+    let second = stopped(&[("乙", 5)]);
+    second.restore(&file).0.unwrap();
+    assert_eq!((second.uses("天氣"), second.uses("乙")), (40, -1));
+    complete(&second);
+
+    // The first computer still has its part. The next start completes it.
+    let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| first.path(p));
+    assert_eq!(common::upgrade(live.to_str().unwrap(), seed.to_str().unwrap()), Ok(true));
+    assert_eq!(first.uses("天氣"), 40);
+    complete(&first);
+}
