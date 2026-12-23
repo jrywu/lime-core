@@ -366,6 +366,12 @@ fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
     Ok(new)
 }
 
+/// An upgrade still fills this table. Its rows are not complete, and the next upgrade can write them again.
+#[cfg(windows)]
+pub(crate) fn is_unfinished(db: &Connection, table: &str) -> Result<bool> {
+    Ok(unfinished(db)?.contains(&table))
+}
+
 #[cfg(windows)]
 fn unfinished(db: &Connection) -> Result<Vec<&'static str>> {
     if !exists(db, "main", "metadata")? {
@@ -521,7 +527,7 @@ fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) ->
 /// Another process can finish the table. Then its rows belong to the user.
 #[cfg(windows)]
 fn require_unfinished(db: &Connection, table: &str) -> Result<()> {
-    if unfinished(db)?.contains(&table) { Ok(()) } else { Err(5) }
+    if is_unfinished(db, table)? { Ok(()) } else { Err(5) }
 }
 
 /// The number of rows in the table and the last `_id` of these rows in the seed. Return `None` if the rows are not equal
