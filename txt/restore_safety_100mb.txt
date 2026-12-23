@@ -1,0 +1,92 @@
+winsqlite3 3.53.4 | database MB 100.2
+open read transaction: refused with code 5 | reader still sees generation 1 | data after: (None, '1') | after the reader ends: (None, '2')
+safety copy while another process learns: 10 of 10 correct, ms: [189, 526, 584, 536, 521, 518, 509, 514, 530, 508]
+{
+ "method": "backup",
+ "restores": 5,
+ "restore_ms": [
+  576.3,
+  516.8,
+  518.6,
+  509.5,
+  521.8
+ ],
+ "stopped": 10,
+ "stopped_old_data": 10,
+ "stopped_new_data": 0,
+ "stopped_with_open_journal": 10,
+ "errors": 0,
+ "first_errors": [],
+ "reads": 5145,
+ "reads_busy": 500,
+ "longest_read_gap_ms": 754,
+ "saves": 251,
+ "save_busy": 0,
+ "old_learning_refused": 15,
+ "new_learning_lost": "0 of 153",
+ "worker_errors": 0,
+ "first_worker_errors": [],
+ "generation_changes_seen": 30,
+ "data_version_missed": 0
+}
+{
+ "method": "attach",
+ "restores": 5,
+ "restore_ms": [
+  624.3,
+  591.8,
+  618.6,
+  597.0,
+  1748.6
+ ],
+ "stopped": 5,
+ "stopped_old_data": 5,
+ "stopped_new_data": 0,
+ "stopped_with_open_journal": 5,
+ "errors": 0,
+ "first_errors": [],
+ "reads": 8746,
+ "reads_busy": 101,
+ "longest_read_gap_ms": 231,
+ "saves": 204,
+ "save_busy": 2,
+ "old_learning_refused": 15,
+ "new_learning_lost": "0 of 96",
+ "worker_errors": 0,
+ "first_worker_errors": [],
+ "generation_changes_seen": 30,
+ "data_version_missed": 0
+}
+{
+ "method": "overwrite",
+ "restores": 5,
+ "restore_ms": [
+  43.7,
+  54.1,
+  63.4,
+  68.6,
+  49.8
+ ],
+ "stopped": 0,
+ "stopped_old_data": 0,
+ "stopped_new_data": 0,
+ "stopped_with_open_journal": 0,
+ "errors": 0,
+ "first_errors": [],
+ "reads": 2274,
+ "reads_busy": 39,
+ "longest_read_gap_ms": 227,
+ "saves": 140,
+ "save_busy": 0,
+ "old_learning_refused": 15,
+ "new_learning_lost": "2 of 22",
+ "worker_errors": 107,
+ "first_worker_errors": [
+  "SQLite error 11",
+  "SQLite error 11",
+  "16 learned rows from an old generation"
+ ],
+ "generation_changes_seen": 30,
+ "data_version_missed": 0
+}
+temporary folder removed: True
