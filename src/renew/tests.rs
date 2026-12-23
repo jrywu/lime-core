@@ -72,7 +72,7 @@ impl Files {
     }
 
     fn renew(&self, part: usize) -> Result<Option<Renewal>> {
-        renew_parts(&self.old, &self.new, part, Duration::ZERO)
+        renew_parts(&self.old, &self.new, part, Duration::ZERO, false)
     }
 
     fn check(&self) {
@@ -433,7 +433,7 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
                 }
             }
         };
-        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO));
+        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO, false));
         return;
     }
     std::thread::scope(|scope| {
@@ -578,7 +578,7 @@ fn the_real_models() {
     });
     println!("without the step:");
     show([&reads, &before]);
-    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE).unwrap());
+    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE, false).unwrap());
     let renewal = renewal.unwrap();
     println!("part {part}: total {:.2} s, longest write {:.1} ms", total.as_secs_f64(), renewal.longest.as_secs_f64() * 1000.0);
     println!("{renewal:?}");

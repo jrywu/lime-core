@@ -700,7 +700,7 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
     )?;
     // The user wrote this `basescore`. LIME writes 0 for a pair that it learned, so 0 counts only for a supplied pair
     // that the user edited and never used. A value of the user in the target stays if it is larger.
-    const WRITTEN: &str = "(p.kind>0 AND p.base>0 OR p.kind=2 AND p.score=0)";
+    const WRITTEN: &str = "(p.kind>0 AND p.base>0 OR p.kind=2 AND p.score=0 OR p.kind=3)";
     line.changed += changed(
         db,
         &format!(
@@ -734,18 +734,35 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
 ///
 /// The merge needs most of the time, and other processes can write during it. If one of them changed `related`, the
 /// merge starts again. The third merge is in the transaction.
-pub fn update_related(lime: &str, supplied: &str) -> Result<Option<Line>> {
+///
+/// `lime` is true for a database of LIME. The function then writes the list of the supplied rows also if there is no
+/// other work, because a user of LIME can edit a pair after this call.
+pub fn update_related(path: &str, supplied: &str, lime: bool) -> Result<Option<Line>> {
     for _ in 0..2 {
-        match replace_pairs(lime, supplied, false) {
+        match replace_pairs(path, supplied, lime, false) {
             Err(5) => {}
             result => return result,
         }
     }
-    replace_pairs(lime, supplied, true)
+    replace_pairs(path, supplied, lime, true)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Work {
+    Nothing,
+    /// The table has the correct rows. Only the list of the supplied rows, or a mark of a deletion, is missing.
+    List,
+    Rows,
+}
+
+/// At least 19 of 20 new rows are in the old table with the same number, words, and `basescore`.
+fn equal_rows(db: &Connection) -> Result<bool> {
+    let equal = "SELECT count(*) FROM main.related AS n JOIN pack.related AS o ON o._id=n._id AND o.pword=n.pword AND o.cword=n.cword AND o.basescore=n.basescore";
+    count(db, &format!("SELECT ({equal})*20>=(SELECT count(*) FROM main.related)*19")).map(|equal| equal != 0)
 }
 
 /// Return error 5 if another process changed `related` during the merge.
-fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line>> {
+fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result<Option<Line>> {
     tell(Phase::Tables, 0, 1)?;
     let mut db = Connection::create(":memory:")?;
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
@@ -765,7 +782,7 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
     )?;
     run(&db, "CREATE INDEX main.pair ON related(pword,cword)")?;
     run(&db, "DETACH DATABASE new")?;
-    attach(&db, "live", lime)?;
+    attach(&db, "live", path)?;
     common::erase_deleted(&mut db)?;
     let known = common::pair_scores(&db, "live")?.is_some_and(|names| names == ["score", "basescore"]);
     if !known || !has(&db, "live", "related", &["_id"])? || !filled(&db, "main", "related")? {
@@ -774,20 +791,33 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
     // The merge reads a copy. A long read of the live database would stop the learning and then the keys.
     attach(&db, "pack", ":memory:")?;
     run(&db, "CREATE TABLE pack.related(_id INTEGER PRIMARY KEY, pword, cword, score, basescore)")?;
-    let own = Base::all(&db, "main")?;
+    let mut own = Base::all(&db, "main")?;
     let mut line = Line::new("related", Outcome::Replaced);
-    // Return false if the table has these rows already.
-    let mut prepare = |db: &mut Connection| -> Result<bool> {
+    let mut prepare = |db: &mut Connection, own: &mut Base| -> Result<Work> {
         run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
-        let pack = Base::find(db, "live")?.and(&own);
-        // If the old table has the list of the new rows, its edits have the new scale. A second number would move them.
-        let current = own.is_in(db, "live")? || own.is_numbered(db, "live")?;
-        let changes = pack.changes(db, !current)?;
+        let mut pack = Base::find(db, "live")?.and(own);
+        pack.exact = lime;
+        let listed = own.is_in(db, "live")?;
+        // A database that started from this supplied file has only the number of the rows.
+        let started = own.is_numbered(db, "live")? && equal_rows(db)?;
+        if started && lime {
+            pack.use_list_of(own);
+        }
+        // Then its edits have the new scale. A second number would move them.
+        let current = listed || started;
+        let mut changes = pack.changes(db, !current)?;
         for id in &changes.deleted {
             run(db, &format!("DELETE FROM main.related WHERE _id={id}"))?;
         }
-        let merged = merge_related(db, &pack, &own)?;
+        // The new rows have no marks.
+        let merged = merge_related(db, &pack, own)?;
+        let marked = if current {
+            own.keep_marks(&pack, &mut changes)
+        } else {
+            changes.mark(own);
+            true
+        };
         (line.left, line.notes) = (merged.left, merged.notes);
         line.note(changes.deleted.len() as i32, "deleted-pairs");
         line.note(changes.placed.len() as i32, "placed-pairs");
@@ -807,7 +837,7 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
         let equal = other("main", "pack")? + other("pack", "main")? == 0;
         if equal && current {
             line.outcome = Outcome::Merged;
-            return Ok(false);
+            return Ok(if lime && (marked || !listed) { Work::List } else { Work::Nothing });
         }
         line.changed = count(
             db,
@@ -815,17 +845,20 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
             AND NOT EXISTS(SELECT 1 FROM pack.related AS o WHERE o.pword=n.pword AND o.cword=n.cword
                 AND coalesce(o.score,0)=n.score AND coalesce(o.basescore,0)=n.basescore)",
         )?;
-        Ok(true)
+        Ok(Work::Rows)
     };
-    let different = locked || prepare(&mut db)?;
-    if !different {
+    let mut work = if locked { Work::Rows } else { prepare(&mut db, &mut own)? };
+    if work == Work::Nothing {
         tell(Phase::Tables, 1, 1)?;
         return Ok(Some(line));
     }
     #[cfg(test)]
     crate::renew::tests::step("pairs");
     db.write(|db| {
-        if locked && !prepare(db)? {
+        if locked {
+            work = prepare(db, &mut own)?;
+        }
+        if work == Work::Nothing {
             return Ok(());
         }
         let same = "SELECT (SELECT count(*) FROM pack.related)=(SELECT count(*) FROM live.related) AND NOT EXISTS(
@@ -833,6 +866,9 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
             OR p.pword IS NOT l.pword OR p.cword IS NOT l.cword OR p.score IS NOT l.score OR p.basescore IS NOT l.basescore)";
         if !locked && count(db, same)? == 0 {
             return Err(5);
+        }
+        if work == Work::List {
+            return own.write(db, "live");
         }
         let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
         run(db, "DELETE FROM live.related")?;

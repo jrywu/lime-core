@@ -138,11 +138,37 @@ pub fn usable(path: &str, seed: &str) -> Result<bool> {
 
 /// Replace the supplied rows of `path` if `seed` has a larger `ngram_data`. Return `None` if there is nothing to do.
 /// The caller makes sure that no second maintenance task uses the database. Models can stay open.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn renew(path: &str, seed: &str) -> Result<Option<Renewal>> {
-    renew_parts(path, seed, PART, PAUSE)
+    renew_parts(path, seed, PART, PAUSE, false)
 }
 
-fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<Option<Renewal>> {
+/// The same for a database of LIME, where the user can edit and delete pairs. Each call makes sure that the database has
+/// the list of its supplied pairs, so that the next call finds these changes.
+#[cfg(feature = "backup")]
+pub fn renew_lime(path: &str, seed: &str) -> Result<Option<Renewal>> {
+    let result = renew_parts(path, seed, PART, PAUSE, true)?;
+    if result.is_none() && needs_list(path, seed)? {
+        let merged = merge::update_related(path, seed, true)?;
+        if merged.as_ref().is_some_and(|line| line.outcome == Outcome::Replaced) {
+            return Ok(Some(Renewal { merged, ..Renewal::default() }));
+        }
+    }
+    Ok(result)
+}
+
+/// The database started from this seed, and no call wrote the list.
+#[cfg(feature = "backup")]
+fn needs_list(path: &str, seed: &str) -> Result<bool> {
+    let (db, work) = open(path, seed, true)?;
+    Ok(work.new == work.old
+        && has_model(&db, "main")?
+        && common::filled(&db, "seed", "related")?
+        && common::filled(&db, "main", "related")?
+        && !common::exists(&db, "main", merge::pairs::TABLE)?)
+}
+
+fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool) -> Result<Option<Renewal>> {
     let (mut db, work) = open(path, seed, false)?;
     if !work.ngram && !work.pairs {
         return Ok(None);
@@ -165,7 +191,7 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<O
     }
     let mut left = false;
     if common::filled(&db, "seed", "related")? && common::exists(&db, "main", "related")? {
-        left = !renew_pairs(&mut db, path, seed, part, &mut result)?;
+        left = !renew_pairs(&mut db, path, seed, part, lime, &mut result)?;
         step("related");
     }
     if old_free != 0 {
@@ -222,12 +248,14 @@ fn supplied_pairs(db: &Connection, schema: &str) -> Result<Option<i32>> {
 }
 
 /// Replace the pairs. Return false if this build cannot do it.
-fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, result: &mut Renewal) -> Result<bool> {
-    let (old, new) = (supplied_pairs(db, "main")?, supplied_pairs(db, "seed")?);
+fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime: bool, result: &mut Renewal) -> Result<bool> {
+    // A user of LIME can have changed a pair, and the rows alone do not show it.
+    let old = if lime { None } else { supplied_pairs(db, "main")? };
+    let new = supplied_pairs(db, "seed")?;
     let (Some(old), Some(new)) = (old, new) else {
         #[cfg(feature = "backup")]
         {
-            result.merged = merge::update_related(_path, _seed)?;
+            result.merged = merge::update_related(_path, _seed, lime)?;
             // The list of the new pairs is in the database now. The number is for a version without it.
             run(db, "INSERT OR REPLACE INTO main.metadata(key,value) VALUES('related_rows',(SELECT count(*) FROM seed.related))")?;
         }

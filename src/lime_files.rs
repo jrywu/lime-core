@@ -304,7 +304,7 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
-    let Some(line) = merge::update_related(text(lime)?, text(supplied)?)? else {
+    let Some(line) = merge::update_related(text(lime)?, text(supplied)?, true)? else {
         return fail(Code::OtherSchema, "related");
     };
     report.line(&line, "");
@@ -324,7 +324,7 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
-    match renew::renew(text(database)?, text(supplied)?) {
+    match renew::renew_lime(text(database)?, text(supplied)?) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),

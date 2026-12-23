@@ -100,19 +100,23 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  *   word, and gets a new number for this place ("placed-pairs" in the report). The new table has another scale. A
  *   pair that the user moved down never gets a number above the new supplied number.
  * - An old supplied pair without a score and without an edit stays out ("supplied-pairs" in the report).
- * - A supplied pair that the user deleted or gave other words stays out ("deleted-pairs" in the report). All new rows
- *   come if the old table is empty, or if more than 1 in 20 of its supplied rows is missing. An import probably
- *   replaced such a table.
+ * - A supplied pair that the user deleted or gave other words stays out ("deleted-pairs" in the report), also if one
+ *   table does not have it and a later one has it again. All new rows come if the old table is empty, or if more than
+ *   1 in 20 of its supplied rows is missing since the last call. An import probably replaced such a table.
+ * - The next calls keep the direction of an edit: a pair that the user moved up counts its place from the first pair,
+ *   and a pair that the user moved down counts it from the last pair.
  * The change is one transaction. A stop leaves the old or the new table. A second call changes nothing.
  *
  * Only the edit page of Android writes `basescore` (0 to 9,999). The page of iOS writes `score`.
  * Android: the rows get a new `_id`. Open the database again and clear the cache of the suggestions after the call.
  * iOS: call it only when no learning waits in the keyboard. Raise the revision together with a table fence.
  *
- * Call it for a new installation too, and again after each restore of a backup. The function writes a list of the
- * supplied rows into the table lime_related_base of `lime`, without text. The next call and a restore in DIME find
- * the pairs of the user with this list, so the number of supplied rows can change. The library knows the table of
- * released LIME. A file with new rows but without this list would look like a table with pairs of the user.
+ * Call it for a new installation too, before the user can edit a pair, and again after each restore of a backup. The
+ * first call uses the file that `lime` started from. The function writes a list of the supplied rows into the table
+ * lime_related_base of `lime`, without text, also if there is no other work. The next call and a restore in DIME find
+ * the pairs of the user with this list, so the number of supplied rows can change. The table also has marks for the
+ * edited and deleted pairs. The library knows the table of released LIME. Without the list, a call with a newer file
+ * cannot see the edits and deletions in a database that started from a common supplied file.
  *
  * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
 LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
@@ -123,7 +127,9 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
  * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
  *   away ("kept-for-user" in the report).
- * - If both databases have the table `related`, it changes as in lime_related_update.
+ * - If both databases have the table `related`, it changes as in lime_related_update. The rule for the first call is
+ *   also the same: call this function with the supplied file of the installation before the user can edit a pair. If the
+ *   numbers are equal, the call only writes the list of the supplied pairs.
  * - The change has many short transactions. After an error or a stop, the rule for private copies does not apply:
  *   `database` is usable, with old and new scores, and the next call continues.
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
