@@ -24,6 +24,9 @@ The files and the license files are unchanged. Each license file comes from the 
 | [mcbopomofo/BPMFMappings.txt](mcbopomofo/BPMFMappings.txt) | McBopomofo, `Source/Data/BPMFMappings.txt` | The same | The same | `3343217d7ee9a679d59455d67408fd6a7eb60dbdb70e115f07591c7979fe43d4` |
 | [mcbopomofo/LICENSE.txt](mcbopomofo/LICENSE.txt) | The same | The same | The same | `72ed32193b0c629def66df63791b2fb125946b593a3251380e6b949488f47b72` |
 | [openvanilla/bpmf-ext.cin](openvanilla/bpmf-ext.cin) | [OpenVanilla](https://github.com/openvanilla/openvanilla), `DataTables/bpmf-ext.cin` | `4a5ccb74df46db6872353456acd6dae8de73651b` | 2026-11-26 | `5242c6e813cf42710c82378376aa59df14047db2f13fd446ffe2e64f636dae1f` |
+| [babelstone/IDS.TXT](babelstone/IDS.TXT) | [BabelStone IDS](https://www.babelstone.co.uk/CJK/IDS.TXT) by Andrew West, for Unicode 16.0 | None. Downloaded on 2026-12-23. | 2025-06-27 | `cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1` |
+
+`IDS.TXT` lists the components of each character. Its header has no condition for the use. It says: "Therefore, anyone is free to make use of the IDS data provided in this file for personal or commercial purposes without asking permission or providing attribution. I furthermore waive any copyright claims to the presentation format of the IDS data used in this file, so anyone is free to fork the file, or use it as the basis for a new IDS data set."
 
 Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf-ext.cin` says "License：Public Domain". A product that contains the tables must include [NOTICE.txt](NOTICE.txt).
 
@@ -40,7 +43,8 @@ Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf
 | Second codes with a z inside, removed | 2 | 1 |
 | Rows with an x code, removed | Kept | 18,716 |
 | Additional codes | 166 | 14 |
-| **Rows in the table** | **116,122** | **112,242** |
+| Other forms of codes | 1,822 | 0 |
+| **Rows in the table** | **117,944** | **112,242** |
 | Characters | 102,150 | 102,151 |
 
 - **x codes of `cj5`:** an x code repeats a plain code for a character that shares it. 已 has `su` and `xsu`. The table omits the x code, because the plain code gives the character too. An x code has five letters at most, so 劇 `yoln` has `xyoln`, but 誤 `yrrvk` can only have `xyrrv`.
@@ -49,9 +53,27 @@ Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf
 - **z inside a code:** 25 codes of each table keep a z, for example 𠄏 `nnz` and 𢨋 `imirz`. The sources do not explain this z. It probably replaces a part that has no letter. Each of these characters has no other code in the table, so the table keeps the code. The table omits 𢇖 `viyuz` and, in `cj`, 𣥒 `yzylm`, because these characters have a code without z. In `cj5`, ↑ `yyyaz` is part of the series of symbols from `yyyaa`.
 - **Additional codes:** the old LIME tables had codes that the new sources do not have. The table gets such a code only if libcangjie has it in the same version and the character has one of these properties. It is one of the 10,576 common characters (27 codes in `cj`, 14 in `cj5`), or it has a frequency in the present LIME table (139 more codes in `cj`). An example is 钱 `cij`. [find_old_cangjie_codes.py](../scripts/find_old_cangjie_codes.py) makes the list.
 
+### Other forms of codes
+
+Some characters have two printed forms, and the versions of 倉頡 have different codes for some parts. We derived these codes from the MIT table with rules that Wikibooks 倉頡輸入法 describes. The script uses `cj3.txt` and the component list of BabelStone. It does not use the present LIME table.
+
+| Components | Code in the source | Other form | Reason | Page |
+|---|---|---|---|---|
+| 今 令 倉 食 | OI 人戈 | OM 人一 | Another printed form | [特別注意](https://zh.wikibooks.org/wiki/倉頡輸入法/特別注意), section 字形問題; [倉頡之友](http://www.chinesecj.com/forum/forum.php?mod=viewthread&tid=366) |
+| 虫 | LMI 中一戈 | LI 中戈 | Version 6 | [版本差異](https://zh.wikibooks.org/wiki/倉頡輸入法/版本差異) |
+| 瓜 | HVIO, HVO 竹女戈人 | HIO 竹戈人 | Version 6 | The same |
+| 禺 | WLBI, WLB 田中月戈 | WIB 田戈月 | Version 6 | The same |
+| 廴 | NNK, NK 弓弓大 | NE 弓水 | Version 6 | The same; [倉頡之友](http://www.chinesecj.com/forum/forum.php?mod=viewthread&tid=15410) |
+| 鸟 乌 | PYSM, PYM 心卜尸一; PVSM, PVM 心女尸一 | HSM 竹尸一 | Version 2 | The same |
+
+- **Order:** these rows are in the last part of the table. Thus, the standard codes of a character come first, and a character with the standard code comes first for equal values.
+- **飠 at the start of a code** keeps OI.
+- **New first candidates:** 85 codes in the full set and 41 codes in the small set have another first character. An example is `omn`: 今 replaces 仃.
+- **No rule, no code:** we found no public rule for some other old codes, for example 育 `pib`, 華 `tmtq`, and 沒 `epe`. The table does not have them. 幾 `vio` is an error by the published rule.
+
 ### Small set
 
-`--set small` keeps the first Unicode plane and the characters of HKSCS. It gives 35,219 rows for `cj` and 33,244 rows for `cj5`. It loses no character of the present LIME tables that the full table has.
+`--set small` keeps the first Unicode plane and the characters of HKSCS. It gives 35,832 rows for `cj` and 33,244 rows for `cj5`. It loses no character of the present LIME tables that the full table has.
 
 The list of HKSCS is the codec `big5hkscs` of Python. This codec contains HKSCS-2004. The repository and the tables contain no copy of the list, so the Python license adds no text to a product. The characters that HKSCS got after 2004 and that are outside the first plane are only in the full set.
 
@@ -69,15 +91,15 @@ The first number counts all pairs of code and character after the additions. A f
 
 | Lost codes | `cj` | `cj5` |
 |---|---:|---:|
-| **All characters** | **1,463** | **2,221** |
-| Characters with a frequency | 418 | 381 |
-| The 10,576 common characters only | 280 | 491 |
-| Characters that have only new codes | 779 | 27 |
-| Of these, with a frequency | 199 | 0 |
+| **All characters** | **952** | **2,221** |
+| Characters with a frequency | 235 | 381 |
+| The 10,576 common characters only | 88 | 491 |
+| Characters that have only new codes | 541 | 27 |
+| Of these, with a frequency | 137 | 0 |
 
 In `cj5`, 1,602 of the 2,221 lost codes start with x. The plain code gives nearly all of these characters.
 
-**Characters with only new codes.** Before the 139 additions, 336 characters with a frequency had only new codes in `cj`. All are outside Big5. 21 of them are in the 1,000 characters with the highest present `basescore`, and all 21 are simplified forms:
+**Characters with only new codes.** Before the 139 additions and the other forms, 336 characters with a frequency had only new codes in `cj`. All are outside Big5. 21 of them are in the 1,000 characters with the highest present `basescore`, and all 21 are simplified forms:
 
 | Character | Present LIME `cj` | New `cj` and `cj5` | libcangjie, version 3 |
 |---|---|---|---|
@@ -105,6 +127,7 @@ In `cj5`, 1,602 of the 2,221 lost codes start with x. The plain code gives nearl
 
 - **Use the new form as the standard form.** Cangjie3-Plus, Cangjie5, and version 5 of libcangjie agree on it for all 21 characters. For the 336 characters, Cangjie5 agrees for 335, and version 5 of libcangjie agrees for 335. The present LIME table `cj5` also has the new form for 335.
 - **Version 3 has a second form for some characters.** Version 3 of libcangjie has the old form for 137 of the 336 characters. The four in the table are 们, 错, 门, and 钱. `cj` contains both forms for these 137 characters.
+- **The other forms of codes** give the old forms of 独, 虽, and 呜.
 - **No source here confirms the other old forms,** for example 资 `mobo` and 车 `pq`.
 - **Limit:** the sources mark no code of these 21 characters as official. The statement above uses the agreement of the sources.
 
@@ -118,7 +141,7 @@ In `cj5`, 1,602 of the 2,221 lost codes start with x. The plain code gives nearl
 | `score` | 0. The learning of the user changes it. |
 | `basescore` | The supplied order. See below. |
 
-The rows are in the order of the candidates. Thus `_id` gives the order for equal values.
+The rows with one code are in the order of the candidates for equal values. Thus `_id` gives the order for equal values. Sort by `basescore` first, because the other forms of codes are in the last part of the table.
 
 ## Scale of `basescore`
 
@@ -226,10 +249,14 @@ The rows come from the word probabilities of the model file. Give the model to t
 - `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
 - A phrase that LIME has stays, whatever its count, if `BPMFMappings.txt` has a reading for it.
 
+**Option `--keep-present-codes`:** `cj` and `cj5` also get each code of the present LIME package that belongs to a character of the set. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. `NOTICE.txt` of these files names the present LIME packages as the origin. The version ends with `-present`.
+
+`NOTICE.txt` in the folder of the files starts with a statement about the present LIME values. The rest is [NOTICE.txt](NOTICE.txt).
+
 **Columns of `related`:** the order is `_id`, `pword`, `cword`, `score`, `basescore`. Android 6.1.38 copies the rows by position, so a file with another order exchanges the two values.
 
 [compare_lime_packages.py](../scripts/compare_lime_packages.py) compares the new files with the present ones. It uses the search query of LIME 6.1.38.
 
 ## Version
 
-The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-3-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.
+The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-4-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.

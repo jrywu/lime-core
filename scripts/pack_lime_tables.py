@@ -3,13 +3,13 @@
 #   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
 # Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... [--model <lime.db> --model-license <file>]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
+#   --keep-present-codes adds each code of the present packages to cj and cj5 and keeps the present first candidates.
 #   --model also makes related.limedb. These rows have the license of the model, so the license file is necessary.
 #   Do not commit the generated files or the present values.
 # data/README.md explains the files, the sets, and the values.
 import argparse
 import hashlib
 import io
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -44,6 +44,18 @@ The table has the same license as the model.
 
 ------------------------------------------------------------------------
 '''
+# These lines come before data/NOTICE.txt in the folder of the files.
+PACKAGE_NOTICE = '''THE DOWNLOAD FILES OF LIME
+
+The present LIME packages supply the frequency value (basescore) of each word
+that LIME already has. The order of the candidates comes mainly from these
+values. The counts of McBopomofo give the order of the other words.
+'''
+KEPT_CODES_NOTICE = '''The tables 倉頡 also contain all codes of the present LIME packages. The origin
+of the codes that the projects below do not have is the present LIME packages.
+'''
+# The present package of a character set. The other sets use the package with the name of the table.
+PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk'}
 CANGJIE_KEYBOARD, PHONETIC_KEYBOARD = ('倉頡輸入法鍵盤', 'cj'), ('注音輸入法鍵盤', 'phonetic')
 # LIME uses these keys and labels for the standard 注音 keyboard. They are the settings of the present LIME package.
 SHIFTED = '\'[]\\=<>?:"{}|~!@#$%^&*()_+'
@@ -53,9 +65,11 @@ SHIFTED_LABELS = '、「」＼＝，。？：；『』│～！＠＃＄％︿�
 IM_COLUMNS = ('code', 'title', 'desc', 'keyboard', 'disable', 'selkey', 'endkey', 'spacestyle')
 
 
-def present_values(paths):
-    """The present basescore of each word. A word with more than one value stops the script."""
-    values = {}
+def read_present(paths):
+    """The present basescore of each word, and the rows (code, word) of each package in the present order.
+
+    A word with more than one value stops the script."""
+    values, packages = {}, {}
     with tempfile.TemporaryDirectory() as folder:
         for i, path in enumerate(paths):
             database = Path(path)
@@ -69,15 +83,17 @@ def present_values(paths):
                           if name in ('custom', 'cj', 'cj5', 'phonetic')]
                 found = False
                 for table in tables:
-                    rows = db.execute(f'SELECT DISTINCT word,basescore FROM {table} WHERE code IS NOT NULL AND word IS NOT NULL')
-                    for word, value in rows:
+                    rows = db.execute(f'SELECT code,word,basescore FROM {table} WHERE code IS NOT NULL AND word IS NOT NULL ORDER BY rowid')
+                    for code, word, value in rows:
                         found = True
                         value = int(value or 0)
+                        if code.strip() and word.strip():
+                            packages.setdefault(Path(path).name.split('.')[0], {})[code, word] = None
                         if values.setdefault(word, value) != value:
                             raise ValueError(f'{path}: {word!r} has the values {values[word]} and {value}')
             if not found:
                 raise ValueError(f'{path} has no rows of cj, cj5, or phonetic')
-    return values
+    return values, {name: list(pairs) for name, pairs in packages.items()}
 
 
 def value_function(present, phrase_values):
@@ -100,20 +116,49 @@ def punctuation(value):
     return [(code, None, word, None, 0, value(word)) for code, word, _ in (line.split('\t') for line in lines)]
 
 
-def table_rows(table, characters, present, phrase_values=False):
+def keep_present_codes(rows, pairs, value):
+    """Add the present pairs of code and word. The first present word of each code stays the first one.
+
+    A new word gets at most the value of the first present word. Rows with one code exchange their places only with each other."""
+    places = {pair: i for i, pair in enumerate(pairs)}
+    known = {(row[0], row[2]) for row in rows}
+    rows = rows + [(code, None, word, None, 0, value(word)) for code, word in pairs if (code, word) not in known]
+    highest = {}
+    for code, word in pairs:
+        highest[code] = max(highest.get(code, 0), value(word))
+    rows = [row if (row[0], row[2]) in places or row[0] not in highest else (*row[:5], min(row[5], highest[row[0]])) for row in rows]
+    groups = {}
+    for i, row in enumerate(rows):
+        if row[0] in highest:
+            groups.setdefault(row[0], []).append(i)
+    result = list(rows)
+    for group in groups.values():
+        order = sorted(group, key=lambda i: (-rows[i][5], places.get((rows[i][0], rows[i][2]), len(places)), i))
+        for place, i in zip(group, order):
+            result[place] = rows[i]
+    return result
+
+
+def table_rows(table, characters, present, phrase_values=False, packages=None):
+    """packages: the present pairs of each package, to keep the present codes of cj and cj5 for the characters of the set."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
-        return punctuation(value) + rows if table == 'cj' else rows
+        rows = punctuation(value) + rows if table == 'cj' else rows
+        if packages:
+            pairs = packages[PRESENT_PACKAGES.get((table, characters), table)]
+            rows = keep_present_codes(rows, [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))], value)
+        return rows
     # A phrase that LIME already has stays if McBopomofo has a reading for it.
     return phonetic.build(table, cangjie.SETS[characters], value, present)
 
 
-def im_rows(table, characters, amount, phrase_values=False):
+def im_rows(table, characters, amount, phrase_values=False, kept=False):
     """The rows of the table im: title, desc, keyboard."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
         version, source = cangjie.metadata(table, amount, characters)[0][2], cangjie.TABLES[table]['source']
+        version += '-present' if kept else ''
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
@@ -169,32 +214,39 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest())
 
 
-def table_files(folder, table, present):
+def table_files(folder, table, present, packages=None):
     """Write the files of one table. Return their lines for the list of files."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            rows = table_rows(table, characters, present, phrase_values)
-            im = im_rows(table, characters, len(rows), phrase_values)
+            rows = table_rows(table, characters, present, phrase_values, packages)
+            im = im_rows(table, characters, len(rows), phrase_values, bool(packages))
             result.append(pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im))
     return result
+
+
+def notice(kept=False):
+    """The text of NOTICE.txt for the files."""
+    return PACKAGE_NOTICE + (KEPT_CODES_NOTICE if kept else '') + '\n' + (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
 
 
 def main():
     parser = argparse.ArgumentParser(description='Make the download files of LIME.')
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
+    parser.add_argument('--keep-present-codes', action='store_true')
     parser.add_argument('--model', type=Path)
     parser.add_argument('--model-license', type=Path)
     args = parser.parse_args()
     if bool(args.model) != bool(args.model_license):
         parser.error('--model and --model-license belong together')
     args.folder.mkdir(parents=True, exist_ok=True)
-    present = present_values(args.present)
+    present, packages = read_present(args.present)
+    packages = packages if args.keep_present_codes else None
     with ProcessPoolExecutor(len(FILES)) as pool:
-        tasks = [pool.submit(table_files, args.folder, table, present) for table in FILES]
+        tasks = [pool.submit(table_files, args.folder, table, present, packages) for table in FILES]
         files = [line for task in tasks for line in task.result()]
-    shutil.copyfile(cangjie.DATA / 'NOTICE.txt', args.folder / 'NOTICE.txt')
+    (args.folder / 'NOTICE.txt').write_text(notice(bool(packages)), 'utf-8-sig', newline='\n')
     if args.model:
         rows, sha256 = related.read_model(args.model)
         files.append(pack(args.folder, 'related', 'related', rows, []))

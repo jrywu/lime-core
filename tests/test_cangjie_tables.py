@@ -17,11 +17,11 @@ import build_cangjie_tables as cangjie
 
 # Change these values and RULES together. Both products must get the same rows.
 OUTPUT = {
-    'cj': 'f418cc0efa1de45b464d4a8f03e7c2eb15719a3da0fd21b301f0c6cb993f51e5',
+    'cj': '11656b22c8e4b5f81c0f75020564fe0d18cb6a43945460547d4c66d92342d20c',
     'cj5': 'b50f046014c4ba34ff616a2d07fdfe9db9b1ae04556e2b1ac0e035192122b6f9',
 }
 SMALL_OUTPUT = {
-    'cj': '74cbce8f1096df60f368d9d4509c9ab9a9af6b093c4aeb774818994e4396e597',
+    'cj': '95c709ae7569a92d999530821c4b3dcc57a5343d987fc89abc414d2c15f671fd',
     'cj5': 'e3d396221870f6eae2474dad7a4dc5467018943132d27bf343ec3d31be7fbd38',
 }
 CHARACTERS = {
@@ -63,7 +63,7 @@ class CangjieTables(unittest.TestCase):
 
     def test_counts(self):
         reports = {table: list(report.values()) for table, (_, report) in self.tables.items()}
-        self.assertEqual(reports, {'cj': [116455, 0, 0, 497, 2, 166, 116122], 'cj5': [132441, 0, 0, 1496, 1, 18716, 14, 112242]})
+        self.assertEqual(reports, {'cj': [116455, 0, 0, 497, 2, 166, 1822, 117944], 'cj5': [132441, 0, 0, 1496, 1, 18716, 14, 0, 112242]})
         for table, (rows, _) in self.tables.items():
             found = Counter(cangjie.block_name(word) for word in {row[2] for row in rows})
             self.assertEqual(found, {**CHARACTERS, 'Extension D': 222 if table == 'cj' else 223})
@@ -85,13 +85,13 @@ class CangjieTables(unittest.TestCase):
             self.assertEqual({row[2] for row in rows if 'z' not in row[0]} & set(words), set())
 
     def test_small_set(self):
-        for table, amount in (('cj', 35219), ('cj5', 33244)):
+        for table, amount in (('cj', 35832), ('cj5', 33244)):
             rows, _ = cangjie.build(table, 'small')
             self.assertEqual(len(rows), amount)
             self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows)).hexdigest(), SMALL_OUTPUT[table])
             self.assertEqual(rows, [row for row in self.tables[table][0] if cangjie.SETS['small'](row[2])])
         self.assertEqual([cangjie.SETS['small'](word) for word in '我资㔾𠝹𠄏'], [True, True, True, True, False])
-        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-3-41ff4f3dcd')
+        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-4-41ff4f3dcd')
 
     def test_known_codes(self):
         for table, (rows, _) in self.tables.items():
@@ -106,11 +106,30 @@ class CangjieTables(unittest.TestCase):
         for table, (rows, _) in self.tables.items():
             words = {}
             for row in rows:
-                words.setdefault(row[0], []).append(row[2])
+                words.setdefault(row[0], []).append((row[2], row[5]))
+            words = {code: sorted(found, key=lambda pair: -pair[1]) for code, found in words.items()}
+            words = {code: [word for word, _ in found] for code, found in words.items()}
             for code, first in {**ORDER, **(ORDER_CJ if table == 'cj' else {})}.items():
                 self.assertEqual(''.join(words[code][:len(first)]), first, (table, code))
-            # LIME and DIME sort by these columns. The result must be the order of the rows.
-            self.assertEqual(rows, sorted(rows, key=lambda row: (row[0], -row[4], -row[5])))
+            # The other forms of codes are the last part. Each part has the order of the candidates.
+            main = len(rows) - self.tables[table][1]['other forms of codes']
+            for part in (rows[:main], rows[main:]):
+                self.assertEqual(part, sorted(part, key=lambda row: (row[0], -row[4], -row[5])))
+
+    def test_other_forms(self):
+        rows, report = self.tables['cj']
+        main = len(rows) - report['other forms of codes']
+        standard, other = ({(row[0], row[2]) for row in part} for part in (rows[:main], rows[main:]))
+        derived = '今omn 令omni 倉omar 食omav 貪omnc 虫li 蛋noli 瓜hio 孤ndhio 禺wib 萬twib 廴ne 建nelq 延nehym 鸟hsm 乌hsm 鸣rhsm 鸵hmjp'.split()
+        self.assertEqual([pair for pair in derived if (pair[1:], pair[0]) not in other], [])
+        # The radical 飠 keeps its code. There is no public rule for the last three codes, and 幾 vio is an error.
+        for pair in '𩚕omoin 育pib 華tmtq 沒epe 幾vio'.split():
+            self.assertNotIn((pair[1:], pair[0]), standard | other)
+        self.assertTrue({word for _, word in other} <= {word for _, word in standard})
+        self.assertEqual(cangjie.other_forms({('oin', '今'), ('nnk', '廴'), ('dd', '林'), ('xoin', '今')}), {('omn', '今'), ('ne', '廴')})
+        # 㽂 has this code in the source, so it comes first for equal values.
+        equal = [row[2] for row in cangjie.build('cj', 'small', lambda word: 0)[0] if row[0] == 'ommvn']
+        self.assertEqual(equal, ['㽂', '瓴'])
 
     def test_scale(self):
         score = {row[2]: row[5] for row in self.tables['cj'][0]}
@@ -144,7 +163,7 @@ class CangjieTables(unittest.TestCase):
             names = db.execute("SELECT code,desc FROM im WHERE title='name' ORDER BY code").fetchall()
             self.assertEqual(names, [('cj', '倉頡三代'), ('cj5', '倉頡五代')])
             versions = db.execute("SELECT desc FROM im WHERE title='version' ORDER BY code").fetchall()
-            self.assertEqual(versions, [('lime-core-cj-3-41ff4f3dcd',), ('lime-core-cj5-3-c9b64e7795',)])
+            self.assertEqual(versions, [('lime-core-cj-4-41ff4f3dcd',), ('lime-core-cj5-4-c9b64e7795',)])
             self.assertEqual(db.execute("SELECT count(*) FROM im WHERE title='source' AND desc LIKE '%(MIT)%'").fetchone(), (2,))
             db.close()
 
@@ -158,6 +177,12 @@ class CangjieTables(unittest.TestCase):
             for document in documents:
                 self.assertIn(license_text, document)
             self.assertIn(sha256, text('data/README.md'))
+        name, sha256 = cangjie.COMPONENTS
+        self.assertEqual(hashlib.sha256((ROOT / 'data' / name).read_bytes()).hexdigest(), sha256)
+        for document in (text('data/README.md'), text('data/NOTICE.txt')):
+            self.assertIn(sha256, document)
+            self.assertIn('waive any copyright claims', document)
+            self.assertIn('https://zh.wikibooks.org/wiki/倉頡輸入法/版本差異', document)
         for info in cangjie.TABLES.values():
             self.assertIn(info['sha256'], text('data/README.md'))
             self.assertIn(info['commit'], text('data/README.md'))

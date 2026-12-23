@@ -16,9 +16,21 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
 # Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 3
+RULES = 4
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
+COMPONENTS = ('babelstone/IDS.TXT', 'cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1')
+# Other forms of the codes of cj: the components, the letters in the source, and the other letters.
+# data/README.md gives the page for each rule.
+OTHER_FORMS = [
+    ('今令倉食', re.compile('oi'), 'om'),
+    ('虫', re.compile('lmi'), 'li'),
+    ('鸟乌', re.compile('p[yv]s?m'), 'hsm'),
+    ('鸟乌', re.compile('pm'), 'hm'),
+    ('廴', re.compile('^nnk$|nk'), 'ne'),
+    ('瓜', re.compile('hvi?o'), 'hio'),
+    ('禺', re.compile('wlbi?'), 'wib'),
+]
 TABLES = {
     'cj': {
         'file': 'cangjie3-plus/cj3.txt',
@@ -141,6 +153,47 @@ def old_codes(table):
             yield code, word
 
 
+@functools.cache
+def components():
+    """The parts of each character, from all its descriptions. A part can have its own description."""
+    parts = {}
+    for line in read(*COMPONENTS).lstrip('\ufeff').splitlines():
+        if line[:2] == 'U+':
+            _, word, *descriptions = line.split('\t')
+            # A description has the form ^⿰氵某$(GT). The letters are regions.
+            text = ''.join(d[1:].split('$')[0] for d in descriptions if d[0] == '^')
+            parts[word] = {part for part in re.sub(r'\{\d+\}', '', text) if not '\u2ff0' <= part <= '\u2fff'}
+    result = {}
+
+    def collect(word):
+        if word not in result:
+            result[word] = {word}
+            result[word] = {word}.union(*(collect(part) for part in parts.get(word, ()) if part != word))
+        return result[word]
+
+    for word in parts:
+        collect(word)
+    return result
+
+
+def other_forms(pairs):
+    """The codes that follow from the rules in OTHER_FORMS. A code can need two rules."""
+    result = set()
+    for code, word in pairs:
+        parts = components().get(word, {word})
+        rules = [rule for rule in OTHER_FORMS if parts & set(rule[0])]
+        forms = {code} if rules and code[0] not in 'xz' and 'z' not in code else set()
+        for _, letters, other in rules:
+            for form in list(forms):
+                for match in letters.finditer(form):
+                    # The first letters OI can be the radical 飠. This radical keeps its code.
+                    if letters.pattern == 'oi' and match.start() == 0 and '飠' in parts:
+                        continue
+                    forms.add(form[:match.start()] + other + form[match.end():])
+        result.update((form, word) for form in forms)
+    return result - set(pairs)
+
+
 def build(table, characters='full', value=None, symbols=False):
     """Return the sorted rows and a report with the number of rows for each rule.
 
@@ -172,6 +225,9 @@ def build(table, characters='full', value=None, symbols=False):
     old = set(old_codes(table)) - pairs
     pairs.update(old)
     report['additional codes'] = len(pairs) - before
+    derived = other_forms(set(source) & pairs) - pairs if table == 'cj' else set()
+    pairs.update(derived)
+    report['other forms of codes'] = len(derived)
     if characters != 'full':
         remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word))
     report['rows'] = len(pairs)
@@ -181,7 +237,8 @@ def build(table, characters='full', value=None, symbols=False):
     def order(pair):
         code, word = pair
         # For equal values and the same Big5 level, an additional code comes after the codes of the source.
-        return code, -value(word), big5_level(word), pair in old, block(word), ord(word)
+        # A derived code is in the last part of the table, so it comes after all other codes of its character.
+        return pair in derived, code, -value(word), big5_level(word), pair in old, block(word), ord(word)
 
     rows = [(code, None, word, None, 0, value(word)) for code, word in sorted(pairs, key=order)]
     return rows, report

@@ -181,7 +181,7 @@ These documents record the completed work and the plan for the remaining work.
 
 [src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notices of the crates in a build with the feature `backup`.
 
-The 倉頡 tables come from Cangjie3-Plus and Cangjie5, and their order comes from McBopomofo. These projects use the MIT license. The 注音 tables come from McBopomofo and OpenVanilla (public domain). A product that contains the tables must include [data/NOTICE.txt](data/NOTICE.txt).
+The 倉頡 tables come from Cangjie3-Plus and Cangjie5, and their order comes from McBopomofo. These projects use the MIT license. Some 倉頡三代 codes are derived with rules from Wikibooks and the component list of BabelStone. The 注音 tables come from McBopomofo and OpenVanilla (public domain). A product that contains the tables must include [data/NOTICE.txt](data/NOTICE.txt).
 
 A source distribution must keep these notices. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 

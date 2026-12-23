@@ -107,7 +107,7 @@ class Packages(unittest.TestCase):
         db.close()
         with zipfile.ZipFile(cls.folder / 'present.zip', 'w') as archive:
             archive.write(source, 'cj.db')
-        cls.present = pack.present_values([source, cls.folder / 'present.zip'])
+        cls.present, cls.packages = pack.read_present([source, cls.folder / 'present.zip'])
         pack.FILES = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phoneticcomplete': [('phonetic-test', 'big5')]}
         cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present)]
         rows, _ = related.read_model(model_file(cls.folder))
@@ -138,7 +138,7 @@ class Packages(unittest.TestCase):
         db.commit()
         db.close()
         with self.assertRaises(ValueError):
-            pack.present_values([self.folder / 'present.db', other])
+            pack.read_present([self.folder / 'present.db', other])
 
     def test_one_file(self):
         self.assertEqual([line[0] for line in self.lines], ['cj-test.limedb', 'cj5-test.limedb', 'phonetic-test.limedb',
@@ -174,6 +174,28 @@ class Packages(unittest.TestCase):
         self.assertEqual((value('你好'), value('我們')), (0, 0))
         self.assertEqual(with_phrases('我們'), round(count['我們'] * pack.LIME_SCALE))
         self.assertGreaterEqual(with_phrases('更深一層'), 1)
+
+    def test_keep_present_codes(self):
+        self.assertEqual(self.packages, {'present': [('x', word) for word in PRESENT]})
+        # 重 has the code hjwg in the source. The present first word of oin is an invented one.
+        present = {'今': 9000, '㽂': 0, '重': 50}
+        pairs = [('oin', '㽂'), ('z', '重'), ('oin', '重')]
+        value = pack.value_function(present, False)
+        rows = pack.table_rows('cj', 'small', present, packages={'cj': pairs})
+        plain = pack.table_rows('cj', 'small', present)
+        self.assertEqual(len(rows), len(plain) + 3)
+        found = [(row[2], row[5]) for row in rows if row[0] == 'oin']
+        self.assertEqual(found[:3], [('重', 50), ('今', 50), ('㽂', 0)])
+        self.assertIn(('omn', '今', 9000), [(row[0], row[2], row[5]) for row in rows])
+        self.assertEqual([row for row in rows if row[0] not in ('oin', 'z')], [row for row in plain if row[0] not in ('oin', 'z')])
+        self.assertTrue(all(row[5] <= value(row[2]) for row in rows))
+        # A smaller set gets only its own characters.
+        big5 = pack.table_rows('cj', 'big5', present, packages={'cjbig5': pairs})
+        self.assertNotIn('㽂', [row[2] for row in big5 if row[0] == 'oin'])
+        self.assertTrue(pack.im_rows('cj', 'small', 1, kept=True)[1][2].endswith('-small-4-41ff4f3dcd-present'))
+        self.assertIn('origin\nof the codes', pack.notice(True))
+        self.assertNotIn('origin\nof the codes', pack.notice())
+        self.assertTrue(pack.notice().startswith('THE DOWNLOAD FILES OF LIME') and pack.notice().endswith(text('data/NOTICE.txt')))
 
     def test_punctuation(self):
         rows = self.rows('cj-test.limedb', 'SELECT code,word FROM cj ORDER BY _id')

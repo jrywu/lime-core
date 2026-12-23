@@ -16,6 +16,19 @@ This product contains data from the projects below. We changed the data:
   此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，
   使用者於遵守本條款各項規定之前提下，得利用之。
   政府資料開放授權條款：https://data.gov.tw/license
+- We derived some codes of the table 倉頡三代 from the Cangjie3-Plus table with
+  rules that Wikibooks 倉頡輸入法 describes:
+  https://zh.wikibooks.org/wiki/倉頡輸入法/特別注意
+  https://zh.wikibooks.org/wiki/倉頡輸入法/版本差異
+  The components of the characters come from the file IDS.TXT of BabelStone by
+  Andrew West, for Unicode 16.0, file date 2025-06-27,
+  https://www.babelstone.co.uk/CJK/IDS.TXT
+  SHA-256 cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1
+  The file says: "Therefore, anyone is free to make use of the IDS data provided
+  in this file for personal or commercial purposes without asking permission or
+  providing attribution. I furthermore waive any copyright claims to the
+  presentation format of the IDS data used in this file, so anyone is free to
+  fork the file, or use it as the basis for a new IDS data set."
 - Characters and readings of the table 注音 come from the file
   DataTables/bpmf-ext.cin of OpenVanilla, commit
   4a5ccb74df46db6872353456acd6dae8de73651b,
