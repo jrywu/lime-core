@@ -747,7 +747,7 @@ A later version must keep the first 36 bytes, so that an old version can recogni
 2. In the other cases, lime-core compares the rows with the list in the database, the known tables, and the new table. The table with the most equal rows is the best one.
 3. A pair with the number that one of these tables gives it is a supplied pair. A pair with another number is an edit of the user.
 4. A missing pair of the best table was deleted by the user. The limit of 1 in 20 rows stays. The same rule is used for the pairs that only a second table has, if at least 95 of 100 of them are present.
-5. A pair can be in several tables with different scales. The 32 rows before it and after it show which table gave the numbers there. Only an edit with the scale of another table gets a new number.
+5. A pair can be in several tables with different scales. The 32 rows before it and after it show which table gave the numbers there. Only an edit with the scale of another table gets a new number. If no table has the number of a pair, these rows also decide for a pair that only the old table has, or that no table has. The import of LIME 6 gives such a pair a calculated number in the new scale.
 6. If `related_rows` tells the number of supplied rows and no known table with this number of rows describes them, the first rows are the supplied ones.
 
 Limits:
