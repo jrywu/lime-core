@@ -1,10 +1,12 @@
 # Purpose: find the codes of the old LIME tables that the new tables cj and cj5 do not have.
 #   It writes data/old_cangjie_codes.tsv with lost codes that libcangjie (public domain) also has.
 #   The character must be common, or it must have a frequency (a basescore above 0) in the old LIME table.
+#   It writes data/cj_punctuation.tsv with the short codes of the punctuation marks from libcangjie. Only the LIME packages use it.
 #   It prints all lost codes of the common characters, and the number of all lost codes. The old LIME tables have no stated source, so no other code is copied from them.
 # Use: python -I scripts/find_old_cangjie_codes.py <cj.db> <cj5.db> <libcangjie table.txt> <Properties.zip> <MapingTables.zip>
 #   cj.db and cj5.db: from the LIME table packages. The two ZIP files: from CNS11643. They give the 10,576 common characters.
 import sqlite3
+import string
 import sys
 import zipfile
 from pathlib import Path
@@ -34,11 +36,16 @@ def main():
     count = cangjie.counts()
     print('common characters', len(common))
     known = {'cj': set(), 'cj5': set()}
+    marks = []
     for line in Path(library).read_text('utf-8').splitlines():
         fields = line.split(' ')
         if len(fields) == 15:
             for table, codes in zip(known, fields[11:13]):
                 known[table].update((code, fields[0]) for code in codes.split(','))
+            if fields[13] in string.punctuation:
+                marks.append((fields[13], -int(fields[14]), fields[0]))
+    lines = ['code\tword\tsource'] + [f'{code}\t{word}\tlibcangjie 1.4.0 data/table.txt, column 14' for code, _, word in sorted(marks)]
+    (cangjie.DATA / 'cj_punctuation.tsv').write_bytes(('\ufeff' + '\n'.join(lines) + '\n').encode('utf-8'))
     result = ['table\tword\tcode\tsource']
     cangjie.old_codes = lambda table: ()  # Compare with the source tables only.
     for table, path in zip(known, old_files):

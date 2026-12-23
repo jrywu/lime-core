@@ -31,6 +31,8 @@ jobs:
           persist-credentials: false
       - name: Test the rows, the order, and the licenses
         run: python tests/test_cangjie_tables.py
+      - name: Test the 注音 rows and the LIME packages
+        run: python tests/test_lime_packages.py
 
   windows:
     name: Windows ${{ matrix.arch }}
