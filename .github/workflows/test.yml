@@ -67,3 +67,29 @@ jobs:
           $other = @($names | Where-Object { $_ -notmatch '^_?lime_' })
           if ($other) { throw "Exported names without the lime_ prefix: $other" }
           "Exported $(@($names).Count) names. All names have the lime_ prefix."
+
+  # This job only checks that the library compiles. It does not link the library or run tests.
+  mobile:
+    name: Compile for ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android
+            target: aarch64-linux-android
+          - name: iOS
+            target: aarch64-apple-ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+          rustc --version
+      - name: Compile the library
+        run: cargo check --locked --target ${{ matrix.target }}
+      - name: Compile the library with all features
+        run: cargo check --locked --all-features --target ${{ matrix.target }}

@@ -11,6 +11,7 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(windows)]
 mod dayi;
+#[cfg(windows)]
 mod dayi2;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;

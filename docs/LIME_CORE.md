@@ -6,7 +6,7 @@ Use one Rust core, one SQLite schema, and one database workflow for DIME and LIM
 
 Start with Windows and use the C++ implementation as the reference. Keep existing behavior and every test. Compare both builds with the same keystrokes, application events, and database input. A passing suite covers only the behavior that it exercises.
 
-See the [four-platform plan](DIME_LIME_MACOS_PORT.md) for work on macOS, Android, and iOS. See the [LD and QP plan](LIME_CORE_LD_QP.md) for continuous input and Quick Phrase. See the [DBServer plan](LIME_CORE_DBSERVER.md) for backup and restore. Plan changes to predictions, scoring, and the database format separately from the Windows replacement.
+See the [four-platform plan](LIME_MACOS_PORT.md) for work on LIME macOS, Android, and iOS. See the [LD and QP plan](LIME_CORE_LD_QP.md) for continuous input and Quick Phrase. See the [DBServer plan](LIME_CORE_DBSERVER.md) for backup and restore. Plan changes to predictions, scoring, and the database format separately from the Windows replacement.
 
 ## Current status
 
@@ -32,7 +32,7 @@ The [file rename](#step-1-file-rename) is complete. The [Dayi table](#dayi-table
 
 - Native ARM execution remains open. The binding and the Windows input method built for the applicable ARM targets.
 - Repeat the application checks before making Rust the default. Include protected input, AppContainer, two processes with one profile, and a pending learning write during shutdown.
-- Add a platform layer for Android, iOS, and macOS. Their current Cargo checks cover only the text test interface. The layer must supply SQLite access, file publication, paths, and UTF-16 conversion. The model, selection, and session interfaces need pure C headers that use `uint16_t`.
+- Add a platform layer for Android, iOS, and macOS. Their current Cargo checks cover only the text test interface. The layer must supply SQLite access, file publication, paths, and UTF-16 conversion. The model, selection, and session interfaces need plain C headers. LIME macOS needs a desktop session interface with UTF-8 text and lengths. Build for macOS on arm64 and x86_64 as part of the static XCFramework for Apple systems.
 
 ## Clone, build, and test lime-core
 
@@ -113,7 +113,7 @@ Use a Rust library with a small C interface. Link the library into the Windows i
 |---|---|---|
 | Store | Own all runtime SQLite operations on `Phrase.db` v3 during compatibility testing. | Use one shared `lime.db` schema and migration history for both products. Upgrade existing `lime.db` profiles in place. |
 | Language model | Preserve DIME’s lookup, scoring, segmentation, and correction rules. | Score the same words for desktop and mobile clients. |
-| Desktop session | Maintain editable text, reading units, candidate options, and pending edits. | Supply the same decisions to Swift and InputMethodKit on macOS. |
+| Desktop session | Maintain editable text, reading units, candidate options, and pending edits. | Supply the same decisions to Swift and InputMethodKit in LIME macOS. |
 | SearchServer | Accept ordered candidates from the Windows dictionary engine. | Add SQLite dictionary queries, mobile continuous input (LD), and Quick Phrase (QP) search. |
 | DBServer | Reproduce first-use initialization, the v1/v2 migration, and custom phrase synchronization. | Add independent model upgrades, backup, restore, local and downloaded table installation, and iOS synchronization. |
 
@@ -329,7 +329,7 @@ Provide the same DBServer operations to desktop settings, the Windows command li
 | Per-IM learning backup | Keep code preferences and learned mappings for one table replacement. Exclude global counts from the merge. |
 | Table export | Export only the selected dictionary or association list. Exclude private model records and synchronization state. |
 
-Include a manifest with format versions, content digests, included resources, and any exclusions. LIME restores must also recognize existing archives with `lime.db`, `preferences/lime_prefs.json`, and supported legacy preferences. Preserve the [iOS hot snapshot and restore protocol](DIME_LIME_MACOS_PORT.md#current-backup-and-restore-paths). Never substitute a stale cold copy when the keyboard cannot publish a backup.
+Include a manifest with format versions, content digests, included resources, and any exclusions. LIME restores must also recognize existing archives with `lime.db`, `preferences/lime_prefs.json`, and supported legacy preferences. Preserve the [iOS hot snapshot and restore protocol](LIME_MACOS_PORT.md#current-backup-and-restore-paths). Never substitute a stale cold copy when the keyboard cannot publish a backup.
 
 Restore into staging first. Validate archive paths, sizes, required entries, checksums, SQLite integrity, and supported versions. Upgrade older data in staging. Reuse the replacement and recovery procedure above. A restore inside one product restores the recorded counts exactly. A restore between DIME and LIME keeps the larger count (**proposal**). Never add counts to the current counts. Separate database success from preference or notification failures so retries cannot repeat a restore.
 
@@ -376,7 +376,7 @@ Use one installation path for local files and downloads. Follow LIME’s [Androi
 | 4. Desktop session | Move buffer editing, marking, locked corrections, prefix release, and recalculation into Rust. Keep TSF operations native. | Compare every event, including rejected edits, reentry, and focus changes. All desktop regression cases pass. |
 | 5. Replacement | Remove the replaced C++ algorithms from the production and test link paths. Retain only bindings and independent test fixtures. | All original tests and new tests pass on the Rust-backed build. Application replays and database comparisons show no unexplained differences. |
 | 6. Common DBServer | Adopt the common LIME schema. Add backup, recovery, and restore. Add versioned updates and table installation. | Verify upgrade, retention, and recovery with the maintenance cases in section 5. |
-| 7. Other clients | Connect macOS, Android, and iOS to the same store and maintenance workflow. | Each client retains its own test suite and passes the shared behavioral cases that apply to it. |
+| 7. Other clients | Connect LIME macOS, Android, and iOS to the same store and maintenance workflow. | Each client retains its own test suite and passes the shared behavioral cases that apply to it. |
 
 Run the full existing suite at each Windows stage. Focused tests shorten diagnosis but cannot replace the full run. Stop at the first unexplained difference. If the reference has a defect, record it separately and keep the migration behavior unchanged.
 
@@ -542,6 +542,6 @@ For each build, report the baseline and replacement test identities, pass counts
 
 Treat associated phrase improvements as a separate feature after the replacement passes. First compare vocabulary completion and next-word prediction against the existing list. Keep user-defined order and the current display rules.
 
-Follow the [four-platform plan](DIME_LIME_MACOS_PORT.md) for SQLite dictionary import, LIME’s integrated language model, and shared database maintenance. Retain iOS cold and hot ownership. Keep desktop composition and mobile LD/QP sessions separate. Share the Rust store, query engine, and language model where their behavior agrees.
+Follow the [four-platform plan](LIME_MACOS_PORT.md) for SQLite dictionary import, LIME’s integrated language model, and shared database maintenance. Retain iOS cold and hot ownership. Keep desktop composition and mobile LD/QP sessions separate. Share the Rust store, query engine, and language model where their behavior agrees.
 
 The Windows replacement is complete only when the Rust implementation runs the current features, **every test passes**, and **all existing behavior is preserved**.

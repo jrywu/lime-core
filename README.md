@@ -4,6 +4,8 @@ lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) 
 
 DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME does not use the core yet.
 
+LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
+
 This repository contains source code only. It contains no dictionary, language model, or other data file.
 
 ## Contents
@@ -24,7 +26,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
-| [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/DIME_LIME_MACOS_PORT.md](docs/DIME_LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
+| [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
 | [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore, with the result of the restore safety test. |
 | [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | The plan for continuous input (LD) and Quick Phrase (QP). It is a discussion. |
 | [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
@@ -162,7 +164,7 @@ git add .gitmodules <path>
 ## Documents
 
 - [lime-core for DIME and LIME](docs/LIME_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
-- [A shared Rust input engine for DIME and LIME](docs/DIME_LIME_MACOS_PORT.md) contains the plan for macOS, Android, and iOS.
+- [A shared Rust input engine for DIME and LIME](docs/LIME_MACOS_PORT.md) contains the plan for LIME macOS, Android, and iOS.
 
 These documents record the completed work and the plan for the remaining work.
 

@@ -4,7 +4,7 @@ This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust c
 
 - [LD_QP.md](LD_QP.md) records the behavior of LIME today, the platform differences, the bugs, and the reference cases. This document refers to those bugs by number.
 - [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) defines the behavior and the data of Dayi 二碼模式.
-- [LIME_CORE.md](LIME_CORE.md) and the [four-platform plan](DIME_LIME_MACOS_PORT.md) describe the core and the common database.
+- [LIME_CORE.md](LIME_CORE.md) and the [four-platform plan](LIME_MACOS_PORT.md) describe the core and the common database.
 - The marks in this document are **decided** (by the owner), **accepted** (a proposal that the owner accepted), **proposal**, and **open**. "Not measured yet" marks a missing number.
 - All measurements ran on one desktop PC on 2026-12-22 with copies of the data. Section 9.6 gives the limits.
 
