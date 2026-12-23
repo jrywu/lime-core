@@ -335,6 +335,35 @@ fn missing() {
 }
 
 /// The private memory of this process in bytes
+/// The place of a frequent character with other keys after it, and of a phrase from parts that ends with it.
+#[test]
+#[ignore = "needs the data of scripts/evaluate_lime_ld.py"]
+fn characters() {
+    let text = std::fs::read_to_string(file("character_keys.tsv")).unwrap();
+    println!("| Table | Group | Inputs | Place 1 | 1 to 4 | 1 to 6 | 1 to 8 | In the list | Average place, 50 at most |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for name in ["phoneticcomplete.db", "phonetic.db"] {
+        let (_folder, _, learning) = files();
+        let mut lime = Lime::open(&file(name), "phonetic");
+        let ld = lime.session(&learning, 0, true);
+        // The place of each input, and how often the texts have it
+        let mut groups: std::collections::BTreeMap<&str, Vec<(usize, usize)>> = Default::default();
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let place = ld.texts(parts[2]).iter().position(|text| text == parts[1]).map_or(usize::MAX, |i| i + 1);
+            groups.entry(parts[0]).or_default().push((place, parts[3].parse().unwrap()));
+        }
+        for (group, places) in groups {
+            let within = |limit: usize| places.iter().filter(|(p, _)| *p <= limit).map(|(_, count)| count).sum::<usize>();
+            let all = within(usize::MAX);
+            let sum: usize = places.iter().map(|&(place, count)| place.min(50) * count).sum();
+            println!("| {name} | {group} | {all} | {} | {} | {} | {} | {} | {:.2} |", within(1), within(4), within(6), within(8),
+                within(usize::MAX - 1), sum as f64 / all as f64);
+        }
+        ld.close();
+    }
+}
+
 fn process_memory() -> usize {
     #[link(name = "kernel32")]
     unsafe extern "system" {

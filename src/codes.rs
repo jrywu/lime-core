@@ -56,7 +56,11 @@ pub fn wanted(phonetic: bool, longest: usize, keys: &[u16]) -> Vec<Word> {
             let before = &keys[..start];
             let ends = |size: usize| before.len() >= size && syllables().any(|code| code.encode_utf16().eq(before[before.len() - size..].iter().copied()));
             if tone(before[start - 1]) || (1..=LONGEST_SYLLABLE).any(ends) {
-                longer(&keys[start..]).into_iter().for_each(&mut add);
+                // The syllable, and the phrase with this syllable as its end
+                for code in longer(&keys[start..]) {
+                    add([bare(before), code.clone()].concat());
+                    add(code);
+                }
             }
         }
     }

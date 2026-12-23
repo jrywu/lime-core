@@ -5,13 +5,15 @@ src/ld_ffi/tests/examples.rs. The script reads the source files, writes only to 
 No row of the model or of the tables goes into the repository. It works on Windows only.
 
 Use:
-  python -I scripts/evaluate_lime_ld.py --model MODEL --tables FOLDER --examples JSON --missing TSV [--part PART]
+  python -I scripts/evaluate_lime_ld.py --model MODEL --tables FOLDER --examples JSON --missing TSV [--texts CONLLU ...] [--part PART]
 
 --model     a DIME model database
 --tables    a folder with phoneticcomplete.db, phonetic.db, and cj.db from the folder Database of LIME
 --examples  ldqp_examples.json of LIME
 --missing   phrases that the model does not have, one in each line. A tab ends the phrase. The first line is the title.
---part      cases, missing, time, or show. Without it, the script runs the first three. `show` prints the results for the
+--texts     texts with word borders for `characters`, instead of a list of frequent characters, for example the parts dev and test of UD Chinese-GSD. The model must
+            not contain them.
+--part      cases, missing, characters, time, or show. Without it, the script runs all but the last one. `show` prints the results for the
             inputs in the environment variable LIME_LD_KEYS, with a comma between two inputs.
 """
 import argparse
@@ -72,11 +74,40 @@ def toned(codes):
     return ''.join(code if code[-1] in '3467' else code + ' ' for code in codes)
 
 
+def first_characters(texts, model, characters):
+    """The places of the texts where the user types two characters and wants the first one alone, with their number.
+
+    The texts have word borders (CoNLL-U). Two groups have a word of one character: the two characters are the start of a
+    phrase of the model, or they are not. The third group has the first character of a word that the model does not have.
+    """
+    database = sqlite3.connect(model)
+    known = {word for word, in database.execute("SELECT word FROM ngram WHERE context='' AND length(word)>1")}
+    database.close()
+    starts = {word[:2] for word in known}
+    found = {}
+    for path in texts:
+        for sentence in path.read_text(encoding='utf-8').split('\n\n'):
+            words = [row.split('\t')[1] for row in sentence.splitlines() if row.split('\t')[0].isdigit()]
+            for word, following in zip(words, words[1:] + ['']):
+                pair = (word + following)[:2] if len(word) == 1 else word[:2]
+                if len(pair) < 2 or any(character not in characters for character in pair):
+                    continue
+                if len(word) == 1:
+                    group = 'one character, start of a phrase' if pair in starts else 'one character, no phrase'
+                elif word not in known:
+                    group = 'word that the model does not have'
+                else:
+                    continue
+                found[group, *pair] = found.get((group, *pair), 0) + 1
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ('model', 'tables', 'examples', 'missing'):
         parser.add_argument('--' + name, type=Path, required=True)
-    parser.add_argument('--part', choices=['cases', 'missing', 'time', 'show'])
+    parser.add_argument('--part', choices=['cases', 'missing', 'characters', 'time', 'show'])
+    parser.add_argument('--texts', type=Path, nargs='*', default=[])
     options = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='lime-ld-'))
     try:
@@ -102,7 +133,27 @@ def main():
             for word in SENTENCES:
                 found = [part for start in range(len(word)) for part in [characters[word[start]][0]]]
                 output.write(f'{word}\t{"".join(map(bare, found))}\t{toned(found)}\t{"".join(codes[c][0] for c in word)}\n')
-        parts = [options.part] if options.part else ['cases', 'missing', 'time']
+        # The most frequent characters, with the start of a sentence after or before them. The character row with the
+        # best score comes first in `characters`.
+        database = sqlite3.connect(folder / 'phoneticcomplete.db')
+        frequent = [word for word, in database.execute(
+            'SELECT word FROM phonetic WHERE length(word)=1 GROUP BY word ORDER BY max(basescore) DESC,min(_id) LIMIT 200')]
+        database.close()
+        with open(folder / 'character_keys.tsv', 'w', encoding='utf-8', newline='\n') as output:
+            for form, make in [('no tones', lambda c: ''.join(map(bare, c))), ('all tones', toned)]:
+                for sentence in [] if options.texts else SENTENCES[::2]:
+                    two = [characters[c][0] for c in sentence[:2]]
+                    for word in frequent:
+                        code = [characters[word][0]]
+                        front = make(code)
+                        for group, rest in [('one key', make(two)[:1]), ('one syllable', make(two[:1])), ('one phrase', make(two))]:
+                            output.write(f'{form}, then {group}\t{word}\t{front}{rest}\t1\n')
+                        output.write(f'{form}, after a phrase\t{sentence[:2]}{word}\t{make(two)}{front}\t1\n')
+            for (group, one, two), count in sorted(first_characters(options.texts, folder / 'model.db', characters).items()):
+                code = [characters[one][0], characters[two][0]]
+                for form, make in [('no tones', lambda c: ''.join(map(bare, c))), ('all tones', toned)]:
+                    output.write(f'{form}, {group}\t{one}\t{make(code)}\t{count}\n')
+        parts = [options.part] if options.part else ['cases', 'missing', 'characters', 'time']
         environment = dict(os.environ, LIME_LD_EXAMPLES=str(folder))
         for part in parts:
             command = ['cargo', 'test', '--release', '--locked', '--features', 'backup,continuous', '--',

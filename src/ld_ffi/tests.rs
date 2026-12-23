@@ -194,6 +194,12 @@ fn an_unfinished_phrase_has_a_flag() {
     let requests = desk.requests.len();
     ld.search("su3cl3f").unwrap();
     assert_eq!(desk.requests.len(), requests + 1);
+    // The table can have the phrase too. It is then the first result.
+    desk.rows.push(("sucl".into(), "sucl".into(), "你好".into(), 1));
+    assert_eq!(ld.changed(), OK);
+    let requests = desk.requests.len();
+    assert_eq!(ld.search("su3c").unwrap()[0], one("你好", 4, &[3, 1], 1 | 2, 4));
+    assert_eq!(desk.requests.len(), requests + 1);
     // A learned phrase, and then a removed phrase
     let db = open_file(&learning);
     sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','你好氣',2)").unwrap();
@@ -229,8 +235,11 @@ fn the_host_gets_one_request_for_all_new_codes() {
     // The third request also has the syllables that start with `c`, for a phrase with an unfinished last syllable.
     let mut requests = desk.requests.clone();
     let third = requests[2].split_off(2);
-    assert_eq!(requests, [vec!["s"], vec!["u", "su"], vec!["c", "suc"], vec!["l", "sucl"]]);
-    assert!(third.len() == 19 && third.contains(&"cl".to_string()) && third.iter().all(|code| code.starts_with('c')));
+    assert_eq!(requests, [vec!["s"], vec!["u", "su"], vec!["c", "suc"], vec!["l"]]);
+    let (ends, phrases): (Vec<_>, Vec<_>) = third.into_iter().partition(|code| code.starts_with('c'));
+    assert!(ends.len() == 19 && ends.contains(&"cl".to_string()));
+    // The phrases of the table with these ends
+    assert!(phrases.iter().zip(&ends).all(|(phrase, end)| *phrase == format!("su{end}")) && phrases.len() == 19);
     assert!(desk.threads.iter().all(|&id| id == thread::current().id()));
     // Backspace, the same keys again, and the next input need no request.
     for keys in ["su3c", "su3cl3", "cl3"] {
