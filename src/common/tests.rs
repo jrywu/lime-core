@@ -4,11 +4,14 @@ use crate::model::{ANY_GENERATION, Model};
 use std::fs;
 use std::process::Command;
 
+pub(crate) mod parts;
+
 /// A child process stops at the step that the parent selects.
 pub fn step(name: &str) {
     if std::env::var("LIME_COMMON_STOP").is_ok_and(|at| at == name) {
         std::process::abort();
     }
+    crate::renew::tests::step(name);
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -343,9 +346,12 @@ fn a_stop_at_each_step_keeps_the_old_database() {
         let db = open(path);
         (rows(&db, "SELECT type||name FROM sqlite_master"), rows(&db, "ngram"), rows(&db, "metadata"), db.number(c"PRAGMA user_version"))
     };
-    for name in ["model", "tables", "rows", "schema", "version"] {
+    // The model gets its upgrade in the first transaction. Each later stop leaves a usable model of version 3.
+    let next = Files::new(2);
+    drop(Model::open(&next.live, &next.seed, false, false).unwrap());
+    for name in ["model", "tables", "rows", "part", "index", "schema", "version"] {
         let files = Files::new(2);
-        let before = content(&files.live);
+        let before = content(if name == "model" { &files.live } else { &next.live });
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["common::tests::a_stop_at_each_step_keeps_the_old_database", "--exact", "--nocapture"])
             .envs([("LIME_COMMON_LIVE", &files.live), ("LIME_COMMON_SEED", &files.seed)])
@@ -354,7 +360,12 @@ fn a_stop_at_each_step_keeps_the_old_database() {
             .unwrap()
             .status;
         assert!(!status.success(), "{name}");
-        assert_eq!(content(&files.live), before, "{name}");
+        let mut after = content(&files.live);
+        assert!(!is_common(&open(&files.live)).unwrap(), "{name}");
+        // The tables with their mark are the only difference.
+        after.0.retain(|object| before.0.contains(object));
+        after.2.retain(|row| !row.starts_with(UNFINISHED));
+        assert_eq!(after, before, "{name}");
         assert_eq!(files.upgrade(), Ok(true), "{name}");
         check(&files.live);
     }

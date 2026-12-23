@@ -23,16 +23,16 @@ pub mod table;
 
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.
 /// With 4000 rows, the longest lock was about 30 ms on one PC. One part for all rows had a lock of 550 ms.
-const PART: usize = 4000;
+pub(crate) const PART: usize = 4000;
 /// Other processes get the database between two parts. A key waits 30 ms for a lock, and SQLite tries again after at
 /// most 10 ms at the start of this time.
-const PAUSE: Duration = Duration::from_millis(15);
+pub(crate) const PAUSE: Duration = Duration::from_millis(15);
 /// On a slow disk, a write locks the database for a longer time. The pause is two times as long as the last write, so
 /// other processes can use the database most of the time. The limit keeps the sum of all pauses below about two
 /// minutes, because a model has about 115 parts.
 const LONGEST_PAUSE: Duration = Duration::from_secs(1);
 
-fn pause_after(write: Duration, shortest: Duration) -> Duration {
+pub(crate) fn pause_after(write: Duration, shortest: Duration) -> Duration {
     (write * 2).min(LONGEST_PAUSE).max(shortest)
 }
 

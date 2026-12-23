@@ -3,11 +3,11 @@
 //! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
 //! version of the model tables. The number alone does not show that a database has a model.
 #[cfg(windows)]
-use crate::{maintenance, model};
+use crate::{maintenance, model, renew};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
 #[cfg(windows)]
-use std::{path::Path, time::Duration};
+use std::{path::Path, time::{Duration, Instant}};
 
 /// The number in `user_version` of a common database and of a LIME database.
 pub const VERSION: i32 = 105;
@@ -49,6 +49,12 @@ const PAIRS: &str = "pword,cword,score,basescore";
 #[cfg(windows)]
 const KEYBOARDS: &str = "_id,code,name,desc,type,image,imkb,imshiftkb,engkb,engshiftkb,symbolkb,symbolshiftkb,
     defaultkb,defaultshiftkb,extendedkb,extendedshiftkb,disable";
+
+/// This value in `metadata` has the names of the tables that an upgrade fills now, with a comma between two names.
+/// Such a table can have only a part of its rows. The number in `user_version` stays old at this time. A table of the
+/// user is never in this list.
+#[cfg(windows)]
+const UNFINISHED: &str = "unfinished_tables";
 
 /// The tests stop the process at each of these places.
 #[cfg(any(windows, test))]
@@ -216,9 +222,7 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
     for sql in statements().filter(|s| !last(s)) {
         run(db, sql)?;
     }
-    step("tables");
     fill(db)?;
-    step("rows");
     for sql in statements().filter(|s| last(s)) {
         match run(db, sql) {
             // A Windows version can lack FTS4. DIME never uses this table, and LIME makes its own.
@@ -276,8 +280,9 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// larger `ngram_data`, and the supplied values of `cj` if the seed has another version of it. Return false if there was
 /// nothing to do.
 ///
-/// The tables come in one transaction, and `renew` explains the second part. After a failure or a stop, the
-/// database is usable, and the caller tries again later. Error 5 means that another maintenance task is active. Do not
+/// The tables come in many short transactions, so another process can read between them. The last transaction sets the
+/// version. `renew` explains the second part. After a failure or a stop, the database is usable, and the caller tries
+/// again later. Error 5 means that another maintenance task is active. Do not
 /// call this function from the thread that handles keys.
 #[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
@@ -292,7 +297,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     };
     // A backup or a restore then knows why it must wait.
     let _update = maintenance::mark_update(folder);
-    let tables = upgrade_private(path, seed);
+    let tables = upgrade_tables(path, seed, renew::PART, renew::PAUSE);
     if (tables.is_ok() || tables == Err(14)) && Path::new(seed).is_file() {
         // A supplied database without the LIME tables can have a newer model too.
         let model = crate::renew::renew(path, seed)?.is_some();
@@ -307,8 +312,15 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 /// Add the missing tables only. The caller has the lock, or no other process uses the file.
 #[cfg(windows)]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
+    upgrade_tables(path, seed, renew::PART, Duration::ZERO)
+}
+
+#[cfg(windows)]
+fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Result<bool> {
     let mut db = Connection::open(path, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    #[cfg(test)]
+    tests::parts::limit(&db);
     // Other processes can read until the commit, because no page goes to the file before it.
     db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
     if is_common(&db)? {
@@ -323,53 +335,242 @@ pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     if !common_seed(&db)? {
         return Err(14);
     }
+    match add_tables(&mut db, part, pause) {
+        // Another process finished first.
+        Err(e) if is_common(&db) == Ok(true) => if e & 255 == 5 { Ok(false) } else { Err(e) },
+        result => result,
+    }
+}
+
+/// The columns of a supplied table
+#[cfg(windows)]
+fn supplied_columns(table: &str) -> &'static str {
+    match table {
+        "related" => PAIRS,
+        "keyboard" => KEYBOARDS,
+        _ => ROWS,
+    }
+}
+
+/// The tables that come from the seed: the missing tables, and the tables of an upgrade that did not end.
+#[cfg(windows)]
+fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
+    let unfinished = unfinished(db)?;
+    let mut new = Vec::new();
+    for table in TABLES.into_iter().chain(["related", "keyboard"]) {
+        // The Dayi table comes from the Windows file of the user only.
+        if table != "dayi" && (unfinished.contains(&table) || !exists(db, "main", table)?) {
+            new.push(table);
+        }
+    }
+    Ok(new)
+}
+
+#[cfg(windows)]
+fn unfinished(db: &Connection) -> Result<Vec<&'static str>> {
+    if !exists(db, "main", "metadata")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = db.once(&CString::new(format!("SELECT value FROM main.metadata WHERE key='{UNFINISHED}'")).map_err(|_| 1)?)?;
+    let names = if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() };
+    let known = TABLES.into_iter().chain(["related", "keyboard"]);
+    Ok(known.filter(|table| *table != "dayi" && names.split(',').any(|name| name == *table)).collect())
+}
+
+/// Remove the tables that an upgrade did not complete. A backup calls this function for its copy.
+#[cfg(all(windows, feature = "backup"))]
+pub(crate) fn remove_unfinished(db: &mut Connection) -> Result<()> {
+    let tables = unfinished(db)?;
+    if tables.is_empty() {
+        return Ok(());
+    }
+    db.write(|db| {
+        for table in tables {
+            run(db, &format!("DROP TABLE IF EXISTS main.[{table}]"))?;
+        }
+        run(db, &format!("DELETE FROM main.metadata WHERE key='{UNFINISHED}'"))
+    })
+}
+
+/// Run the statements of the schema for one table: `CREATE TABLE` or `CREATE INDEX`.
+#[cfg(windows)]
+fn create_for(db: &Connection, table: &str, index: bool) -> Result<()> {
+    let before = if index { " ON " } else { "CREATE TABLE IF NOT EXISTS " };
+    let starts = [format!("{before}[{table}]("), format!("{before}{table}(")];
+    for sql in SCHEMA.split(';').filter(|sql| sql.contains(" INDEX ") == index && starts.iter().any(|start| sql.contains(start))) {
+        run(db, sql)?;
+    }
+    Ok(())
+}
+
+/// Error 5 means that another process does the same work.
+#[cfg(windows)]
+fn add_tables(db: &mut Connection, part: usize, pause: Duration) -> Result<bool> {
+    let version = db.number(c"PRAGMA main.user_version")?;
+    if !(1..=NGRAM_SCHEMA).contains(&version) {
+        return Err(1); // a LIME database without a model, or an unknown database
+    }
+    // Find an incomplete seed before the first change.
+    for table in new_tables(db)? {
+        db.once(&CString::new(format!("SELECT _id,{} FROM seed.[{table}] LIMIT 0", supplied_columns(table))).map_err(|_| 1)?)?;
+    }
+    // The number 105 hides an old model. Thus the model gets its upgrade first.
+    if version < NGRAM_SCHEMA {
+        db.write(|db| {
+            if matches!(db.number(c"PRAGMA main.user_version")?, 1 | 2) {
+                model::upgrade(db)?;
+            }
+            step("model");
+            Ok(())
+        })?;
+    }
+    let mut filled_tables = Vec::new();
+    db.write(|db| {
+        if db.number(c"PRAGMA main.user_version")? != NGRAM_SCHEMA {
+            return Err(5);
+        }
+        db.execute(c"CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)", &[])?;
+        let old = unfinished(db)?;
+        for table in new_tables(db)? {
+            // The last transaction creates the tables without rows.
+            if old.contains(&table) || filled(db, "seed", table)? {
+                create_for(db, table, false)?;
+                filled_tables.push(table);
+            }
+        }
+        if old != filled_tables {
+            run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{UNFINISHED}','{}')", filled_tables.join(",")))?;
+        }
+        step("tables");
+        Ok(())
+    })?;
+    for table in &filled_tables {
+        fill_table(db, table, part, pause)?;
+        timed(db, pause, |db| create_for(db, table, true))?;
+        step("index");
+    }
     let mut changed = false;
     db.write(|db| {
-        // Another process can finish first.
         if is_common(db)? {
             return Ok(());
         }
         changed = true;
-        change(db)
+        finish(db)
     })?;
     Ok(changed)
 }
 
+/// Write one short transaction. Then give the database to the other processes.
 #[cfg(windows)]
-fn change(db: &mut Connection) -> Result<()> {
-    // The number 105 hides an old model. Thus the model gets its upgrade first.
-    match db.number(c"PRAGMA main.user_version")? {
-        1 | 2 => model::upgrade(db)?,
-        NGRAM_SCHEMA => {}
-        _ => return Err(1), // a LIME database without a model, or an unknown database
+fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {
+    let begin = Instant::now();
+    db.write(work)?;
+    // Without a pause, no other process uses the file.
+    if !pause.is_zero() {
+        std::thread::sleep(renew::pause_after(begin.elapsed(), pause));
     }
-    step("model");
-    db.execute(c"CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)", &[])?;
-    let mut new = Vec::new();
-    for table in TABLES.into_iter().chain(["related", "keyboard"]) {
-        // The Dayi table comes from the Windows file of the user only.
-        if table != "dayi" && !exists(db, "main", table)? {
-            new.push(table);
+    Ok(())
+}
+
+/// Copy the rows of one table in parts. After a stop, continue after the last row.
+#[cfg(windows)]
+fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) -> Result<()> {
+    let columns = supplied_columns(table);
+    let (mut rows, mut last) = match filled_part(db, table, columns)? {
+        Some(place) => place,
+        None => {
+            // The rows are from another seed.
+            loop {
+                let mut left = 0;
+                timed(db, pause, |db| {
+                    require_unfinished(db, table)?;
+                    left = changed(db, &format!("DELETE FROM main.[{table}] WHERE _id IN (SELECT _id FROM main.[{table}] LIMIT {part})"))?;
+                    Ok(())
+                })?;
+                if left == 0 {
+                    break;
+                }
+            }
+            db.write(|db| {
+                require_unfinished(db, table)?;
+                run(db, &format!("DROP TABLE main.[{table}]"))?;
+                create_for(db, table, false)
+            })?;
+            (0, 0)
         }
+    };
+    loop {
+        let end = count(db, &format!("SELECT coalesce(max(_id),0) FROM (SELECT _id FROM seed.[{table}] WHERE _id>{last} ORDER BY _id LIMIT {part})"))?;
+        if end == 0 {
+            return Ok(());
+        }
+        timed(db, pause, |db| {
+            require_unfinished(db, table)?;
+            if count(db, &format!("SELECT count(*) FROM main.[{table}]"))? != rows {
+                return Err(5);
+            }
+            rows += changed(db, &format!("INSERT INTO main.[{table}]({columns}) SELECT {columns} FROM seed.[{table}] WHERE _id>{last} AND _id<={end} ORDER BY _id"))?;
+            step("rows");
+            Ok(())
+        })?;
+        last = end;
+        step("part");
     }
+}
+
+/// Another process can finish the table. Then its rows belong to the user.
+#[cfg(windows)]
+fn require_unfinished(db: &Connection, table: &str) -> Result<()> {
+    if unfinished(db)?.contains(&table) { Ok(()) } else { Err(5) }
+}
+
+/// The number of rows in the table and the last `_id` of these rows in the seed. Return `None` if the rows are not equal
+/// to the first rows of the seed.
+#[cfg(windows)]
+fn filled_part(db: &Connection, table: &str, columns: &str) -> Result<Option<(i32, i32)>> {
+    let values: Vec<_> = columns.split(',').map(|name| format!("quote({})", name.trim())).collect();
+    let select = |schema: &str| {
+        let sql = format!("SELECT {},_id FROM {schema}.[{table}] ORDER BY _id", values.join("||','||"));
+        db.once(&CString::new(sql).map_err(|_| 1)?)
+    };
+    let (mut main, mut seed) = (select("main")?, select("seed")?);
+    let (mut rows, mut last) = (0, 0);
+    while main.next()? {
+        rows += 1;
+        // A new table has the numbers from 1, unless the numbers come from the seed.
+        if !seed.next()? || main.text(0)? != seed.text(0)? || !columns.starts_with("_id") && main.int(1) != rows {
+            return Ok(None);
+        }
+        last = seed.int(1);
+    }
+    Ok(Some((rows, last)))
+}
+
+/// Add the tables without rows and the information about the new tables, and set the version.
+#[cfg(windows)]
+fn finish(db: &mut Connection) -> Result<()> {
+    if db.number(c"PRAGMA main.user_version")? != NGRAM_SCHEMA {
+        return Err(5);
+    }
+    let new = new_tables(db)?;
+    let complete = unfinished(db)?;
     create(db, |db| {
         for table in new {
-            let columns = match table {
-                "related" => PAIRS,
-                "keyboard" => KEYBOARDS,
-                _ => ROWS,
-            };
-            run(db, &format!("INSERT INTO main.[{table}]({columns}) SELECT {columns} FROM seed.[{table}] ORDER BY _id"))?;
+            let rows = |schema: &str| count(db, &format!("SELECT count(*) FROM {schema}.[{table}]"));
+            if rows("main")? != rows("seed")? || !complete.contains(&table) && rows("seed")? != 0 {
+                return Err(5);
+            }
             if table == "related" {
                 db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) SELECT key,value FROM seed.metadata WHERE key='related_rows'", &[])?;
             }
-            if columns == ROWS {
+            if supplied_columns(table) == ROWS {
                 run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
                 run(db, &format!("INSERT INTO main.im({INFO}) SELECT {INFO} FROM seed.im WHERE code='{table}' ORDER BY _id"))?;
             }
         }
         Ok(())
     })?;
+    run(db, &format!("DELETE FROM main.metadata WHERE key='{UNFINISHED}'"))?;
     db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_schema','3')", &[])?;
     // This upgrade does not replace the supplied model rows, so it must not take the number of the seed.
     db.execute(c"INSERT OR IGNORE INTO main.metadata(key,value) VALUES('ngram_data','0')", &[])?;
