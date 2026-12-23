@@ -61,7 +61,8 @@ pub struct Model {
     reading: bool,
 }
 
-/// `scans` has no more rows than this. They use about 2 MB.
+/// `scans` has no more rows than this. They use about 2 MB. An empty result counts as one row but uses more
+/// memory, so the maximum is about 5 MB, when all results are empty.
 const SCANNED: usize = 30_000;
 
 // Publish only a complete copy. MoveFileW cannot replace another process's winner.
