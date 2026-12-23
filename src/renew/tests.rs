@@ -309,7 +309,9 @@ fn a_damaged_supplied_file_changes_nothing() {
     assert!(fs::read(&files.old).unwrap() == before);
 }
 
-/// A write transaction must not lock the supplied file, and no second journal can stay.
+/// A write transaction must not lock the supplied file, and no second journal can stay. The SQLite library of Apple gives
+/// error 10 to a second connection of the same process here, so this test is for Windows.
+#[cfg(windows)]
 #[test]
 fn the_supplied_file_is_only_open_for_reads() {
     let files = Files::new();
