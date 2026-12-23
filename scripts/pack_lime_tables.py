@@ -1,12 +1,12 @@
-# Purpose: make the download files (.limedb) of LIME from the tables cj, cj5, phonetic, phoneticcomplete, and related.
+# Purpose: make the download files (.limedb) of LIME from the tables cj, cj5, phonetic, and phoneticcomplete.
+#   pack_related_table.py makes the file of the table related.
 #   A .limedb file is a ZIP file with one SQLite file. Released LIME can import it on Android and iOS.
 #   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
-# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>... [--model <lime.db> --model-license <file>]
+# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>...
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
 #   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
 #   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
 #   The files keep these codes too, after all other candidates.
-#   --model also makes related.limedb. These rows have the license of the model, so the license file is necessary.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
 # data/README.md explains the files, the sets, and the values.
 import argparse
@@ -25,7 +25,6 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
-import build_related_table as related
 import read_moe_dictionaries as dictionaries
 
 # The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count.
@@ -46,13 +45,6 @@ FILES = {
                          ('phoneticcomplete-mcb-big5', 'big5')],
 }
 NAMES = {'cj': '倉頡輸入法', 'cj5': '倉頡五代輸入法', 'phonetic': '注音輸入法'}
-# The license of the model needs a statement of the changes.
-CHANGES = '''The table related contains word pairs that lime-core made from the language model below.
-Changes: the pairs were selected, the probabilities were converted to integers, and the format is another table.
-The table has the same license as the model.
-
-------------------------------------------------------------------------
-'''
 # These lines come before data/NOTICE.txt in the folder of the files.
 PACKAGE_NOTICE = '''THE DOWNLOAD FILES OF LIME
 
@@ -345,11 +337,7 @@ def main():
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
     parser.add_argument('--dictionary', type=Path, nargs='+', required=True)
-    parser.add_argument('--model', type=Path)
-    parser.add_argument('--model-license', type=Path)
     args = parser.parse_args()
-    if bool(args.model) != bool(args.model_license):
-        parser.error('--model and --model-license belong together')
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
     with ProcessPoolExecutor(len(FILES)) as pool:
@@ -359,12 +347,6 @@ def main():
         tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
-    if args.model:
-        rows, sha256 = related.read_model(args.model)
-        files.append(pack(args.folder, 'related', 'related', rows, []) + ('', '', sqlite3.sqlite_version))
-        license_text = args.model_license.read_text('utf-8-sig')
-        (args.folder / 'related-LICENSE.txt').write_text(CHANGES + license_text, 'utf-8-sig', newline='\n')
-        print('model', sha256)
     # Another version of SQLite can write another database file for the same rows.
     columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
                'changed first candidates', 'SQLite')

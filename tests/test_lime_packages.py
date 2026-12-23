@@ -17,6 +17,7 @@ import build_phonetic_tables as phonetic
 import build_related_table as related
 import compare_lime_packages as compare
 import pack_lime_tables as pack
+import pack_related_table as pack_related
 import read_moe_dictionaries as dictionaries
 
 # Change these values and RULES together.
@@ -92,6 +93,61 @@ class Rows(unittest.TestCase):
         self.assertIn(('電', '話'), values)
         self.assertEqual([row[1] for row in rows if row[0] == '看'], ['書', '電影'])
         self.assertFalse(any('@' in first or '~' in first for first, _ in values))
+
+
+class Related(unittest.TestCase):
+    # Invented rows with the properties of the present table: values that count down, a repeated pair, and a row without cword.
+    PRESENT = [('電', '話', 0, 3), ('電', '視', 0, 2), ('電', '話', 0, 1), ('1', None, 0, 1)]
+
+    def test_combine(self):
+        new = [('看', '電影', 0, 900), ('看', '書', 0, 90), ('電', '影', 0, 800), ('電', '視', 0, 700), ('電', '腦', 0, 60)]
+        rows = pack_related.combine(self.PRESENT, new)
+        # Each present row stays with its value. The new rows of a present word have the value 0. The rows of a new word count down.
+        self.assertEqual(rows, [*self.PRESENT, ('看', '電影', 0, 2), ('看', '書', 0, 1), ('電', '影', 0, 0), ('電', '腦', 0, 0)])
+        with self.assertRaises(ValueError):
+            pack_related.combine([('電', '話', 0, 0)], new)
+
+    def test_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            present, license_file = folder / 'present.db', folder / 'license.txt'
+            license_file.write_text('invented license', 'utf-8')
+            db = sqlite3.connect(present)
+            db.execute('CREATE TABLE related (_id integer primary key autoincrement, pword, cword, score integer, basescore integer)')
+            db.executemany('INSERT INTO related(pword,cword,score,basescore) VALUES(?,?,?,?)', self.PRESENT)
+            db.commit()
+            db.close()
+            model = model_file(folder)
+            before = [path.read_bytes() for path in (present, model)]
+            lines = pack_related.write(folder, model, present, license_file)
+            again = folder / 'again'
+            again.mkdir()
+            self.assertEqual(pack_related.write(again, model, present, license_file), lines)
+            self.assertEqual([path.read_bytes() for path in (present, model)], before)
+            self.assertEqual((again / 'related.limedb').read_bytes(), (folder / 'related.limedb').read_bytes())
+            self.assertEqual([(line[0], line[7]) for line in lines], [('related.limedb', 0), ('related-model-only.limedb', 2)])
+            with zipfile.ZipFile(folder / 'related.limedb') as archive:
+                (folder / 'related.db').write_bytes(archive.read('related.db'))
+            db = sqlite3.connect(folder / 'related.db')
+            self.assertEqual(db.execute('SELECT pword,cword,score,basescore FROM related ORDER BY _id LIMIT 4').fetchall(), self.PRESENT)
+            # The query of LIME for Android and iOS, for a single character and for a word.
+            one = 'SELECT cword FROM related WHERE pword=? AND cword IS NOT NULL ORDER BY score DESC, basescore DESC LIMIT 15'
+            two = ('SELECT cword, length(pword) AS len FROM related WHERE pword=? OR pword=? AND cword IS NOT NULL '
+                   'ORDER BY len DESC, score DESC, basescore DESC LIMIT 15')
+            expected = ['話', '視', '話', '影', '腦']
+            self.assertEqual([row[0] for row in db.execute(one, ('電',))][:5], expected)
+            self.assertEqual([row[0] for row in db.execute(two, ('用電', '電'))][:5], expected)
+            db.close()
+            text = (folder / 'related-LICENSE.txt').read_text('utf-8-sig')
+            self.assertIn('first 4 rows', text)
+            self.assertTrue(text.endswith('invented license'))
+            self.assertIn('| 電 |' if '電' in pack_related.common_characters() else '| 的 |', (folder / 'related-comparison.md').read_text('utf-8-sig'))
+
+    def test_file_list(self):
+        lines = [line.split('\t') for line in text('scripts/lime_related_files.tsv').splitlines()]
+        self.assertEqual(lines[0], list(pack_related.COLUMNS))
+        self.assertEqual([line[0] for line in lines[1:]], ['related.limedb', 'related-model-only.limedb'])
+        self.assertEqual(lines[1][7], '0')
 
 
 class Packages(unittest.TestCase):

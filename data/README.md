@@ -6,8 +6,9 @@ DIME and LIME use the rows that these scripts make. The generated tables are not
 |---|---|---|---|
 | [build_cangjie_tables.py](../scripts/build_cangjie_tables.py) | `cj`, `cj5` | The files in this folder | MIT, public domain |
 | [build_phonetic_tables.py](../scripts/build_phonetic_tables.py) | `phonetic`, `phoneticcomplete` | The files in this folder | MIT, public domain |
-| [build_related_table.py](../scripts/build_related_table.py) | `related` | The language model of DIME, an input of the script | The license of the model: CC BY-SA 4.0 |
-| [pack_lime_tables.py](../scripts/pack_lime_tables.py) | The download files of LIME | All of the above | See each table |
+| [build_related_table.py](../scripts/build_related_table.py) | `related` | The language model of DIME, an input of the script | The license of the model. The proposal for the model of 2026-12-23 is CC BY 4.0. |
+| [pack_lime_tables.py](../scripts/pack_lime_tables.py) | The download files of LIME for `cj`, `cj5`, `phonetic`, and `phoneticcomplete` | The files in this folder, and the present LIME files | See each table |
+| [pack_related_table.py](../scripts/pack_related_table.py) | The file of LIME for `related` | The language model of DIME, and the present LIME file | See [File of related](#file-of-related) |
 
 ## Sources
 
@@ -226,8 +227,8 @@ The rows come from the word probabilities of the model file. Give the model to t
 
 - **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. The last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
 - **Amount:** 64,326 rows, the same number as the present LIME table. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions.
-- **`basescore`:** the probability of the pair multiplied by 100,000,000, as an integer of 1 or more. The highest value of the present model is 625,018. `score` is 0.
-- **License:** the rows are adapted from the model, so they have its license, CC BY-SA 4.0. Keep them in their own file. Do not add them to a file with the other tables. Do not commit them here.
+- **`basescore`:** the probability of the pair multiplied by 100,000,000, as an integer of 1 or more. `score` is 0.
+- **License:** the rows are adapted from the model, so they have its license. Older models with UD Chinese-GSD have the license CC BY-SA 4.0. Keep the rows in their own file. Do not add them to a file with the other tables. Do not commit them here.
 
 ## Download files of LIME
 
@@ -242,7 +243,6 @@ The rows come from the word probabilities of the model file. Give the model to t
 | `phonetic-ov`, `-full`, `-big5` | The same sets of `phonetic` |
 | `phoneticcomplete-mcb`, `-full`, `-big5` | The same sets of `phoneticcomplete`. The phrases have the value 0, as in the present file. |
 | The same names with `-frequency` | The phrases have a value |
-| `related` | Only with `--model`. The script also writes `related-LICENSE.txt` with the license file of the model and a statement of the changes. |
 
 **The packages have some different rows from the tables above:**
 
@@ -265,6 +265,20 @@ The rows come from the word probabilities of the model file. Give the model to t
 **SHA-256 values:** `files.tsv` has two values for each file. [lime_package_files.tsv](../scripts/lime_package_files.tsv) is a copy of the present `files.tsv`. The value of the database depends on the version of SQLite, which is in the last column. The value of the rows does not depend on it. It is the SHA-256 of UTF-8 text without a BOM: one line with the names of the columns, then one line for each row in the order of `_id`. A tab separates the fields, LF ends each line, and NULL is an empty field. The columns are `code`, `code3r`, `word`, `related`, `score`, `basescore`, or for `related`: `pword`, `cword`, `score`, `basescore`.
 
 `NOTICE.txt` in the folder of the files starts with a statement about the present LIME values, order, codes, and phrases. The probable origin of the present 倉頡 tables is CNS11643, because 95% of their pairs are in a table with that name in its header. No document states this origin. The rest is [NOTICE.txt](NOTICE.txt) without two statements that are true only for the common tables.
+
+## File of related
+
+[pack_related_table.py](../scripts/pack_related_table.py) makes `related.limedb` from the model and the present `lime.db` of LIME. It only reads these files. Run it again after a change of the model:
+
+```sh
+python scripts/pack_related_table.py <output folder> --model <model lime.db> --present <present lime.db> --model-license <Phrase-LICENSE.txt of the model>
+```
+
+- **Present rows:** all 64,326 rows stay first, in the present order and with the present `basescore`. The script stops if a row is missing or has another value. For each character, the present values count down to 1.
+- **New rows:** the pairs of the model that LIME does not have. If LIME has rows for the word, the value is 0, so a new row comes after them. For a new word, the values count down to 1. `score` is 0.
+- **Origin:** no document states the source or the license of the present rows. `related-LICENSE.txt` says this. The license of the model covers only the new rows. `related-model-only.limedb` has only rows from the model.
+- **Values:** [lime_related_files.tsv](../scripts/lime_related_files.tsv) has the present numbers and SHA-256 values. The hash of the rows is explained above.
+- `related-comparison.md` compares the present, the new, and the combined list. It contains LIME rows, so do not commit it.
 
 **Columns of `related`:** the order is `_id`, `pword`, `cword`, `score`, `basescore`. Android 6.1.38 copies the rows by position, so a file with another order exchanges the two values.
 

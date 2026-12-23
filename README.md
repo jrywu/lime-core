@@ -27,6 +27,8 @@ The folder [data](data/README.md) contains the sources of the 倉頡 and 注音 
 | [scripts/build_phonetic_tables.py](scripts/build_phonetic_tables.py) | The script that makes the rows of `phonetic` and `phoneticcomplete` |
 | [scripts/build_related_table.py](scripts/build_related_table.py) | The script that makes the rows of `related` from a language model |
 | [scripts/read_moe_dictionaries.py](scripts/read_moe_dictionaries.py) | The script that finds the correct readings of a phrase in two dictionaries |
+| [scripts/pack_related_table.py](scripts/pack_related_table.py) | The script that makes the file of `related` for LIME: the present rows and the new rows |
+| [scripts/lime_related_files.tsv](scripts/lime_related_files.tsv) | The rows, sizes, and SHA-256 values of this file |
 | [scripts/pack_lime_tables.py](scripts/pack_lime_tables.py) | The script that makes the download files of LIME |
 | [scripts/lime_package_files.tsv](scripts/lime_package_files.tsv) | The rows, sizes, and SHA-256 values of these files |
 | [scripts/compare_lime_packages.py](scripts/compare_lime_packages.py) | The script that compares these files with the present files of LIME |
