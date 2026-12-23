@@ -10,9 +10,12 @@ struct Cell
     size_t count, span;
     unsigned selected, initial;
     int locked, end;
+    int boundary; // A phrase boundary of the user follows this unit.
 };
 struct MenuEntry { size_t start; const unsigned* indices; size_t count; };
-struct EditState { size_t cursor, anchor; int phonetic, resetGraph, clearMenu; };
+// front selects the cursor rules of the two-key mode. The cursor (size_t)-1 is then the place before
+// the first unit, and Target is the unit after the cursor or the last unit.
+struct EditState { size_t cursor, anchor; int phonetic, resetGraph, clearMenu, front; };
 struct Request
 {
     EditState state;
@@ -23,7 +26,8 @@ struct Request
 };
 enum class Operation : unsigned
 {
-    Mark, Insert, Erase, Choose, Highlight, LockPhrase, Release, Caret, Trailing, Move, Split
+    Mark, Insert, Erase, Choose, Highlight, LockPhrase, Release, Caret, Trailing, Move, Split,
+    EraseNext, Boundary, Target
 };
 extern "C" {
 size_t lime_session_edit(Request*, Operation, size_t);

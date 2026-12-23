@@ -32,14 +32,19 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
-use crate::model::{Entry, Rows};
+use crate::model::{Entry, FORGET_ANY, Rows};
 use crate::sqlite::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 pub type Word = Vec<u16>;
 pub trait Dictionary {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry>;
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows>;
+    /// A different value means that a restore replaced the data.
+    fn generation(&self) -> i32 {
+        0
+    }
 }
 
 #[derive(Default)]
@@ -54,6 +59,21 @@ pub struct Unit<'a> {
     pub span: usize,
     pub short: bool,
     pub symbol: bool,
+    /// A phrase boundary follows this unit.
+    pub boundary: bool,
+    /// A two-key code of Dayi. The scores order its characters. A mark in the first place has priority.
+    pub two_key: bool,
+    /// A phrase of the result ends here.
+    pub end: bool,
+}
+
+impl Unit<'_> {
+    /// A two-key unit that is not a character now. It ends the phrase, but the text before it stays
+    /// in the graph.
+    fn mark(&self) -> bool {
+        let index = if self.locked { self.selected as usize } else { 0 };
+        self.two_key && self.words.get(index).is_some_and(|word| !single(word))
+    }
 }
 
 pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
@@ -101,6 +121,22 @@ pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     if bigram > fallback { bigram } else { fallback }
 }
 
+/// The effect of text that the user sent without a selection. A selection adds 1.49 or more.
+fn accepted_bonus(uses: i32) -> f64 {
+    f64::from(1 + uses.clamp(0, 4)).log10()
+}
+
+/// Each character of the word is a choice of its layer.
+fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
+    let mut rest = word;
+    let valid = layers.iter().chain([last]).all(|layer| {
+        let ch = character(rest);
+        rest = &rest[ch.len()..];
+        !ch.is_empty() && layer.choices.contains_key(ch)
+    });
+    valid && rest.is_empty()
+}
+
 struct Path {
     word: Word,
     score: f64,
@@ -124,6 +160,9 @@ pub struct Layer {
     transitions: HashMap<Word, (f64, usize)>,
     ready: bool,
     key: Word,
+    /// A word that ends here must not start before this layer.
+    barrier: usize,
+    boundary: bool,
     pub fallback: f64,
     prior: usize,
 }
@@ -178,6 +217,7 @@ pub struct Graph {
     pub fixed: usize,
     pub skipped: usize,
     phonetic: bool,
+    generation: i32,
 }
 pub struct Choice {
     pub position: usize,
@@ -199,6 +239,9 @@ impl Graph {
         word: &[u16],
         e: Entry,
     ) -> Result<()> {
+        if start < out.barrier {
+            return Ok(());
+        }
         let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {
@@ -250,8 +293,18 @@ impl Graph {
         let end = self.layers.len();
         let mut out = Layer {
             key: unit.key.to_vec(),
+            boundary: unit.boundary,
+            barrier: match self.layers.last() {
+                Some(prev) if prev.boundary => end,
+                Some(prev) => prev.barrier,
+                None => 0,
+            },
             ..Layer::default()
         };
+        if unit.two_key {
+            // The table order of a two-key code has no meaning for the user.
+            out.evidence = true;
+        }
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize)
                 || !single(word)
@@ -326,17 +379,13 @@ impl Graph {
                 query[0] = b' ' as u16;
             }
             query = [&[b'@' as u16], key, query.as_slice()].concat();
+            let mut selected = false;
             for (word, mut e) in db.scan(&query, &[])? {
+                selected |= e.uses != 0;
                 if n == 1 && e.uses == 0 {
                     continue;
                 }
-                let mut rest = word.as_slice();
-                let valid = self.layers[start..].iter().chain([&out]).all(|layer| {
-                    let ch = character(rest);
-                    rest = &rest[ch.len()..];
-                    !ch.is_empty() && layer.choices.contains_key(ch)
-                });
-                if !valid || !rest.is_empty() {
+                if !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
                 if e.uses != 0 {
@@ -348,6 +397,33 @@ impl Graph {
                 } else {
                     e.base += 0.75;
                 }
+                self.add(db, &mut out, start, &word, e)?;
+            }
+            if !unit.two_key {
+                continue;
+            }
+            // The phrases that the user corrected in the two-key mode. A use counts as in the empty context.
+            query[0] = b'*' as u16;
+            for (word, corrected) in db.scan(&query, &[])? {
+                if corrected.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                    continue;
+                }
+                let mut e = db.lookup(&word)?;
+                e.uses = e.uses.saturating_add(corrected.uses);
+                self.add(db, &mut out, start, &word, e)?;
+            }
+            // Text that the user sent without a selection. A selection for the same keys has priority.
+            if selected {
+                continue;
+            }
+            query[0] = b'+' as u16;
+            for (word, accepted) in db.scan(&query, &[])? {
+                if accepted.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                    continue;
+                }
+                let mut e = db.lookup(&word)?;
+                e.base = score(e) + accepted_bonus(accepted.uses);
+                (e.uses, e.order) = (0, 0);
                 self.add(db, &mut out, start, &word, e)?;
             }
         }
@@ -363,6 +439,12 @@ impl Graph {
         phonetic: bool,
     ) -> Result<()> {
         self.phonetic = phonetic;
+        // The scores of the finished layers come from the data before the restore.
+        if self.generation != db.generation() {
+            self.generation = db.generation();
+            self.layers.clear();
+            self.fixed = 0;
+        }
         if self.layers.is_empty() && self.skipped == 0 {
             let mut rest = tail(before, 8);
             while !rest.is_empty() {
@@ -383,7 +465,7 @@ impl Graph {
             .enumerate()
             .skip(self.skipped + self.layers.len() - self.fixed)
         {
-            if phonetic && unit.punctuation {
+            if phonetic && unit.punctuation || unit.mark() {
                 let mut boundary = Layer {
                     evidence: true,
                     ..Default::default()
@@ -459,39 +541,55 @@ impl Graph {
         before: &[u16],
         phonetic: bool,
     ) -> Result<Vec<MenuItem>> {
-        let Some(current) = units.get(cursor) else {
-            return Ok(vec![]);
-        };
-        if current.punctuation {
-            return Ok(vec![]);
-        }
         let mut graph = Graph::default();
-        if let Some(db) = db {
-            let end = if phonetic {
-                units.len()
-            } else {
-                cursor
-                    + units[cursor..]
-                        .iter()
-                        .take_while(|u| tail(u.value, 1) == u.value)
-                        .count()
-            };
+        if let Some(db) = db
+            && units.get(cursor).is_some_and(|u| !u.punctuation)
+        {
+            let end = menu_end(units, cursor, phonetic);
             for u in &mut units[..end] {
                 u.locked = false;
             }
             graph.build(db, before, &units[..end], phonetic)?;
         }
-        let mut items = Vec::new();
+        Ok(graph.items(units, cursor))
+    }
+
+    /// The menu from the graph of the same two-key units, without a new calculation.
+    /// None if the graph does not show all choices. Then `menu` must make a new graph.
+    pub fn current_menu(&self, units: &[Unit], cursor: usize) -> Option<Vec<MenuItem>> {
+        let current = units.get(cursor)?;
+        if !current.two_key
+            || self.skipped != 0
+            || self.layers.len() != self.fixed + units.len()
+            || units[..menu_end(units, cursor, false)].iter().any(|u| u.locked)
+        {
+            return None;
+        }
+        Some(self.items(units, cursor))
+    }
+
+    fn items(&self, units: &[Unit], cursor: usize) -> Vec<MenuItem> {
+        let graph = self;
+        if units.get(cursor).is_none_or(|u| u.punctuation) {
+            return vec![];
+        }
+        let mut items: Vec<MenuItem> = Vec::new();
         let mut seen = HashSet::new();
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
                 for path in &graph.layers[end].paths {
-                    if path.start < graph.fixed
-                        || path.start > pos
-                        || path.start == end
-                        || !seen.insert(&path.word)
-                    {
+                    if path.start < graph.fixed || path.start > pos || path.start == end {
+                        continue;
+                    }
+                    if !seen.insert(&path.word) {
+                        // A learned row of the two-key mode gives the same phrase a higher score.
+                        let start = graph.skipped + path.start - graph.fixed;
+                        if units[cursor].two_key
+                            && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
+                        {
+                            item.score = item.score.max(path.score);
+                        }
                         continue;
                     }
                     let mut rest = path.word.as_slice();
@@ -517,22 +615,67 @@ impl Graph {
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         });
-        for (i, word) in units[cursor].words.iter().enumerate() {
-            items.push(MenuItem {
+        let mut singles: Vec<_> = units[cursor]
+            .words
+            .iter()
+            .enumerate()
+            .map(|(i, word)| MenuItem {
                 word: word.to_vec(),
                 start: cursor,
                 indices: vec![i as u32],
                 score: 0.0,
-            });
+            })
+            .collect();
+        if units[cursor].two_key
+            && cursor >= graph.skipped
+            && let Some(layer) = graph.layers.get(graph.fixed + cursor - graph.skipped)
+        {
+            let pos = graph.fixed + cursor - graph.skipped;
+            let mut scores = HashMap::new();
+            for path in layer.paths.iter().filter(|p| p.start == pos) {
+                let value = scores.entry(path.word.as_slice()).or_insert(path.score);
+                *value = value.max(path.score);
+            }
+            for item in &mut singles {
+                // A mark stays in front of the characters.
+                let score = scores.get(item.word.as_slice()).copied();
+                item.score = match score {
+                    _ if !single(&item.word) => f64::MAX,
+                    Some(score) => score,
+                    None => f64::MIN,
+                };
+            }
+            singles.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
-        Ok(items)
+        items.extend(singles);
+        items
     }
 }
+
+/// The end of the text that has an effect on the menu.
+fn menu_end(units: &[Unit], cursor: usize, phonetic: bool) -> usize {
+    if phonetic {
+        return units.len();
+    }
+    let characters = units[cursor..].iter().take_while(|u| tail(u.value, 1) == u.value);
+    cursor + characters.count()
+}
+
 fn learnable(u: &Unit) -> bool {
     !u.symbol && single(u.value)
 }
 
+/// The phrases that the user corrected, for the empty context. All modes read these rows.
+/// The two-key mode has its own rows. `context_choices` gives them.
 pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
+    if units.iter().any(|u| u.two_key) {
+        return vec![];
+    }
+    let words = corrected(units, phonetic).into_iter();
+    words.map(|part| units[part].iter().flat_map(|u| u.value).copied().collect()).collect()
+}
+
+fn corrected(units: &[Unit], phonetic: bool) -> Vec<Range<usize>> {
     let mut result = Vec::new();
     let mut i = 0;
     while i < units.len() {
@@ -545,6 +688,7 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
             if u.key.is_empty() {
                 continue;
             }
+            let first = i - 1;
             let mut word = u.value.to_vec();
             while i < units.len()
                 && units[i].locked
@@ -556,7 +700,7 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
                 i += 1;
             }
             if !word.is_empty() && tail(&word, 8) == word {
-                result.push(word);
+                result.push(first..i);
             }
             continue;
         }
@@ -566,26 +710,22 @@ pub fn corrections(units: &[Unit], phonetic: bool) -> Vec<Word> {
         if (2..=8).contains(&u.span) && u.span <= units.len() + 1 - i {
             let rest = &units[i..i - 1 + u.span];
             if rest.iter().all(|v| learnable(v) && v.locked && v.span == 0) {
-                let mut word = u.value.to_vec();
-                for v in rest {
-                    word.extend(v.value);
-                }
-                result.push(word);
+                result.push(i - 1..i - 1 + u.span);
                 i += rest.len();
             }
             continue;
         }
         if u.short && units.len() > 1 {
-            result.push(u.value.to_vec());
+            result.push(i - 1..i);
         }
-        if i > 1 && learnable(&units[i - 2]) {
+        if i > 1 && learnable(&units[i - 2]) && !units[i - 2].boundary {
             if i == units.len() || !units[i].locked || units[i - 2].locked {
-                result.push([units[i - 2].value, u.value].concat());
+                result.push(i - 2..i);
             }
-        } else if i < units.len() && !units[i].locked && learnable(&units[i]) {
-            result.push([u.value, units[i].value].concat());
+        } else if i < units.len() && !u.boundary && !units[i].locked && learnable(&units[i]) {
+            result.push(i - 1..i + 1);
         } else if units.len() == 1 {
-            result.push(u.value.to_vec());
+            result.push(i - 1..i);
         }
     }
     result
@@ -597,6 +737,13 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         for window in units.windows(2) {
             if window.iter().any(|u| u.short && u.locked) && window.iter().all(learnable) {
                 result.push((window[0].value.to_vec(), window[1].value.to_vec()));
+            }
+        }
+    }
+    if units.iter().any(|u| u.two_key) {
+        for part in corrected(units, phonetic).into_iter().map(|part| &units[part]) {
+            if part.iter().all(two_key_choice) {
+                result.push((keys(b'*', part), part.iter().flat_map(|u| u.value).copied().collect()));
             }
         }
     }
@@ -613,6 +760,7 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         if u.locked {
             while end < units.len()
                 && end - i < 8
+                && !units[end - 1].boundary
                 && units[end].locked
                 && !units[end].key.is_empty()
                 && (end - i < u.span || units[end].span == 1 || (phonetic && units[end].span == 0))
@@ -637,7 +785,10 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
             query.extend(v.key);
         }
         if u.locked && !word.is_empty() && tail(&word, 8) == word {
-            result.push((query.clone(), word.clone()));
+            // The two-key mode already learned one selection at once (selection_choices).
+            if !u.two_key || end - i != u.span {
+                result.push((query.clone(), word.clone()));
+            }
             if !previous.is_empty() {
                 query.push(b':' as u16);
                 query.extend(&word);
@@ -649,3 +800,63 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
     }
     result
 }
+
+fn two_key_choice(u: &Unit) -> bool {
+    u.two_key && !u.key.is_empty() && learnable(u)
+}
+
+/// The keys of some units after a prefix, as a context of the model.
+fn keys(prefix: u8, units: &[Unit]) -> Word {
+    let mut query = vec![u16::from(prefix)];
+    for (i, u) in units.iter().enumerate() {
+        if i > 0 {
+            query.push(b' ' as u16);
+        }
+        query.extend(u.key);
+    }
+    query
+}
+
+/// One selection in the two-key mode, for `Model::learn`. First, the model forgets the learned words
+/// that have a different character at the selected units. Then it learns the selection.
+/// The other units can still change, so they have no effect.
+pub fn selection_choices(units: &[Unit], start: usize) -> Vec<(Word, Word)> {
+    let count = units.get(start).map_or(0, |u| u.span);
+    let end = start + count;
+    if count == 0 || end > units.len() || !units[start..end].iter().all(two_key_choice) {
+        return vec![];
+    }
+    let mut result = Vec::new();
+    for first in end.saturating_sub(7 + count)..end {
+        for last in first.max(start)..units.len().min(first + 8) {
+            let part = &units[first..=last];
+            if !part.iter().all(two_key_choice) {
+                break;
+            }
+            let mut pattern = Word::new();
+            for (i, u) in part.iter().enumerate() {
+                if (start..end).contains(&(first + i)) {
+                    pattern.extend(u.value);
+                } else {
+                    pattern.push(FORGET_ANY);
+                }
+            }
+            result.push((keys(b'-', part), pattern));
+        }
+    }
+    let word = units[start..end].iter().flat_map(|u| u.value).copied().collect();
+    result.push((keys(b'@', &units[start..end]), word));
+    result
+}
+
+/// The phrases without a selected character, when the user sends the text of the two-key mode.
+pub fn accepted_choices(units: &[Unit]) -> Vec<(Word, Word)> {
+    units
+        .split_inclusive(|u| u.end)
+        .filter(|part| part.len() <= 8 && part.iter().all(|u| two_key_choice(u) && !u.locked))
+        .map(|part| (keys(b'+', part), part.iter().flat_map(|u| u.value).copied().collect()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

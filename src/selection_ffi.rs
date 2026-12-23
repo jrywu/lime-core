@@ -44,8 +44,11 @@ impl Input {
             locked: self.locked != 0,
             punctuation: self.punctuation != 0,
             span: self.span,
-            short: self.kind == 1,
-            symbol: self.kind == 2,
+            short: self.kind & 3 == 1,
+            symbol: self.kind & 3 == 2,
+            boundary: self.kind & 4 != 0,
+            two_key: self.kind & 8 != 0,
+            end: self.kind & 16 != 0,
         }
     }
 }
@@ -98,6 +101,9 @@ impl Source {
     }
 }
 impl Dictionary for Source {
+    fn generation(&self) -> i32 {
+        unsafe { self.model.as_ref() }.map_or(0, |m| m.generation)
+    }
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
         if let Some(f) = self.lookup {
             let mut e = Entry {
@@ -261,22 +267,41 @@ unsafe extern "C" fn lime_graph_menu(
         ) else {
             return 0;
         };
-        for item in menu {
-            if unsafe {
-                visit(
-                    ctx,
-                    Text::view(&item.word),
-                    item.start,
-                    item.indices.as_ptr(),
-                    item.indices.len(),
-                    item.score,
-                )
-            } == 0
-            {
-                return 0;
-            }
+        report(menu, ctx, visit)
+    })
+}
+fn report(menu: Vec<selection::MenuItem>, ctx: *mut c_void, visit: Item) -> i32 {
+    for item in menu {
+        if unsafe {
+            visit(
+                ctx,
+                Text::view(&item.word),
+                item.start,
+                item.indices.as_ptr(),
+                item.indices.len(),
+                item.score,
+            )
+        } == 0
+        {
+            return 0;
         }
-        1
+    }
+    1
+}
+/// The menu from the graph of the text. 0 means that the caller must use lime_graph_menu.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_graph_current_menu(
+    g: *const Graph,
+    b: Buffer,
+    ctx: *mut c_void,
+    visit: Item,
+) -> i32 {
+    boundary(0, || {
+        let graph = unsafe { g.as_ref() };
+        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor)) {
+            Some(menu) => report(menu, ctx, visit),
+            None => 0,
+        }
     })
 }
 type Record = unsafe extern "C" fn(*mut c_void, Text, Text) -> i32;
@@ -292,7 +317,13 @@ unsafe extern "C" fn lime_graph_learning(
         let units = b.units();
         let phonetic = b.phonetic != 0;
         if pairs != 0 {
-            for (key, word) in selection::context_choices(&units, phonetic, unsafe { g.as_ref() }) {
+            // 2 is one selection of the two-key mode, at the cursor. 3 is text without a selection.
+            let choices = match pairs {
+                2 => selection::selection_choices(&units, b.cursor),
+                3 => selection::accepted_choices(&units),
+                _ => selection::context_choices(&units, phonetic, unsafe { g.as_ref() }),
+            };
+            for (key, word) in choices {
                 if unsafe { visit(ctx, Text::view(&key), Text::view(&word)) } == 0 {
                     return 0;
                 }

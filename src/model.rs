@@ -3,7 +3,7 @@ use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
@@ -43,12 +43,16 @@ pub struct Model {
     pub db: Connection,
     pub valid: bool,
     pub(crate) read_only: bool,
+    /// The folder with the database. It contains the maintenance lock.
+    pub(crate) folder: PathBuf,
+    /// The generation of the last read. A restore and a table import change it.
+    pub(crate) generation: i32,
     version: i32,
     cache: HashMap<(Vec<u16>, Vec<u16>), Entry>,
 }
 
 // Publish only a complete copy. MoveFileW cannot replace another process's winner.
-fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
+pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;
@@ -84,6 +88,78 @@ const EXACT: &std::ffi::CStr =
 const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context=?";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+/// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
+pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
+pub(crate) const FORGET_ANY: u16 = b'?' as u16;
+
+/// Remove the learned words of these keys that are different from the selection of the user.
+fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
+    for prefix in [b'@', b'*', b'+'].map(u16::from) {
+        let context = [&[prefix], keys].concat();
+        let mut words = Vec::new();
+        {
+            let mut stmt = db.query(FOLLOWING, &[&context])?;
+            while stmt.next()? {
+                words.push(stmt.text(0)?);
+            }
+        }
+        for word in words.iter().filter(|word| !matches(pattern, word)) {
+            db.query(
+                c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL",
+                &[&context, word],
+            )?
+            .finish()?;
+        }
+    }
+    Ok(())
+}
+
+/// The error for learning that belongs to an earlier generation. SQLite does not use this value.
+pub const OUTDATED: i32 = -1;
+/// Accept each generation.
+pub const ANY_GENERATION: i32 = -1;
+
+/// A database without this key has generation 0.
+pub(crate) fn generation(db: &mut Connection) -> Result<i32> {
+    let read = |db: &mut Connection| {
+        let mut stmt = db.query(c"SELECT value FROM metadata WHERE key='generation'", &[])?;
+        Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })
+    };
+    match read(db) {
+        Err(1) => Ok(0), // The table does not exist.
+        result => result,
+    }
+}
+
+/// The caller makes sure that the live database never had this value.
+pub(crate) fn set_generation(db: &mut Connection, value: i32) -> Result<()> {
+    let value: Vec<_> = value.to_string().encode_utf16().collect();
+    db.execute(
+        c"CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT)",
+        &[],
+    )?;
+    db.execute(
+        c"INSERT INTO metadata(key,value) VALUES('generation',?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        &[&value],
+    )
+}
+
+fn current(db: &mut Connection, expected: i32) -> Result<()> {
+    if expected != ANY_GENERATION && generation(db)? != expected {
+        return Err(OUTDATED);
+    }
+    Ok(())
+}
+
+fn matches(pattern: &[u16], word: &[u16]) -> bool {
+    let characters = |text| char::decode_utf16::<Vec<u16>>(text).map(|c| c.unwrap_or('\u{fffd}'));
+    let wanted: Vec<_> = characters(pattern.to_vec()).collect();
+    let found: Vec<_> = characters(word.to_vec()).collect();
+    let any = char::from(FORGET_ANY as u8);
+    wanted.len() == found.len() && wanted.iter().zip(&found).all(|(w, f)| *w == any || w == f)
+}
+
 fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
 }
@@ -123,6 +199,8 @@ impl Model {
             db,
             valid: true,
             read_only,
+            folder: file.parent().unwrap_or(Path::new("")).to_path_buf(),
+            generation: 0,
             version: -1,
             cache: HashMap::new(),
         })
@@ -130,11 +208,23 @@ impl Model {
 
     pub fn begin(&mut self) -> Result<()> {
         self.db.execute(c"BEGIN", &[])?;
+        let generation = match generation(&mut self.db) {
+            Ok(generation) => generation,
+            Err(e) => {
+                let _ = self.end();
+                return Err(e);
+            }
+        };
         let version = self.db.number(c"PRAGMA data_version").unwrap_or(-1);
-        if version < 0 || version != self.version || self.cache.len() > 4096 {
+        if version < 0
+            || version != self.version
+            || generation != self.generation
+            || self.cache.len() > 4096
+        {
             self.cache.clear();
         }
         self.version = version;
+        self.generation = generation;
         Ok(())
     }
 
@@ -170,29 +260,44 @@ impl Model {
         Ok(rows)
     }
 
-    pub fn add(&mut self, reading: &[u16], word: &[u16]) -> Result<()> {
+    /// `expected` is the generation that the user saw, or `ANY_GENERATION`.
+    pub fn add(&mut self, reading: &[u16], word: &[u16], expected: i32) -> Result<()> {
         if self.read_only {
             return Err(8);
         }
-        self.db.execute(
-            c"INSERT INTO ngram(context,word,customorder) VALUES(?,?,1)
-            ON CONFLICT(context,word) DO UPDATE SET customorder=1",
-            &[reading, word],
-        )?;
+        self.db.write(|db| {
+            current(db, expected)?;
+            db.execute(
+                c"INSERT INTO ngram(context,word,customorder) VALUES(?,?,1)
+                ON CONFLICT(context,word) DO UPDATE SET customorder=1",
+                &[reading, word],
+            )
+        })?;
         self.cache.clear();
         Ok(())
     }
 
-    pub fn learn(&mut self, changes: &[(&[u16], &[u16])], word_count: usize) -> Result<()> {
+    /// `expected` is the generation that the user saw, or `ANY_GENERATION`.
+    pub fn learn(
+        &mut self,
+        changes: &[(&[u16], &[u16])],
+        word_count: usize,
+        expected: i32,
+    ) -> Result<()> {
         if self.read_only || changes.is_empty() || word_count > changes.len() {
             return Err(1);
         }
         self.db.execute(c"PRAGMA busy_timeout=1000", &[])?;
         self.cache.clear();
         self.db.write(|db| {
+            current(db, expected)?;
             for (i, &(context, word)) in changes.iter().enumerate() {
                 if word.is_empty() {
                     return Err(1);
+                }
+                if i >= word_count && context.starts_with(&FORGET) {
+                    forget(db, &context[1..], word)?;
+                    continue;
                 }
                 if i >= word_count
                     && (context.starts_with(&[b'@' as u16]) || word.starts_with(&[b'@' as u16]))

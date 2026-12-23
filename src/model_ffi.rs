@@ -2,6 +2,8 @@
 //!
 //! Safety: each live pointer comes from the matching open operation. The C++ owner
 //! serializes access, closes once, and keeps each input array alive until return.
+use crate::dayi::{Import, Search, State};
+use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -196,8 +198,18 @@ unsafe extern "C" fn lime_model_free_rows(ptr: *mut Batch) {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_add(ptr: *mut Model, reading: Text, word: Text) -> i32 {
-    call(ptr, false, |m| m.add(reading.units(), word.units()))
+unsafe extern "C" fn lime_model_generation(ptr: *mut Model) -> i32 {
+    if ptr.is_null() { 0 } else { unsafe { (*ptr).generation } }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_add(
+    ptr: *mut Model,
+    reading: Text,
+    word: Text,
+    generation: i32,
+) -> i32 {
+    call(ptr, false, |m| m.add(reading.units(), word.units(), generation))
 }
 
 #[unsafe(no_mangle)]
@@ -206,6 +218,7 @@ unsafe extern "C" fn lime_model_learn(
     data: *const Pair,
     count: usize,
     word_count: usize,
+    generation: i32,
 ) -> i32 {
     if count == 0 {
         return 0;
@@ -216,7 +229,7 @@ unsafe extern "C" fn lime_model_learn(
             .iter()
             .map(|p| (p.context.units(), p.word.units()))
             .collect();
-        m.learn(&values, word_count)
+        m.learn(&values, word_count, generation)
     })
 }
 
@@ -238,56 +251,209 @@ unsafe extern "C" fn lime_model_sync(
     })
 }
 
+unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16])> {
+    let input = if count == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, count) }
+    };
+    input
+        .iter()
+        .map(|p| (p.context.units(), p.word.units()))
+        .collect()
+}
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_dayi_ready(ptr: *mut Model, version: Text) -> i32 {
+unsafe extern "C" fn lime_model_dayi_state(ptr: *mut Model, version: Text) -> i32 {
+    dayi_state(ptr, |m| m.dayi_state(version.units()))
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_rule(ptr: *mut Model, rule: u32) -> i32 {
+    dayi_state(ptr, |m| m.dayi_rule(rule))
+}
+fn dayi_state(ptr: *mut Model, read: impl FnOnce(&mut Model) -> State) -> i32 {
+    let mut state = State::Reserved;
     call(ptr, false, |m| {
-        if m.dayi_ready(version.units()) {
-            Ok(())
-        } else {
-            Err(1)
-        }
-    })
+        state = read(m);
+        Ok(())
+    });
+    match state {
+        State::Reserved => -1,
+        State::Outdated => 0,
+        State::Ready => 1,
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_dayi_store(
     ptr: *mut Model,
     version: Text,
-    source: Text,
-    data: *const Pair,
+    metadata: *const Pair,
+    metadata_count: usize,
+    rows: *const Pair,
     count: usize,
+    native: usize,
 ) -> i32 {
     call(ptr, false, |m| {
-        let input = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(data, count) }
+        m.dayi_store(&Import {
+            version: version.units(),
+            metadata: &unsafe { pairs(metadata, metadata_count) },
+            rows: &unsafe { pairs(rows, count) },
+            native,
+        })
+    })
+}
+
+// The visitor must not throw and must not use the model.
+type Visit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, Text, Text);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi_rows(
+    ptr: *mut Model,
+    version: Text,
+    search: i32,
+    text: Text,
+    visit: Visit,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        let search = match search {
+            0 => Search::Exact,
+            1 => Search::Shortcut,
+            2 => Search::Pattern,
+            3 => Search::Word,
+            _ => return Err(1),
         };
-        let rows: Vec<_> = input
-            .iter()
-            .map(|p| (p.context.units(), p.word.units()))
-            .collect();
-        m.dayi_store(version.units(), source.units(), &rows)
+        let current = m.dayi_rows(version.units(), search, text.units(), |id, code, word| unsafe {
+            visit(context, id, Text::view(code), Text::view(word))
+        })?;
+        if current { Ok(()) } else { Err(1) }
+    })
+}
+
+type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_dayi2_rows(
+    ptr: *mut Model,
+    rule: u32,
+    code: Text,
+    visit: Word,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        let found = m.dayi_two_keys(rule, code.units(), |word| unsafe {
+            visit(context, Text::view(word))
+        })?;
+        if found { Ok(()) } else { Err(1) }
     })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_model_dayi_lookup(
-    ptr: *mut Model,
-    version: Text,
+unsafe extern "C" fn lime_dayi2_table(rows: *const Pair, count: usize) -> *mut Table {
+    boundary(null_mut(), || {
+        let rows = unsafe { pairs(rows, count) };
+        let table = Table::new(rows.into_iter());
+        if table.len() == 0 { null_mut() } else { Box::into_raw(Box::new(table)) }
+    })
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_dayi2_table_free(ptr: *mut Table) {
+    if !ptr.is_null() {
+        boundary((), || drop(unsafe { Box::from_raw(ptr) }));
+    }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_dayi2_table_rows(
+    table: &Table,
     code: Text,
-    current: *mut i32,
-    data: *mut *const Row,
-    count: *mut usize,
-) -> *mut Batch {
-    let mut batch = null_mut();
-    let found = call(ptr, false, |m| {
-        let rows = m.dayi_lookup(version.units(), code.units())?.ok_or(1)?;
-        batch = unsafe { publish(rows, data, count) };
-        Ok(())
+    visit: Word,
+    context: *mut std::ffi::c_void,
+) {
+    boundary((), || {
+        table.find(code.units(), |word| {
+            let mut buffer = [0; 2];
+            unsafe { visit(context, Text::view(word.encode_utf16(&mut buffer))) };
+        });
     });
-    unsafe { current.write(found) };
-    batch
+}
+
+/// The mark of a two-key code, or 0.
+#[unsafe(no_mangle)]
+extern "C" fn lime_dayi2_mark(code: Text) -> u32 {
+    boundary(0, || dayi2::mark(code.units()).map_or(0, u32::from))
+}
+
+#[repr(C)]
+struct TwoKeyState {
+    open: u32,
+    text: i32,
+    page: u32,
+    opened: i32,
+    live: i32,
+}
+#[repr(C)]
+struct TwoKeyAction {
+    kind: i32,
+    value: u32,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lime_dayi2_key(state: TwoKeyState, kind: i32, value: u32) -> TwoKeyAction {
+    let (kind, value) = boundary((0, 0), || {
+        let state = dayi2::State {
+            open: char::from_u32(state.open).filter(|&c| c != '\0'),
+            text: state.text != 0,
+            page: state.page,
+            opened: state.opened != 0,
+            live: state.live != 0,
+        };
+        let key = match kind {
+            0 => match char::from_u32(value) {
+                Some(' ') => Key::Space,
+                Some(c) => Key::Char(c),
+                None => return (0, 0),
+            },
+            1 => Key::Keypad(value),
+            2 => Key::Enter,
+            3 => Key::Escape,
+            4 => Key::Backspace,
+            5 => Key::Delete,
+            6 => Key::Home,
+            7 => Key::End,
+            8 => Key::Left,
+            9 => Key::Right,
+            10 => Key::Up,
+            11 => Key::Down,
+            12 => Key::Tab,
+            13 => match char::from_u32(value) {
+                Some(c) => Key::Typed(c),
+                None => return (0, 0),
+            },
+            _ => return (0, 0),
+        };
+        match dayi2::decide(state, key) {
+            Action::Pass => (0, 0),
+            Action::Nothing => (1, 0),
+            Action::Beep => (2, 0),
+            Action::Open(c) => (3, c.into()),
+            Action::Convert(c) => (4, c.into()),
+            Action::ConvertOne => (5, 0),
+            Action::Insert(c) => (6, c.into()),
+            Action::Send => (7, 0),
+            Action::ClearCode => (8, 0),
+            Action::DeleteBefore => (9, 0),
+            Action::DeleteAt => (10, 0),
+            Action::Move(n) => (11, n),
+            Action::Boundary => (12, 0),
+            Action::Select(n) => (13, n),
+            Action::NextPage => (14, 0),
+            Action::PreviousPage => (15, 0),
+            Action::ShowList => (16, 0),
+            Action::HideList => (17, 0),
+        }
+    });
+    TwoKeyAction { kind, value }
 }
 
 #[cfg(feature = "model-tests")]

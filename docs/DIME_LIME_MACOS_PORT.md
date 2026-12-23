@@ -303,7 +303,7 @@ Measure prediction quality on shortcuts absent from the learned mapping tables. 
 
 ### SQLite dictionaries
 
-Move the generated Dayi three-code shortcuts to the [`dayi` table in `lime.db`](LIME_CORE.md#dayi-shortcut-table). This work is complete on the development branches. Use LIME’s `dayi` schema and generate the table one time. Keep all native lookups in Windows TTS. Compare candidate order and lookup time with the existing implementation.
+Keep the full Windows Dayi table and its generated three-code shortcuts in the [`dayi` table in `lime.db`](LIME_CORE.md#dayi-table). This work is complete on the development branches. The table uses LIME’s `dayi` schema. DIME imports it one time and then answers the Dayi mapping lookups from it.
 
 Use SQLite for runtime dictionary lookup. Accept CIN as an import and export format. Support [LIME’s portable dictionary format](https://github.com/lime-ime/limeime/blob/be9fa5adf4600e74829076775bfd1ed3b8d1eb41/docs/LIMEDB_SPEC.md) and verified legacy archives. Open the extracted SQLite database after validating its format and expected tables.
 

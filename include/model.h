@@ -20,15 +20,54 @@ void lime_model_end(Model*);
 int lime_model_lookup(Model*, Text context, Text word, Entry*);
 Batch* lime_model_scan(Model*, Text context, Text head, int complete, const Row**, size_t*);
 void lime_model_free_rows(Batch*);
-int lime_model_add(Model*, Text reading, Text word);
-int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount);
+// The generation of the last read. A restore and a table import change it. A graph of an earlier
+// generation starts again at the next build.
+int lime_model_generation(Model*);
+// The write fails if the database has a different generation. The value -1 accepts each generation.
+int lime_model_add(Model*, Text reading, Text word, int generation);
+int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
-// Generated Dayi shortcuts. Each Pair holds the code and the word in source order.
-// The version starts with "dime-shortcut-" and identifies the source text.
-int lime_model_dayi_ready(Model*, Text version);
-int lime_model_dayi_store(Model*, Text version, Text source, const Pair*, size_t count);
-// Sets current to 0 if the table is missing or has a different version.
-Batch* lime_model_dayi_lookup(Model*, Text version, Text code, int* current, const Row**, size_t*);
+// The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
+// source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"
+// and identifies the source text. The metadata holds titles and values for the im table.
+// State: 1 ready, 0 missing or outdated, -1 a user table or an unavailable database.
+int lime_model_dayi_state(Model*, Text version);
+// The same result for the rule number N in "dime-dayi-N-", without the source text.
+int lime_model_dayi_rule(Model*, unsigned int rule);
+int lime_model_dayi_store(Model*, Text version, const Pair* metadata, size_t metadataCount,
+    const Pair* rows, size_t count, size_t native);
+// Search: 0 exact code, 1 exact code of a shortcut, 2 code pattern with * and ?, 3 word.
+// Only search 1 returns shortcuts. The visitor must not throw or use the model.
+// Returns 0 if the table is missing or has a different version. Then ignore the visited rows.
+typedef void (*DayiVisit)(void* context, int id, Text code, Text word);
+int lime_model_dayi_rows(Model*, Text version, int search, Text text, DayiVisit, void* context);
+// The Dayi 二碼模式. docs/LIME_CORE_DAYI2.md defines the behavior.
+typedef void (*DayiWord)(void* context, Text word);
+// The characters of a two-key code from the column code3r. Returns 0 if the table does not have this
+// rule or a newer rule.
+int lime_model_dayi2_rows(Model*, unsigned int rule, Text code, DayiWord, void* context);
+// The same search for rows in memory. The rows are in source order. Each Pair holds the code and the word.
+struct DayiTwoKeyTable;
+DayiTwoKeyTable* lime_dayi2_table(const Pair* rows, size_t count);
+void lime_dayi2_table_free(DayiTwoKeyTable*);
+void lime_dayi2_table_rows(const DayiTwoKeyTable*, Text code, DayiWord, void* context);
+// The mark of a two-key code, or 0. It is before the characters.
+unsigned int lime_dayi2_mark(Text code);
+// open is the first key of an incomplete code, or 0. page is the number of visible candidates.
+// opened means that Down opened the list. live is the setting 即時選字.
+struct TwoKeyState { unsigned int open; int text; unsigned int page; int opened, live; };
+enum class TwoKey : int
+{
+    Char, Keypad, Enter, Escape, Backspace, Delete, Home, End, Left, Right, Up, Down, Tab,
+    Typed // Another key of the numeric keypad. It is never a code key or a selection key.
+};
+enum class TwoKeyActionKind : int
+{
+    Pass, Nothing, Beep, Open, Convert, ConvertOne, Insert, Send, ClearCode, DeleteBefore, DeleteAt,
+    Move, Boundary, Select, NextPage, PreviousPage, ShowList, HideList
+};
+struct TwoKeyAction { TwoKeyActionKind kind; unsigned int value; };
+TwoKeyAction lime_dayi2_key(TwoKeyState, TwoKey, unsigned int value);
 #ifdef LIME_UNIT_TESTING
 int lime_model_clear(Model*);
 int lime_model_number(Model*, const char* sql);

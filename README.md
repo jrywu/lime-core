@@ -13,11 +13,15 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/lib.rs](src/lib.rs) | The crate root and the text test interface |
 | [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for Windows |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
-| [src/dayi.rs](src/dayi.rs) | The generated Dayi shortcuts in the LIME `dayi` table |
+| [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
+| [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
+| [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
+| [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
+| [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
 | [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/DIME_LIME_MACOS_PORT.md](docs/DIME_LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
@@ -32,25 +36,52 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
-| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_ready`, `lime_model_dayi_store`, `lime_model_dayi_lookup` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
+| [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
 
-The three C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
+The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
 
-### Dayi shortcut table
+### Dayi table
 
-The host generates the shortcuts and calls `lime_model_dayi_store` one time for each version of its source table. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It writes all rows and the version in one transaction. If the stored version is the same, the call keeps the rows. If a `dayi` table contains rows and has no `dime-shortcut-` version, the call returns 0 and does not change the table.
+The host parses its source table, generates the three-code shortcuts, and calls `lime_model_dayi_store` one time for each version of the source. The source rows are first, in source order. The generated shortcuts follow them. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It also creates the `dayi_idx_code3r` index and writes the two-key code to `code3r`. It writes all rows, the metadata, and the version in one transaction. If the stored version is the same, the call keeps the rows. It replaces a table with a `dime-dayi-` or `dime-shortcut-` version, and it keeps the nonzero scores and the rows that a user added. If a `dayi` table contains rows and has another version or no version, the call returns 0 and does not change the table. `lime_model_dayi_state` gives the same decision without a write. `lime_model_dayi_rule` compares only the rule number in `dime-dayi-N-`, so the host does not need its source text. An empty table always needs an import.
 
-`lime_model_dayi_lookup` returns the words for one code in source order. It sets `current` to 0 if the stored version is different or if it cannot read the table. The host must then use its source table.
+`lime_model_dayi_rows` calls a visitor for each match in source order. It searches an exact code, a shortcut, a code pattern with `*` and `?`, or a word. Only the shortcut search returns generated rows. The function returns 0 if the stored version is different or if it cannot read the table. The host must then ignore the visited rows and use its source table.
 
-`lime_model_scan` and `lime_model_dayi_lookup` return a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
+### Generation
+
+The key `generation` in the table `metadata` is an integer. A restore and an import of the Dayi table change it in the same transaction as the data. A database without the key has generation 0.
+
+`lime_model_begin` reads the generation in each read transaction. After a change it clears the cache, and a graph starts again at its next build. The host keeps the generation that `lime_model_generation` returns at the first read of a composition. It gives this value to `lime_model_learn` and `lime_model_add`. These functions compare it in the write transaction and return 0 if it is different. The value -1 accepts each generation.
+
+### Maintenance lock
+
+The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. The holder opens it without sharing. Windows deletes it when the process ends. Reads and learning do not use this lock. `lime_model_dayi_store` returns 0 if another task holds the lock.
+
+### Backup and restore
+
+The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives the locations of the database, the safety backups, the settings files, and the user tables. It also gives the SHA-256 values of its supplied tables, so that a backup contains only tables of the user.
+
+`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.db`, the settings, and the tables. The file is not encrypted.
+
+`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
+
+Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
+
+SQLite cannot copy a live database with a damaged header (error 11 or 26). In this case, the safety backup contains the bytes of the database file and of its `-wal` and `-journal` files. The restore then moves the damaged files away and gives the checked database the name `lime.db`. The restore stops with `DatabaseBusy` if an application has the damaged file open.
+
+`lime_backup_create` refuses an output in the data folder, the settings folder, or the folder of the safety backups. It compares the identity of the folders, so a junction or a short name gives the same result.
+
+Each task deletes the private files of interrupted tasks while it holds the maintenance lock. It deletes only these names: `staging-<process>-<number>` folders and `<name>.<process>.tmp` files of safety backups, tables, settings, and backups.
+
+`lime_model_scan` returns a batch that owns its rows. Release each batch with `lime_model_free_rows`. Release each model with `lime_model_close` and each graph with `lime_graph_free`. Allocate and release each object in this library.
 
 `lime_model_clear` and `lime_model_number` are for tests only. The library exports them only with the `model-tests` Cargo feature. The header declares them only when `LIME_UNIT_TESTING` is defined.
 
 ## Build
 
-Install Rust 1.100.1 with [rustup](https://rustup.rs/) and the necessary Windows MSVC targets. The crate has no dependencies. A build does not use the network.
+Install Rust 1.100.1 with [rustup](https://rustup.rs/) and the necessary Windows MSVC targets. A default build has no dependencies and does not use the network. The feature `backup` uses the crates in [Cargo.lock](Cargo.lock). Cargo downloads them for the first build with this feature.
 
 ```powershell
 rustup toolchain install 1.100.1 --profile minimal
@@ -60,7 +91,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 
 The output directory `target\x86_64-pc-windows-msvc\release` contains `lime_core.dll` and the static library `lime_core.lib`. A program that links the static library must also link `kernel32.lib`, `ntdll.lib`, `userenv.lib`, `ws2_32.lib`, `dbghelp.lib`, and `synchronization.lib`.
 
-A host build system can also compile [src/lib.rs](src/lib.rs) directly with `rustc`. DIME does this from MSBuild. Use `--cfg feature="model-tests"` to include the test functions.
+A host build system can also compile [src/lib.rs](src/lib.rs) directly with `rustc`. DIME does this from MSBuild. Use `--cfg feature="model-tests"` to include the test functions. The feature `backup` needs Cargo.
 
 ```powershell
 rustc --edition 2024 --crate-name lime_core --crate-type staticlib --target x86_64-pc-windows-msvc src\lib.rs -o lime_core.lib
@@ -68,11 +99,18 @@ rustc --edition 2024 --crate-name lime_core --crate-type staticlib --target x86_
 
 ## Test
 
-Run the Rust unit tests for each target. The second command includes the test functions of the store.
+Run the Rust unit tests for each target. The second command includes the test functions of the store, backup, and restore.
 
 ```powershell
 cargo test --target x86_64-pc-windows-msvc
 cargo test --all-features --target x86_64-pc-windows-msvc
+```
+
+The safety test with a complete database is not in the default run. Set `LIME_TEST_SEED` to a copy of a `lime.db` file that the test can read. `LIME_TEST_RESTORES` and `LIME_TEST_STOPS` set the number of complete and stopped restores.
+
+```powershell
+$env:LIME_TEST_SEED = '<path>'
+cargo test --release --features backup safety_with_the_supplied_database -- --ignored --nocapture
 ```
 
 The tests create their SQLite databases in the temporary directory and remove them. They need `winsqlite3.dll`, which is a part of Windows 10 and later.
@@ -107,7 +145,8 @@ The store, the selection engine, and the session compile only for Windows target
 - [src/lib.rs](src/lib.rs) includes all modules except the text test interface only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory with `LoadLibraryExW` and `GetProcAddress`. It calls SQLite with the `system` calling convention.
 - [src/model.rs](src/model.rs) publishes the first copy of a profile with `MoveFileW` and uses `std::os::windows::ffi::OsStrExt`.
-- The headers [model.h](include/model.h), [selection.h](include/selection.h), and [session.h](include/session.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.
+- [src/maintenance.rs](src/maintenance.rs) and [src/dbserver.rs](src/dbserver.rs) use the share modes and the file attributes of Windows.
+- The headers [model.h](include/model.h), [selection.h](include/selection.h), [session.h](include/session.h), and [dbserver.h](include/dbserver.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.
 - [tests/binding.cpp](tests/binding.cpp) and [scripts/test_binding.ps1](scripts/test_binding.ps1) use the Windows API, MSVC, and PowerShell.
 
 ## Use in another project
@@ -129,7 +168,7 @@ These documents record the completed work and the plan for the remaining work.
 
 ## Third-party notices
 
-[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice.
+[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notices of the crates in a build with the feature `backup`.
 
 A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 

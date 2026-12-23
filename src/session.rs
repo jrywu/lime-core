@@ -4,6 +4,7 @@ use crate::model_ffi::{Text, boundary};
 use crate::selection::tail;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// No result. As a cursor, it is the place before the first unit.
 const NONE: usize = usize::MAX;
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -18,6 +19,8 @@ struct Cell {
     initial: u32,
     locked: i32,
     end: i32,
+    /// A phrase boundary of the user follows this unit.
+    boundary: i32,
 }
 #[repr(C)]
 struct Item {
@@ -41,6 +44,8 @@ struct State {
     phonetic: i32,
     reset_graph: i32,
     clear_menu: i32,
+    /// The cursor can be before the first unit.
+    front: i32,
 }
 impl State {
     fn mark(&mut self, units: &[Cell], right: bool) -> bool {
@@ -74,7 +79,7 @@ impl State {
     }
     fn choose(&mut self, units: &mut [Cell], menu: &[Item], index: u32) -> bool {
         let (start, indices) = if menu.is_empty() {
-            (self.cursor, std::slice::from_ref(&index))
+            (self.target(units), std::slice::from_ref(&index))
         } else if let Some(item) = menu.get(index as usize) {
             (item.start, item.indices())
         } else {
@@ -97,20 +102,36 @@ impl State {
             u.span = 0;
         }
         units[start].span = indices.len();
-        self.cursor = start + indices.len() - 1;
+        if self.front == 0 {
+            self.cursor = start + indices.len() - 1;
+        } else if start > 0 && indices.len() > 1 {
+            // In the two-key mode, the cursor stays. A phrase that does not start the text is closed.
+            units[start - 1].boundary = 1;
+            units[start + indices.len() - 1].boundary = 1;
+        }
         self.reset_graph = 1;
         self.clear_menu = 1;
         true
     }
+    /// The unit of the candidate list. In the two-key mode, it follows the cursor.
+    /// At the end of the text, it is the last unit.
+    fn target(&self, units: &[Cell]) -> usize {
+        if self.front != 0 && !units.is_empty() {
+            self.cursor.wrapping_add(1).min(units.len() - 1)
+        } else {
+            self.cursor
+        }
+    }
     fn highlight(&self, units: &[Cell], menu: &[Item]) -> usize {
-        let Some(current) = units.get(self.cursor) else {
+        let cursor = self.target(units);
+        let Some(current) = units.get(cursor) else {
             return 0;
         };
         if menu.is_empty() {
             return current.selected as usize;
         }
-        let mut start = self.cursor;
-        let mut end = self.cursor;
+        let mut start = cursor;
+        let mut end = cursor;
         while start > 0 && units[start - 1].end == 0 {
             start -= 1;
         }
@@ -120,7 +141,7 @@ impl State {
         let mut single = 0;
         for (i, item) in menu.iter().enumerate() {
             let indices = item.indices();
-            if item.start == self.cursor && indices == [current.selected] {
+            if item.start == cursor && indices == [current.selected] {
                 single = i;
             }
             if item.start == start
@@ -135,7 +156,7 @@ impl State {
         single
     }
     fn insert(&mut self, units: &mut [Cell]) -> usize {
-        let pos = units.len().min(self.cursor.saturating_add(1));
+        let pos = units.len().min(self.cursor.wrapping_add(1));
         if pos < units.len() {
             Self::split(units, pos);
             self.reset_graph = 1;
@@ -154,7 +175,11 @@ impl State {
         let pos = self.cursor;
         self.reset_graph = 1;
         Self::split(units, pos);
-        self.cursor = pos.saturating_sub(1);
+        self.cursor = if pos == 0 && self.front != 0 && units.len() > 1 {
+            NONE
+        } else {
+            pos.saturating_sub(1)
+        };
         let previous = if pos == 0 { 1 } else { pos - 1 };
         if self.phonetic == 0
             && let Some(u) = units.get_mut(previous)
@@ -163,6 +188,34 @@ impl State {
             u.selected = u.initial;
         }
         pos
+    }
+    /// Remove the unit after the cursor.
+    fn erase_next(&mut self, units: &mut [Cell]) -> usize {
+        let pos = self.cursor.wrapping_add(1);
+        if pos >= units.len() {
+            return NONE;
+        }
+        self.clear_menu = 1;
+        self.anchor = NONE;
+        self.reset_graph = 1;
+        Self::split(units, pos);
+        if units.len() == 1 {
+            self.cursor = 0;
+        }
+        pos
+    }
+    /// Set or remove the phrase boundary before the cursor.
+    fn boundary(&mut self, units: &mut [Cell]) -> bool {
+        let Some(unit) = units.get_mut(self.cursor) else {
+            return false;
+        };
+        unit.boundary = i32::from(unit.boundary == 0);
+        if unit.boundary != 0 {
+            Self::split(units, self.cursor + 1);
+        }
+        self.reset_graph = 1;
+        self.clear_menu = 1;
+        true
     }
     fn lock_phrase(&mut self, units: &mut [Cell]) -> bool {
         let first = self.anchor.min(self.cursor);
@@ -199,7 +252,11 @@ impl State {
         if count >= units.len() {
             return NONE;
         }
-        self.cursor = self.cursor.saturating_sub(count);
+        self.cursor = if self.front != 0 && self.cursor.wrapping_add(1) <= count {
+            NONE
+        } else {
+            self.cursor.saturating_sub(count)
+        };
         self.anchor = NONE;
         self.reset_graph = 1;
         self.clear_menu = 1;
@@ -243,31 +300,36 @@ unsafe extern "C" fn lime_session_edit(req: &mut Request, op: u32, arg: usize) -
             7 => {
                 return units
                     .iter()
-                    .take(s.cursor.saturating_add(1))
+                    .take(s.cursor.wrapping_add(1))
                     .map(|u| u.value.units().len())
                     .sum();
             }
             8 => {
                 return units
                     .iter()
-                    .skip(s.cursor.saturating_add(1))
+                    .skip(s.cursor.wrapping_add(1))
                     .map(|u| u.value.units().len())
                     .sum();
             }
             9 if !units.is_empty() => {
                 s.cursor = match arg {
+                    0 if s.front != 0 => NONE,
                     0 => 0,
                     1 => units.len() - 1,
-                    2 if s.cursor > 0 => s.cursor - 1,
-                    3 if s.cursor + 1 < units.len() => s.cursor + 1,
+                    2 if s.cursor == 0 && s.front != 0 => NONE,
+                    2 if s.cursor > 0 && s.cursor != NONE => s.cursor - 1,
+                    3 if s.cursor.wrapping_add(1) < units.len() => s.cursor.wrapping_add(1),
                     _ => return NONE,
                 };
                 true
             }
+            13 => return s.target(units),
             10 if arg <= units.len() => {
                 State::split(units, arg);
                 true
             }
+            11 => return s.erase_next(units),
+            12 => s.boundary(units),
             _ => false,
         };
         if ok { 0 } else { NONE }
@@ -335,6 +397,111 @@ extern "C" fn lime_session_finish(pending: &mut u64, id: u64, accepted: i32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Edit a text of `count` units. The result is the return value and the new cursor.
+    fn edit(front: i32, cursor: usize, cells: &mut [Cell], op: u32, arg: usize) -> (usize, usize) {
+        let mut request = Request {
+            state: State { cursor, anchor: NONE, phonetic: 0, reset_graph: 0, clear_menu: 0, front },
+            cells: cells.as_mut_ptr(),
+            count: cells.len(),
+            menu: std::ptr::null(),
+            menu_count: 0,
+        };
+        let result = unsafe { lime_session_edit(&mut request, op, arg) };
+        (result, request.state.cursor)
+    }
+    fn cells(count: usize) -> Vec<Cell> {
+        let text = Text::view(&[0x4e00]);
+        let cell = Cell {
+            key: text, value: text, count: 1, span: 1, selected: 0, initial: 0, locked: 0, end: 1, boundary: 0,
+        };
+        vec![cell; count]
+    }
+
+    #[test]
+    fn the_cursor_can_be_before_the_first_unit() {
+        let c = &mut cells(3);
+        assert_eq!(edit(1, 2, c, 9, 0), (0, NONE)); // Home
+        assert_eq!(edit(1, 0, c, 9, 2), (0, NONE)); // Left
+        assert_eq!(edit(1, NONE, c, 9, 2), (NONE, NONE));
+        assert_eq!(edit(1, NONE, c, 9, 3), (0, 0)); // Right
+        assert_eq!(edit(1, 2, c, 9, 3), (NONE, 2));
+        assert_eq!(edit(1, NONE, c, 9, 1), (0, 2)); // End
+        assert_eq!(edit(1, NONE, c, 1, 0), (0, 0)); // The new unit is the first unit.
+        assert_eq!(edit(1, NONE, c, 7, 0).0, 0); // Text before and after the cursor
+        assert_eq!(edit(1, NONE, c, 8, 0).0, 3);
+        // 智慧選字 stops after the first unit.
+        assert_eq!(edit(0, 2, c, 9, 0), (0, 0));
+        assert_eq!(edit(0, 0, c, 9, 2), (NONE, 0));
+        assert_eq!(edit(0, 0, c, 2, 0), (0, 0));
+    }
+
+    #[test]
+    fn both_deletions_keep_the_cursor_in_place() {
+        let c = &mut cells(3);
+        assert_eq!(edit(1, 1, c, 2, 0), (1, 0)); // before the cursor
+        assert_eq!(edit(1, 0, c, 2, 0), (0, NONE));
+        assert_eq!(edit(1, NONE, c, 2, 0), (NONE, NONE));
+        assert_eq!(edit(1, NONE, c, 11, 0), (0, NONE)); // at the cursor
+        assert_eq!(edit(1, 0, c, 11, 0), (1, 0));
+        assert_eq!(edit(1, 2, c, 11, 0), (NONE, 2));
+        let c = &mut cells(1);
+        assert_eq!(edit(1, 0, c, 2, 0), (0, 0));
+        assert_eq!(edit(1, NONE, c, 11, 0), (0, 0));
+    }
+
+    #[test]
+    fn the_list_belongs_to_the_unit_after_the_cursor() {
+        let c = &mut cells(3);
+        assert_eq!(edit(1, NONE, c, 13, 0).0, 0);
+        assert_eq!(edit(1, 0, c, 13, 0).0, 1);
+        assert_eq!(edit(1, 2, c, 13, 0).0, 2);
+        assert_eq!(edit(0, 1, c, 13, 0).0, 1);
+    }
+
+    #[test]
+    fn a_boundary_splits_a_selected_phrase() {
+        let c = &mut cells(3);
+        c[0].span = 3;
+        assert_eq!(edit(1, NONE, c, 12, 0).0, NONE);
+        assert_eq!(edit(1, 0, c, 12, 0), (0, 0));
+        assert_eq!((c[0].boundary, c[0].span), (1, 0));
+        assert_eq!(edit(1, 0, c, 12, 0), (0, 0));
+        assert_eq!(c[0].boundary, 0);
+    }
+
+    #[test]
+    fn a_selection_keeps_the_cursor_and_closes_a_phrase() {
+        let select = |front, cursor, start, count: usize| {
+            let c = &mut cells(4);
+            let indices = vec![0; count];
+            let menu = [Item { start, indices: indices.as_ptr(), count }];
+            let mut request = Request {
+                state: State { cursor, anchor: NONE, phonetic: 0, reset_graph: 0, clear_menu: 0, front },
+                cells: c.as_mut_ptr(),
+                count: 4,
+                menu: menu.as_ptr(),
+                menu_count: 1,
+            };
+            assert_eq!(unsafe { lime_session_edit(&mut request, 3, 0) }, 0);
+            let boundaries: Vec<_> = c.iter().map(|u| u.boundary).collect();
+            (request.state.cursor, boundaries)
+        };
+        assert_eq!(select(1, 0, 1, 2), (0, vec![1, 0, 1, 0]));
+        assert_eq!(select(1, 3, 2, 2), (3, vec![0, 1, 0, 1]));
+        assert_eq!(select(1, NONE, 0, 2), (NONE, vec![0; 4])); // The phrase starts the text.
+        assert_eq!(select(1, 0, 1, 1), (0, vec![0; 4])); // one character
+        assert_eq!(select(0, 0, 1, 2), (2, vec![0; 4])); // 智慧選字
+    }
+
+    #[test]
+    fn the_first_part_leaves_the_cursor_in_place() {
+        let c = &mut cells(4);
+        assert_eq!(edit(1, 3, c, 6, 2), (2, 1));
+        assert_eq!(edit(1, 1, c, 6, 2), (2, NONE));
+        assert_eq!(edit(1, NONE, c, 6, 2), (2, NONE));
+        assert_eq!(edit(0, 1, c, 6, 2), (2, 0));
+    }
+
     #[test]
     fn reject_duplicate_and_stale_callbacks() {
         let first = lime_session_begin();
