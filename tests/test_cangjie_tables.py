@@ -17,11 +17,11 @@ import build_cangjie_tables as cangjie
 
 # Change these values and RULES together. Both products must get the same rows.
 OUTPUT = {
-    'cj': '11656b22c8e4b5f81c0f75020564fe0d18cb6a43945460547d4c66d92342d20c',
+    'cj': '17dd5d03d5e56f820450d2b17a9a39caf511579fc9d9403ab4eb0ce406a38b8d',
     'cj5': 'b50f046014c4ba34ff616a2d07fdfe9db9b1ae04556e2b1ac0e035192122b6f9',
 }
 SMALL_OUTPUT = {
-    'cj': '95c709ae7569a92d999530821c4b3dcc57a5343d987fc89abc414d2c15f671fd',
+    'cj': 'b230f84180eae6394a9247a642c3baae4a847b9f588beddee68b8098ac43f4fd',
     'cj5': 'e3d396221870f6eae2474dad7a4dc5467018943132d27bf343ec3d31be7fbd38',
 }
 CHARACTERS = {
@@ -91,7 +91,7 @@ class CangjieTables(unittest.TestCase):
             self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows)).hexdigest(), SMALL_OUTPUT[table])
             self.assertEqual(rows, [row for row in self.tables[table][0] if cangjie.SETS['small'](row[2])])
         self.assertEqual([cangjie.SETS['small'](word) for word in '我资㔾𠝹𠄏'], [True, True, True, True, False])
-        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-4-41ff4f3dcd')
+        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-5-41ff4f3dcd')
 
     def test_known_codes(self):
         for table, (rows, _) in self.tables.items():
@@ -127,6 +127,14 @@ class CangjieTables(unittest.TestCase):
             self.assertNotIn((pair[1:], pair[0]), standard | other)
         self.assertTrue({word for _, word in other} <= {word for _, word in standard})
         self.assertEqual(cangjie.other_forms({('oin', '今'), ('nnk', '廴'), ('dd', '林'), ('xoin', '今')}), {('omn', '今'), ('ne', '廴')})
+        # A derived code comes first only if its character is clearly more frequent.
+        first, value = {}, {}
+        for code, _, word, _, _, basescore in rows:
+            value[code, word] = basescore
+            if code not in first or basescore > value[code, first[code]]:
+                first[code] = word
+        self.assertEqual([first[code] for code in ('omn', 'omni', 'nelq', 'oomi', 'vmomr', 'domi', 'mgomn', 'qomr')], list('今令建伶给桧瑜捨'))
+        self.assertEqual((value['omn', '今'], value['mgomn', '琴'], value['vmomr', '牄']), (value['oin', '今'], 0, 0))
         # 㽂 has this code in the source, so it comes first for equal values.
         equal = [row[2] for row in cangjie.build('cj', 'small', lambda word: 0)[0] if row[0] == 'ommvn']
         self.assertEqual(equal, ['㽂', '瓴'])
@@ -163,7 +171,7 @@ class CangjieTables(unittest.TestCase):
             names = db.execute("SELECT code,desc FROM im WHERE title='name' ORDER BY code").fetchall()
             self.assertEqual(names, [('cj', '倉頡三代'), ('cj5', '倉頡五代')])
             versions = db.execute("SELECT desc FROM im WHERE title='version' ORDER BY code").fetchall()
-            self.assertEqual(versions, [('lime-core-cj-4-41ff4f3dcd',), ('lime-core-cj5-4-c9b64e7795',)])
+            self.assertEqual(versions, [('lime-core-cj-5-41ff4f3dcd',), ('lime-core-cj5-5-c9b64e7795',)])
             self.assertEqual(db.execute("SELECT count(*) FROM im WHERE title='source' AND desc LIKE '%(MIT)%'").fetchone(), (2,))
             db.close()
 

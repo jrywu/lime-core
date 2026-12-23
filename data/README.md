@@ -68,7 +68,10 @@ Some characters have two printed forms, and the versions of 倉頡 have differen
 
 - **Order:** these rows are in the last part of the table. Thus, the standard codes of a character come first, and a character with the standard code comes first for equal values.
 - **飠 at the start of a code** keeps OI.
-- **New first candidates:** 85 codes in the full set and 41 codes in the small set have another first character. An example is `omn`: 今 replaces 仃.
+- **A clear difference is necessary for the first place:** a character with a derived code comes before the characters that have this standard code only if its value is 100 or more, and 10 times the highest value of these characters or more. If not, its row gets the lowest value of these characters. So 今 comes before 仃 for `omn`, but 给 stays before 牄 for `vmomr`, and 瑜 (480) stays before 琴 (1,424) for `mgomn`. A character can thus have two values.
+- **New first candidates in the small set (7):** 今 `omn`, 槍 `domr`, 玲 `mgomi`, 唸 `romp`, 艙 `hyomr`, 苓 `tomi`, 伶 `oomi`.
+- **New first candidates only in the full set (9):** 建 `nelq`, 萬 `twib`, 念 `omnp`, 領 `ommbc`, 令 `omni`, 蛋 `noli`, 誕 `yrnem`, 嶺 `uomc`, 狐 `khhio`. They replace rare characters outside the small set.
+- **LIME packages:** this rule is not for them. They keep the present order.
 - **No rule, no code:** we found no public rule for some other old codes, for example 育 `pib`, 華 `tmtq`, and 沒 `epe`. The table does not have them. 幾 `vio` is an error by the published rule.
 
 ### Small set
@@ -259,4 +262,4 @@ The rows come from the word probabilities of the model file. Give the model to t
 
 ## Version
 
-The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-4-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.
+The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-5-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.

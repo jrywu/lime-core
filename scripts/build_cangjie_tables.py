@@ -16,7 +16,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
 # Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 4
+RULES = 5
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
 COMPONENTS = ('babelstone/IDS.TXT', 'cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1')
@@ -31,6 +31,9 @@ OTHER_FORMS = [
     ('瓜', re.compile('hvi?o'), 'hio'),
     ('禺', re.compile('wlbi?'), 'wib'),
 ]
+# A character with a derived code comes before the characters with this standard code only if its value is at least
+# FREQUENT and at least TIMES the highest value of these characters.
+FREQUENT, TIMES = 100, 10
 TABLES = {
     'cj': {
         'file': 'cangjie3-plus/cj3.txt',
@@ -197,7 +200,8 @@ def other_forms(pairs):
 def build(table, characters='full', value=None, symbols=False):
     """Return the sorted rows and a report with the number of rows for each rule.
 
-    value(word) gives basescore. symbols=True keeps the symbols that have a code with z first."""
+    value(word) gives basescore for another scale. Then a derived code has the same value as the other codes.
+    symbols=True keeps the symbols that have a code with z first."""
     source = list(source_pairs(table))
     pairs = set(source)
     report = {'source rows': len(source), 'duplicate rows': len(source) - len(pairs)}
@@ -228,27 +232,35 @@ def build(table, characters='full', value=None, symbols=False):
     derived = other_forms(set(source) & pairs) - pairs if table == 'cj' else set()
     pairs.update(derived)
     report['other forms of codes'] = len(derived)
+    count = counts()
+    values = {(code, word): value(word) if value else basescore(word, count.get(word, 0)) for code, word in pairs}
+    if not value:
+        standard = {}
+        for code, word in pairs - derived:
+            standard.setdefault(code, []).append(values[code, word])
+        for pair in derived:
+            others = standard.get(pair[0])
+            if others and values[pair] < max(FREQUENT, TIMES * max(others)):
+                values[pair] = min(values[pair], *others)
     if characters != 'full':
         remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word))
     report['rows'] = len(pairs)
-    count = counts()
-    value = value or (lambda word: basescore(word, count.get(word, 0)))
 
     def order(pair):
         code, word = pair
         # For equal values and the same Big5 level, an additional code comes after the codes of the source.
         # A derived code is in the last part of the table, so it comes after all other codes of its character.
-        return pair in derived, code, -value(word), big5_level(word), pair in old, block(word), ord(word)
+        return pair in derived, code, -values[pair], big5_level(word), pair in old, block(word), ord(word)
 
-    rows = [(code, None, word, None, 0, value(word)) for code, word in sorted(pairs, key=order)]
+    rows = [(code, None, word, None, 0, values[code, word]) for code, word in sorted(pairs, key=order)]
     return rows, report
 
 
-def metadata(table, amount, characters='full'):
+def metadata(table, amount, characters='full', rules=RULES):
     """The rows for the LIME table im: code, title, desc."""
     info = TABLES[table]
     values = {
-        'version': f'lime-core-{table}{"" if characters == "full" else "-" + characters}-{RULES}-{info["commit"][:10]}',
+        'version': f'lime-core-{table}{"" if characters == "full" else "-" + characters}-{rules}-{info["commit"][:10]}',
         'source': info['source'],
         'name': info['name'],
         'amount': str(amount),

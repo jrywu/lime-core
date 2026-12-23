@@ -27,6 +27,8 @@ import build_related_table as related
 
 # The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count.
 LIME_SCALE = 0.467
+# Increase this number after a change of the rows of cj or cj5 in the packages.
+CANGJIE_RULES = 4
 HIGHEST = 1_000_000
 # The date in the ZIP files and in the table im. It is fixed, so the same input gives the same files.
 DATE = (2026, 12, 23, 0, 0, 0)
@@ -187,7 +189,7 @@ def im_rows(table, characters, amount, phrase_values=False):
     """The rows of the table im: title, desc, keyboard."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
-        version, source = cangjie.metadata(table, amount, characters)[0][2], cangjie.TABLES[table]['source']
+        version, source = cangjie.metadata(table, amount, characters, CANGJIE_RULES)[0][2], cangjie.TABLES[table]['source']
         version += '-lime'
         rows = []
         keyboard = CANGJIE_KEYBOARD
