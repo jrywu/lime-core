@@ -177,6 +177,9 @@ def convert(db, schema, mark=True):
         db.run("ROLLBACK"); return None
     parts = []
     for name in [n + s for n in IM for s in ("", "_user")]:
+        # <table>_user is an old copy. It counts only if its table is empty.
+        table = name.removesuffix("_user")
+        if name != table and exists(db, table, schema) and db.run(f"SELECT 1 FROM {schema}.[{table}] LIMIT 1"): continue
         if exists(db, name, schema):
             parts.append(f"SELECT code,word,score FROM {schema}.[{name}] WHERE typeof(score)='integer' AND score>0 "
                          "AND length(word) BETWEEN 2 AND 4 AND instr(word,char(0))=0")
@@ -211,11 +214,12 @@ def cases(lime, folder):
     src = os.path.join(folder, "case.db"); shutil.copy(lime, src); s = Db(src, 1000)
     def row(table, code, word, score, base="NULL"):
         s.run(f"INSERT INTO {table}(code,word,score,basescore) VALUES({quote(code)},{quote(word)},{score},{base})")
-    s.run("CREATE TABLE cj_user AS SELECT * FROM cj WHERE 0")
+    for name in ("cj", "cj4"): s.run(f"CREATE TABLE {name}_user AS SELECT * FROM cj WHERE 0")
     row("phonetic", "su3cl3", "你好", 5); row("phonetic", "sc", "你好", 7); row("dayi", "abcd", "你好", 3, 0)
     row("phonetic", "wj", "台灣", 0, 120)                  # supplied, not used
     row("phonetic", "su3", "你", 90)                       # one character
-    row("cj", "abc", "明天", 4); row("cj_user", "abd", "後天", 6)
+    row("cj", "abc", "明天", 4); row("cj4_user", "abd", "後天", 6)
+    row("cj_user", "abe", "昨天", 6)                       # not used, because cj is filled
     row("custom", "zz", "今天天氣很好", 9)                 # six characters
     row("cj", "qq", "𠀀𠀁", 2)                             # two characters outside the BMP
     row("cj", "at", "@家", 8); row("cj", "big", "很多", 5000000); row("cj", "neg", "負數", -3)

@@ -4,7 +4,7 @@ This document defines `DBServer` in lime-core. `DBServer` does the maintenance o
 
 - [LIME_CORE.md](LIME_CORE.md#5-dbserver-upgrades-and-recovery) has the rules for schema upgrades, model updates, and table installation.
 - [DIME_LIME_MACOS_PORT.md](DIME_LIME_MACOS_PORT.md#database-maintenance-and-dbserver) describes the current LIME code on Android and iOS.
-- The marks are **decided** (by the owner), **proposal**, and **open**.
+- The marks are **decided** (by the owner), **proposal**, and **open**. LIME checked the plan in sections 7 to 13 on 2026-12-23. This version contains the corrections.
 
 ## Summary
 
@@ -232,9 +232,12 @@ In sections 7 to 13, **measured** means a result of [common_database_test.py](..
 1. In the next release of both products, a DIME backup restores in LIME and a LIME backup restores in DIME.
 2. The first database of DIME contains everything that the shipped `lime.db` of LIME contains. The next LIME release also contains `ngram` and `metadata`, and LIME moves its learning to them.
 3. DIME keeps the LIME tables that it does not use, with their learned words. It puts them into its backups. It does not use them for input.
-4. DIME gets 倉頡 (`cj`) in its next release. See section 11.
+4. DIME gets 倉頡 (`cj`) in its next release. In both products, `cj` is Cangjie3-Plus and `cj5` is Cangjie5. Both use the MIT license. See section 11.
 5. One converter in lime-core serves old LIME backups and the upgrade of LIME. The largest score of a phrase counts. The first version skips single characters.
 6. The Dayi table is never in the installer, the supplied `lime.db`, or a public repository. DIME builds it on the PC of the user. A backup of the user can contain it.
+7. The supplied rows of `related` are built again from the language model. The old 64,326 rows are not used.
+8. The 倉頡 and 注音 downloads of LIME are built again. They keep `basescore` for users of released LIME. See section 7.7.
+9. The work on LD and QP in lime-core has started.
 
 ### 7.2 Tables
 
@@ -244,12 +247,13 @@ The shipped `lime.db` has 4,114,432 bytes and `user_version` 105. Only `related`
 |---|---:|---|---|---|
 | `ngram` | Absent | 509,252 | 509,252 | Model builder. Learning adds rows. |
 | `metadata` | Absent | 1 | `model`, `ngram_schema` | lime-core |
-| `related` | 64,326 | No | 64,326 | Seed. LIME learns into it. DIME does not use it. |
+| `related` | 64,326 | No | New rows from the language model | Seed. LIME learns into it. DIME does not use it. |
 | `keyboard` | 22 | No | 22 | Seed. DIME does not use it. |
-| `cj` | 0 | No | The new 倉頡 table, if a table with a clear license exists | Seed in DIME, download in LIME |
+| `cj` | 0 | No | 115,985 rows of Cangjie3-Plus | Seed in DIME. The set for LIME is open, see section 13. |
 | `dayi` | 0 | On the PC only | **Always 0** | DIME, from the Windows file of the user |
 | `im` | 0 | With `dayi` only | Rows for `cj` only | The import of each table |
-| `array`, `array10`, `cj4`, `cj5`, `custom`, `ecj`, `ez`, `hs`, `phonetic`, `pinyin`, `scj`, `tricode`, `wb`, `imtable2` to `imtable10` | 0 | No | 0 | LIME downloads. In DIME, only a restore fills them. |
+| `cj5` | 0 | No | 0. The seed builder can fill it with Cangjie5. | LIME downloads. In DIME, only a restore fills it. |
+| `array`, `array10`, `cj4`, `custom`, `ecj`, `ez`, `hs`, `phonetic`, `pinyin`, `scj`, `tricode`, `wb`, `imtable2` to `imtable10` | 0 | No | 0 | LIME downloads. In DIME, only a restore fills them. |
 | `dictionary` | 0 | No | 0 | Android fills it at the first start: 100,000 words |
 | `emoji_data`, `emoji_user` | 0 | No | 0 | LIME fills `emoji_data` at the first start: 1,707 rows |
 | `emoji_fts` and four helper tables | 0 | No | 0 | LIME builds the index |
@@ -258,12 +262,26 @@ The shipped `lime.db` has 4,114,432 bytes and `user_version` 105. Only `related`
 
 Rules for the seed (**proposal**):
 
-- Copy the `CREATE` statements of LIME without a change. Read and write by column name, because the column order on iOS is different.
+- Use the columns of the LIME tables. **Compare column names, and do not compare the `CREATE` text.** In LIME files, `basescore` can have the declared type `type integer`, and a table that iOS made can lack the column `related`.
+- Read and write by column name, because the column order on iOS is different. Read numbers as integers.
+- Create the index `cj5_idx_code` on `cj5(code)`. LIME measured 3.6 to 12.7 ms for one key without it, and 0.02 ms with it. `ecj` and `wb` have no such index either.
 - Leave out the index `idx_related_cword`. It is a copy of `related_idx_cword`. LIME agrees.
-- `related` has 12 duplicate pairs and one row without `cword` (measured). Do not add a unique key.
+- The old `related` rows have 12 duplicate pairs and one row without `cword` (measured). A database of a user can contain them. Do not add a unique key.
+- A copy of the seed page by page needs the same page size in both files.
 - Do not add the 100,000 words and the 1,707 emoji. The shipped file does not contain them, LIME fills them itself, and Windows does not use them. They add about 7 MB before compression (measured by LIME).
 
-**License.** The license file of LIME does not name a source or a license for `related`. LIME uses GPL 3.0, and DIME uses the BSD license. The owner must confirm that DIME can supply these rows. See section 13.
+**`im` rows.** LIME needs these rows for each filled table: `name`, `source`, `version`, `amount`, `import`, and `keyboard`. If the table has them, it also needs `selkey`, `endkey`, `limeendkey`, `spacestyle`, `imkeys`, and `imkeynames`. The `keyboard` row uses the column `keyboard`, and the other rows use the column `desc`. A copy must keep all columns of these rows.
+
+**License of the model rows.** The language model uses the license CC BY-SA 4.0. The file `installer/Phrase-LICENSE.txt` of DIME names its sources:
+
+- 國家教育研究院「通用詞頻表」, CC BY 4.0
+- MozTW cc0-sentences, CC0
+- UD Chinese-GSD r2.17, CC BY-SA 4.0
+- The word and reading list of McBopomofo, MIT
+
+All rows that are made from the model have the same license CC BY-SA 4.0. This applies to `ngram`, the new `related` rows, and phrase frequencies in LIME downloads. A product or a download with these rows must include the notice.
+
+**License of the 倉頡 rows.** Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. A product with these rows must include `data/NOTICE.txt` of lime-core. That file is on the branch `jrywu/cangjie-tables`.
 
 ### 7.3 Size
 
@@ -276,6 +294,7 @@ Rules for the seed (**proposal**):
 
 - The seed increases by 1.6 MB. Each MSI increases by about 0.9 MB, or about 1.4 MB with a `cj` table.
 - `DIME-Universal.exe` contains two MSI files. It increases by about 1.8 MB, or about 2.9 MB with `cj`. The last trial file has 22.2 MB.
+- The measured common seed contains the old `related` rows. The new rows change these numbers.
 - These are estimates from `makecab`. No MSI was built. The `cj` row used the present LIME table only for its size. A table with extended characters is larger.
 
 ### 7.4 `user_version`, schema names, and the upgrade
@@ -303,7 +322,8 @@ Reasons for 105:
 2. If the number is 1 or 2, do the present upgrade of the model to version 3. **This must come first.** After 105 is written, the number no longer shows that the model is old.
 3. Create each missing table and index. Keep each existing table, for example `dayi` and `im`.
 4. Copy the rows of `related`, `keyboard`, and `cj` with its `im` rows from the installed seed, but only into a new table.
-5. Write `ngram_schema` and `user_version` 105. Commit.
+5. Write `ngram_schema` 3 only if the model has the version 3. The model upgrade ignores a failure today (read), so step 2 must return its result.
+6. **Read `ngram_schema` again.** Write `user_version` 105 only if the value is 3. Commit.
 
 If a step fails, the v3 database stays and input continues. The next start tries again. Run the upgrade on a worker, because a key must not wait for it.
 
@@ -352,6 +372,18 @@ Reasons:
 
 "One common content" is then true for the tables, the columns, the rules, and the package format. It is not necessary for the number of live files.
 
+### 7.7 New download files of LIME
+
+LIME publishes these files. Released LIME downloads from the branch `master`, without a checksum. A changed file reaches all users about five minutes later (read and measured by LIME). These rules apply:
+
+1. Give the new files new names. Test them with the released version 6.1.38 before a LIME version uses them.
+2. Keep the present `basescore` of each existing code and word exactly. A new code of an existing character gets the present value of that character. Only new characters get new values.
+3. Use integers from 0 to 1,000,000. The value 0 means "no frequency". `score` is 0 in each row.
+4. Put exactly one file into each ZIP. The notice must then be next to the ZIP and in the application.
+5. Use the journal mode `delete`, not WAL.
+
+The rows of `cj` in the DIME seed use the scale of `data/README.md` of lime-core. The DIME seed has no old users, so it does not need the present LIME values.
+
 ## 8. Restore between DIME and LIME
 
 ### 8.1 Replace or merge
@@ -379,9 +411,18 @@ Both products use one format with one manifest. The roles in the manifest select
 - A name that ends in `lime.db` makes released LIME replace its whole database.
 - The table import of released iOS takes the first entry that ends in `.db` or `.limedb`. With `databases/dime.db`, it could replace the Dayi table of the user.
 
-For the second reason, the learning entry also ends in `.sqlite`.
+For the second reason, the learning entry also ends in `.sqlite`. **Store the entry `databases/learning.sqlite` without compression.** Released iOS refuses a package if one entry has a compression ratio above 100, if the total is above 500 MB, or if it has more than 10,000 entries (read by LIME). An almost empty learning file is close to this ratio.
 
-The manifest gets `format` 2. It has these additional fields: the role of each database, `ngram_schema`, the supplied model rows (included or left out), and the version and source of each filled table. DIME continues to read format 1 with `databases/dime.db`, because trial users have such backups. A trial version refuses format 2 with the message for a newer version (read).
+The manifest gets `format` 2. It has these additional fields:
+
+- The role of each database, and `ngram_schema`
+- The supplied model rows: included or left out
+- The source product and its version
+- The version and the source of each filled table. For `scj`, this is the version of the supplied file.
+- The identity of the converter, if the converter ran. See section 9.3.
+- The role "Dayi table of LIME" for `lime_dayi`, if the package has this table
+
+DIME continues to read format 1 with `databases/dime.db`, because trial users have such backups. A trial version refuses format 2 with the message for a newer version (read).
 
 ### 8.3 Merge rules
 
@@ -390,19 +431,27 @@ The rules use names, codes, and words. They never use `_id`.
 | Data | Rule |
 |---|---|
 | Empty or missing table in the package | Keep the table of the target. Report "kept". |
-| Table filled only in the package | Add all rows with `code3r`, `score`, and `basescore`, the `im` rows of the table, and `<table>_user` if it exists. |
+| Table filled only in the package | Add all rows with all common columns, and the `im` rows of the table. |
 | Table filled in both | Keep the rows and the `im` rows of the target. For the same code and word, take the larger `score`. |
 | Row with a score and a code that the target does not have | Add it as a row of the user. |
-| `related` | Take the larger `score` for each pair. Add unknown pairs that have a score. |
+| `scj`, filled in both | Compare each side with the supplied file of the same version. If one side differs, take that side. If both differ, take the larger value. If the supplied file is unknown, keep the target. |
+| `<table>_user` | Take it only if the target has no such table. |
+| `related` | Take the larger `score` for each pair. Add each unknown pair that has a score. Also add a pair of the user with `score` 0. |
 | `ngram` | Take only learned rows and phrases of the user. Take the larger `userscore`. Keep `basescore` of the target. Add the `customorder` rows of the package after the rows of the target. |
-| `dictionary`, `emoji_user` | Take rows with use. Take the larger count and the newer time. |
+| `dictionary`, `emoji_user` | Take rows with use. Take the larger count and the newer time. LIME fills its own words and emoji first. |
+| Settings | Take none until the mapping table exists. An unknown key does not stop the restore. |
 | `keyboard`, sync tables of iOS, `generation`, `emoji_data`, `emoji_fts` | Never take them. |
 | `dayi` | See section 8.4. |
 
 - **Larger value, never the sum.** A second restore of the same package then changes nothing.
-- A supplied table can have scores. All 77,295 rows of `scj.limedb` have one (measured). LIME compares them with the supplied file of the same version. A different value is learning.
-- A merge does not change the generation, because existing learning stays valid. SQLite reports the change to the caches through `data_version`.
-- All database changes of one restore are in one transaction. The safety backup comes first. No restart is necessary.
+- **`scj` has supplied scores.** All 77,295 rows have one (measured). A pick on Android can also make the score of other rows lower (read by LIME). The larger value is thus not always the learned value.
+- **`<table>_user`** is an old copy of learned records from a table change. Its counts can be old, and it can contain phrases that the user deleted later.
+- **Pairs of the user with `score` 0:** the edit page of Android writes the number of the user into `basescore` (read by LIME). A pair with `score` 0 is a pair of the user if the supplied `related` rows of the source do not contain it. If these rows are unknown, add no such pair and give their number in the report.
+- **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
+- **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
+- **Generation:** a merge does not change it, because existing learning stays valid. In DIME, SQLite reports the change to the caches through `data_version`. LIME on iOS must publish a new snapshot and increase the revision of the table. LIME on Android must clear its Java caches.
+- **Deletion by the user:** if the user deletes a phrase or resets the learning, the product deletes the table row and the model row. A restore of a package from before the deletion brings the phrase back. This is normal for a restore. The text for users must say this.
+- The safety backup comes first. No restart is necessary.
 
 **Tables that DIME keeps for LIME (decided).** The restore report says "kept, not used in DIME". The `im` rows are necessary, because LIME identifies and shows a table with them. DIME keeps only the learned rows of `dictionary`, because LIME fills the other words itself (**proposal**).
 
@@ -417,21 +466,38 @@ The copy uses the same loop as the other merges, so the additional work is small
 
 ### 8.4 The table `dayi`
 
-`dayi` is an exception in both directions (**proposal**).
+The Windows Dayi table and the Dayi table of LIME are different tables. DIME keeps both. The Windows table never goes to LIME, to the seed, or to a repository.
 
-- **LIME to DIME:** never add a LIME table `dayi` to DIME. `dayi_store` treats a filled table without a DIME version as a table of the user and never builds its own table (read). The Dayi lookup and 二碼模式 would then lose their table. DIME builds its table first and then takes the scores and the rows of the user. If DIME cannot build it, DIME takes only the converted phrases and reports the table as left out.
-- **DIME to LIME:** a `dayi` table with a `dime-dayi-` version comes from a Windows file. LIME does not add it. If LIME has a Dayi table, it merges the scores and the rows of the user. If it has none, the report asks the user to download the Dayi table and to restore again.
+| Table in DIME | Content | Use |
+|---|---|---|
+| `dayi` | The table that DIME builds from the Windows file | Input in DIME |
+| `lime_dayi` | The Dayi table of a LIME user, with all columns. Its `im` rows have the code `lime_dayi`. | None. The report says "kept, not used in DIME". |
 
-A DIME backup that DIME restores contains the full table, as before.
+**LIME to DIME:**
+
+1. Put the LIME table into `lime_dayi`. If `lime_dayi` is filled, use the merge rules of section 8.3.
+2. Never write LIME rows into an empty `dayi`. `dayi_store` treats a filled table without a DIME version as a table of the user and never builds its own table (read). The Dayi lookup and 二碼模式 would then lose their table.
+3. If DIME has its `dayi` table, raise the `score` of each row with the same code and word. A LIME score for a different code stays in `lime_dayi`.
+4. Convert the learned phrases as for each other table.
+
+**DIME to LIME:**
+
+1. If LIME has no Dayi table, put `lime_dayi` back as `dayi`, with its `im` rows. If LIME has one, use the merge rules of section 8.3.
+2. Merge the scores of the DIME table `dayi` by code and word. Add no other row of a table with a `dime-dayi-` version. If LIME has no Dayi table and the package has no `lime_dayi`, the report asks the user to download the Dayi table and to restore again.
+3. The report says that a choice of a Dayi character in DIME does not move this character in LIME. See section 11.2.
+
+Thus the path from LIME to DIME and then to a new phone loses no Dayi table. `lime_dayi` is in each DIME backup.
+
+A DIME backup that DIME restores contains both tables.
 
 ### 8.5 What each direction gives
 
 | Case | Restored | Left out | Protection of old versions |
 |---|---|---|---|
-| DIME to new LIME | Learned phrases and pairs, `cj` with its order, kept LIME tables with their `im` rows, common settings | Supplied model, Windows Dayi table, `.ini` files, readings that LIME cannot use yet (it stores them) | |
+| DIME to new LIME | Learned phrases and pairs, `cj` with its order, kept LIME tables with their `im` rows, `lime_dayi` as `dayi` | Supplied model, Windows Dayi table, settings until the mapping table exists, readings that LIME cannot use yet (it stores them) | |
 | DIME to released LIME | Nothing | Everything | No entry ends in `lime.db`, `.db`, or `.limedb`. LIME refuses the package before it changes data (read by LIME). |
-| New LIME to DIME | Learning, `cj` with its order, all other tables as kept tables, common settings | Layouts, emoji data, sync tables | A DIME trial version refuses format 2. |
-| Old LIME to DIME | The same. The converter first makes `ngram` rows. | The same. Settings only if `lime_prefs.json` exists. | |
+| New LIME to DIME | Learning, `cj` with its order, all other tables as kept tables, `dayi` as `lime_dayi` | Layouts, emoji data, sync tables, settings until the mapping table exists | A DIME trial version refuses format 2. |
+| Old LIME to DIME | The same. The converter first makes `ngram` rows. | The same | |
 | New LIME to released LIME | All tables and their scores | Learning that is only in the model | The entry `lime.db` keeps the number 105. |
 | DIME trial backup to new DIME | Everything, after the upgrade | Nothing | |
 
@@ -447,7 +513,7 @@ A user can still make a ZIP file by hand from the DIME file `lime.db`. Released 
 
 | No. | Rule |
 |---|---|
-| 1 | Read each table of an input method, `custom`, `imtable2` to `imtable10`, and each `<table>_user`. |
+| 1 | Read each table of an input method, `custom`, and `imtable2` to `imtable10`. Read `<table>_user` only if its table is empty or missing. |
 | 2 | Take rows with an integer `score` above 0 and a word of two to four characters. Count Unicode characters, because one character can have two UTF-16 units. |
 | 3 | Do not use `basescore` to find learned rows. A new row has no value on Android and 0 on iOS. The supplied phrases of `hahacj` also have 0. |
 | 4 | Subtract the supplied score of a known supplied row. Only two phrase rows of all 30 packages need this: the text `2000` in `scj.limedb`, with the score 500. |
@@ -469,19 +535,30 @@ The signs have these meanings in `ngram`: `@` a reading, `~` a supplementary tra
 
 ### 9.3 Mark and repeated runs
 
-The converter writes the key `lime_learning` into `metadata` in the same transaction as the rows. The value contains the rule number and the identity of the source.
+Each conversion has one random **identity**. LIME stores it in both files: in `metadata` of `learning.db` with the key `lime_learning`, and in a small table of `lime.db`. The converter runs if the identity is missing in one file or different in the two files.
+
+The order in LIME is:
+
+1. Write the rows and the mark into `learning.db` in one transaction.
+2. Write the identity into `lime.db`.
+
+A stop between the two steps repeats the work. The larger value makes this safe. DIME has one file, so one transaction is sufficient.
+
+A mark in `learning.db` only is not sufficient. A user can return to released LIME, restore an old backup there, and upgrade again. Released LIME replaces `lime.db` and does not know `learning.db`. The old mark would then stop the converter.
 
 | Case | Result |
 |---|---|
-| The process stops before the commit | No rows and no mark. The next start repeats the work. |
-| The converter runs again | The mark stops it. |
+| The process stops before the first commit | No rows and no mark. The next start repeats the work. |
+| The process stops between the two files | The identity is missing in `lime.db`. The next start repeats the work and changes no count. |
+| The converter starts again | The same identity in both files stops it. |
 | A run without the mark | No count doubles. A phrase that the user deleted comes back (measured). So the mark is necessary. |
-| LIME restores an old LIME backup | The restore gives a new `learning.db` without a mark. The converter runs one time. |
-| LIME restores a new LIME backup | The backup contains the mark. No conversion. |
+| LIME restores an old LIME backup | The restored `lime.db` has no identity. The converter runs one time. |
+| LIME restores a new LIME backup | Both files contain the same identity. No conversion. |
+| Released LIME restores an old backup, then LIME gets the upgrade | `lime.db` has no identity. The converter runs one time. |
 | DIME restores an old LIME backup | The converter works on the unpacked package. The live DIME database gets no mark. A second restore changes no count. |
-| Downgrade of LIME and a new upgrade | No conversion. Learning from the time of the downgrade stays in the old tables. |
+| Downgrade of LIME and a new upgrade | No conversion. Learning from the time of the downgrade stays in the old tables. The search of all rows still finds it. |
 
-**One difference from the LIME plan.** LIME wants a new run if the source changed. The identity must then come from the restore, for example the epoch on iOS. It must not come from the content. LIME continues to raise scores in the same tables, so a hash would change after each pick and deleted phrases would come back.
+The identity never comes from the content. LIME continues to raise scores in the same tables, so a hash would change after each pick and deleted phrases would come back. LIME agrees.
 
 ### 9.4 Tests
 
@@ -560,13 +637,13 @@ If the owner wants a deletion, all these conditions apply:
 
 ### 10.5 Dependency
 
-**LD and QP in lime-core are planned but on hold. No code exists.** The next LIME release needs them before `phonetic` can stop using its phrase rows. The necessary steps are 3 to 9 and 13 to 15 in section 11 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md). LD for `cj` is not in these steps.
+**The work on LD and QP in lime-core has started (decided).** The next LIME release needs them before `phonetic` can stop using its phrase rows. The necessary steps are 3 to 9 and 13 to 15 in section 11 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md). LD for `cj` is not in these steps.
 
-If LD and QP are not ready, LIME can write each new phrase into its table **and** into the model. LIME plans this for all input methods that stay on the present search. The learning is then in the model, and the user loses nothing. The better predictions come later.
+Until LD and QP are ready, LIME writes each new phrase into its table **and** into the model. LIME plans this for all input methods that stay on the present search. The learning is then in the model, and the user loses nothing. The better predictions come later.
 
 ## 11. 倉頡 in DIME
 
-DIME uses `cj` in its next release (**decided**). A restore takes the table and its learning in both directions with the rules of section 8.3. The source and the license of the supplied table are **open**. A different task searches for a free table with extended characters. Do not copy `cj`, `cj5`, `cjbig5`, `cjhk`, or `ecj` from LIME, because LIME does not name their sources.
+DIME uses `cj` in its next release (**decided**). A restore takes the table and its learning in both directions with the rules of section 8.3. The supplied tables are **decided**: `cj` is Cangjie3-Plus, and `cj5` is Cangjie5. Both use the MIT license. The branch `jrywu/cangjie-tables` of lime-core has the sources, the rules, and the script for the rows. Do not copy `cj`, `cj5`, `cjbig5`, `cjhk`, or `ecj` from LIME, because LIME does not name their sources.
 
 ### 11.1 What DIME needs
 
@@ -580,7 +657,7 @@ DIME uses `cj` in its next release (**decided**). A restore takes the table and 
 | 智慧選字 | It works for all present input methods. A code has one to five letters. Space ends it. The digits stay free for the selection, and ↓ opens the corrections. |
 | `cj5` | A separate table. Do not mix codes of version 3 and version 5. DIME keeps `cj5` for LIME and does not use it in this release. |
 
-The version is **open**. The present `cj` table of LIME agrees with version 3 in 26,717 of 28,571 pairs and with version 5 in 26,006 (measured by LIME). **Recommendation: version 3**, because LIME users then keep more of their codes.
+The present `cj` table of LIME agrees with version 3 in 26,717 of 28,571 pairs and with version 5 in 26,006 (measured by LIME). LIME users thus keep most of their codes.
 
 **Size: medium.** `IME_MODE_ARRAY` and `IME_MODE_GENERIC` occur in 109 lines of 15 source files (read). Each place needs a check. The estimate is 900 to 1,400 lines without tests: about one third for the reader, and two thirds for the profile, the settings, and the installer.
 
@@ -611,14 +688,14 @@ The line counts are estimates without tests.
 |---|---|---|---|---|
 | 1 | Package name `databases/dime.sqlite`, format 2 with roles, read format 1 | lime-core | Small, 150 to 250 | |
 | 2 | Restore fixes of LIME: temporary file, table check, safety copy, one transaction | LIME | Medium | |
-| 3 | Script that builds the common seed. Upgrade to 105. New `inspect`. | lime-core, DIME | Medium, 300 to 500 | License of `related` |
+| 3 | Script that builds the common seed. Upgrade to 105. New `inspect`. | lime-core, DIME | Medium, 300 to 500 | New `related` rows as an input |
 | 4 | Converter with the test cases | lime-core | Small, 200 to 300 | 3 |
 | 5 | Merge of a LIME package in DIME, kept tables, report | lime-core, DIME | Medium, 500 to 800 | 1, 3, 4 |
-| 6 | 倉頡 with `cj.score` | DIME, lime-core | Medium, 1,000 to 1,600 | 3, a table with a license |
+| 6 | 倉頡 with `cj.score` | DIME, lime-core | Medium, 1,000 to 1,600 | 3 |
 | 7 | Merge of a DIME package in LIME. iOS needs its fence rule. | LIME | Large | 1, 2, 3 |
 | 8 | SQLite access for iOS and Android, two model files, bindings | lime-core, LIME | Large | 3 |
 | 9 | `learning.db` and the converter in LIME, with writes into the table and the model | LIME | Large on iOS, medium on Android | 4, 8 |
-| 10 | LD and QP for `phonetic` | lime-core, LIME | Large | The start of the engine work, 8 |
+| 10 | LD and QP for `phonetic` | lime-core, LIME | Large | 8. The engine work has started. |
 | 11 | Exchange tests with real packages in all directions | Both | Medium | 5, 7 |
 
 **Step 1 must be in the first DIME release.** Released LIME users have no other protection. Steps 1 to 5 permit the restore of LIME backups in DIME. Steps 2 and 7 permit the other direction. Neither direction waits for LD and QP.
@@ -640,11 +717,14 @@ Tests for backup and restore in DIME:
 Additional tests for the common database:
 
 10. Databases with the versions 1, 2, and 3 and trial data with `dayi` upgrade without a loss. A stop at each step leaves the old database.
-11. The seed and the packages in the repository contain no rows in `dayi`.
+11. The DIME seed and the supplied `lime.db` contain no rows in `dayi`.
 12. LIME to DIME to a new phone keeps `ez` with its `im` rows and learning.
 13. A second restore of the same package changes nothing. An empty table never replaces a filled one.
-14. A LIME package with a filled `dayi` does not stop the Dayi table of DIME, before and after its first build.
+14. A LIME package with a filled `dayi` does not stop the Dayi table of DIME, before and after its first build. LIME to DIME to a new phone keeps the LIME Dayi table with its `im` rows and learning.
 15. DIME works on a Windows version without FTS4.
+16. If the model upgrade fails, the database does not get the number 105.
+17. The converter runs again after a stop between the two LIME files, and after a restore in released LIME.
+18. A merge of `scj` gives the correct value for each case of section 8.3.
 
 ### 12.4 Not tested
 
@@ -659,12 +739,9 @@ Additional tests for the common database:
 
 | No. | Question for the owner | Recommendation |
 |---|---|---|
-| 1 | LD and QP are on hold, but the next LIME release needs them for better predictions. Start now, or release without them? | Start with `phonetic`. If it is not ready, release with writes into the table and the model. |
-| 2 | Can DIME supply the 64,326 rows of `related`? The LIME repository names no source. | Confirm the source and the license before the first release. Without an answer, supply the empty table. |
-| 3 | Which 倉頡 version does `cj` use in both products? | Version 3, if the license of the table is clear. |
-| 4 | Can LIME use separate files for the model and the learning? | Yes. DIME keeps one file. |
-| 5 | Does LIME leave out the Dayi table that DIME built from the Windows file? | Yes. It takes only the learning. |
-| 6 | Are old learned phrase rows deleted in a later release? | No. The saved space is small, and a deletion cannot be undone. |
+| 1 | Does LIME use the small or the full 倉頡 set? LIME asks the owner. | LIME recommends the small set, because LD loses fewer phrases with it. The builder permits both. |
+| 2 | Are Array tables in the database? The owner has not answered. | None |
+| 3 | Can LIME use separate files for the model and the learning? | Yes. DIME keeps one file. |
 
 These smaller points follow the recommendation unless the owner objects:
 
@@ -672,5 +749,5 @@ These smaller points follow the recommendation unless the owner objects:
 |---|---|
 | User tables on the target that are not in the package | Keep them and name them in the report. |
 | Number of safety backups | Keep the newest five. Delete older ones only after a successful restore. |
-| Common settings | DIME and LIME make the mapping table together. |
+| Common settings | DIME and LIME make the mapping table together. Until then, a merge takes no settings. |
 | Phrases of five to eight characters | Do not convert them in the first version. Keep their rows. |

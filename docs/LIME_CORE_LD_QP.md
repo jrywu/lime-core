@@ -820,7 +820,7 @@ The owner decided for design B. **Recommendations for the details (proposal):**
 
 ## 11. Steps
 
-These steps apply only after the owner approves the start of engine work. The next LIME release needs steps 3 to 9 and 13 to 15 for `phonetic`. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#105-dependency). No step contains LD for 倉頡 yet. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
+The owner approved the start of the engine work on 2026-12-23. The next LIME release needs steps 3 to 9 and 13 to 15 for `phonetic`. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#105-dependency). No step contains LD for 倉頡 yet. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
 
 | Step | Content | Test | Depends on | Waits for the LIME fixes |
 |---|---|---|---|---|
