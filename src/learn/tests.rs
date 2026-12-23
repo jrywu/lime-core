@@ -249,7 +249,7 @@ fn two_sides(folder: &Fixture, generation: i32) -> Vec<String> {
         assert_eq!(number(app, "SELECT value FROM metadata WHERE key='generation'"), generation);
     }
     let many = (300..PART + 400).map(|i| format!("('','{}',9)", word(i))).collect::<Vec<_>>().join(",");
-    sql(app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many} ON CONFLICT DO UPDATE SET userscore=9"));
+    sql(app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many} ON CONFLICT(context,word) DO UPDATE SET userscore=9"));
     change(app, "天氣", false, Side::App);
     change(app, "移除", true, Side::App);
     std::fs::copy(app, folder.path("copy.db")).unwrap();
@@ -548,7 +548,7 @@ fn a_function_without_the_new_tables_keeps_them() {
     let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
     learn(&keyboard, &["天氣"]);
     // These are the statements of version 0.3.0.
-    sql(&keyboard, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1) ON CONFLICT DO UPDATE SET userscore=userscore+1");
+    sql(&keyboard, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1) ON CONFLICT(context,word) DO UPDATE SET userscore=userscore+1");
     sql(&keyboard, "INSERT INTO ngram(context,word,userscore) VALUES('','舊版',1)");
     send(&keyboard, &app);
     assert_eq!((uses(&app, "天氣"), uses(&app, "舊版")), (2, 1));
