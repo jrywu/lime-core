@@ -6,7 +6,7 @@ Use one Rust core, one SQLite schema, and one database workflow for DIME and LIM
 
 Start with Windows and use the C++ implementation as the reference. Keep existing behavior and every test. Compare both builds with the same keystrokes, application events, and database input. A passing suite covers only the behavior that it exercises.
 
-See the [four-platform plan](LIME_MACOS_PORT.md) for work on LIME macOS, Android, and iOS. Plan changes to predictions, scoring, and the database format separately from the Windows replacement.
+See the [four-platform plan](LIME_MACOS_PORT.md) for work on LIME macOS, Android, and iOS. See the [LD and QP plan](LIME_CORE_LD_QP.md) for continuous input and Quick Phrase. See the [DBServer plan](LIME_CORE_DBSERVER.md) for backup and restore. Plan changes to predictions, scoring, and the database format separately from the Windows replacement.
 
 ## Current status
 

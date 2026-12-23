@@ -6,7 +6,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{null, null_mut};
 
 type Ptr = *mut c_void;
-pub type Result<T> = std::result::Result<T, i32>;
+pub use crate::entry::Result;
 const ROW: i32 = 100;
 const DONE: i32 = 101;
 #[cfg(windows)]

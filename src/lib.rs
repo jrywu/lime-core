@@ -21,6 +21,18 @@ mod converter;
 mod dayi;
 #[cfg(windows)]
 mod dayi2;
+#[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
+mod codes;
+#[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
+mod continuous;
+#[cfg(any(windows, feature = "backup", feature = "continuous"))]
+#[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
+mod entry;
+#[cfg(feature = "continuous")]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
+mod keys;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]
@@ -51,7 +63,8 @@ mod phrases_ffi;
 mod progress;
 #[cfg(any(windows, feature = "backup"))]
 mod renew;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "continuous"))]
+#[cfg_attr(not(windows), allow(dead_code))] // Only the 連打 search uses it there.
 mod selection;
 #[cfg(windows)]
 mod selection_ffi;
@@ -59,6 +72,11 @@ mod selection_ffi;
 mod session;
 #[cfg(any(windows, feature = "backup"))]
 mod sqlite;
+#[cfg(all(windows, feature = "continuous"))]
+#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
+mod table;
+#[cfg(all(test, feature = "continuous-cases"))]
+mod cases;
 
 #[derive(Default)]
 struct Registry {

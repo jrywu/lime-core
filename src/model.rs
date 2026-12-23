@@ -2,6 +2,8 @@
 #[cfg(test)]
 pub(crate) use crate::common::{ANY_GENERATION, OUTDATED};
 pub(crate) use crate::common::{current, generation, set_generation};
+pub use crate::entry::{Entry, Rows};
+pub(crate) use crate::entry::FORGET_ANY;
 use crate::{cj, phrases};
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
@@ -13,24 +15,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Entry {
-    pub base: f64,
-    pub uses: i32,
-    pub order: i32,
-}
-
-impl Default for Entry {
-    fn default() -> Self {
-        Self {
-            base: -100.0,
-            uses: 0,
-            order: 0,
-        }
-    }
-}
-
 impl Entry {
     fn read(stmt: &Statement<'_>, index: i32) -> Self {
         Self {
@@ -40,8 +24,6 @@ impl Entry {
         }
     }
 }
-
-pub type Rows = Vec<(Vec<u16>, Entry)>;
 
 pub struct Model {
     pub db: Connection,
@@ -95,11 +77,8 @@ const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
     AND (customorder IS NOT -3 OR userscore>0 OR basescore IS NOT NULL)";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
-/// The keys of the two-key mode start with this text.
-pub(crate) const TWO_KEY: [u16; 3] = [b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
-pub(crate) const FORGET_ANY: u16 = b'?' as u16;
 /// The keys `!#e/xx` of a phrase that the user replaced in the two-key mode. The row keeps the number
 /// of shared uses at that time. The two-key mode ignores this number of uses.
 pub(crate) const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];

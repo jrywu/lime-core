@@ -1,0 +1,645 @@
+﻿use super::*;
+use crate::codes::{Column, Phonetic, Plain, Row, Table};
+use crate::entry::Rows;
+use std::collections::BTreeMap;
+
+pub(crate) fn wide(text: &str) -> Word {
+    text.encode_utf16().collect()
+}
+fn plain(text: &[u16]) -> String {
+    String::from_utf16(text).unwrap()
+}
+
+/// A model in memory. The first text is the context.
+#[derive(Clone, Default)]
+pub(crate) struct Words(pub BTreeMap<(Word, Word), Entry>);
+
+impl Words {
+    fn new(rows: &[(&str, &str, f64)]) -> Self {
+        let entry = |base| Entry { base, uses: 0, order: 0 };
+        Self(rows.iter().map(|&(context, word, base)| ((wide(context), wide(word)), entry(base))).collect())
+    }
+}
+impl Dictionary for Words {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        Ok(self.0.get(&(vec![], word.to_vec())).copied().unwrap_or_default())
+    }
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        let found = self.0.iter().filter(|((c, w), _)| c == context && w.len() > head.len() && w.starts_with(head));
+        Ok(found.map(|((_, w), &entry)| (w.clone(), entry)).collect())
+    }
+}
+
+/// A table in memory, in the order of the table.
+pub(crate) struct Fixed(pub Vec<(Word, Word)>);
+
+impl Fixed {
+    pub(crate) fn new(rows: &[(&str, &str)]) -> Self {
+        Self(rows.iter().map(|&(code, word)| (wide(code), wide(word))).collect())
+    }
+}
+fn bare(code: &[u16]) -> Word {
+    code.iter().copied().filter(|key| !wide("3467 ").contains(key)).collect()
+}
+impl Table for Fixed {
+    fn longest(&self, _: Column) -> usize {
+        self.0.iter().filter(|(_, word)| count(word) == 1).map(|(code, _)| code.len()).max().unwrap_or(0)
+    }
+    fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>> {
+        let same = |row: &&(Word, Word)| if column == Column::Code { row.0 == code } else { bare(&row.0) == code };
+        Ok(self.0.iter().filter(same).map(|(code, word)| Row { code: code.clone(), word: word.clone() }).collect())
+    }
+}
+
+fn phonetic() -> Phonetic<Fixed> {
+    Phonetic(Fixed::new(&[
+        ("s", "ㄋ"), ("su3", "你"), ("su6", "呢"), ("su3", "妳"), ("su6", "尼"), ("su3", "擬"), ("su4", "泥"),
+        ("cl3", "好"), ("cl4", "號"), ("56", "直"), ("56", "職"), ("56", "植"), ("5", "之"), ("5j4", "住"),
+        ("j4", "物"), ("j4", "務"), ("j6", "無"), ("a8", "媽"), ("a83", "馬"), ("a87", "嗎"), ("wu0", "天"),
+        ("wu06", "田"), ("vu0", "先"), ("vu", "西"), ("0", "安"), ("fu4", "氣"),
+        ("5j", "植物"), ("5j", "職務"), ("5j", "殖吾"), ("sucl", "妳好"), ("sucl", "泥好"), ("sc", "你號"),
+    ]))
+}
+fn model() -> Words {
+    Words::new(&[
+        ("", "你", -2.2), ("", "呢", -3.0), ("", "妳", -3.1), ("", "擬", -4.6), ("", "好", -2.5), ("", "號", -3.5),
+        ("", "天", -3.0), ("", "氣", -3.2), ("", "天氣", -4.0), ("", "媽", -3.5), ("", "馬", -3.4), ("", "嗎", -3.0),
+        ("", "媽媽", -4.2), ("", "植物", -3.8), ("", "職務", -4.5), ("", "先", -3.1), ("", "西", -3.3), ("", "安", -3.4),
+        ("", "西安", -5.2), ("你", "好", -2.3), ("", "你好", -5.7),
+    ])
+}
+
+pub(crate) fn search(db: &mut impl Dictionary, codes: &mut impl Codes, keys: &str) -> Search {
+    let mut search = Search::new(0.75);
+    search.update(db, codes, &[], &wide(keys)).unwrap();
+    search
+}
+fn list(keys: &str) -> Vec<Candidate> {
+    search(&mut model(), &mut phonetic(), keys).candidates()
+}
+fn texts(list: &[Candidate]) -> Vec<String> {
+    list.iter().map(|c| plain(&c.text)).collect()
+}
+fn place(list: &[Candidate], text: &str) -> usize {
+    texts(list).iter().position(|t| t == text).unwrap_or_else(|| panic!("{text} in {:?}", texts(list)))
+}
+fn find<'a>(list: &'a [Candidate], text: &str) -> &'a Candidate {
+    &list[place(list, text)]
+}
+
+#[test]
+fn typed_tones_select_the_characters_of_a_phrase() {
+    // `5j` is also the code of 住, and 殖 is not in the table.
+    let found = list("56j4");
+    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "直", "職"]);
+    assert_eq!(find(&found, "植物").kind, Kind::Row);
+    assert_eq!(find(&found, "殖吾").kind, Kind::Contrary);
+    assert!(place(&found, "殖吾") > place(&found, "植"));
+}
+
+#[test]
+fn a_row_with_another_tone_is_last() {
+    let found = list("su3cl3");
+    assert_eq!(texts(&found)[..2], ["妳好", "你好"]);
+    // 泥 has the fourth tone. 呢 and 尼 have the second tone.
+    for text in ["泥好", "呢", "尼", "泥"] {
+        assert_eq!(find(&found, text).kind, Kind::Contrary);
+        assert!(place(&found, text) > place(&found, "擬"));
+    }
+    // Without tones, all of them fit.
+    assert!(list("sucl").iter().all(|c| c.kind != Kind::Contrary));
+}
+
+#[test]
+fn a_pick_uses_the_keys_of_its_characters() {
+    let found = list("56j4");
+    assert_eq!((find(&found, "植物").keys, &find(&found, "植物").cuts[..]), (4, &[2, 2][..]));
+    assert_eq!(find(&found, "植").keys, 2);
+    // `w` is no complete syllable.
+    let found = list("56j4w");
+    assert_eq!(find(&found, "植物").keys, 4);
+    assert_eq!(find(&found, "植").keys, 2);
+    let found = list("sucl");
+    assert_eq!((find(&found, "你好").keys, find(&found, "你").keys), (4, 2));
+}
+
+#[test]
+fn a_neutral_tone_fits_each_tone_inside_a_phrase() {
+    let found = list("a8a87");
+    assert_eq!(texts(&found)[0], "媽媽");
+    assert_eq!(find(&found, "媽媽").cuts, [2, 3]);
+    // 馬 has no neutral tone. It is not in the phrase, so it is not a result for the second syllable.
+    assert!(!texts(&found).contains(&"媽馬".to_string()));
+    // The first syllable has the neutral tone here. Only 嗎 is exact.
+    let found = list("a87");
+    assert_eq!(texts(&found)[0], "嗎");
+    assert_eq!(find(&found, "媽").kind, Kind::Contrary);
+}
+
+#[test]
+fn a_space_is_the_first_tone() {
+    let found = list("vu 0 ");
+    assert_eq!((texts(&found)[0].as_str(), &found[0].cuts[..]), ("西安", &[3, 2][..]));
+    assert!(!texts(&found).contains(&"先".to_string()));
+    let found = list("wu0 ");
+    assert_eq!(find(&found, "天").kind, Kind::Character);
+    assert_eq!(find(&found, "田").kind, Kind::Contrary);
+    // A tone without a syllable is no code.
+    assert!(list("3").is_empty());
+}
+
+#[test]
+fn an_idle_tone_key_belongs_to_the_character_before_it() {
+    let same = |keys: &str, idle: &str, at: usize| {
+        let (expected, found) = (list(keys), list(idle));
+        assert_eq!(texts(&expected), texts(&found), "{idle}");
+        for (a, b) in expected.iter().zip(&found) {
+            let more = if a.keys >= at { idle.len() - keys.len() } else { 0 };
+            assert_eq!((a.kind, a.keys + more), (b.kind, b.keys), "{idle}: {}", plain(&a.text));
+            assert_eq!(b.cuts.iter().sum::<usize>(), if a.cuts.is_empty() { 0 } else { b.keys });
+        }
+    };
+    // A second tone, also between two syllables and more than one time.
+    for (keys, idle, at) in [
+        ("wu0fu4", "wu0fu4 ", 6), ("wu0fu4", "wu0fu43", 6), ("su3cl3", "su3cl3 ", 6), ("su3cl3", "su3cl37", 6),
+        ("su3cl3", "su3 cl3", 3), ("su3cl3", "su34cl3", 3), ("su3cl3", "su3cl3  6", 6), ("vu 0 ", "vu 0  ", 5),
+    ] {
+        same(keys, idle, at);
+    }
+    // No character of the table has the syllable 好 or 氣 with this tone.
+    same("sucl", "sucl6", 4);
+    same("wu0fu", "wu0fu ", 5);
+    let found = search(&mut model(), &mut phonetic(), "wu0fu4 ");
+    assert_eq!((found.results().0, plain(found.results().1.next().unwrap().0)), (7, "天氣".into()));
+    // The tone is not idle if a character has it, also with another division of the keys.
+    assert_eq!(find(&list("su6"), "你").kind, Kind::Contrary);
+    assert_eq!(find(&list("sucl4"), "你號").kind, Kind::Joined);
+    assert_eq!(find(&list("sucl4"), "妳好").kind, Kind::Contrary);
+}
+
+/// The rule of LIME for Space without a tone before it.
+#[test]
+fn a_space_at_the_end_is_a_tone_only_after_typed_tones() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現")].map(|(code, word)| (wide(code), wide(word))));
+    let mut run = |keys: &str| search(&mut model(), &mut table, keys).candidates();
+    let same = |a: &[Candidate], b: &[Candidate]| {
+        assert_eq!(texts(a), texts(b));
+        assert!(a.iter().zip(b).all(|(a, b)| a.kind == b.kind));
+    };
+    // One syllable: the first tone. Without such a character, the list stays.
+    let found = run("vu0 ");
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys), ("先", 4));
+    assert_eq!(find(&found, "現").kind, Kind::Contrary);
+    same(&run("su"), &run("su "));
+    // Several syllables without tones: Space changes nothing, although 蒿 has the first tone.
+    let found = run("sucl ");
+    same(&run("sucl"), &found);
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys, &found[0].cuts[..]), ("妳好", 5, &[2, 3][..]));
+    same(&run("sucl"), &run("sucl  "));
+    same(&run("su3a8cl"), &run("su3a8cl "));
+    // Each earlier syllable has a tone or Space.
+    assert_eq!(texts(&run("su3cl "))[0], "你蒿");
+    assert_eq!(texts(&run("vu cl "))[0], "西蒿");
+    // Dayi has no tones.
+    let mut plain = Plain(Fixed::new(&[("a", "甲"), ("b", "乙"), ("b ", "丙")]));
+    assert_eq!(texts(&search(&mut model(), &mut plain, "ab ").candidates())[0], "甲丙");
+}
+
+/// The rule of LIME for Space with more keys after it.
+#[test]
+fn a_space_between_syllables_keeps_its_effect() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現"), ("a8", "嗎"), ("5", "知")].map(|(code, word)| (wide(code), wide(word))));
+    let mut run = |keys: &str| search(&mut model(), &mut table, keys).candidates();
+    // The Space belongs to the character before it. `at` is the number of keys before the Space.
+    let mut same = |keys: &str, at: usize| {
+        let with = format!("{} {}", &keys[..at], &keys[at..]);
+        let (expected, found) = (run(keys), run(&with));
+        assert_eq!(texts(&expected), texts(&found), "{with}");
+        for (a, b) in expected.iter().zip(&found) {
+            assert_eq!((a.kind, a.keys + usize::from(a.keys >= at)), (b.kind, b.keys), "{with}: {}", plain(&a.text));
+        }
+    };
+    // 蒿 has the first tone, but the first syllable has no tone. Each next key keeps 你好.
+    for keys in ["sucl", "sucla", "sucla8", "sucla87", "sucla8wu0", "sucla8wu0fu4"] {
+        same(keys, 4);
+    }
+    // After a typed tone, Space has no effect.
+    for (keys, at) in [("su3cl3", 3), ("sucl3a8", 5), ("wu0fu4su3", 6), ("su3cl", 3)] {
+        same(keys, at);
+    }
+    // No character has the syllable with the first tone.
+    same("sucl", 2);
+    // The syllable is not complete, or the tone follows the Space.
+    same("sucl", 3);
+    same("sucl3", 4);
+    // 直 and 蒿 have the first tone, and all earlier syllables have a tone or Space.
+    let found = run("5 j4");
+    assert!(texts(&found).iter().any(|t| t == "知物") && !texts(&found).iter().any(|t| t == "住"));
+    // One character with the first tone in the last syllable is enough. The phrase is from parts.
+    assert_eq!((texts(&run("su3cl "))[0].as_str(), run("su3cl ")[0].kind), ("你蒿", Kind::Joined));
+    let found = run("su3cl a8");
+    assert!(texts(&found)[0].starts_with("你蒿"), "{:?}", texts(&found));
+    // Without the Space, `vu` and `0` are also one syllable. The Space is a boundary, also for later keys.
+    assert!(texts(&run("suvu0")).contains(&"你先".into()));
+    for keys in ["suvu 0", "suvu 0cl", "suvu 04"] {
+        let found = run(keys);
+        let fits = found.iter().filter(|c| c.kind != Kind::Contrary);
+        assert!(fits.clone().all(|c| !plain(&c.text).contains(['先', '現'])), "{keys}: {:?}", texts(&found));
+        if keys != "suvu 04" {
+            assert!(fits.clone().any(|c| plain(&c.text).starts_with("你西安")), "{keys}: {:?}", texts(&found));
+        }
+    }
+    // The boundary is no tone: 西 has the first tone here, and a syllable with another tone also fits.
+    let mut other = Phonetic(Fixed::new(&[("su3", "你"), ("vu3", "洗"), ("vu", "西"), ("0", "安"), ("vu0", "先")]));
+    assert!(texts(&search(&mut model(), &mut other, "suvu 0").candidates()).contains(&"你洗安".into()));
+    // Space before the first syllable has no effect.
+    assert_eq!(texts(&run(" sucl")), texts(&run("sucl")));
+}
+
+/// Key by key: if Space changes nothing, the list after each next key is the list without the Space.
+#[test]
+fn a_space_without_effect_has_no_effect_later() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("vu04", "現")].map(|(code, word)| (wide(code), wide(word))));
+    let syllables: HashSet<String> = table.0.0.iter().filter(|(_, w)| count(w) == 1 && *w != wide("ㄋ")).map(|(code, _)| plain(&bare(code))).collect();
+    let parts = ["su3", "su", "cl3", "cl", "5", "j4", "j", "a8", "wu0", "0", "vu", "fu"];
+    let mut checked = 0;
+    for number in 0..parts.len().pow(3) {
+        let part = |n: usize| parts[number / parts.len().pow(n as u32) % parts.len()];
+        let (first, rest) = (format!("{}{}", part(0), part(1)), part(2));
+        // The table shows if Space is a tone or a boundary here.
+        let toned = |text: &str| text.ends_with(['3', '4']);
+        if !toned(&first) && toned(part(0)) || (0..first.len()).any(|i| syllables.contains(&first[..i]) && syllables.contains(&format!("{}{}", &first[i..], rest.trim_end_matches(['3', '4'])))) {
+            continue;
+        }
+        if syllables.contains(&first) || (1..=2).any(|n| first.len() >= n && (1..=rest.len()).any(|m| syllables.contains(&format!("{}{}", &first[first.len() - n..], &rest[..m])))) {
+            continue;
+        }
+        let (mut with, mut without) = (Search::new(0.75), Search::new(0.75));
+        for end in 0..=rest.len() {
+            with.update(&mut model(), &mut table, &[], &wide(&format!("{first} {}", &rest[..end]))).unwrap();
+            without.update(&mut model(), &mut table, &[], &wide(&format!("{first}{}", &rest[..end]))).unwrap();
+            assert_eq!(texts(&with.candidates()), texts(&without.candidates()), "{first} {}", &rest[..end]);
+            checked += 1;
+        }
+    }
+    assert!(checked > 500, "{checked}");
+}
+
+/// Two faults of LIME: a phrase from parts before a known phrase, and another first entry after Space.
+#[test]
+fn a_known_phrase_is_before_a_phrase_from_parts() {
+    let mut db = Words::new(&[
+        ("", "工", -2.0), ("", "公", -3.0), ("", "開", -3.0), ("", "賽", -3.5), ("", "開賽", -3.0), ("", "公開賽", -7.5),
+        ("工", "開賽", -0.5),
+    ]);
+    let rows = [("ej/", "工"), ("ej/", "公"), ("d9", "開"), ("n94", "賽")];
+    let mut run = |keys: &str| search(&mut db, &mut Phonetic(Fixed::new(&rows)), keys);
+    // The score of the parts is higher.
+    assert_eq!(plain(run("ej/d9n94").results().1.next().unwrap().0), "工開賽");
+    for keys in ["ej/d9n9", "ej/d9n9 ", "ej/d9n94", "ej/d9n94 ", "ej/ d9 n94"] {
+        let found = run(keys).candidates();
+        assert_eq!(texts(&found)[..2], ["公開賽", "工開賽"], "{keys}");
+        assert_eq!((found[0].kind, found[1].kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
+    }
+}
+
+#[test]
+fn a_character_outside_the_main_blocks_can_be_in_a_phrase() {
+    let mut table = Phonetic(Fixed::new(&[("xu/6", "〇"), ("xu/6", "零"), ("s", "ㄋ"), ("u6", "一")]));
+    let found = search(&mut Words::new(&[("", "一〇", -4.0)]), &mut table, "u6xu/6").candidates();
+    assert_eq!(texts(&found)[0], "一〇");
+}
+
+/// A table with codes of equal keys has very many divisions.
+#[test]
+fn a_long_row_needs_little_time() {
+    let long = format!("二{}", "一".repeat(39));
+    let keys = "a".repeat(40);
+    let rows = [("a", "一"), ("aa", "一"), ("aaa", "一"), ("aaaa", "一"), ("aaaaa", "一"), (keys.as_str(), long.as_str())];
+    // The row has no exact match with its keys here, so the search looks at all divisions.
+    let found = search(&mut model(), &mut Plain(Fixed::new(&rows)), &keys);
+    let begin = std::time::Instant::now();
+    assert!(find(&found.candidates(), &long).cuts.is_empty());
+    assert!(begin.elapsed().as_secs() < 2);
+}
+
+#[test]
+fn the_length_of_the_input_has_a_limit() {
+    let keys = "su3cl3".repeat(100);
+    let found = search(&mut model(), &mut phonetic(), &keys);
+    assert_eq!(found.keys.len(), LONGEST_INPUT);
+    // 200 keys end inside a syllable: 33 phrases and `su`.
+    assert_eq!(found.results().0, LONGEST_INPUT);
+    // All idle keys belong to one character.
+    let found = list(&format!("su3{}", " ".repeat(500)));
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys, &found[0].cuts[..]), ("你", LONGEST_INPUT, &[LONGEST_INPUT][..]));
+}
+
+#[test]
+fn one_code_starts_with_its_characters() {
+    let found = list("vu0");
+    assert_eq!(texts(&found)[..2], ["先", "西安"]);
+    assert_eq!(find(&found, "西").keys, 2);
+    // A single symbol is a result alone. It is no part of a longer input.
+    assert_eq!(texts(&list("s")), ["ㄋ"]);
+    assert!(!texts(&list("scl")).iter().any(|t| t.contains('ㄋ')));
+}
+
+#[test]
+fn the_characters_of_the_first_syllable_keep_their_places() {
+    let mut rows = vec![("su3", "你"), ("su3", "妳"), ("cl3", "好")];
+    let words: Vec<String> = (0..60).map(|i| char::from_u32(0x4f00 + i).unwrap().to_string()).collect();
+    let phrases: Vec<String> = words.iter().map(|w| format!("{w}好")).collect();
+    rows.extend(words.iter().map(|w| ("su3", w.as_str())));
+    rows.extend(phrases.iter().map(|w| ("sucl", w.as_str())));
+    let found = search(&mut model(), &mut Phonetic(Fixed::new(&rows)), "su3cl3").candidates();
+    let kinds: Vec<_> = found.iter().map(|c| count(&c.text)).collect();
+    assert_eq!(kinds[..PHRASES_FIRST], [2; PHRASES_FIRST]);
+    assert_eq!(kinds[PHRASES_FIRST..PHRASES_FIRST + CHARACTERS_FIRST], [1; CHARACTERS_FIRST]);
+    assert_eq!(kinds[PHRASES_FIRST + CHARACTERS_FIRST], 2);
+    // All characters stay in the list.
+    assert_eq!(found.iter().filter(|c| count(&c.text) == 1).count(), 62);
+}
+
+#[test]
+fn equal_scores_use_the_front_character_and_then_the_text() {
+    let mut db = Words::new(&[
+        ("", "甲", -3.0), ("", "乙", -2.0), ("", "丙", -3.0), ("", "丁", -3.0),
+        ("", "甲丙", -4.0), ("", "乙丙", -4.0), ("", "乙丁", -4.0),
+    ]);
+    for rows in [[("a", "甲"), ("a", "乙"), ("b", "丙"), ("b", "丁")], [("b", "丁"), ("b", "丙"), ("a", "乙"), ("a", "甲")]] {
+        let found = search(&mut db, &mut Plain(Fixed::new(&rows)), "ab");
+        let order: Vec<_> = found.results().1.map(|(text, _)| plain(text)).collect();
+        assert_eq!(order[..3], ["乙丁", "乙丙", "甲丙"]);
+    }
+}
+
+/// All results of a search, for a comparison.
+fn state(search: &Search) -> (Vec<(Word, f64)>, Vec<Candidate>) {
+    (search.results().1.map(|(text, score)| (text.to_vec(), score)).collect(), search.candidates())
+}
+
+#[test]
+fn earlier_keys_do_not_change_the_result() {
+    let mut random = 20261223u64;
+    let mut next = |n: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random >> 33) as usize % n
+    };
+    let parts = [" ", "su3", "su", "cl3", "cl", "56", "5", "j4", "j", "a8", "a87", "wu0", "wu", "0", "0 ", "vu", "fu", "s", "7"];
+    let mut live = Search::new(0.75);
+    let mut keys = String::new();
+    for _ in 0..400 {
+        if next(3) == 0 {
+            keys.truncate(next(keys.len() + 1));
+        } else if keys.len() < 20 {
+            keys += parts[next(parts.len())];
+        }
+        live.update(&mut model(), &mut phonetic(), &[], &wide(&keys)).unwrap();
+        assert_eq!(state(&live), state(&search(&mut model(), &mut phonetic(), &keys)), "{keys}");
+    }
+}
+
+#[test]
+fn new_data_starts_the_search_again() {
+    let (mut db, mut codes) = (model(), phonetic());
+    let mut live = Search::new(0.75);
+    live.update(&mut db, &mut codes, &[1], &wide("vu0")).unwrap();
+    assert_eq!(texts(&live.candidates())[0], "先");
+    assert_eq!(plain(live.results().1.next().unwrap().0), "先");
+    db.0.insert((vec![], wide("西安")), Entry { base: -5.2, uses: 9, order: 0 });
+    live.update(&mut db, &mut codes, &[2], &wide("vu0")).unwrap();
+    assert_eq!(plain(live.results().1.next().unwrap().0), "西安");
+}
+
+#[test]
+fn an_error_leaves_no_partial_result() {
+    struct Broken(usize);
+    impl Dictionary for Broken {
+        fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+            model().lookup(word)
+        }
+        fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+            self.0 = self.0.checked_sub(1).ok_or(5)?;
+            model().scan(context, head)
+        }
+    }
+    let mut live = Search::new(0.75);
+    let keys = wide("sucl");
+    let failures = (0..).take_while(|&n| live.update(&mut Broken(n), &mut phonetic(), &[], &keys) == Err(5)).count();
+    assert!(failures > 2);
+    assert_eq!(state(&live), state(&search(&mut model(), &mut phonetic(), "sucl")));
+}
+
+/// Dayi and Array codes have no end mark. These rows are written for the test.
+#[test]
+fn codes_without_an_end_mark() {
+    let mut db = Words::new(&[
+        ("", "一", -2.0), ("", "二", -3.0), ("", "三", -3.2), ("", "四", -3.4), ("", "五", -5.0), ("", "六", -3.6),
+        ("", "一三", -4.0), ("", "二四", -4.5),
+    ]);
+    // A short code starts longer codes: `a`, `ab`, `abc`. A digit is a normal key.
+    let rows = [("a", "一"), ("ab", "二"), ("abc", "五"), ("bc", "三"), ("c", "四"), ("a2", "六"), ("3", "六"), ("a", "一三"), ("ac", "六一")];
+    let mut table = Plain(Fixed::new(&rows));
+    let mut run = |keys: &str| {
+        let mut search = Search::new(0.0);
+        search.update(&mut db, &mut table, &[], &wide(keys)).unwrap();
+        search
+    };
+    let found = run("abc").candidates();
+    // 五 is one code for all keys, so it is first. The divisions a|bc and ab|c follow.
+    assert_eq!(texts(&found)[..3], ["五", "一三", "二四"]);
+    assert_eq!((find(&found, "一三").cuts.clone(), find(&found, "二四").cuts.clone()), (vec![1, 2], vec![2, 1]));
+    assert_eq!((find(&found, "一").keys, find(&found, "二").keys), (1, 2));
+    // `3` is a tone in phonetic only.
+    let found = run("abc3");
+    assert_eq!(plain(found.results().1.next().unwrap().0), "一三六");
+    assert_eq!(found.candidates()[0].cuts, [1, 2, 1]);
+    // A phrase row of the table stays a direct match. It has no joined code.
+    let found = run("ac").candidates();
+    assert_eq!((texts(&found)[0].as_str(), found[0].kind, found[0].cuts.len()), ("六一", Kind::Row, 0));
+    // A digit after a letter ends the short code.
+    assert_eq!(texts(&run("a2").candidates())[0], "六");
+    assert!(run("zz").candidates().is_empty());
+}
+
+#[cfg(feature = "continuous-cases")]
+mod reference {
+    use super::*;
+    use crate::cases::{Case, Row as CaseRow, area};
+    use crate::keys::remap;
+
+    /// The table with the rows of the case, in the order of LIME.
+    fn table(mut rows: Vec<CaseRow>) -> Fixed {
+        rows.sort_by_key(|(_, word, score, base)| {
+            let one = word.chars().count() == 1 && (*score > 0 || *base > 0);
+            (!one, -score, -base)
+        });
+        Fixed(rows.iter().map(|(code, word, _, _)| (wide(code), wide(word))).collect())
+    }
+
+    /// The words of the case get a score from the order of their rows.
+    fn words(rows: &[CaseRow]) -> Words {
+        let mut found = Words::default();
+        for (_, word, _, base) in rows.iter().filter(|row| row.1.chars().count() == 1) {
+            let base = (*base as f64 + 1.0).log10() - 7.0;
+            found.0.insert((vec![], wide(word)), Entry { base, uses: 0, order: 0 });
+        }
+        found
+    }
+
+    fn run(case: &Case, rows: Vec<CaseRow>, input: &str) -> Vec<Candidate> {
+        let keys = plain(&remap(case.keyboard().unwrap(), input));
+        let mut db = words(&rows);
+        let table = table(rows);
+        if case.table() == "phonetic" {
+            search(&mut db, &mut Phonetic(table), &keys).candidates()
+        } else {
+            search(&mut db, &mut Plain(table), &keys).candidates()
+        }
+    }
+
+    #[test]
+    fn area_split() {
+        let mut used = Vec::new();
+        for case in area(&["split"]) {
+            // Hsu and ETEN26 have no LD. A physical keyboard with dual codes stays in the host.
+            // The last case is about the function getRealCodeLength, which does not exist here.
+            let dual = case.steps().iter().any(|step| !step["dual"].is_null());
+            if case.keyboard().is_none() || dual || case.id() == "split-code-longer-than-buffer" {
+                continue;
+            }
+            for (i, step) in case.steps().iter().enumerate() {
+                let (code, word) = (step["split"]["code"].as_str().unwrap(), step["split"]["word"].as_str().unwrap());
+                let mut rows = case.rows();
+                rows.push((code.into(), word.into(), 0, 1));
+                let found = run(&case, rows, step["input"].as_str().unwrap());
+                assert_eq!(find(&found, word).keys as u64, case.expected(i, "consumed").as_u64().unwrap(), "{}", case.id());
+            }
+            used.push(case.id());
+        }
+        assert_eq!(used.len(), 8, "{used:?}");
+    }
+
+    /// The rows of the table keep the order of LIME. The list can have more results.
+    #[test]
+    fn areas_query_and_runtime() {
+        let mut used = Vec::new();
+        for case in area(&["query", "runtime"]) {
+            if case.keyboard().is_none() || case.has("dictionary") || case.has("related") {
+                continue;
+            }
+            let mut input = String::new();
+            for (i, step) in case.steps().iter().enumerate() {
+                if let Some(keys) = step["type"].as_str() {
+                    input += keys;
+                } else if let Some(n) = step["backspace"].as_u64() {
+                    input.truncate(input.len() - n as usize);
+                } else {
+                    break; // A pick needs the session.
+                }
+                if input.is_empty() {
+                    continue;
+                }
+                let found = run(&case, case.rows(), &input);
+                let expected = case.expected(i, "candidates");
+                let mut last = None;
+                for one in expected.as_array().unwrap() {
+                    let (word, kind) = (one[0].as_str().unwrap(), one[2].as_str().unwrap());
+                    // The typed keys are no result here. A single symbol starts no longer input.
+                    if kind == "composing" || word == "ㄋ" {
+                        continue;
+                    }
+                    let here = place(&found, word);
+                    assert!(last < Some(here), "{} {input}: {word} in {:?}", case.id(), texts(&found));
+                    last = Some(here);
+                }
+                if expected.as_array().unwrap().len() == 1 {
+                    assert!(found.is_empty(), "{}", case.id());
+                }
+            }
+            used.push(case.id());
+        }
+        assert_eq!(used.len(), 15, "{used:?}");
+    }
+
+    /// One more tone key or Space, for each input of the reference cases.
+    #[test]
+    fn one_extra_tone_key_keeps_the_correct_results() {
+        let (mut idle, mut typed) = (0, 0);
+        for case in area(&["split", "query", "runtime", "settings", "session", "learning"]) {
+            if case.keyboard().is_none() {
+                continue;
+            }
+            let phonetic = case.table() == "phonetic";
+            let mut input = String::new();
+            for step in case.steps() {
+                let mut rows = case.rows();
+                if let Some(keys) = step["input"].as_str() {
+                    input = keys.into();
+                    let row = &step["split"];
+                    rows.push((row["code"].as_str().unwrap().into(), row["word"].as_str().unwrap().into(), 0, 1));
+                } else if let Some(keys) = step["type"].as_str() {
+                    input += keys;
+                } else if let Some(n) = step["backspace"].as_u64() {
+                    input.truncate(input.len().saturating_sub(n as usize));
+                } else {
+                    input.clear(); // A pick or the end of the input. The next keys are a new input here.
+                }
+                if input.is_empty() {
+                    continue;
+                }
+                let base = run(&case, rows.clone(), &input);
+                let standard = plain(&remap(case.keyboard().unwrap(), &input));
+                let is_tone = |key: char| phonetic && "3467 ".contains(key);
+                for at in 1..=input.len() {
+                    // Inside a syllable, a tone is another input. Only the end and a place after a tone matter.
+                    let second = is_tone(standard[..at].chars().last().unwrap());
+                    if at < input.len() && !second {
+                        continue;
+                    }
+                    for key in "3467 ".chars() {
+                        // The key of the user for this tone.
+                        let raw = (' '..='~').find(|&k| crate::keys::standard(case.keyboard().unwrap(), k) == key).unwrap();
+                        let more = format!("{}{raw}{}", &input[..at], &input[at..]);
+                        let found = run(&case, rows.clone(), &more);
+                        let name = format!("{} {more}", case.id());
+                        // The table decides if the last character has this tone.
+                        let fits = |c: &&Candidate| {
+                            let word = plain(&c.text);
+                            let Some(n) = c.cuts.last().filter(|_| phonetic && !second && c.keys == at) else { return false };
+                            let code = &standard[at - n..at];
+                            let with = if key == ' ' { code.to_string() } else { format!("{code}{key}") };
+                            let last = word.chars().last().unwrap().to_string();
+                            rows.iter().any(|row| row.0 == with && row.1 == last)
+                                || (key == '7' && matches!(c.kind, Kind::Row | Kind::Phrase) && c.cuts.len() > 1)
+                        };
+                        let right: Vec<_> = base.iter().filter(fits).collect();
+                        if right.is_empty() {
+                            assert_eq!(texts(&found), texts(&base), "{name}");
+                            for (a, b) in base.iter().zip(&found) {
+                                assert_eq!(a.kind, b.kind, "{name}");
+                                let more = usize::from(phonetic && a.keys >= at);
+                                assert_eq!(a.keys + more, b.keys, "{name}: {}", plain(&a.text));
+                            }
+                            idle += 1;
+                        } else {
+                            for one in right {
+                                let here = find(&found, &plain(&one.text));
+                                assert!(here.kind != Kind::Contrary && here.keys == at + 1, "{name}: {here:?}");
+                            }
+                            typed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        println!("idle {idle}, typed {typed}");
+        assert!(idle > 100 && typed > 10, "idle {idle}, typed {typed}");
+    }
+}
