@@ -1,2 +1,6 @@
-# Auto detect text files and perform LF normalization
+﻿# Auto detect text files and perform LF normalization
 * text=auto
+# The files of other projects keep their exact bytes.
+data/cangjie3-plus/* -text
+data/cangjie5/* -text
+data/mcbopomofo/* -text
