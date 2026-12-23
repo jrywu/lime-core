@@ -433,7 +433,17 @@ DIME continues to read format 1 with `databases/dime.db`, because trial users ha
 
 ### 8.3 Merge rules
 
-**A package is untrusted data.** lime-core puts each database of a package alone into a new empty folder. SQLite never gets a journal, a WAL file, or another file of the package. A rollback journal can contain the path of any file, and some SQLite versions delete that file (proved in a review with SQLite 3.51.2). If the package has a journal with content, the report says that LIME did not complete its last change.
+**A package is untrusted data.** lime-core puts each database of a package alone into a new empty folder. SQLite never gets a WAL file or another file of the package. The only exception is a rollback journal that passes the check below.
+
+**A backup from an interrupted change.** Released LIME copies its files, also during a change. The package then has a damaged database and a rollback journal that repairs it. But a journal can also have the name of any file at its end, and some SQLite versions delete that file (proved in a review with SQLite 3.51.2). Thus lime-core checks the journal first:
+
+| Journal | What occurs | Report |
+|---|---|---|
+| No content | lime-core deletes it. The database is complete. | No detail |
+| Content, no name at its end, and a correct size in its header | SQLite repairs the private copy. | `repaired` |
+| Content, but a name at its end or a wrong size | lime-core deletes it. The restore continues only if the database passes the integrity check. | `interrupted-change` |
+
+SQLite makes the database as large as the header of the journal says. The size is correct if it is not larger than both files together. If the preparation fails, the error names the journal.
 
 The rules use names, codes, and words. They do not use `_id` as an identity. Two exceptions exist: the supplied rows of `related`, and the first rows of `scj`.
 
@@ -459,6 +469,8 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 - **Larger value, never the sum.** A second restore of the same package then changes nothing.
 - **The source of a table:** compare the `im` rows `source`, `import`, `version`, and `name`. A missing row says nothing, because an iOS backup can have old or missing `im` rows.
 - **One principle for the report:** "merged" means that no row stayed out. In each other case, the report names the table, the number of rows, and the reason. `include/dbserver.h` lists the reasons.
+- **Warnings and information:** some numbers occur in each normal merge, for example the supplied pairs of LIME (`supplied-pairs`) or the rows that are only in the LIME table (`only-in-lime-table`). They are information, and the status stays `Done`. A warning gives the status `Partial`.
+- **`larger-score`** is also information. The package has a lower score than the target for the same row, and the larger score stayed. This occurs with an older backup. It also occurs with `scj` if both sides changed the row.
 - **`scj` has supplied scores.** All 77,295 rows of `scj.limedb` have one (measured). A pick on Android can also make the score of other rows lower (read by LIME). The larger value is thus not always the learned value.
 - **List of changed rows (proposal of LIME, in the code).** `lime_score_base(tbl, code, word, score)` has each changed row with its supplied score, or NULL for a new row. `lime_score_mark(tbl)` has the name of each table with a complete list. LIME writes the old score in the transaction of the first change. An import empties the list of its table and sets the mark. DIME keeps the list with the table.
 - **With a list:** if one side changed a row, take that side, also if the score is lower. If both changed it, take the larger score. A list on one side is sufficient if both tables have the same source.
@@ -469,6 +481,7 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 - **Pairs of the user with `score` 0:** the edit page of Android writes the number of the user into `basescore` (read by LIME). The supplied pairs have the first numbers in `_id`: 1 to 64,326 in each released LIME. A later pair with `score` 0 is thus a pair of the user. The key `related_rows` gives this number for new files, in `metadata` or in the table `lime_core`. A supplied pair with a changed `basescore` stays out, because it looks like a supplied pair.
 - **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
 - **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
+- **Order in LIME: convert first, then merge.** A merge puts learned rows of DIME into the tables. A conversion after it would take them for old learning and bring back phrases that the user deleted. Thus `lime_merge_files` converts first if the learning file is not converted.
 - **Generation:** a merge does not change it, because existing learning stays valid. In DIME, SQLite reports the change to the caches through `data_version`. LIME on iOS must publish a new snapshot and increase the revision of the table. LIME on Android must clear its Java caches.
 - **Deletion by the user:** if the user deletes a phrase or resets the learning, the product deletes the table row and the model row. A restore of a package from before the deletion brings the phrase back. This is normal for a restore. The text for users must say this.
 - The safety backup comes first. No restart is necessary.
@@ -534,7 +547,7 @@ A user can still make a ZIP file by hand from the DIME file `lime.db`. Released 
 
 A user can add a phrase in 智慧選字. DIME and LIME use the same functions of lime-core for it: add, remove, tell the state, and list. The headers are `include/model.h` for DIME and `include/lime_phrases.h` for LIME.
 
-**The row.** One phrase is one row of `ngram`. It has 2 to 8 characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, and of another table with `#g/`. A phonetic key has no prefix.
+**The row.** One phrase is one row of `ngram`. A new phrase has 2 to 8 Chinese characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, and of another table with `#g/`. A phonetic key has no prefix.
 
 **The mark is a negative number in `customorder`.** No new column is necessary.
 
@@ -544,16 +557,30 @@ A user can add a phrase in 智慧選字. DIME and LIME use the same functions of
 | 1 or more | Added by a DIME 2.0 trial version | The import order of Phrase.cin |
 | -1 | Added | Not used |
 | -2 | Reserved for a blocked phrase | Not used |
+| -3 | Added, but a newer correction in 二碼模式 replaced it | Not used |
 
 - The graph tests only if the number is 0. Thus -1 gives the same score and the same order as the old mark 1.
 - Add returns the old state. For an undo, the application removes the phrase only if the old state was "not added".
+- Only add has the strict check. The list shows each row with a mark, also a row of an earlier version with one character or with punctuation. Remove and state accept each phrase of the list.
+- The state of a mark that this version does not know is "reserved". An add replaces such a mark, for example a block of a later version. The application must not undo such an add with remove.
 - Remove takes back the mark. `basescore` and `userscore` stay. It deletes the row only if both are empty.
 - Add has an option that also counts one use of the text, in the row with the empty context. It is off by default. The undo with the same option takes back this one use. LIME uses the option. The owner has not decided this for DIME.
-- The synchronization of Phrase.cin and `clear` do not change an added phrase. In 二碼模式, a correction can reset its learning, but the phrase stays.
+- The synchronization of Phrase.cin and `clear` do not change an added phrase. The effect of a correction in 二碼模式 is below.
 - A read-only database and a different generation refuse add and remove.
 - The merge does not change the order numbers of Phrase.cin into marks. It leaves out a mark that it does not know, and the report says `unknown-mark`.
 
-**Effect of a correction in 二碼模式.** An added phrase gets the score -1.5. A correction of the same keys counts as a use in the row with the empty context. In a generated example, the other phrase was first only after 106 corrections. Before this version, the first correction deleted the added phrase. In the other modes, a correction of the same phrase gets -0.6, so one correction is sufficient (read in the code).
+**Effect of a correction in 二碼模式.** One newer correction of the same keys wins against an added phrase. The row gets the mark -3 and loses its uses. The graph then does not see the row, as if it did not exist. The list still shows the phrase, and the user can remove it. A new selection of the phrase counts as for a phrase without a mark. A new add writes the mark -1 again.
+
+The version before the marks (`88aaa4e`) deleted the row. A test compares both versions with 300 random profiles and 6 corrections each. Half of the profiles have added phrases. The order and all path scores are equal, bit for bit. In the other modes, a correction of the same phrase gets -0.6, so one correction is sufficient (read in the code).
+
+**The undo is not exact in these rare states:**
+
+| State before the add | After the add and its undo |
+|---|---|
+| A row without a score, a use, or a mark | The row does not exist. No function of lime-core makes such a row. |
+| The text has 1,000,000 uses, and the option counts one use | 999,999 uses |
+| The mark -2 of a later version | The add replaced the mark. The state "reserved" tells the application to make no undo. |
+| Added, but replaced by a correction (-3) | The phrase is active again. Its state was "added", so the application makes no undo. |
 
 **Removal of a phrase that has uses.** The row stays with its `userscore`, so the phrase can still be first. A separate function "forget this phrase" must do more than remove:
 
@@ -776,7 +803,7 @@ DIME must do this work:
 **The C interface for LIME exists on the same branch.** `include/lime_files.h` has the conversion, the merge, and the package writer. `include/lime_phrases.h` has the phrases of the user. Both headers are plain C with UTF-8.
 
 - LIME gives the paths of private copies. lime-core closes each file, in the journal mode DELETE.
-- A callback gives the progress and can stop the work. The result codes do not change later.
+- A callback gives the progress and can stop the work. It can also call the functions for other files. The result codes do not change later.
 - iOS uses the system library of SQLite. Android uses a copy in lime-core, because API 25 has no UPSERT.
 - lime-core sets foreign keys off, because its own copy of SQLite has them on by default. `emoji_user` can have rows without their row in `emoji_data`.
 - The system library of Apple keeps the WAL file after the last connection closes. lime-core changes this setting before it changes the journal mode.
@@ -846,9 +873,11 @@ Additional tests for the common database:
 18. A merge of `scj` gives the correct value for each case of section 8.3.
 19. The `cj` table of a LIME user goes through DIME to a new phone without a change, also with rows with `score` 0.
 20. A second backup adds its new rows. A changed table replaces the old one. The learning of a deleted table arrives.
-21. A journal in a package has no effect on the database and on other files.
+21. A journal in a package cannot change another file or make the database too large. A journal of an interrupted change repairs the private copy.
 22. Backups of LIME up to 6.1.15, a damaged search index, and unusual columns do not stop the restore.
-23. An added phrase keeps its mark after the synchronization of Phrase.cin, `clear`, a correction, and a merge. Undo gives the same rows as before, with a new row and with an older row.
+23. An added phrase stays in the list after the synchronization of Phrase.cin, `clear`, a correction, and a merge. Undo gives the same rows as before, with a new row and with an older row.
+24. Convert and merge give the same learning in LIME in both orders.
+25. The order after corrections is the same as before the marks, for 300 random profiles.
 
 ### 12.4 Not tested
 
