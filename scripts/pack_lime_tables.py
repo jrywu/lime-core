@@ -3,7 +3,7 @@
 #   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
 # Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... [--model <lime.db> --model-license <file>]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
-#   --keep-present-codes adds each code of the present packages to cj and cj5 and keeps the present first candidates.
+#   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
 #   --model also makes related.limedb. These rows have the license of the model, so the license file is necessary.
 #   Do not commit the generated files or the present values.
 # data/README.md explains the files, the sets, and the values.
@@ -50,9 +50,11 @@ PACKAGE_NOTICE = '''THE DOWNLOAD FILES OF LIME
 The present LIME packages supply the frequency value (basescore) of each word
 that LIME already has. The order of the candidates comes mainly from these
 values. The counts of McBopomofo give the order of the other words.
-'''
-KEPT_CODES_NOTICE = '''The tables 倉頡 also contain all codes of the present LIME packages. The origin
-of the codes that the projects below do not have is the present LIME packages.
+
+The tables 倉頡 also contain all codes of the present LIME tables for their
+characters, including codes that start with x. The kept codes that the projects
+below do not have come from the present LIME tables. The probable origin of
+these tables is CNS11643. No document states this origin.
 '''
 # The present package of a character set. The other sets use the package with the name of the table.
 PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk'}
@@ -139,26 +141,46 @@ def keep_present_codes(rows, pairs, value):
     return result
 
 
-def table_rows(table, characters, present, phrase_values=False, packages=None):
-    """packages: the present pairs of each package, to keep the present codes of cj and cj5 for the characters of the set."""
+def first_words(rows):
+    """The first candidate of each code: the highest value, then the first row."""
+    first = {}
+    for code, word, value in rows:
+        if code not in first or value > first[code][1]:
+            first[code] = word, value
+    return {code: word for code, (word, _) in first.items()}
+
+
+def check_present(rows, pairs, value):
+    """The present pairs that are missing, and the codes with another first candidate."""
+    before = first_words([(code, word, value(word)) for code, word in pairs])
+    after = first_words([(row[0], row[2], row[5]) for row in rows])
+    missing = sorted(set(pairs) - {(row[0], row[2]) for row in rows})
+    return missing, sorted((code, word, after.get(code)) for code, word in before.items() if after.get(code) != word)
+
+
+def present_pairs(table, characters, packages):
+    """The present pairs for the characters of the set."""
+    pairs = packages[PRESENT_PACKAGES.get((table, characters), table)]
+    return [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))]
+
+
+def table_rows(table, characters, present, packages, phrase_values=False):
+    """packages: the present pairs of each package, in the present order. cj and cj5 keep these codes for the characters of the set."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
         rows = punctuation(value) + rows if table == 'cj' else rows
-        if packages:
-            pairs = packages[PRESENT_PACKAGES.get((table, characters), table)]
-            rows = keep_present_codes(rows, [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))], value)
-        return rows
+        return keep_present_codes(rows, present_pairs(table, characters, packages), value)
     # A phrase that LIME already has stays if McBopomofo has a reading for it.
     return phonetic.build(table, cangjie.SETS[characters], value, present)
 
 
-def im_rows(table, characters, amount, phrase_values=False, kept=False):
+def im_rows(table, characters, amount, phrase_values=False):
     """The rows of the table im: title, desc, keyboard."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
         version, source = cangjie.metadata(table, amount, characters)[0][2], cangjie.TABLES[table]['source']
-        version += '-present' if kept else ''
+        version += '-lime'
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
@@ -214,27 +236,33 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest())
 
 
-def table_files(folder, table, present, packages=None):
+def table_files(folder, table, present, packages):
     """Write the files of one table. Return their lines for the list of files."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            rows = table_rows(table, characters, present, phrase_values, packages)
-            im = im_rows(table, characters, len(rows), phrase_values, bool(packages))
-            result.append(pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im))
+            rows = table_rows(table, characters, present, packages, phrase_values)
+            im = im_rows(table, characters, len(rows), phrase_values)
+            line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
+            check = ('', '')
+            if table in cangjie.TABLES:
+                missing, changed = check_present(rows, present_pairs(table, characters, packages), value_function(present, False))
+                if missing or changed:
+                    raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
+                check = (len(missing), len(changed))
+            result.append((*line, *check))
     return result
 
 
-def notice(kept=False):
+def notice():
     """The text of NOTICE.txt for the files."""
-    return PACKAGE_NOTICE + (KEPT_CODES_NOTICE if kept else '') + '\n' + (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
+    return PACKAGE_NOTICE + '\n' + (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
 
 
 def main():
     parser = argparse.ArgumentParser(description='Make the download files of LIME.')
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
-    parser.add_argument('--keep-present-codes', action='store_true')
     parser.add_argument('--model', type=Path)
     parser.add_argument('--model-license', type=Path)
     args = parser.parse_args()
@@ -242,18 +270,18 @@ def main():
         parser.error('--model and --model-license belong together')
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
-    packages = packages if args.keep_present_codes else None
     with ProcessPoolExecutor(len(FILES)) as pool:
         tasks = [pool.submit(table_files, args.folder, table, present, packages) for table in FILES]
         files = [line for task in tasks for line in task.result()]
-    (args.folder / 'NOTICE.txt').write_text(notice(bool(packages)), 'utf-8-sig', newline='\n')
+    (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
     if args.model:
         rows, sha256 = related.read_model(args.model)
-        files.append(pack(args.folder, 'related', 'related', rows, []))
+        files.append(pack(args.folder, 'related', 'related', rows, []) + ('', ''))
         license_text = args.model_license.read_text('utf-8-sig')
         (args.folder / 'related-LICENSE.txt').write_text(CHANGES + license_text, 'utf-8-sig', newline='\n')
         print('model', sha256)
-    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database')
+    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'missing present codes',
+               'changed first candidates')
     (args.folder / 'files.tsv').write_bytes(cangjie.tsv(columns, files))
     for line in files:
         print(*line)

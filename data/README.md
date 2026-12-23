@@ -249,9 +249,9 @@ The rows come from the word probabilities of the model file. Give the model to t
 - `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
 - A phrase that LIME has stays, whatever its count, if `BPMFMappings.txt` has a reading for it.
 
-**Option `--keep-present-codes`:** `cj` and `cj5` also get each code of the present LIME package that belongs to a character of the set. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. `NOTICE.txt` of these files names the present LIME packages as the origin. The version ends with `-present`.
+**Present codes:** `cj` and `cj5` also get each code of the present LIME package that belongs to a character of the set. The x codes of `cj5` are part of these codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. The script stops if a present code is missing or a first candidate changes. `files.tsv` has both counts for each file. The version ends with `-lime`.
 
-`NOTICE.txt` in the folder of the files starts with a statement about the present LIME values. The rest is [NOTICE.txt](NOTICE.txt).
+`NOTICE.txt` in the folder of the files starts with a statement about the present LIME values and codes. The probable origin of the present 倉頡 tables is CNS11643, because 95% of their pairs are in a table with that name in its header. No document states this origin. The rest is [NOTICE.txt](NOTICE.txt).
 
 **Columns of `related`:** the order is `_id`, `pword`, `cword`, `score`, `basescore`. Android 6.1.38 copies the rows by position, so a file with another order exchanges the two values.
 

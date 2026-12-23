@@ -107,9 +107,10 @@ class Packages(unittest.TestCase):
         db.close()
         with zipfile.ZipFile(cls.folder / 'present.zip', 'w') as archive:
             archive.write(source, 'cj.db')
-        cls.present, cls.packages = pack.read_present([source, cls.folder / 'present.zip'])
+        cls.present, packages = pack.read_present([source, cls.folder / 'present.zip'])
+        cls.packages = dict.fromkeys(('cjbig5', 'cj5'), packages['present'])
         pack.FILES = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phoneticcomplete': [('phonetic-test', 'big5')]}
-        cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present)]
+        cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present, cls.packages)]
         rows, _ = related.read_model(model_file(cls.folder))
         cls.lines.append(pack.pack(cls.folder, 'related', 'related', rows, []))
         cls.databases = {}
@@ -176,13 +177,13 @@ class Packages(unittest.TestCase):
         self.assertGreaterEqual(with_phrases('更深一層'), 1)
 
     def test_keep_present_codes(self):
-        self.assertEqual(self.packages, {'present': [('x', word) for word in PRESENT]})
+        self.assertEqual(self.packages['cj5'], [('x', word) for word in PRESENT])
         # 重 has the code hjwg in the source. The present first word of oin is an invented one.
         present = {'今': 9000, '㽂': 0, '重': 50}
         pairs = [('oin', '㽂'), ('z', '重'), ('oin', '重')]
         value = pack.value_function(present, False)
-        rows = pack.table_rows('cj', 'small', present, packages={'cj': pairs})
-        plain = pack.table_rows('cj', 'small', present)
+        rows = pack.table_rows('cj', 'small', present, {'cj': pairs})
+        plain = pack.table_rows('cj', 'small', present, {'cj': []})
         self.assertEqual(len(rows), len(plain) + 3)
         found = [(row[2], row[5]) for row in rows if row[0] == 'oin']
         self.assertEqual(found[:3], [('重', 50), ('今', 50), ('㽂', 0)])
@@ -190,11 +191,18 @@ class Packages(unittest.TestCase):
         self.assertEqual([row for row in rows if row[0] not in ('oin', 'z')], [row for row in plain if row[0] not in ('oin', 'z')])
         self.assertTrue(all(row[5] <= value(row[2]) for row in rows))
         # A smaller set gets only its own characters.
-        big5 = pack.table_rows('cj', 'big5', present, packages={'cjbig5': pairs})
+        big5 = pack.table_rows('cj', 'big5', present, {'cjbig5': pairs})
         self.assertNotIn('㽂', [row[2] for row in big5 if row[0] == 'oin'])
-        self.assertTrue(pack.im_rows('cj', 'small', 1, kept=True)[1][2].endswith('-small-4-41ff4f3dcd-present'))
-        self.assertIn('origin\nof the codes', pack.notice(True))
-        self.assertNotIn('origin\nof the codes', pack.notice())
+        # The x codes of cj5 stay.
+        five = pack.table_rows('cj5', 'small', {'已': 7}, {'cj5': [('xsu', '已')]})
+        self.assertIn(('xsu', '已', 7), [(row[0], row[2], row[5]) for row in five])
+        # No present pair is missing, and no first candidate changes.
+        self.assertEqual(pack.check_present(rows, pairs, value), ([], []))
+        self.assertEqual(pack.check_present(plain, pairs, value), (
+            [('oin', '㽂'), ('oin', '重'), ('z', '重')], [('oin', '重', '今'), ('z', '重', None)]))
+        self.assertEqual({line[-2:] for line in self.lines if line[1] in ('cj', 'cj5')}, {(0, 0)})
+        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-4-41ff4f3dcd-lime'))
+        self.assertIn('probable origin of\nthese tables is CNS11643', pack.notice())
         self.assertTrue(pack.notice().startswith('THE DOWNLOAD FILES OF LIME') and pack.notice().endswith(text('data/NOTICE.txt')))
 
     def test_punctuation(self):
@@ -264,7 +272,7 @@ class Packages(unittest.TestCase):
     def test_same_files(self):
         folder = self.folder / 'second'
         folder.mkdir()
-        self.assertEqual(pack.table_files(folder, 'cj5', self.present), [self.lines[1]])
+        self.assertEqual(pack.table_files(folder, 'cj5', self.present, self.packages), [self.lines[1]])
         self.assertEqual((folder / 'cj5-test.limedb').read_bytes(), (self.folder / 'cj5-test.limedb').read_bytes())
 
     def test_documents(self):
