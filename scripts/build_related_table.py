@@ -18,7 +18,8 @@ import build_cangjie_tables as common
 # Increase this number after a change of the rules.
 RULES = 1
 COLUMNS = ('pword', 'cword', 'score', 'basescore')
-# The number of rows in the present table of LIME.
+# The number of rows in the table of released LIME. The merge of lime-core takes the rows 1 to 64326 as supplied rows.
+# If you change this number, LIME must write the new number as related_rows into its table lime_core.
 AMOUNT = 64326
 # The first suggestions of each single character are always in the table. No word has more than MOST suggestions.
 FIRST, MOST = 5, 100
