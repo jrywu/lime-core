@@ -39,7 +39,7 @@ LIME_SCALE = 0.467
 CANGJIE_RULES = 4
 # cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
 HKSCS_RULES = 5
-PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 5}
+PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 6}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 3
 HIGHEST = 1_000_000
@@ -85,6 +85,7 @@ The order of the phrases comes from two sources with the same share:
   are news and answers of government agencies, MozTW, and Tatoeba. The word
   list of 國家教育研究院 split them.
 - the counts of McBopomofo. Section 3 has the license.
+A short list by hand changes the places of some phrases in this order.
 The phrases of the present packages come first. The files do not contain the
 counts or the scores. Phrases with the same value have the order of the present
 packages. If they are new, the counts of McBopomofo give their order.

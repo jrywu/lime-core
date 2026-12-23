@@ -306,6 +306,7 @@ class Packages(unittest.TestCase):
         authors.write_text('invented authors\n', 'utf-8-sig')
         notice = pack.model_notice([license_file, authors])
         self.assertIn('The order of the phrases comes from two sources with the same share:', notice)
+        self.assertIn('A short list by hand changes the places of some phrases', notice)
         self.assertNotIn('the order of the other words', notice)
         self.assertIn('The phrases and more readings of the table 注音 come from McBopomofo.', notice)
         self.assertIn(f'4. {pack.MODEL_TITLE}\n\ninvented license\n', notice)
@@ -412,8 +413,10 @@ class Packages(unittest.TestCase):
         self.assertEqual(pack.check_readings(rows[:-1], pairs, value, False, wrong), ([('dd', '開口')], []))
 
     def test_phrase_corrections(self):
-        # The file of the repository is empty until the owner decides about corrections.
-        self.assertEqual(pack.read_corrections(pack.cangjie.DATA / 'phrase_corrections.tsv'), {})
+        # The list of the repository. Each phrase is a phrase of the table.
+        corrections = pack.read_corrections(pack.cangjie.DATA / 'phrase_corrections.tsv')
+        self.assertEqual((len(corrections), corrections['關係'], corrections['藥物']), (25, ('before', '國小'), ('after', '意外')))
+        self.assertLessEqual({*corrections, *(other for _, other in corrections.values())}, set(phonetic.phrase_readings()))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'corrections.tsv'
             path.write_text('# comment\n\n關係\tbefore 國小\n公路\tafter 管理\n', 'utf-8-sig')

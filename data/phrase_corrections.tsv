@@ -2,3 +2,28 @@
 # Each line has one phrase, a tab, and one correction: "before" or "after", a space, and another phrase.
 # The phrase gets the place directly before or after the other phrase. The counts and the language model do not change.
 # data/README.md explains the rules.
+關係	before 國小
+審議	before 設有
+藥物	after 意外
+科技	before 客家
+用藥	after 予以
+可信	before 可向
+務實	before 我試
+成分	after 廚房
+行銷	before 新型
+人權	before 日前
+鋼鐵	before 隔天
+一代	after 印度
+分局	after 飛機
+物質	after 為主
+競賽	after 就算
+太多	before 臺大
+空間	before 客家
+實現	before 上學
+宣布	before 細胞
+毒品	after 打破
+專利	after 治療
+化學	after 互相
+本局	after 背景
+疫苗	after 一面
+員警	after 預計
