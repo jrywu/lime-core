@@ -323,6 +323,8 @@ Reasons for 105:
 - `lime_model_upgrade` for DIME and `lime_model_renew` for LIME do the second part. The code is in `src/renew.rs`. The proposal is in section 14 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) on the branch `jrywu/ld-qp-core`. The code has two differences from it:
   - It writes `ngram` in parts of 4,000 rows. One transaction for all rows had a lock of 550 ms on a fast PC, and a slow disk needs more. After a stop, the database has old and new scores until the next call.
   - It finds the pairs of the user in `related` with the list of section 8.3, so an edited base score stays.
+- DIME.dll does this step without the feature `backup`, because many users never open DIMESettings. In `related`, this build replaces the rows only if the table has no list of section 8.3 and each row is a supplied row without use. Otherwise it leaves the table and writes the old number as `related_data` in `metadata`. A build with the feature then replaces these rows at its next call and removes `related_data`.
+- DIME calls the function in each application. A call without work only reads. One process does the work, and another call returns 0 at once. An app container cannot write, so DIME does not call the function there.
 - After the step, no row has a score of the old model. A row of the old model that the new model does not have stays only if the user used, imported, or added it. Then it has the text and the data of the user, and an empty `basescore`.
 - A restore of an older backup brings its old rows and its old number back. DIME must call `lime_model_upgrade` after each restore.
 
