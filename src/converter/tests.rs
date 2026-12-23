@@ -179,3 +179,20 @@ fn supplied_packages_have_no_learning() {
     }
     assert!(files > 0);
 }
+
+/// A row of a LIME table has no keys for each character, so the converter writes no keys and no prefix.
+#[test]
+fn converted_rows_have_no_keys() {
+    let folder = Fixture::new();
+    let (mut lime, mut learning) = files(&folder);
+    for table in TABLES {
+        add(&lime, table, &[("ab", "明", 3), ("abc", "明日", 4), ("abd", &format!("明{}日", table.len()), 5)]);
+    }
+    run(&lime, "INSERT INTO related(pword,cword,score) VALUES('明','日',3)").unwrap();
+    let keys = "SELECT count(*) FROM ngram WHERE context LIKE '@%' OR context LIKE '%#%' OR context LIKE '%/%'";
+    let before = count(&learning, keys);
+    let (counts, ..) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    assert!(counts.phrases > 1 && counts.pairs == 1 && counts.characters == TABLES.len());
+    assert_eq!(count(&learning, keys), before);
+    assert_eq!(rows(&learning, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
+}

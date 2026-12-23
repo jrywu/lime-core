@@ -72,7 +72,7 @@ impl Files {
     }
 
     fn renew(&self, part: usize) -> Result<Option<Renewal>> {
-        renew_parts(&self.old, &self.new, part, Duration::ZERO)
+        renew_parts(&self.old, &self.new, part, Duration::ZERO, false)
     }
 
     fn check(&self) {
@@ -171,6 +171,21 @@ fn supplied_pairs_without_data_of_the_user_need_no_list() {
     }
 }
 
+/// An import replaced the first rows with pairs of the user, and the number of the supplied rows stayed.
+#[test]
+fn imported_pairs_do_not_look_like_supplied_pairs() {
+    for sql in ["UPDATE related SET basescore=0", "UPDATE related SET basescore=NULL WHERE _id=1", "DELETE FROM related WHERE _id=1"] {
+        let files = Files::new();
+        only_supplied_pairs(&files);
+        run(&open(&files.old), "UPDATE related SET pword='自' || pword").unwrap();
+        run(&open(&files.old), sql).unwrap();
+        let pairs = || rows(&open(&files.old), "SELECT pword||cword FROM related WHERE pword LIKE '自%' ORDER BY 1");
+        let before = pairs();
+        files.renew(2).unwrap().unwrap();
+        assert_eq!(pairs(), before, "{sql}");
+    }
+}
+
 /// In each case, a row can belong to the user.
 #[cfg(not(feature = "backup"))]
 #[test]
@@ -212,6 +227,24 @@ fn a_later_build_replaces_the_pairs_that_stayed() {
     assert_eq!(left, if cfg!(feature = "backup") { vec![] } else { vec!["0".to_string()] });
 }
 
+/// A later version wrote the list of the pairs. DIME renews the model and leaves the pairs, and it does not try again at
+/// each start.
+#[cfg(feature = "backup")]
+#[test]
+fn pairs_with_a_list_of_a_later_version_stay() {
+    let files = Files::new();
+    let list: String = merge::pairs::seal(2, b"later").iter().map(|byte| format!("{byte:02x}")).collect();
+    run(&open(&files.old), "CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)").unwrap();
+    run(&open(&files.old), &format!("INSERT INTO lime_related_base VALUES(0,x'{list}')")).unwrap();
+    let pairs = || (rows(&open(&files.old), "related"), rows(&open(&files.old), "lime_related_base"));
+    let before = pairs();
+    let renewal = files.renew(2).unwrap().unwrap();
+    assert!(renewal.pairs.is_none() && renewal.merged.is_none());
+    files.check_ngram();
+    assert_eq!(pairs(), before);
+    assert_eq!(needed(&files.old, &files.new), Ok(false));
+}
+
 #[test]
 fn the_pause_follows_the_last_write() {
     let ms = Duration::from_millis;
@@ -238,8 +271,8 @@ fn with_old_text(files: &Files) {
         "CREATE TABLE earlier(x)".to_string(),
         format!("INSERT INTO earlier {numbers} SELECT printf('old-free-%06d-----------', i) FROM n"),
         format!("INSERT INTO ngram {numbers} SELECT '',printf('old-word-%06d-----------', i),-9,0,NULL FROM n"),
-        format!("INSERT INTO related(_id,pword,cword,score,basescore) {numbers} SELECT i+10,'x',printf('old-pair-%06d-----------', i),0,5 FROM n"),
-        "UPDATE metadata SET value='6010' WHERE key='related_rows'".to_string(),
+        format!("INSERT INTO related(_id,pword,cword,score,basescore) {numbers} SELECT i+2,'x',printf('old-pair-%06d-----------', i),0,5 FROM n"),
+        "UPDATE metadata SET value='6002' WHERE key='related_rows'".to_string(),
         "UPDATE ngram SET userscore=1 WHERE word LIKE 'old-word-000007%'".to_string(),
         "DROP TABLE earlier".to_string(),
     ] {
@@ -433,7 +466,7 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
                 }
             }
         };
-        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO));
+        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO, false));
         return;
     }
     std::thread::scope(|scope| {
@@ -578,7 +611,7 @@ fn the_real_models() {
     });
     println!("without the step:");
     show([&reads, &before]);
-    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE).unwrap());
+    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE, false).unwrap());
     let renewal = renewal.unwrap();
     println!("part {part}: total {:.2} s, longest write {:.1} ms", total.as_secs_f64(), renewal.longest.as_secs_f64() * 1000.0);
     println!("{renewal:?}");

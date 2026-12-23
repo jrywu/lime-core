@@ -27,6 +27,13 @@ pub fn place(edits: &[Edit], old: &[i64], new: &[i64]) -> Vec<i64> {
     order.sort_by_key(|&i| -edits[i].old);
     let mut group = new.to_vec();
     group.sort_unstable_by(|a, b| b.cmp(a));
+    // One first word of a package can have very many pairs.
+    let sorted = |mut numbers: Vec<i64>| {
+        numbers.sort_unstable();
+        numbers
+    };
+    let (old, all) = (sorted(old.to_vec()), sorted(edits.iter().map(|edit| edit.old).collect()));
+    let below = |numbers: &[i64], limit: i64| numbers.partition_point(|number| *number < limit);
     let mut last: Option<(i64, i64)> = None;
     for (done, &i) in order.iter().enumerate() {
         // The next edits can go directly behind this one, so leave space for them.
@@ -34,11 +41,11 @@ pub fn place(edits: &[Edit], old: &[i64], new: &[i64]) -> Vec<i64> {
         let edit = &edits[i];
         let above = if edit.lowered {
             // The edits with a smaller number come later, and they go behind this pair.
-            let later = edits.iter().filter(|other| other.old < edit.old).count();
-            let behind = old.iter().filter(|number| **number < edit.old).count().saturating_sub(later);
+            let later = below(&all, edit.old);
+            let behind = below(&old, edit.old).saturating_sub(later);
             group.len().saturating_sub(behind)
         } else {
-            old.iter().filter(|number| **number > edit.old).count()
+            old.len() - below(&old, edit.old + 1)
         };
         let mut value = match (above.checked_sub(1).map(|i| group.get(i)), group.get(above)) {
             // Before the first pair

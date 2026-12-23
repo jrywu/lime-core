@@ -1,6 +1,9 @@
 ﻿//! These tests use only the C functions and generated data, so they run on each system.
 use super::*;
 use crate::common::{count, create_tables, run as sql_run};
+use std::collections::HashMap;
+
+mod known_tables;
 
 struct Fixture {
     folder: PathBuf,
@@ -141,6 +144,13 @@ impl Fixture {
         for (word, base) in rows {
             sql_run(&db, &format!("INSERT INTO related(pword,cword,basescore) VALUES('前','{word}',{base})")).unwrap();
         }
+        drop(db);
+        self.publish(name);
+    }
+
+    /// Give a file the list of its rows, as we do for each table that we publish.
+    fn publish(&self, name: &str) {
+        merge::pairs::publish(&self.path(name));
     }
 
     fn merge(&self, seen: &mut Seen) -> FileResult {
@@ -148,6 +158,17 @@ impl Fixture {
             lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
         })
     }
+}
+
+/// A database of the user can have each content. A view or a trigger in it must not call a function with an effect, and a
+/// row can be without its parent.
+#[test]
+fn a_database_of_the_user_opens_with_the_safe_settings() {
+    let f = Fixture::new();
+    let db = open(Path::new(&f.path("lime.db"))).unwrap();
+    assert_eq!(count(&db, "SELECT trusted_schema FROM pragma_trusted_schema").unwrap(), 0);
+    // SQLite of Windows and of Apple has this setting without the line in sqlite.rs.
+    assert_eq!(count(&db, "SELECT foreign_keys FROM pragma_foreign_keys").unwrap(), 0);
 }
 
 #[test]
@@ -466,6 +487,7 @@ fn an_edited_pair_without_new_pairs_keeps_its_number() {
     p.sql("UPDATE related SET basescore=77 WHERE cword='丁'");
     p.0.supplied("other.db", &[("字", 9)]);
     sql_run(&p.0.open("other.db"), "UPDATE related SET pword='別'").unwrap();
+    p.0.publish("other.db");
     assert_eq!(p.0.update(&mut Seen::default(), "other.db"), OK);
     assert_eq!(crate::fixture::rows(&p.0.open("lime.db"), "SELECT pword,cword,score,basescore FROM related"), ["別|字|0|9", "前|丁|0|77"]);
 }
@@ -500,6 +522,389 @@ fn a_deleted_pair_stays_out() {
     // The user adds the pair again.
     p.sql("INSERT INTO related(pword,cword,score) VALUES('前','乙',1)");
     assert_eq!(p.update(&NEW), "甲5000 乙4000 丙3000 丁2000");
+}
+
+/// The first update gives the pair a number on the other side of its supplied number. So only the mark shows the
+/// direction of the edit in the next updates.
+#[test]
+fn later_updates_keep_the_direction_of_an_edit() {
+    let start = [("的", 70), ("們", 60), ("好", 50)];
+    let raised = |value: i32| {
+        let p = Pairs::new(&start);
+        p.sql(&format!("UPDATE related SET basescore={value} WHERE cword='好'"));
+        assert_eq!(p.update(&[("好", 90000), ("的", 70000), ("們", 60000)]), "好70001 的70000 們60000");
+        p
+    };
+    let p = raised(9999);
+    assert_eq!(p.update(&[("是", 80000), ("的", 70000), ("們", 60000), ("好", 50000)]), "好80001 是80000 的70000 們60000");
+    // The table does not have the pair, and then it has it again.
+    assert_eq!(p.update(&[("是", 80), ("的", 70)]), "好81 是80 的70");
+    assert_eq!(p.update(&[("好", 900), ("是", 80), ("的", 70)]), "好81 是80 的70");
+    // The user moves the pair again, and it stays above its supplied number or below it.
+    for (value, wanted) in [(80000, "好81 的80 們70"), (65000, "的80 好71 們70")] {
+        let p = raised(9999);
+        p.sql(&format!("UPDATE related SET basescore={value} WHERE cword='好'"));
+        assert_eq!(p.update(&[("的", 80), ("們", 70)]), wanted, "{value}");
+    }
+
+    // Lowered to the end. The new supplied number is lower than the calculated place.
+    let p = Pairs::new(&start);
+    p.sql("UPDATE related SET basescore=1 WHERE cword='的'");
+    assert_eq!(p.update(&[("們", 600), ("好", 500), ("的", 100)]), "們600 好500 的100");
+    assert_eq!(p.update(&[("的", 900), ("們", 600), ("好", 500)]), "們600 好500 的499");
+    assert_eq!(p.update(&[("們", 600), ("好", 500)]), "們600 好500 的499");
+    assert_eq!(p.update(&[("的", 9), ("們", 6), ("好", 5)]), "們6 好5 的4");
+    // The user moves it up, but not to its supplied number. So one pair stays behind it.
+    let q = Pairs::new(&start);
+    q.sql("UPDATE related SET basescore=1 WHERE cword='的'");
+    assert_eq!(q.update(&[("的", 900), ("們", 600), ("好", 500)]), "們600 好500 的499");
+    q.sql("UPDATE related SET basescore=550 WHERE cword='的'");
+    assert_eq!(q.update(&[("的", 99), ("是", 90), ("們", 60), ("好", 50)]), "是90 們60 的51 好50");
+    // The user moves it to the first place.
+    p.sql("UPDATE related SET basescore=77 WHERE cword='的'");
+    assert_eq!(p.update(&[("們", 600), ("的", 550), ("好", 500)]), "的601 們600 好500");
+}
+
+/// An edited pair without a use can get the number of the new supplied row.
+#[test]
+fn an_edit_with_the_supplied_number_stays_an_edit() {
+    let p = Pairs::new(&[("的", 70), ("們", 60), ("好", 50)]);
+    p.sql("UPDATE related SET basescore=9999 WHERE cword='好'");
+    assert_eq!(p.update(&[("好", 71), ("的", 70), ("們", 60)]), "好71 的70 們60");
+    assert_eq!(p.update(&[("的", 700), ("好", 650), ("們", 600)]), "好701 的700 們600");
+    assert_eq!(p.update(&[("好", 71), ("的", 70), ("們", 60)]), "好71 的70 們60");
+    assert_eq!(p.update(&[("的", 7), ("們", 6)]), "好8 的7 們6");
+    // A number that the new table has by chance
+    let p = Pairs::new(&[("的", 70), ("們", 60), ("好", 50)]);
+    p.sql("UPDATE related SET basescore=99 WHERE cword='好'");
+    assert_eq!(p.update(&[("是", 500), ("的", 400), ("好", 99)]), "好501 是500 的400");
+    // The value 0 of the user stays, also after a use.
+    let p = Pairs::new(&[("的", 70), ("們", 60), ("好", 50)]);
+    p.sql("UPDATE related SET basescore=0 WHERE cword='的'");
+    assert_eq!(p.update(&[("的", 9), ("們", 6)]), "們6 的0");
+    p.sql("UPDATE related SET score=3 WHERE cword='的'");
+    assert_eq!(p.update(&[("的", 90), ("們", 60)]), "們60 的0");
+}
+
+#[test]
+fn a_pair_can_be_absent_from_one_table() {
+    // Deleted: the last two tables have it again.
+    let p = Pairs::new(&FIVE);
+    p.sql("DELETE FROM related WHERE cword='乙'");
+    assert_eq!(p.update(&[("甲", 500), ("丙", 300)]), "甲500 丙300");
+    assert_eq!(p.update(&[("甲", 50), ("丙", 30), ("己", 20)]), "甲50 丙30 己20");
+    assert_eq!(p.update(&NEW), "甲5000 己4500 丙3000 丁2000 戊1000");
+    assert_eq!(p.update(&FIVE), "甲50 丙30 丁20 戊10");
+    // Each table has the same number of rows.
+    let p = Pairs::new(&FIVE);
+    p.sql("DELETE FROM related WHERE cword='乙'");
+    let other = [("甲", 50), ("丙", 30), ("丁", 20), ("戊", 10), ("己", 5)];
+    for _ in 0..2 {
+        assert_eq!(p.update(&other), "甲50 丙30 丁20 戊10 己5");
+        assert_eq!(p.update(&[("乙", 90), ("丙", 30), ("丁", 20), ("戊", 10), ("己", 5)]), "丙30 丁20 戊10 己5");
+    }
+    // The user adds it again while the table does not have it.
+    let p = Pairs::new(&FIVE);
+    p.sql("DELETE FROM related WHERE cword='乙'");
+    p.update(&[("甲", 500), ("丙", 300)]);
+    p.sql("INSERT INTO related(pword,cword,score) VALUES('前','乙',1)");
+    assert_eq!(p.update(&[("甲", 50), ("丙", 30)]), "甲50 丙30 乙0");
+    assert_eq!(p.update(&NEW), "甲5000 己4500 乙4000 丙3000 丁2000 戊1000");
+    // Without a use, it goes away with the table. The old deletion must not keep it out later.
+    p.sql("UPDATE related SET score=0");
+    assert_eq!(p.update(&[("甲", 50), ("丙", 30)]), "甲50 丙30");
+    assert_eq!(p.update(&[("甲", 50), ("乙", 40), ("丙", 30)]), "甲50 乙40 丙30");
+    // Learned: it keeps its place without the table, and then it gets the supplied number.
+    let p = Pairs::new(&FIVE);
+    p.sql("UPDATE related SET score=2 WHERE cword='乙'");
+    assert_eq!(p.update(&[("甲", 500), ("丙", 300)]), "甲500 乙301 丙300");
+    assert_eq!(p.update(&[("甲", 50), ("丙", 30)]), "甲50 乙31 丙30");
+    assert_eq!(p.update(&[("甲", 50), ("丙", 30), ("乙", 5)]), "甲50 丙30 乙5");
+}
+
+/// LIME imports a table that a user exported. The pairs of the user are only safe if LIME puts the rows into `related` and
+/// then calls the function with the table from us.
+#[test]
+fn an_exported_table_is_not_a_supplied_table() {
+    let next = [("甲", 500), ("乙", 400), ("丙", 300)];
+    let export = |p: &Pairs| {
+        // Added, renamed, and moved. No pair has a score.
+        p.sql("INSERT INTO related(pword,cword,score,basescore) VALUES('前','新',0,25)");
+        p.sql("UPDATE related SET cword='改' WHERE cword='丁'");
+        p.sql("UPDATE related SET basescore=60 WHERE cword='戊'");
+    };
+    let source = Pairs::new(&FIVE);
+    export(&source);
+    let call = |f: &Fixture, supplied: &str| {
+        let mut seen = Seen::default();
+        (f.update(&mut seen, supplied), seen.lines)
+    };
+    let refused = || (FileResult { code: 18, sqlite: 0 }, vec!["4 1  0/0/0 no-list".to_string()]);
+
+    // The export has a list, and the list does not have its rows.
+    let user = Pairs::new(&FIVE);
+    fs::copy(source.0.path("lime.db"), user.0.path("export.db")).unwrap();
+    let before = fs::read(user.0.path("lime.db")).unwrap();
+    assert_eq!(call(&user.0, "export.db"), refused());
+    // LIME 6 exports no list.
+    sql_run(&user.0.open("export.db"), "DROP TABLE lime_related_base").unwrap();
+    assert_eq!(call(&user.0, "export.db"), refused());
+    assert!(fs::read(user.0.path("lime.db")).unwrap() == before);
+    // The reason: with a list, the three pairs would count as supplied and go away with the next table.
+    user.0.publish("export.db");
+    assert_eq!(call(&user.0, "export.db").0, OK);
+    assert_eq!(user.update(&next), "甲500 乙400 丙300");
+
+    // The correct way: LIME copies the rows and the list of the export, and the supplied file is from us.
+    let user = Pairs::new(&FIVE);
+    fs::copy(source.0.path("lime.db"), user.0.path("export.db")).unwrap();
+    let db = user.0.open("lime.db");
+    sql_run(&db, &format!("ATTACH DATABASE '{}' AS e", user.0.path("export.db"))).unwrap();
+    for table in ["related", "lime_related_base"] {
+        sql_run(&db, &format!("DELETE FROM main.{table}")).unwrap();
+        sql_run(&db, &format!("INSERT INTO main.{table} SELECT * FROM e.{table}")).unwrap();
+    }
+    drop(db);
+    assert_eq!(user.update(&next), "戊503 甲500 乙400 丙300 新299 改298");
+
+    // One other number, one more pair, or one missing pair
+    for sql in ["UPDATE related SET basescore=401 WHERE cword='乙'", "INSERT INTO related(pword,cword) VALUES('前','新')", "DELETE FROM related WHERE cword='乙'"] {
+        user.0.supplied("ours.db", &next);
+        assert_eq!(call(&user.0, "ours.db").0, OK);
+        sql_run(&user.0.open("ours.db"), sql).unwrap();
+        assert_eq!(call(&user.0, "ours.db"), refused(), "{sql}");
+        fs::remove_file(user.0.path("ours.db")).unwrap();
+    }
+}
+
+/// A known table needs no list. Released LIME has it without one.
+#[test]
+fn a_known_table_is_a_supplied_table() {
+    let f = Fixture::new();
+    let rows: Vec<_> = (0..1200).map(|n| ("前".to_string(), format!("後{n}"), 5000 - n)).collect();
+    merge::pairs::know(&[&rows]);
+    f.supplied("known.db", &rows.iter().map(|row| (row.1.as_str(), row.2 as i32)).collect::<Vec<_>>());
+    sql_run(&f.open("known.db"), "DROP TABLE lime_related_base").unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "known.db"), OK);
+    sql_run(&f.open("known.db"), "UPDATE related SET basescore=9999 WHERE cword='後7'").unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "known.db").code, 18);
+}
+
+/// Many deletions over several updates are not an import. The second call of `update` does not count them again.
+#[test]
+fn known_deletions_do_not_look_like_an_import() {
+    let words: Vec<_> = (0..100).map(|n| format!("字{n}")).collect();
+    let rows = |range: std::ops::Range<usize>, scale: i32| range.map(|n| (words[n].as_str(), (n as i32 + 1) * scale)).collect::<Vec<_>>();
+    let p = Pairs::new(&rows(0..100, 1));
+    let count = |text: String| text.split(' ').count();
+    for (step, left) in [(0, 85), (1, 70), (2, 55)] {
+        p.sql(&format!("DELETE FROM related WHERE basescore BETWEEN {} AND {}", 1 + step * 15, 15 + step * 15));
+        // The same scale, so the numbers above stay correct.
+        assert_eq!(count(p.update(&rows(0..100, 1))), left);
+    }
+    // A table without the first ten pairs, and then the complete table
+    assert_eq!(count(p.update(&rows(10..100, 2))), 55);
+    assert_eq!(count(p.update(&rows(0..100, 3))), 55);
+}
+
+/// The database started from the supplied file. It has the number of its supplied rows, but no list.
+#[test]
+fn the_first_call_writes_the_list() {
+    for model in [false, true] {
+        let f = Fixture::new();
+        f.package();
+        let make = |name: &str, number: i32, rows: &[(&str, i32)]| {
+            fs::copy(f.path("dime.db"), f.path(name)).unwrap();
+            let db = f.open(name);
+            sql_run(&db, "DELETE FROM related").unwrap();
+            sql_run(&db, "BEGIN").unwrap();
+            for (id, (word, base)) in (1..).zip(rows) {
+                sql_run(&db, &format!("INSERT INTO related(_id,pword,cword,score,basescore) VALUES({id},'前','{word}',0,{base})")).unwrap();
+            }
+            sql_run(&db, &format!("INSERT OR REPLACE INTO metadata VALUES('ngram_data','{number}'),('related_rows','{}')", rows.len())).unwrap();
+            sql_run(&db, "COMMIT").unwrap();
+            drop(db);
+            // The copy starts without a list.
+            fs::copy(f.path(name), f.path(&format!("start-{name}"))).unwrap();
+            f.publish(name);
+        };
+        let words: Vec<_> = (0..40).map(|n| format!("字{n}")).collect();
+        let rows = |scale: i32| words.iter().zip(1..).map(|(word, n)| (word.as_str(), n * scale)).collect::<Vec<_>>();
+        make("seed1.db", 1, &rows(1));
+        make("seed2.db", 2, &rows(100));
+        fs::remove_file(f.path("lime.db")).unwrap();
+        fs::copy(f.path("start-seed1.db"), f.path("lime.db")).unwrap();
+        let call = |supplied: &str| {
+            let (supplied, mut seen) = (f.path(supplied), Seen::default());
+            let result = f.call(&mut seen, |p, c| unsafe {
+                let work = if model { lime_model_renew } else { lime_related_update };
+                work(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c)
+            });
+            assert_eq!(result, OK);
+            if model && supplied.ends_with("seed1.db") {
+                assert!(seen.lines.is_empty(), "{:?}", seen.lines);
+            }
+        };
+        let pairs = || crate::fixture::rows(&f.open("lime.db"), "SELECT cword||basescore FROM related ORDER BY basescore DESC").join(" ");
+        // An edit and a deletion before the first call
+        sql_run(&f.open("lime.db"), "UPDATE related SET basescore=9999 WHERE cword='字7'").unwrap();
+        sql_run(&f.open("lime.db"), "DELETE FROM related WHERE cword='字8'").unwrap();
+        let before = pairs();
+        call("seed1.db");
+        assert_eq!(pairs(), before);
+        // The list, and the mark of the deletion
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM lime_related_base"), 2);
+        let file = fs::read(f.path("lime.db")).unwrap();
+        call("seed1.db");
+        assert!(fs::read(f.path("lime.db")).unwrap() == file);
+        // An edit and a deletion after it
+        sql_run(&f.open("lime.db"), "UPDATE related SET basescore=8888 WHERE cword='字3'").unwrap();
+        sql_run(&f.open("lime.db"), "DELETE FROM related WHERE cword='字4'").unwrap();
+        call("seed2.db");
+        let after = pairs();
+        assert!(after.starts_with("字74002 字34001 字394000 字383900 "), "{after}");
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE cword IN ('字4','字8')"), 0);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related"), 38);
+        // The first call has another table with the same number of rows. All old rows count as unchanged, and the call
+        // writes the list.
+        fs::copy(f.path("start-seed1.db"), f.path("lime.db")).unwrap();
+        call("seed2.db");
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE basescore=100*_id"), 40);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM lime_related_base"), 1);
+    }
+}
+
+/// A text file has 5,000 pairs of the user without a number. The host empties the list after the import, as the header
+/// says. The first supplied file has the same number as the model of the database, and the second one is newer.
+#[test]
+fn imported_pairs_of_the_user_stay() {
+    for model in [false, true] {
+        for list in ["DELETE FROM lime_related_base", "DROP TABLE lime_related_base"] {
+            let f = Fixture::new();
+            f.package();
+            let table = |name: &str, number: i32, words: &[&str]| {
+                fs::copy(f.path("dime.db"), f.path(name)).unwrap();
+                let db = f.open(name);
+                sql_run(&db, "DELETE FROM related").unwrap();
+                for (word, base) in words.iter().zip([500, 400, 300]) {
+                    sql_run(&db, &format!("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1999)
+                        INSERT INTO related(pword,cword,score,basescore) SELECT '前'||i,'{word}',0,{base}+i FROM n")).unwrap();
+                }
+                sql_run(&db, &format!("INSERT OR REPLACE INTO metadata VALUES('ngram_data','{number}'),('related_rows','6000')")).unwrap();
+                drop(db);
+                f.publish(name);
+            };
+            table("seed1.db", 1, &["甲", "乙", "丙"]);
+            table("seed2.db", 2, &["乙", "丁", "戊"]);
+            table("seed3.db", 3, &["己", "庚", "辛"]);
+            fs::copy(f.path("seed1.db"), f.path("lime.db")).unwrap();
+            let db = f.open("lime.db");
+            sql_run(&db, "DELETE FROM related").unwrap();
+            // 1,500 of these pairs are also in the first table.
+            sql_run(&db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+                INSERT INTO related(_id,pword,cword,score,basescore) SELECT i,CASE WHEN i<=1500 THEN '前' ELSE '自' END||i,'甲',0,0 FROM n").unwrap();
+            sql_run(&db, list).unwrap();
+            drop(db);
+            for supplied in ["seed1.db", "seed2.db", "seed3.db"] {
+                let (path, mut seen) = (f.path(supplied), Seen::default());
+                let result = f.call(&mut seen, |p, c| unsafe {
+                    let work = if model { lime_model_renew } else { lime_related_update };
+                    work(p("lime.db"), Utf8::view(&path), Some(on_progress), Some(on_report), c)
+                });
+                assert_eq!(result, OK);
+                let own = "SELECT count(*) FROM related WHERE cword='甲' AND (pword LIKE '自%' OR CAST(substr(pword,2) AS INTEGER) BETWEEN 1 AND 1500)";
+                assert_eq!(f.count("lime.db", own), 5000, "{model} {list} {supplied}");
+                let new = "SELECT count(*) FROM related WHERE cword IN ('乙','丙','丁','戊','己','庚','辛')";
+                assert_eq!(f.count("lime.db", new), if supplied == "seed3.db" { 6000 } else if supplied == "seed1.db" { 4000 } else { 6000 });
+            }
+        }
+    }
+}
+
+/// Random tables with random changes of the user, over several updates
+#[test]
+fn edits_and_deletions_stay_over_many_random_updates() {
+    let mut seed = 11u64;
+    let mut next = |limit: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % limit
+    };
+    const FIRST: usize = 12;
+    for _ in 0..6 {
+        let f = Fixture::new();
+        let mut table: Vec<(usize, usize, usize)> = Vec::new();
+        // The new number of the user for a pair: 1 is the first place, and -1 is the last one.
+        let mut edited: HashMap<(usize, usize), i32> = HashMap::new();
+        let mut deleted: Vec<(usize, usize)> = Vec::new();
+        let mut used: Vec<(usize, usize)> = Vec::new();
+        for round in 0..5 {
+            let range = [725, 625_000][next(2)];
+            table = (0..FIRST * 14)
+                .map(|n| (n / 14, n % 14))
+                .filter(|pair| next(100) < if round == 0 || table.iter().any(|row| (row.0, row.1) == *pair) { 90 } else { 30 })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|(first, second)| (first, second, 5 + next(range)))
+                .collect();
+            let name = format!("new-{round}.db");
+            f.supplied(&name, &[]);
+            let db = f.open(&name);
+            sql_run(&db, "BEGIN").unwrap();
+            for (first, second, base) in &table {
+                sql_run(&db, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES('前{first}','後{second}',0,{base})")).unwrap();
+            }
+            sql_run(&db, "COMMIT").unwrap();
+            drop(db);
+            f.publish(&name);
+            if round == 0 {
+                sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
+            }
+            assert_eq!(f.update(&mut Seen::default(), &name), OK);
+            let state = fs::read(f.path("lime.db")).unwrap();
+            assert_eq!(f.update(&mut Seen::default(), &name), OK);
+            assert!(fs::read(f.path("lime.db")).unwrap() == state);
+
+            let db = f.open("lime.db");
+            let number = |pair: &(usize, usize)| count(&db, &format!("SELECT basescore FROM related WHERE pword='前{}' AND cword='後{}'", pair.0, pair.1)).ok();
+            for (pair, side) in &edited {
+                let others = |what: &str| count(&db, &format!("SELECT {what}(basescore) FROM related WHERE pword='前{}' AND cword<>'後{}'", pair.0, pair.1)).unwrap();
+                let value = number(pair).unwrap_or_else(|| panic!("the edited pair {pair:?} is gone"));
+                assert!(if *side > 0 { value >= others("max") } else { value <= others("min") }, "round {round}: {pair:?} {side} {value}");
+            }
+            assert!(deleted.iter().all(|pair| number(pair).is_none()), "round {round}: a deleted pair is here again");
+            for (first, second, base) in &table {
+                let pair = (*first, *second);
+                if !edited.contains_key(&pair) && !deleted.contains(&pair) {
+                    assert_eq!(number(&pair), Some(*base as i32), "round {round}: {pair:?} {}", used.contains(&pair));
+                }
+            }
+            sql_run(&db, "BEGIN").unwrap();
+            for first in 0..FIRST {
+                let rows: Vec<_> = table.iter().filter(|row| row.0 == first).map(|row| (row.0, row.1))
+                    .filter(|pair| !edited.contains_key(pair) && !deleted.contains(pair)).collect();
+                if rows.len() < 5 {
+                    continue;
+                }
+                let filter = |pair: &(usize, usize)| format!("WHERE pword='前{}' AND cword='後{}'", pair.0, pair.1);
+                for (side, what) in [(1, "max(basescore)+5"), (-1, "max(min(basescore)-1,1)")] {
+                    if next(3) == 0 && !edited.iter().any(|(pair, other)| pair.0 == first && *other == side) {
+                        let pair = rows[if side > 0 { 0 } else { 1 }];
+                        let sql = format!("UPDATE related SET basescore=(SELECT {what} FROM related WHERE pword='前{first}') {}", filter(&pair));
+                        sql_run(&db, &sql).unwrap();
+                        edited.insert(pair, side);
+                    }
+                }
+                if next(3) == 0 {
+                    sql_run(&db, &format!("DELETE FROM related {}", filter(&rows[2]))).unwrap();
+                    deleted.push(rows[2]);
+                }
+                sql_run(&db, &format!("UPDATE related SET score=coalesce(score,0)+1 {}", filter(&rows[3]))).unwrap();
+                used.push(rows[3]);
+            }
+            sql_run(&db, "COMMIT").unwrap();
+        }
+        assert!(edited.len() > 8 && deleted.len() > 3);
+    }
 }
 
 #[test]
@@ -613,4 +1018,43 @@ fn errors_have_stable_codes() {
     assert_eq!(f.convert(&mut Seen::default()).code, 7);
     fs::write(f.path("lime.db"), vec![7; 5000]).unwrap();
     assert_eq!(f.convert(&mut Seen::default()), FileResult { code: 6, sqlite: 26 });
+}
+
+/// The package of LIME has the learning of all tables, also of a table that this version does not know.
+#[test]
+fn a_backup_keeps_unknown_prefixes() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let rows = "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#cj5/a','明',2,NULL),('@#later9/a #later9/b','明日',3,-1)";
+    sql_run(&f.open("learning.db"), rows).unwrap();
+    let none = Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe {
+        lime_package_write(p("lime.db"), p("learning.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
+    });
+    assert_eq!(result, OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let path = Manifest::read(&reader).unwrap().files.into_iter().find(|x| x.role == "learning").unwrap().path;
+    let entry = reader.entries.iter().find(|e| e.name == path).unwrap();
+    reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
+    let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
+    let found = crate::fixture::rows(&f.open("copy.db"), query);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#later9/a #later9/b|明日|3|-1"]);
+}
+
+/// The artificial model works as the supplied file of a LIME database with a model.
+#[test]
+fn the_artificial_model_is_a_supplied_model() {
+    let f = Fixture::new();
+    fs::write(f.path("supplied.db"), include_bytes!("../../txt/artificial_model.sqlite")).unwrap();
+    let supplied = f.path("supplied.db");
+    f.package();
+    fs::copy(f.path("dime.db"), f.path("lime.db")).unwrap();
+    let mut seen = Seen::default();
+    let result = f.call(&mut seen, |p, c| unsafe {
+        lime_model_renew(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c)
+    });
+    assert_eq!(result, OK, "{:?}", seen.lines);
+    let supplied = f.count("supplied.db", "SELECT count(*) FROM ngram");
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL"), supplied);
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='天氣'"), 7);
 }

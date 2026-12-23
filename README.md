@@ -18,6 +18,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
+| [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
 | [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
 | [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The C interface with file paths for LIME, and its progress and cancellation (feature `backup`) |
 | [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds, and their C interface for LIME |
@@ -105,7 +106,7 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 - The tables `cj` and `dayi` of DIME take the scores for the same code and word. `cj` also takes the learned rows of the user.
 - A later backup adds its new rows, also rows with the score 0. If its table has another source, DIME takes the new table and keeps the learned rows of the old one.
 - If the supplied rows of a table have scores, the lists `lime_score_base` and `lime_score_mark` show which rows changed. The library contains the supplied scores of `scj.limedb`. If the supplied scores are not known, the scores of the target stay.
-- A comparison with the supplied rows of `related` finds the pairs of the user and the supplied pairs that the user edited. The library contains a list for the table of released LIME (145 KB, hash parts and base scores, no text). A database with other supplied rows carries its own list in `lime_related_base`. `lime_related_update` gives new supplied rows to a LIME user and keeps the learned and edited pairs. If a database has no list and its rows are not nearly a complete known table, each pair can be from the user, for example from a text file. Then all pairs stay. A pair of the user that looks like a supplied pair gets the score 1, because a later table could be without it.
+- A comparison with the supplied rows of `related` finds the pairs of the user and the supplied pairs that the user edited. The library contains a list for each table that LIME supplies without a list: the table of LIME 6.1.38 (217 KB) and the table of `d9466e7` (362 KB). A list has parts of hashes and base scores, and no text. Each later table that we publish must carry its list: run `python -I scripts/build_related_base.py --into <database>` as the last step ([build_related_base.py](scripts/build_related_base.py)). `lime_related_update` refuses a supplied file that has no correct list and is not one of these two tables. For a table that was published without a list, make a list file with the same script, and add one line to `KNOWN` in [pairs.rs](src/merge/pairs.rs). An update writes the list of its table into `lime_related_base` of the database. If this list is missing, is damaged, or does not describe the rows, the library compares the rows with the known tables. It also finds a mix of two tables. If it is not certain who made a pair, the pair stays, also after later updates. `lime_related_update` gives new supplied rows to a LIME user and keeps the learned and edited pairs. The table also has marks for the edited and deleted pairs, because an update gives an edited pair a new number, and the number alone does not show the direction of the edit later. A merge of a backup does the same if the two sides have different tables. `lime_related_update` and `lime_model_renew` write the list at their first call. LIME must make this call before the user can edit a pair.
 - `<table>_user` has the learning of a table that the user deleted. DIME keeps it.
 - Settings of LIME have no effect.
 - A second restore of the same package changes nothing.
@@ -169,6 +170,13 @@ The safety test with a complete database is not in the default run. Set `LIME_TE
 ```powershell
 $env:LIME_TEST_SEED = '<path>'
 cargo test --release --features backup safety_with_the_supplied_database -- --ignored --nocapture
+```
+
+[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. LIME can use this file for tests on GitHub. After a change in the script, make the file again:
+
+```powershell
+python scripts\build_artificial_model.py
+python tests\test_artificial_model.py
 ```
 
 The tests create their SQLite databases in the temporary directory and remove them. They need `winsqlite3.dll`, which is a part of Windows 10 and later.
