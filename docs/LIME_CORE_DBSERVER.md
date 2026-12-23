@@ -483,8 +483,8 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 - **`<table>_user`** is a copy of learned records that LIME makes when the user deletes a table. It can be the only copy. Its counts can be old, and it can contain phrases that the user deleted later.
 - **Learning after a downgrade:** if both converter identities agree, the converter does not run. The report gives the number of rows with more learning in the tables than in the model. They stay in the kept tables.
 - **Pairs of the user and edited pairs in `related`:** LIME changes only `score` when it learns. The edit page of Android writes only `basescore` (read in the code of LIME). lime-core compares each row with the supplied rows. A row with the same words and the same `basescore` is an unchanged supplied row. The number `_id` has no effect.
-  - The library contains a list for the table of released LIME: 64,325 pairs in 145 KB. It has a part of a hash and the base score for each pair, and no text. All releases with `basescore` have the same table (compared in the Git history of LIME).
-  - A database with other supplied rows carries its own list in the table `lime_related_base`. For 93,456 rows it has 259 KB. `lime_related_update` writes it. DIME writes it before the first merge, from the number `related_rows` of its seed.
+  - The library contains a list for the table of released LIME: 64,325 pairs in 217 KB. It has a part of a hash and the base score for each pair, and no text. All releases with `basescore` have the same table (compared in the Git history of LIME).
+  - A database with other supplied rows carries its own list in the table `lime_related_base`. For 93,301 rows it has 362 KB. `lime_related_update` writes it. DIME writes it before the first merge, from the number `related_rows` of its seed.
   - A pair of the user with an empty `basescore` and without a score counts. If the database has no list of its own, the pair counts only if its number is above 64,326. LIME before 2015 had other supplied rows, and none of them had a score.
 - **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
 - **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
@@ -510,12 +510,24 @@ The copy uses the same loop as the other merges, so the additional work is small
 |---|---|
 | With a score, also in the new file | The score stays. The pair gets the new `basescore`. |
 | With a score, not in the new file | The pair stays without a change. |
-| Added by the user, or a supplied pair with an edited `basescore` | The pair stays with the value of the user. |
+| With a `basescore` from the user, or with an old number and not in the new file | The pair stays, and gets a new number for its old place. See the rules below. |
 | Unchanged supplied pair without a score | It stays out if the new file does not have it. |
-| Supplied pair that the user deleted | It comes back if the new file has it. The old table does not show the deletion. |
+| Supplied pair that the user deleted, or whose words the user changed | It stays out. The list of supplied rows has it, and the old table does not. |
 
 - LIME calls the function for a new installation too, and after each restore of a backup. A second call changes nothing.
-- **Open point: the values have a different scale.** The old supplied values are 1 to 725. The new values go up to 625,018. An edited old value stays as it is, so the pair is behind most new pairs with the same first word. The user probably wanted the opposite. LIME must decide if it keeps the number or the place in the list.
+- **Only the edit page of Android writes `basescore`** (0 to 9,999). The page of iOS writes `score`.
+- **An edited pair keeps its place, and not its number (decided by LIME).** The old supplied values are 1 to 725, and the new values go up to 625,018.
+  - Raised, or without an old supplied number: the same number of pairs stays before it.
+  - Lowered: the same number of pairs stays behind it. The number is never above the new supplied number.
+  - The new table has no pair with this first word: the number stays.
+  - The place is after the last pair: the lowest number minus 1, but at least 0.
+  - Several edits of one first word: from the largest old number to the smallest, so that their order stays.
+  - Between two equal numbers or two following numbers there is no space. The pair then gets the number of the next pair.
+  - The function calculates only if the list in the database differs from the list of the new file. So a second call does not move a pair.
+- **A deleted pair stays out, but a doubt brings the row.** All new rows come if the old table is empty, or if more than 1 in 20 supplied rows is missing. Then an import probably replaced the table. A row also comes if two new pairs fit one missing entry of the list.
+- The list has a part of a hash. If the new file does not have the deleted pair, another new pair can fit its entry by chance. The probability is about 1 in 45,000 for each deleted pair (calculated).
+- **Android:** the rows get a new `_id`. LIME opens the database again and clears its suggestion cache after the call.
+- **iOS:** LIME calls the function only when no learning waits in the keyboard. It raises the revision together with a table fence.
 
 ### 8.4 The tables that DIME fills: `cj`, `cj5`, and `dayi`
 
