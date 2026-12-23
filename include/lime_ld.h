@@ -132,7 +132,8 @@ typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t c
  *   LIME_HOST           The callback returned an error. Its number is in `sqlite` of the result.
  *   LIME_CANCELLED      lime_ld_cancel stopped the search.
  *   LIME_OUTDATED       The table changed during the search. Search again.
- *   LIME_DATABASE_BUSY  A write to the learning file needed more than 0.1 seconds. Search again. */
+ *   LIME_DATABASE_BUSY  Another connection locked the learning file. lime-core waited about 0.1 seconds, and up to 0.5
+ *                       seconds on Windows. Search again. */
 LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, void *context);
 
 /* The typing session. lime-core keeps the typed keys, the picks of the open phrase, and the list. LIME calls these functions
@@ -189,8 +190,10 @@ LimeResult lime_ld_cancel(LimeLd *session);
  * The learning file and the model do not need this call. */
 LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t longest_code3r);
 
-/* The input ended: a commit, a cancel, or the last Backspace. It removes the keys and ends the open phrase of the typing
- * session at once, and then it frees the memory of the search. The rows of the table stay for the next input. */
+/* The input ended. LIME must call this function after each input: after a commit, a cancel, and the last Backspace. It removes
+ * the keys and ends the open phrase of the typing session at once, and then it frees the memory of the search. The rows of the
+ * table stay for the next input, but not the rows of more than 4,096 codes. Without this call, the memory of the last search
+ * stays. */
 LimeResult lime_ld_end_input(LimeLd *session);
 
 /* Close the session and its files. After the return, another function can use the learning file. Null has no effect. */

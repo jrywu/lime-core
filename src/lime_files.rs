@@ -205,17 +205,50 @@ impl Files {
         let paths = self.paths;
         self.lime.close()?;
         self.learning.close()?;
-        for path in &paths {
-            for side in ["-journal", "-wal", "-shm"] {
-                let mut name = path.clone().into_os_string();
-                name.push(side);
-                if Path::new(&name).exists() {
-                    return fail(Code::DatabaseBusy, "SQLite did not close a file.");
-                }
-            }
-        }
-        Ok(())
+        paths.iter().try_for_each(|path| closed(path))
     }
+}
+
+fn beside(path: &Path, side: &str) -> bool {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(side);
+    Path::new(&name).exists()
+}
+
+/// SQLite has no file next to this database.
+fn closed(path: &Path) -> Result<()> {
+    if ["-journal", "-wal", "-shm"].iter().any(|side| beside(path, side)) {
+        return fail(Code::DatabaseBusy, "SQLite did not close a file.");
+    }
+    Ok(())
+}
+
+/// Finish the work of a stopped process in the live learning file, so that a copy of this one file is complete.
+fn settle(path: &Path) -> Result<()> {
+    if !path.is_file() {
+        return fail(Code::NoDatabase, "learning");
+    }
+    let mut db = Connection::open(text(path)?, false)?;
+    db.execute(c"PRAGMA busy_timeout=100", &[])?;
+    // The lock shows if another connection reads or writes. SQLite rolls back a hot journal before it gives the lock.
+    // Without a write, this transaction changes no byte.
+    db.execute(c"BEGIN EXCLUSIVE", &[])?;
+    db.execute(c"ROLLBACK", &[])?;
+    let log = {
+        let mut stmt = db.query(c"PRAGMA journal_mode", &[])?;
+        stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "wal"
+    };
+    if log {
+        // The last connection deletes the log when it closes. The mode stays.
+        db.delete_log_at_close();
+        if number(&db, c"PRAGMA wal_checkpoint(TRUNCATE)")? != 0 {
+            return fail(Code::DatabaseBusy, "log");
+        }
+    } else if beside(path, "-journal") {
+        set_journal(&mut db)?;
+    }
+    db.close()?;
+    closed(path)
 }
 
 fn update_learning(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
@@ -438,6 +471,11 @@ unsafe extern "C" fn lime_convert_files(
     context: *mut c_void,
 ) -> FileResult {
     run(report, progress, context, |report| convert(&lime.path()?, &learning.path()?, report))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learning_settle(learning: Utf8) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| settle(&learning.path()?))
 }
 
 #[unsafe(no_mangle)]

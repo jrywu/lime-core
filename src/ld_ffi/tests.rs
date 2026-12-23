@@ -262,6 +262,38 @@ fn the_host_gets_one_request_for_all_new_codes() {
     ld.close();
 }
 
+/// The rows of the table have a limit, also if the host forgets lime_ld_end_input.
+#[test]
+fn a_new_input_frees_the_rows_of_many_codes() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(&[("a", "日")]);
+    let ld = desk.open(&model, &learning, false);
+    let mut state = 1u32;
+    let mut key = || {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        char::from(b'b' + (state >> 16) as u8 % 25)
+    };
+    assert_eq!(ld.texts("a"), ["日"]);
+    // Inputs of 200 keys with different codes
+    let mut last = String::new();
+    while desk.requests.iter().map(Vec::len).sum::<usize>() <= 4096 {
+        last = (0..200).map(|_| key()).collect();
+        ld.search(&last).unwrap();
+        assert!(desk.requests.len() < 50);
+    }
+    // The next key and Backspace are the same input, so the rows stay.
+    let requests = desk.requests.len();
+    ld.search(&last[..198]).unwrap();
+    ld.search(&last[..199]).unwrap();
+    assert_eq!(desk.requests.len(), requests);
+    // A new input asks again, one time.
+    for _ in 0..2 {
+        assert_eq!(ld.texts("a"), ["日"]);
+        assert_eq!(desk.requests[requests..], [["a"]]);
+    }
+    ld.close();
+}
+
 /// The host gives equal characters in a random order, and mixes the rows of the codes.
 #[test]
 fn the_order_of_the_host_stays() {

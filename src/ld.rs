@@ -19,7 +19,8 @@ pub const HOST: i32 = -4;
 pub const HOST_BUSY: i32 = -5;
 /// SQLITE_INTERRUPT. Another thread stopped the search.
 const STOPPED: i32 = 9;
-/// The table keeps the rows of this number of codes at most between two inputs.
+/// The table keeps the rows of this number of codes at most between two inputs. A search without a common first key is a
+/// new input too, because the host can forget the end of an input.
 const CODES: usize = 4096;
 /// The addition to the score of a known phrase of the phonetic table. LIME_CORE_LD_QP.md has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
@@ -210,6 +211,12 @@ struct Cache {
 }
 
 impl Cache {
+    fn limit(&mut self) {
+        if self.rows.len() > CODES {
+            self.rows = HashMap::new();
+        }
+    }
+
     /// Ask the host one time for all codes that are not here. After an error, no code of the request is here.
     fn load(&mut self, host: &mut impl Host, column: Column, codes: Vec<Word>) -> Result<()> {
         let missing: Vec<Word> = codes.into_iter().filter(|code| !self.rows.contains_key(code)).collect();
@@ -303,6 +310,9 @@ impl Session {
         let keys = remap(self.options.keyboard, keys);
         let used = &keys[..keys.len().min(crate::continuous::LONGEST_INPUT)];
         let (column, longest) = if self.options.phonetic { (Column::Code3r, longest + 1) } else { (Column::Code, longest) };
+        if !self.search.continues(used) {
+            self.cache.limit();
+        }
         // Ask the host before the read of the learning file starts, so that a slow host does not stop a write there.
         self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
         let result = self.files.begin().and_then(|()| self.find(host, column, &keys));
@@ -352,9 +362,7 @@ impl Session {
     pub fn end_input(&mut self) {
         self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
         self.files.end();
-        if self.cache.rows.len() > CODES {
-            self.cache.rows = HashMap::new();
-        }
+        self.cache.limit();
     }
 }
 

@@ -332,15 +332,11 @@ fn a_damaged_supplied_file_changes_nothing() {
     places.iter().for_each(|i| wrong[i + 3] = b'8');
     fs::write(&files.new, wrong).unwrap();
     let before = fs::read(&files.old).unwrap();
-    let result = files.renew(2).map(|_| ()).map_err(|e| e & 255);
-    // The check of SQLite 3.35 does not find it. The error comes later, after the write of some parts. iOS 16 has 3.39.
-    if rows(&open(&files.old), "SELECT sqlite_version()")[0].as_str() < "3.39" {
-        assert!(result.is_err());
-    } else {
-        assert_eq!(result, Err(11));
-        assert!(fs::read(&files.old).unwrap() == before);
-    }
-    let before = fs::read(&files.old).unwrap();
+    // The integrity check of an old SQLite, for example 3.39 in iOS 16, does not find it.
+    assert_eq!(check_order(&open(&files.new), "main"), Err(11));
+    assert_eq!(check_order(&open(&files.old), "main"), Ok(()));
+    assert_eq!(files.renew(2).map(|_| ()).map_err(|e| e & 255), Err(11));
+    assert!(fs::read(&files.old).unwrap() == before);
     // The row pointers of the root page of `ngram`
     let start = (root as usize - 1) * 4096 + 12;
     data[start..start + 8].fill(0);

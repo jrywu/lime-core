@@ -246,14 +246,22 @@ impl Connection {
         Ok(connection)
     }
 
+    /// The library of Apple systems keeps the WAL file after the last connection closes. A later open then uses the WAL
+    /// again. SQLITE_FCNTL_PERSIST_WAL has the number 10.
+    #[cfg(feature = "backup")]
+    pub fn delete_log_at_close(&self) {
+        let mut keep = 0i32;
+        unsafe { (self.api.file_control)(self.db, null(), 10, (&raw mut keep).cast()) };
+    }
+
     /// Change the journal to one file that SQLite deletes after each transaction. Return false if another
     /// connection uses the file.
     #[cfg(feature = "backup")]
     pub fn delete_journal(&mut self) -> Result<bool> {
-        // The library of Apple systems keeps the WAL file after the last connection closes. A later open
-        // then uses the WAL again. SQLITE_FCNTL_PERSIST_WAL has the number 10.
-        let mut keep = 0i32;
-        unsafe { (self.api.file_control)(self.db, null(), 10, (&raw mut keep).cast()) };
+        self.delete_log_at_close();
+        // A journal that is not hot, for example an empty one, stays next to the file. SQLite deletes it only if the mode
+        // changes from TRUNCATE to DELETE and no other connection writes. A hot journal repairs the file before.
+        self.query(c"PRAGMA journal_mode=TRUNCATE", &[])?.finish()?;
         let mut stmt = self.query(c"PRAGMA journal_mode=DELETE", &[])?;
         Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "delete")
     }
