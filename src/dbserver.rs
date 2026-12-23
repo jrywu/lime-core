@@ -1,5 +1,6 @@
 ﻿//! Backup and restore of a profile. A restore writes into the live database through SQLite and
 //! never replaces the file. The host supplies all paths, so a package cannot select a live file.
+use crate::common;
 use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock};
 use crate::model::{self, Model};
@@ -133,9 +134,11 @@ pub struct Profile {
     pub items: Vec<Item>,
 }
 
-const SCHEMA: &str = "dime";
-const SCHEMA_VERSION: i32 = 3;
-const DATABASE: &str = "databases/dime.db";
+/// The schema name of a database with the LIME tables, and the name of a database with a model only.
+const SCHEMA: &str = "common";
+const MODEL_SCHEMA: &str = "dime";
+/// Released LIME takes each entry that ends in `lime.db`, `.db`, or `.limedb`. This name prevents that.
+const DATABASE: &str = "databases/dime.sqlite";
 const DATABASE_ROLE: &str = "database";
 const MAX_FILE: u64 = 256 << 20;
 /// The number of safety backups after a successful restore.
@@ -532,7 +535,7 @@ fn write_package(
     let mut writer = Writer::new(file);
     let mut files = Vec::new();
     let mut add = |name: &str, role: &str, input: &mut dyn Read| -> Result<()> {
-        let (size, sha256) = writer.add(name, input)?;
+        let (size, sha256) = writer.add(name, input, true)?;
         files.push(package::Item {
             path: name.to_string(),
             role: role.to_string(),
@@ -567,17 +570,23 @@ fn write_package(
         add(&item.name, &item.role, &mut &data[..])?;
         report(item.part, Status::Done, &item.name, "");
     }
+    let common = version == common::VERSION;
+    let tables = if good && common { describe_tables(&database)? } else { Vec::new() };
     let manifest = Manifest {
         product: profile.product.clone(),
         platform: "windows".to_string(),
         version: profile.version.clone(),
         created: now(),
         database: DATABASE.to_string(),
-        schema: SCHEMA.to_string(),
+        schema: if common { SCHEMA } else { MODEL_SCHEMA }.to_string(),
         schema_version: version,
+        ngram_schema: if common { common::NGRAM_SCHEMA } else { version },
+        model: true,
+        converter: String::new(),
+        tables,
         files,
     };
-    writer.add(package::MANIFEST, &mut &manifest.write()[..])?;
+    writer.add(package::MANIFEST, &mut &manifest.write()[..], true)?;
     writer.finish()?;
     step("backup-written");
     // Read the package again. Report success only for a package that a restore accepts.
@@ -594,6 +603,27 @@ fn write_package(
     drop(reader);
     step("backup-checked");
     Ok(Package { pending, good, seized })
+}
+
+/// The filled LIME tables with their version and source, in the order of their names.
+fn describe_tables(path: &Path) -> Result<Vec<package::Table>> {
+    let mut db = Connection::open(text(path)?, true)?;
+    let mut result = Vec::new();
+    for name in common::TABLES.into_iter().chain([common::LIME_DAYI, "related"]) {
+        let rows = if common::exists(&db, name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
+        if rows == 0 {
+            continue;
+        }
+        let mut info = |title: &str| -> Result<String> {
+            let [name, title] = [name, title].map(|s| s.encode_utf16().collect::<Vec<_>>());
+            let mut stmt = db.query(c"SELECT coalesce(desc,'') FROM im WHERE code=? AND title=?", &[&name, &title])?;
+            Ok(if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() })
+        };
+        let (version, source) = (info("version")?, info("source")?);
+        result.push(package::Table { name: name.to_string(), rows, version, source });
+    }
+    result.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(result)
 }
 
 fn check(reader: &Reader, file: &package::Item, output: &mut dyn io::Write) -> Result<()> {
@@ -659,9 +689,16 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
         return fail(Code::Damaged, "version");
     }
     drop(db);
-    if version < SCHEMA_VERSION {
+    if version != common::VERSION && common::is_common_file(text(seed)?) {
+        return match common::upgrade_private(text(path)?, text(seed)?) {
+            Ok(_) => Ok(()),
+            Err(e) if e & 255 == 13 => Err(e.into()),
+            Err(_) => fail(Code::Upgrade, "database"),
+        };
+    }
+    if version < common::NGRAM_SCHEMA {
         let model = Model::open(text(path)?, text(seed)?, false, false)?;
-        if model.db.number(c"PRAGMA user_version") != Ok(SCHEMA_VERSION) {
+        if model.db.number(c"PRAGMA user_version") != Ok(common::NGRAM_SCHEMA) {
             return fail(Code::Upgrade, "database");
         }
     }
@@ -676,7 +713,8 @@ fn inspect(db: &mut Connection) -> Result<i32> {
         return fail(Code::Damaged, "integrity");
     }
     let other = db.number(
-        c"SELECT count(*) FROM sqlite_master WHERE type NOT IN ('table','index') OR sql LIKE 'CREATE VIRTUAL%'",
+        c"SELECT count(*) FROM sqlite_master WHERE type NOT IN ('table','index') OR (sql LIKE 'CREATE VIRTUAL%'
+            AND NOT (name='emoji_fts' AND (sql LIKE '% USING fts4(%' OR sql LIKE '% USING fts5(%')))",
     )?;
     let utf8 = {
         let mut stmt = db.query(c"PRAGMA encoding", &[])?;
@@ -686,10 +724,11 @@ fn inspect(db: &mut Connection) -> Result<i32> {
         c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('ngram','metadata')",
     )?;
     let version = db.number(c"PRAGMA user_version")?;
-    if version > SCHEMA_VERSION {
+    let common = version == common::VERSION;
+    if version > common::NGRAM_SCHEMA && !common || common && common::ngram_schema(db)? > common::NGRAM_SCHEMA {
         return fail(Code::Newer, "database");
     }
-    if other != 0 || !utf8 || tables != 2 || version < 1 {
+    if other != 0 || !utf8 || tables != 2 || version < 1 || common && !common::is_common(db)? {
         return fail(Code::OtherSchema, "tables");
     }
     let columns = db
@@ -710,10 +749,12 @@ impl Prepared {
         let input = files::identity(&file)?;
         let reader = Reader::open(file)?;
         let manifest = Manifest::read(&reader)?;
-        if manifest.schema != SCHEMA {
-            return fail(Code::OtherSchema, "schema");
-        }
-        if manifest.schema_version > SCHEMA_VERSION {
+        let last = match manifest.schema.as_str() {
+            SCHEMA => common::VERSION,
+            MODEL_SCHEMA => common::NGRAM_SCHEMA,
+            _ => return fail(Code::OtherSchema, "schema"),
+        };
+        if manifest.schema_version > last || manifest.ngram_schema > common::NGRAM_SCHEMA {
             return fail(Code::Newer, "database");
         }
         tidy(&profile, Some(input));

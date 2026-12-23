@@ -211,7 +211,7 @@ fn a_restore_repairs_a_live_database_without_a_header() {
         // The safety backup has the bytes of the damaged files and the other data of the user.
         let safety = safety.unwrap();
         assert_eq!(unpack(&safety, DATABASE), bad, "{what}");
-        assert_eq!(unpack(&safety, "databases/dime.db-wal"), b"old wal");
+        assert_eq!(unpack(&safety, "databases/dime.sqlite-wal"), b"old wal");
         assert_eq!(unpack(&safety, "tables/Dayi.cin"), b"newer table");
         assert_eq!(names(&user.path("data")), ["Backup", "lime.db"], "{what}");
         // This backup is only for a repair by hand. DIME refuses it without a change.

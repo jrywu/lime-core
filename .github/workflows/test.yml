@@ -18,6 +18,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  seed:
+    name: Common seed
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the builder of the common database
+        run: python tests/test_common_seed.py
+
   windows:
     name: Windows ${{ matrix.arch }}
     runs-on: windows-latest

@@ -1,4 +1,5 @@
 ﻿//! DIME v3 model storage. The host selects the profile, seed, and access policy.
+use crate::common;
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -152,6 +153,16 @@ fn current(db: &mut Connection, expected: i32) -> Result<()> {
     Ok(())
 }
 
+/// Upgrade the model of version 1 or 2 with the attached database `seed`. The caller owns the
+/// transaction and knows that the seed has the current model tables.
+pub(crate) fn upgrade(db: &mut Connection) -> Result<()> {
+    db.execute(c"INSERT INTO main.ngram(context,word,basescore)
+        SELECT context,word,basescore FROM seed.ngram WHERE context LIKE '@%' OR context LIKE '~%'
+        ON CONFLICT(context,word) DO UPDATE SET basescore=excluded.basescore", &[])?;
+    db.execute(c"UPDATE main.metadata SET value='3' WHERE key='model'", &[])?;
+    db.execute(c"PRAGMA main.user_version=3", &[])
+}
+
 fn matches(pattern: &[u16], word: &[u16]) -> bool {
     let characters = |text| char::decode_utf16::<Vec<u16>>(text).map(|c| c.unwrap_or('\u{fffd}'));
     let wanted: Vec<_> = characters(pattern.to_vec()).collect();
@@ -182,14 +193,8 @@ impl Model {
             // A failed optional upgrade leaves the old model available.
             let seed: Vec<_> = seed.encode_utf16().collect();
             if db.execute(c"ATTACH DATABASE ? AS seed", &[&seed]).is_ok() {
-                if db.number(c"PRAGMA seed.user_version") == Ok(3) {
-                    let _ = db.write(|db| {
-                        db.execute(c"INSERT INTO main.ngram(context,word,basescore)
-                            SELECT context,word,basescore FROM seed.ngram WHERE context LIKE '@%' OR context LIKE '~%'
-                            ON CONFLICT(context,word) DO UPDATE SET basescore=excluded.basescore", &[])?;
-                        db.execute(c"UPDATE main.metadata SET value='3' WHERE key='model'", &[])?;
-                        db.execute(c"PRAGMA main.user_version=3", &[])
-                    });
+                if common::model_seed(&db) {
+                    let _ = db.write(upgrade);
                 }
                 let _ = db.execute(c"DETACH DATABASE seed", &[]);
             }

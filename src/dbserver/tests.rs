@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::io::{Seek, SeekFrom, Write};
 use std::process::{Child, Command, Stdio};
 
+mod common_database;
 mod regression;
 mod safety;
 
@@ -211,7 +212,7 @@ fn backup_and_restore_on_a_second_computer() {
     assert_eq!(
         lines,
         [
-            "Database Done dime.db",
+            "Database Done dime.sqlite",
             "Table Done Dayi.cin",
             "Settings Done DayiConfig.ini",
             "Package Done copy.limedb"
@@ -229,7 +230,7 @@ fn backup_and_restore_on_a_second_computer() {
         lines,
         [
             "Safety Done safety.limedb",
-            "Database Done dime.db",
+            "Database Done dime.sqlite",
             "Table Done Dayi.cin",
             "Settings Done DayiConfig.ini",
             "Table Kept Phrase.cin",
@@ -277,7 +278,7 @@ fn the_package_has_no_supplied_file_and_no_path() {
     assert!(lines.contains(&"Table Supplied Phrase.cin".to_string()));
     let reader = Reader::open(File::open(&file).unwrap()).unwrap();
     let names: Vec<_> = reader.entries.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["databases/dime.db", "manifest.json"]);
+    assert_eq!(names, ["databases/dime.sqlite", "manifest.json"]);
     let mut manifest = Vec::new();
     reader.extract(&reader.entries[1], &mut manifest).unwrap();
     let manifest = String::from_utf8(manifest).unwrap();
@@ -302,7 +303,7 @@ fn build(path: &Path, files: &[(&str, &[u8])]) {
     let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path).unwrap();
     let mut writer = Writer::new(file);
     for (name, data) in files {
-        writer.add(name, &mut &data[..]).unwrap();
+        writer.add(name, &mut &data[..], true).unwrap();
     }
     writer.finish().unwrap();
 }
@@ -320,8 +321,12 @@ fn manifest(database: &[u8], extra: &[(&str, &str, &[u8])]) -> Manifest {
         version: "2.0".into(),
         created: now(),
         database: DATABASE.into(),
-        schema: SCHEMA.into(),
-        schema_version: SCHEMA_VERSION,
+        schema: MODEL_SCHEMA.into(),
+        schema_version: common::NGRAM_SCHEMA,
+        ngram_schema: common::NGRAM_SCHEMA,
+        model: true,
+        converter: String::new(),
+        tables: Vec::new(),
         files,
     }
 }
@@ -398,8 +403,8 @@ fn refused_packages_change_nothing() {
 
     let newer = String::from_utf8(base.write()).unwrap();
     for (from, to, wanted) in [
-        ("\"format\": 1", "\"format\": 2", Code::Newer),
-        ("\"format\": 1", "\"format\": \"x\"", Code::Damaged),
+        ("\"format\": 2", "\"format\": 3", Code::Newer),
+        ("\"format\": 2", "\"format\": \"x\"", Code::Damaged),
         ("full-backup", "table", Code::NotBackup),
         ("\"schema\": \"dime\"", "\"schema\": \"lime\"", Code::OtherSchema),
         ("\"version\": 3", "\"version\": 4", Code::Newer),

@@ -22,6 +22,8 @@ This repository contains source code only. It contains no dictionary, language m
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
+| [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
+| [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
 
@@ -32,7 +34,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
-| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
@@ -51,6 +53,14 @@ The key `generation` in the table `metadata` is an integer. A restore and an imp
 
 `lime_model_begin` reads the generation in each read transaction. After a change it clears the cache, and a graph starts again at its next build. The host keeps the generation that `lime_model_generation` returns at the first read of a composition. It gives this value to `lime_model_learn` and `lime_model_add`. These functions compare it in the write transaction and return 0 if it is different. The value -1 accepts each generation.
 
+### Common database
+
+A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. The number 105 alone does not show that a database has a model.
+
+`lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. All changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took about 160 ms on one PC.
+
+[scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file.
+
 ### Maintenance lock
 
 The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. The holder opens it without sharing. Windows deletes it when the process ends. Reads and learning do not use this lock. `lime_model_dayi_store` returns 0 if another task holds the lock.
@@ -59,7 +69,7 @@ The file `maintenance.lock` in the folder of the database permits one backup, re
 
 The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives the locations of the database, the safety backups, the settings files, and the user tables. It also gives the SHA-256 values of its supplied tables, so that a backup contains only tables of the user.
 
-`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.db`, the settings, and the tables. The file is not encrypted.
+`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. The manifest has format 2. A restore also reads format 1 with `databases/dime.db`.
 
 `lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
 

@@ -2,6 +2,7 @@
 //!
 //! Safety: each live pointer comes from the matching open operation. The C++ owner
 //! serializes access, closes once, and keeps each input array alive until return.
+use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
@@ -86,6 +87,20 @@ unsafe extern "C" fn lime_model_open(
         Model::open(&file, &seed, read_only != 0, first_use != 0)
             .map(|model| Box::into_raw(Box::new(model)))
             .unwrap_or(null_mut())
+    })
+}
+
+/// Upgrade a personal database to the common tables of DIME and LIME.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_upgrade(file: Text, seed: Text) -> i32 {
+    boundary(0, || {
+        let file = String::from_utf16_lossy(file.units());
+        let seed = String::from_utf16_lossy(seed.units());
+        match common::upgrade(&file, &seed) {
+            Ok(false) => 1,
+            Ok(true) => 2,
+            Err(_) => 0,
+        }
     })
 }
 

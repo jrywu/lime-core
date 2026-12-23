@@ -13,6 +13,10 @@ struct Row { Text word; Entry entry; };
 
 extern "C" {
 Model* lime_model_open(Text file, Text seed, int readOnly, int firstUse);
+// Add the LIME tables to a personal database. Returns 0 after a failure, 1 if the database has them, and
+// 2 after an upgrade. A failure keeps the old database, so try again later. Open models can stay open.
+// Call this function from a worker, because it can take longer than one key press.
+int lime_model_upgrade(Text file, Text seed);
 void lime_model_close(Model*);
 int lime_model_valid(Model*);
 int lime_model_begin(Model*);

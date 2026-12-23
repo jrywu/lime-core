@@ -67,6 +67,8 @@ provider! {
     column_int(Ptr, i32) -> i32;
     column_double(Ptr, i32) -> f64;
     column_type(Ptr, i32) -> i32;
+    #[cfg(test)]
+    column_count(Ptr) -> i32;
     #[cfg(feature = "backup")]
     backup_init(Ptr, *const c_char, Ptr, *const c_char) -> Ptr;
     #[cfg(feature = "backup")]
@@ -139,7 +141,7 @@ impl Connection {
         Ok(stmt)
     }
 
-    fn once(&self, sql: &CStr) -> Result<Statement<'_>> {
+    pub fn once(&self, sql: &CStr) -> Result<Statement<'_>> {
         Ok(Statement {
             api: &self.api,
             raw: self.prepare(sql)?,
@@ -261,6 +263,11 @@ impl Statement<'_> {
     pub fn finish(&mut self) -> Result<()> {
         while self.next()? {}
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn columns(&self) -> i32 {
+        unsafe { (self.api.column_count)(self.raw) }
     }
 
     pub fn int(&self, column: i32) -> i32 {

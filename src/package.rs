@@ -3,6 +3,7 @@
 //! The reader refuses each feature that this module does not write or that hides data: ZIP64,
 //! encryption, links, repeated names, overlapping data, and data after the directory. It ignores
 //! bytes between two entries, because other ZIP programs write a data descriptor there.
+use crate::common::LIME_DAYI;
 use crate::dbserver::{Code, Failure, Result, fail};
 use flate2::{Compression, Crc, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::{Value, json};
@@ -11,7 +12,8 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
-pub const FORMAT: u64 = 1;
+/// Format 1 has no tables and no model version. This module reads both formats.
+pub const FORMAT: u64 = 2;
 pub const KIND: &str = "full-backup";
 pub const MANIFEST: &str = "manifest.json";
 /// Stay below 2^32, because the package has no ZIP64 data.
@@ -24,6 +26,7 @@ const CENTRAL: u32 = 0x0201_4b50;
 const END: u32 = 0x0605_4b50;
 const UTF8: u16 = 0x0800;
 const ENCRYPTED: u16 = 0x2041;
+const STORED: u16 = 0;
 const DEFLATE: u16 = 8;
 const DATE: u16 = 0x21; // 1980-01-01. The manifest has the time of the backup.
 
@@ -68,6 +71,7 @@ fn transfer(
 
 struct Written {
     name: String,
+    method: u16,
     offset: u32,
     fields: [u8; 12], // CRC, compressed size, size
 }
@@ -91,18 +95,30 @@ impl Writer {
         }
     }
 
-    pub fn add(&mut self, name: &str, input: &mut dyn Read) -> Result<(u64, String)> {
+    /// `pack` is false for the learning file of LIME. Released LIME for iOS refuses a package with an
+    /// entry that becomes more than 100 times larger, and an almost empty database is close to this.
+    pub fn add(&mut self, name: &str, input: &mut dyn Read, pack: bool) -> Result<(u64, String)> {
+        let method = if pack { DEFLATE } else { STORED };
         let offset = self.out.stream_position()?;
         let mut head = LOCAL.to_le_bytes().to_vec();
-        put(&mut head, &[20, UTF8, DEFLATE, 0, DATE]);
+        put(&mut head, &[20, UTF8, method, 0, DATE]);
         head.extend([0; 12]);
         put(&mut head, &[name.len() as u16, 0]);
         head.extend(name.as_bytes());
         self.out.write_all(&head)?;
         let start = offset + head.len() as u64;
-        let mut encoder = DeflateEncoder::new(io::BufWriter::new(&self.out), Compression::default());
-        let (size, crc, sha) = transfer(input, &mut encoder, MAX_TOTAL - self.total, false)?;
-        encoder.finish()?.flush()?;
+        let limit = MAX_TOTAL - self.total;
+        let mut out = io::BufWriter::new(&self.out);
+        let (size, crc, sha) = if pack {
+            let mut encoder = DeflateEncoder::new(&mut out, Compression::default());
+            let result = transfer(input, &mut encoder, limit, false)?;
+            encoder.finish()?;
+            result
+        } else {
+            transfer(input, &mut out, limit, false)?
+        };
+        out.flush()?;
+        drop(out);
         self.total += size;
         let end = self.out.stream_position()?;
         if end > MAX_TOTAL {
@@ -117,6 +133,7 @@ impl Writer {
         self.out.seek(SeekFrom::Start(end))?;
         self.entries.push(Written {
             name: name.to_string(),
+            method,
             offset: offset as u32,
             fields,
         });
@@ -128,7 +145,7 @@ impl Writer {
         let mut data = Vec::new();
         for entry in &self.entries {
             data.extend(CENTRAL.to_le_bytes());
-            put(&mut data, &[20, 20, UTF8, DEFLATE, 0, DATE]);
+            put(&mut data, &[20, 20, UTF8, entry.method, 0, DATE]);
             data.extend(entry.fields);
             put(&mut data, &[entry.name.len() as u16, 0, 0, 0, 0, 0, 0]);
             data.extend(entry.offset.to_le_bytes());
@@ -244,7 +261,7 @@ impl Reader {
             if !safe(name) || link || !names.insert(name.to_lowercase()) {
                 return fail(Code::Unsafe, name);
             }
-            if flags & ENCRYPTED != 0 || !matches!(method, 0 | DEFLATE) {
+            if flags & ENCRYPTED != 0 || !matches!(method, STORED | DEFLATE) {
                 return fail(Code::Damaged, name);
             }
             total += size;
@@ -324,6 +341,16 @@ pub struct Item {
     pub sha256: String,
 }
 
+/// A filled LIME table in the database of the package.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub name: String,
+    pub rows: i32,
+    /// The `im` rows of the table. For `scj`, the version identifies the supplied file.
+    pub version: String,
+    pub source: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub product: String,
@@ -333,6 +360,13 @@ pub struct Manifest {
     pub database: String,
     pub schema: String,
     pub schema_version: i32,
+    /// The version of `ngram`, or 0 for format 1.
+    pub ngram_schema: i32,
+    /// The database contains the supplied rows of the model.
+    pub model: bool,
+    /// The identity of the converter, or an empty text.
+    pub converter: String,
+    pub tables: Vec<Table>,
     pub files: Vec<Item>,
 }
 
@@ -343,6 +377,17 @@ impl Manifest {
             .iter()
             .map(|f| json!({"path": f.path, "role": f.role, "size": f.size, "sha256": f.sha256}))
             .collect();
+        let tables: serde_json::Map<_, _> = self
+            .tables
+            .iter()
+            .map(|t| {
+                let mut value = json!({"rows": t.rows, "version": t.version, "source": t.source});
+                if t.name == LIME_DAYI {
+                    value["role"] = "Dayi table of LIME".into();
+                }
+                (t.name.clone(), value)
+            })
+            .collect();
         let value = json!({
             "format": FORMAT,
             "kind": KIND,
@@ -350,7 +395,10 @@ impl Manifest {
             "platform": self.platform,
             "version": self.version,
             "created": self.created,
-            "database": {"path": self.database, "schema": self.schema, "version": self.schema_version},
+            "database": {"path": self.database, "schema": self.schema, "version": self.schema_version, "ngram_schema": self.ngram_schema},
+            "model": if self.model { "included" } else { "left out" },
+            "converter": self.converter,
+            "tables": tables,
             "files": files,
         });
         serde_json::to_vec_pretty(&value).unwrap_or_default()
@@ -373,7 +421,7 @@ impl Manifest {
         }
         // Check the version first, because a newer version can change the other fields.
         match root["format"].as_u64() {
-            Some(FORMAT) => {}
+            Some(1 | FORMAT) => {}
             Some(n) if n > FORMAT => return fail(Code::Newer, "format"),
             _ => return fail(Code::Damaged, "format"),
         }
@@ -391,6 +439,17 @@ impl Manifest {
             });
         }
         let database = &root["database"];
+        let number = |value: &Value| value.as_i64().and_then(|n| n.try_into().ok()).unwrap_or(0);
+        let optional = |value: &Value| value.as_str().unwrap_or("").to_string();
+        let mut tables = Vec::new();
+        for (name, table) in root["tables"].as_object().into_iter().flatten() {
+            tables.push(Table {
+                name: name.clone(),
+                rows: number(&table["rows"]),
+                version: optional(&table["version"]),
+                source: optional(&table["source"]),
+            });
+        }
         let result = Self {
             product: text(&root, "product")?,
             platform: text(&root, "platform")?,
@@ -398,7 +457,12 @@ impl Manifest {
             created: text(&root, "created")?,
             database: text(database, "path")?,
             schema: text(database, "schema")?,
-            schema_version: database["version"].as_i64().and_then(|n| n.try_into().ok()).unwrap_or(0),
+            schema_version: number(&database["version"]),
+            ngram_schema: number(&database["ngram_schema"]),
+            // A package of format 1 always contains the model.
+            model: root["model"].as_str() != Some("left out"),
+            converter: optional(&root["converter"]),
+            tables,
             files,
         };
         // The list and the ZIP file must have the same files. A role can occur one time.

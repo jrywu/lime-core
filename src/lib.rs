@@ -10,6 +10,8 @@ const BUFFER_TOO_SMALL: i32 = 4;
 const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(windows)]
+mod common;
+#[cfg(windows)]
 mod dayi;
 mod dayi2;
 #[cfg(all(windows, feature = "backup"))]

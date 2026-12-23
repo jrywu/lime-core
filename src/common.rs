@@ -1,0 +1,199 @@
+﻿//! The common database of DIME and LIME: the LIME tables of version 105 and the DIME model.
+//!
+//! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
+//! version of the model tables. The number alone does not show that a database has a model.
+use crate::maintenance;
+use crate::model;
+use crate::sqlite::{Connection, Result};
+use std::ffi::{CStr, CString};
+use std::path::Path;
+use std::time::Duration;
+
+/// The number in `user_version` of a common database and of a LIME database.
+pub const VERSION: i32 = 105;
+/// The version of `ngram` and `metadata`. It is also the last `user_version` of a database with a
+/// model only.
+pub const NGRAM_SCHEMA: i32 = 3;
+
+/// The tables of the input methods in a LIME database.
+pub const TABLES: [&str; 24] = [
+    "array", "array10", "cj", "cj4", "cj5", "custom", "dayi", "ecj", "ez", "hs", "phonetic", "pinyin", "scj",
+    "tricode", "wb", "imtable2", "imtable3", "imtable4", "imtable5", "imtable6", "imtable7", "imtable8",
+    "imtable9", "imtable10",
+];
+
+/// The Dayi table of a LIME user in a DIME database. DIME keeps it for LIME and does not use it.
+#[cfg(feature = "backup")]
+pub const LIME_DAYI: &str = "lime_dayi";
+
+const SCHEMA: &str = include_str!("common/schema.sql");
+
+/// The columns that two databases have in common are the columns of these lists.
+const ROWS: &str = "code,code3r,word,related,score,basescore";
+const INFO: &str = "code,title,desc,keyboard,disable,selkey,endkey,spacestyle";
+const PAIRS: &str = "pword,cword,score,basescore";
+const KEYBOARDS: &str = "_id,code,name,desc,type,image,imkb,imshiftkb,engkb,engshiftkb,symbolkb,symbolshiftkb,
+    defaultkb,defaultshiftkb,extendedkb,extendedshiftkb,disable";
+
+/// The tests stop the process at each of these places.
+fn step(_name: &str) {
+    #[cfg(test)]
+    tests::step(_name);
+}
+
+/// Run one statement that is not a constant.
+pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
+    db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
+}
+
+/// Read one number with a statement that is not a constant.
+pub(crate) fn count(db: &Connection, sql: &str) -> Result<i32> {
+    db.number(&CString::new(sql).map_err(|_| 1)?)
+}
+
+fn number(db: &Connection, sql: &CStr) -> Result<i32> {
+    match db.number(sql) {
+        Err(1) => Ok(0), // The table or the row does not exist.
+        result => result,
+    }
+}
+
+/// The version of the model tables, or 0 for a database without this value.
+pub fn ngram_schema(db: &Connection) -> Result<i32> {
+    number(db, c"SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='ngram_schema'")
+}
+
+pub fn is_common(db: &Connection) -> Result<bool> {
+    Ok(db.number(c"PRAGMA main.user_version")? == VERSION && ngram_schema(db)? == NGRAM_SCHEMA)
+}
+
+/// The supplied database has the common tables.
+#[cfg(feature = "backup")]
+pub(crate) fn is_common_file(path: &str) -> bool {
+    Connection::open(path, true).and_then(|db| is_common(&db)) == Ok(true)
+}
+
+/// The attached database `seed` is a common database.
+fn common_seed(db: &Connection) -> Result<bool> {
+    let schema = c"SELECT CAST(value AS INTEGER) FROM seed.metadata WHERE key='ngram_schema'";
+    Ok(db.number(c"PRAGMA seed.user_version")? == VERSION && number(db, schema)? == NGRAM_SCHEMA)
+}
+
+/// The attached database `seed` has the current model tables.
+pub(crate) fn model_seed(db: &Connection) -> bool {
+    db.number(c"PRAGMA seed.user_version") == Ok(NGRAM_SCHEMA) || common_seed(db) == Ok(true)
+}
+
+/// Create the missing tables. `fill` then writes rows, before SQLite makes the indexes.
+/// The caller owns the transaction.
+fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+    let statements = || SCHEMA.trim_start_matches('\u{feff}').split(';').filter(|s| s.contains("EXISTS"));
+    let last = |sql: &str| sql.contains(" INDEX ") || sql.contains(" VIRTUAL ");
+    for sql in statements().filter(|s| !last(s)) {
+        run(db, sql)?;
+    }
+    step("tables");
+    fill(db)?;
+    step("rows");
+    for sql in statements().filter(|s| last(s)) {
+        match run(db, sql) {
+            // A Windows version can lack FTS4. DIME never uses this table, and LIME makes its own.
+            Err(1) if sql.contains(" VIRTUAL ") => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn exists(db: &Connection, table: &str) -> Result<bool> {
+    let sql = format!("SELECT count(*) FROM main.sqlite_master WHERE type='table' AND name='{table}'");
+    Ok(count(db, &sql)? != 0)
+}
+
+/// Upgrade a personal database. Return false if it is a common database already.
+///
+/// All changes are in one transaction, so a failure keeps the old database. The caller tries again
+/// later. Error 5 means that another maintenance task is active. Do not call this function from the
+/// thread that handles keys.
+pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    let Ok(Some(_lock)) = maintenance::lock(folder, Duration::from_millis(30)) else {
+        return Err(5);
+    };
+    upgrade_private(path, seed)
+}
+
+/// The same upgrade for a file that no other process uses, or for a caller with the lock.
+pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
+    let mut db = Connection::open(path, false)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    // Other processes can read until the commit, because no page goes to the file before it.
+    db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
+    if is_common(&db)? {
+        return Ok(false);
+    }
+    // ATTACH would create a missing file.
+    if !Path::new(seed).is_file() {
+        return Err(14);
+    }
+    let seed: Vec<_> = seed.encode_utf16().collect();
+    db.execute(c"ATTACH DATABASE ? AS seed", &[&seed])?;
+    if !common_seed(&db)? {
+        return Err(14);
+    }
+    let mut changed = false;
+    db.write(|db| {
+        // Another process can finish first.
+        if is_common(db)? {
+            return Ok(());
+        }
+        changed = true;
+        change(db)
+    })?;
+    Ok(changed)
+}
+
+fn change(db: &mut Connection) -> Result<()> {
+    // The number 105 hides an old model. Thus the model gets its upgrade first.
+    match db.number(c"PRAGMA main.user_version")? {
+        1 | 2 => model::upgrade(db)?,
+        NGRAM_SCHEMA => {}
+        _ => return Err(1), // a LIME database without a model, or an unknown database
+    }
+    step("model");
+    let mut new = Vec::new();
+    for table in TABLES.into_iter().chain(["related", "keyboard"]) {
+        // The Dayi table comes from the Windows file of the user only.
+        if table != "dayi" && !exists(db, table)? {
+            new.push(table);
+        }
+    }
+    create(db, |db| {
+        for table in new {
+            let columns = match table {
+                "related" => PAIRS,
+                "keyboard" => KEYBOARDS,
+                _ => ROWS,
+            };
+            run(db, &format!("INSERT INTO main.[{table}]({columns}) SELECT {columns} FROM seed.[{table}] ORDER BY _id"))?;
+            if columns == ROWS {
+                run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
+                run(db, &format!("INSERT INTO main.im({INFO}) SELECT {INFO} FROM seed.im WHERE code='{table}' ORDER BY _id"))?;
+            }
+        }
+        Ok(())
+    })?;
+    db.execute(c"CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)", &[])?;
+    db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_schema','3')", &[])?;
+    step("schema");
+    db.number(c"SELECT count(*) FROM (SELECT context,word,basescore,userscore,customorder FROM main.ngram LIMIT 1)")?;
+    if ngram_schema(db)? != NGRAM_SCHEMA {
+        return Err(1);
+    }
+    db.execute(c"PRAGMA main.user_version=105", &[])?;
+    step("version");
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

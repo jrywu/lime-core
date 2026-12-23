@@ -1,0 +1,113 @@
+# Purpose: test scripts/build_common_seed.py with generated data.
+# Use: python tests/test_common_seed.py
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / 'scripts'))
+import build_common_seed as seed
+
+NGRAM = '''CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
+    userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID'''
+
+
+class Seed(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix='lime-seed-')
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.run_sql('model.db', NGRAM, 'CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)',
+                     "INSERT INTO metadata VALUES('model','3')", "INSERT INTO ngram VALUES('','天氣',-2,0,NULL)",
+                     'PRAGMA user_version=3')
+        # A LIME file has old related rows. They must not go into the seed.
+        self.run_sql('lime.db', *[s for s in seed.SCHEMA.read_text('utf-8-sig').split(';') if ' VIRTUAL ' not in s],
+                     'PRAGMA user_version=105',
+                     "INSERT INTO keyboard(_id,code,name) VALUES(8,'dayisym','大易'),(10,'cj','倉頡')",
+                     "INSERT INTO related(pword,cword,basescore) VALUES('舊','列',1)",
+                     "INSERT INTO dayi(code,word) VALUES('a','日')")
+        self.write('cj.tsv', 'code\tcode3r\tword\trelated\tscore\tbasescore', 'a\t\t日\t\t0\t900', 'ab\t\t明\t\t0\t7',
+                   'ab\t\t𠀀\t\t0\t0')
+        self.write('cj5.tsv', 'code\tcode3r\tword\trelated\tscore\tbasescore', 'a\t\t日\t\t0\t900')
+        self.write('im.tsv', 'code\ttitle\tdesc', *[f'{table}\t{title}\t{value}' for table, amount in (('cj', 3), ('cj5', 1))
+                   for title, value in (('version', f'{table}-1'), ('source', 's'), ('name', 'n'), ('amount', amount))])
+        self.write('related.tsv', 'pword\tcword\tbasescore', '你\t好\t90', '我\t們\t80')
+
+    def run_sql(self, name, *statements):
+        with sqlite3.connect(self.folder / name) as db:
+            for sql in statements:
+                db.execute(sql)
+        db.close()
+
+    def write(self, name, *lines):
+        (self.folder / name).write_bytes(('\n'.join(lines) + '\n').encode())
+
+    def build(self, name='out.db', **options):
+        path = self.folder / name
+        seed.build(path, self.folder / 'model.db', self.folder / 'lime.db', self.folder, '2026-12-23', **options)
+        return path
+
+    def rows(self, path, sql):
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        return db.execute(sql).fetchall()
+
+    def test_content(self):
+        path = self.build(related=self.folder / 'related.tsv')
+        rows = lambda sql: self.rows(path, sql)
+        self.assertEqual(rows('PRAGMA user_version'), [(105,)])
+        self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_schema', '3')])
+        self.assertEqual(rows('SELECT * FROM ngram'), [('', '天氣', -2.0, 0, None)])
+        self.assertEqual(rows('SELECT code,code3r,word,related,score,basescore FROM cj ORDER BY _id'),
+                         [('a', None, '日', None, 0, 900), ('ab', None, '明', None, 0, 7), ('ab', None, '𠀀', None, 0, 0)])
+        self.assertEqual(rows('SELECT pword,cword,score,basescore FROM related'), [('你', '好', 0, 90), ('我', '們', 0, 80)])
+        self.assertEqual(rows('SELECT _id,code FROM keyboard ORDER BY _id'), [(8, 'dayisym'), (10, 'cj')])
+        self.assertEqual(rows("SELECT title,desc,keyboard FROM im WHERE code='cj' ORDER BY title"),
+                         [('amount', '3', None), ('import', '2026-12-23', None), ('keyboard', '倉頡輸入法鍵盤', 'cj'),
+                          ('name', 'n', None), ('source', 's', None), ('version', 'cj-1', None)])
+        for table in ('dayi', 'cj5', 'dictionary', 'emoji_data', 'emoji_user'):
+            self.assertEqual(rows(f'SELECT count(*) FROM {table}'), [(0,)])
+        self.assertEqual(rows("SELECT count(*) FROM sqlite_master WHERE name IN ('cj5_idx_code','emoji_fts')"), [(2,)])
+
+    def test_options_and_same_output(self):
+        first = self.build('one.db').read_bytes()
+        self.assertEqual(self.build('two.db').read_bytes(), first)
+        self.assertEqual(self.rows(self.folder / 'one.db', 'SELECT count(*) FROM related'), [(0,)])
+        path = self.build('three.db', cj5=True)
+        self.assertEqual(self.rows(path, 'SELECT code,word FROM cj5'), [('a', '日')])
+        self.assertEqual(self.rows(path, "SELECT keyboard FROM im WHERE code='cj5' AND title='keyboard'"), [('cj',)])
+
+    def refuse(self, **options):
+        with self.assertRaises(ValueError):
+            self.build(**options)
+        self.assertFalse((self.folder / 'out.db').exists())
+        self.assertFalse((self.folder / 'out.db.tmp').exists())
+
+    def test_refused_models(self):
+        for sql in ("INSERT INTO ngram VALUES('','我的詞',NULL,1,NULL)", 'CREATE TABLE dayi(x)', 'PRAGMA user_version=2'):
+            with self.subTest(sql):
+                self.setUp()
+                self.run_sql('model.db', sql)
+                self.refuse()
+
+    def test_refused_rows(self):
+        head = 'pword\tcword\tbasescore'
+        for lines in (['你\t好\t1'], [head, '你\t\t1'], [head, '你\t好\t1', '你\t好\t2'], [head, '你\t好\t-1'], [head, '你\t好']):
+            with self.subTest(lines):
+                self.write('related.tsv', *lines)
+                self.refuse(related=self.folder / 'related.tsv')
+        self.write('cj.tsv', '\t'.join(seed.COLUMNS), 'a\t\t日\t\t0\t900')
+        self.refuse()  # The amount is different.
+        self.write('cj.tsv', '\t'.join(seed.COLUMNS), 'a\t\t日\t\t5\t900', 'b\t\t月\t\t0\t1', 'c\t\t金\t\t0\t1')
+        self.refuse()
+
+    def test_refused_lime_columns(self):
+        self.run_sql('lime.db', 'ALTER TABLE keyboard ADD COLUMN extra')
+        self.refuse()
+
+
+if __name__ == '__main__':
+    unittest.main()
