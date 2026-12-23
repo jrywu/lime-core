@@ -101,7 +101,9 @@ LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, Li
  * - Without a journal, it writes nothing and is fast. A second call and a stop of the process are safe.
  * - LIME_NO_DATABASE: the file does not exist. The function does not make it.
  * - LIME_DATABASE_BUSY: another connection reads or writes. The function waited about 0.1 seconds, and up to 0.5 seconds
- *   on Windows, and changed nothing. SQLite does not show a connection that is open but does no work.
+ *   on Windows, and it lost no data. In the mode WAL, it can have moved committed rows from the log into the file already.
+ *   Close all connections first: a connection that is open but does no work gives LIME_DATABASE_BUSY in some modes (WAL, or
+ *   TRUNCATE and PERSIST on Windows, there after up to 1.5 seconds), and SQLite does not show it in the mode DELETE.
  *
  * Do not use it for lime.db. The SQLite of LIME finishes that journal at its first read. Do the first read before each
  * copy, close the file, and copy only lime.db. If a file lime.db-journal is still there, copy it too, with the name of the

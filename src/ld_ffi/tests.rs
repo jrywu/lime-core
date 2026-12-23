@@ -261,6 +261,44 @@ fn the_host_gets_one_request_for_all_new_codes() {
     ld.close();
 }
 
+/// Two readings of one character with different numbers of keys. The pick must take the keys of the phrase.
+#[test]
+fn a_front_character_with_other_keys_does_not_move() {
+    let folder = Fixture::new();
+    let (model, learning) = (folder.database("model.db"), folder.database("learning.db"));
+    let db = open_file(&model);
+    // The best phrase starts with a character of one key, and the second one with a character of three keys.
+    for (word, base) in [("資", -3.0), ("仔", -5.0), ("細", -3.5), ("愛", -3.0), ("資愛細", -2.0), ("仔細", -6.0)] {
+        sql(&db, &format!("INSERT INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
+    }
+    let mut table = vec![("y", "資"), ("y93", "仔"), ("93", "愛"), ("v", "細")];
+    table.extend(["茲", "滋", "姿", "諮", "孜", "茲", "咨", "孳", "吱", "仔"].map(|word| ("y", word)));
+    let mut desk = Desk::new(&table);
+    let ld = desk.open(&model, &learning, true);
+    let found = ld.search("y93v").unwrap();
+    assert_eq!(find(&found, "仔細").cuts, [3, 1]);
+    assert_eq!((find(&found, "資愛細").cuts.len(), find(&found, "資").keys), (3, 1));
+    let keys = find(&found, "仔").keys;
+    ld.close();
+    assert_eq!(keys, 3, "{found:?}");
+}
+
+/// The host does not call lime_ld_end_input. The memory has only the last input.
+#[test]
+fn a_new_input_frees_the_memory_of_the_last_one() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    let size = |keys: &str| {
+        ld.search(keys).unwrap();
+        lock(&unsafe { &*ld.0 }.inner).0.size()
+    };
+    let one = size("wu0fu4");
+    assert!(size("su3cl3su3cl3") > 0 && size("56j4") > 0);
+    assert_eq!(size("wu0fu4"), one);
+    ld.close();
+}
+
 /// The rows of the table have a limit, also if the host forgets lime_ld_end_input.
 #[test]
 fn a_new_input_frees_the_rows_of_many_codes() {
