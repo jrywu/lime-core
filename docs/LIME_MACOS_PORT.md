@@ -1,12 +1,12 @@
 ﻿# A shared Rust input engine for DIME and LIME
 
-Build one Rust core for macOS, Windows, iOS, and Android. Give it exclusive responsibility for access to `lime.db`. Replace the search, ranking, and learning logic in both LIME `SearchServer` implementations. Support desktop smart composition and mobile LD and QP prediction through separate session types.
+Build one Rust core for macOS, Windows, iOS, and Android. Give it exclusive responsibility for access to `lime.db`. Replace the search, ranking, and learning logic in both LIME `SearchServer` implementations. Support desktop smart composition and mobile LD and QP prediction through separate session types. In this document, macOS means [LIME macOS](#lime-macos).
 
 Start with Windows and retain the existing C++ implementation as the behavioral reference. Follow the [Windows replacement and common database plan](LIME_CORE.md). All current tests must pass without behavior changes before the common database migration.
 
 The first useful application of the shared language model is **associated phrase prediction after a commit**. DIME and LIME both know the committed text at that point. Neither needs to decode an unfinished mobile key sequence to predict what comes next.
 
-This document describes a proposed design. The comparisons below use DIME revision `f84aeda` and LIME revision `be9fa5ad`. The Windows store, selection engine, and desktop session are implemented in this repository. DIME also implements the Windows file rename. The common schema and the other platforms are planned.
+This document describes a proposed design. The comparisons below use DIME revision `f84aeda` and LIME revision `be9fa5ad`. The Windows store, selection engine, and desktop session are implemented in this repository. DIME also implements the Windows file rename. The common schema and the other platforms are planned. LIME macOS is one of these platforms. DIME supports Windows only.
 
 ## 1. What the platforms share
 
@@ -15,7 +15,7 @@ Use one implementation of lookup, scoring, learning, and database transactions. 
 | Platform | Input and editing | Data and learning |
 |---|---|---|
 | Windows DIME | Retain C++ Text Services Framework (TSF), COM, and Windows UI code. | Call the desktop session through the C interface. Rename `Phrase.db` to `lime.db` in the installer and keep the learned data. Preserve external CIN tables and settings. |
-| macOS DIME | Use Swift and InputMethodKit for marked text, application edits, candidate windows, and settings. | Call the desktop session through the C interface. Use Rust to import dictionaries and the model into the working store. |
+| LIME macOS | Use Swift and InputMethodKit for marked text, application edits, candidate windows, and settings. | Call the desktop session through the C interface. Use Rust to import dictionaries and the model into the working store. |
 | Android LIME | Keep the Java keyboard, input connection, and settings UI. | Use a Java Native Interface (JNI) adapter. Replace the Java search implementation behind its existing callers. |
 | iOS LIME | Keep the Swift keyboard, Settings app, and cross-process communication. | Give each process a Rust store for its own copy of `lime.db`. Use the mobile session in the keyboard. |
 
@@ -202,9 +202,9 @@ Provide the same Rust `DBServer` maintenance API on all four platforms. Start wi
 
 | Client | Responsibilities |
 |---|---|
-| macOS settings application | Use Swift to select files, request permissions, display progress, and present the dictionary and personal phrase editors. Call Rust for database operations. |
+| LIME macOS settings application | Use Swift to select files, request permissions, display progress, and present the dictionary and personal phrase editors. Call Rust for database operations. |
 | Windows [DIMESettings](https://github.com/jrywu/DIME/blob/master/src/DIMESettings/SettingsWindow.cpp) and [command line](https://github.com/jrywu/DIME/blob/master/src/DIMESettings/CLI.cpp) | Route both interfaces through the same maintenance operations. Preserve existing CIN commands, validation, and exit codes. Add backup and restore through the same API. |
-| InputMethodKit and Windows TSF clients | Query and learn through Rust sessions. Release obsolete connections, discard stale candidate IDs, and reopen the current store after replacement. |
+| LIME macOS (InputMethodKit) and DIME (Windows TSF) | Query and learn through Rust sessions. Release obsolete connections, discard stale candidate IDs, and reopen the current store after replacement. |
 
 Expose dictionary installation, update, removal, import, and export. Include main tables, supplementary Array tables, custom mappings, and associated phrases. Support model upgrades, personal learning management, full backup, restore, and factory reset. Keep [deleting an explicit phrase and forgetting a selection preference](https://github.com/jrywu/DIME/blob/master/docs/PHRASE_EDITOR.md) separate.
 
@@ -275,9 +275,9 @@ Extend both platforms’ `DBServerTest`, `IntegrationTestBackupRestore`, and `Pr
 
 ## 4. Desktop composition and mobile prediction
 
-Desktop Smart IM converts words inside an editable composition. Mobile LIME keeps the unconverted keys visible and offers candidates. Selecting a candidate can commit part of the input and leave the remaining keys available.
+Desktop Smart IM (智慧選字) converts words inside an editable composition. DIME on Windows and LIME macOS use the same code. Mobile LIME keeps the unconverted keys visible and offers candidates. Selecting a candidate can commit part of the input and leave the remaining keys available.
 
-| Desktop DIME | Mobile LIME |
+| Desktop: DIME and LIME macOS | Mobile LIME |
 |---|---|
 | Keep readings, converted text, cursor position, and locked corrections in the composition. | Keep raw keys and a history of confirmed text. |
 | Select the best sequence of words and permit corrections before committing. | Return ranked candidates with the number of original keys each consumes. |
@@ -299,18 +299,56 @@ For `電腦`, phonetic LD can use `ㄉㄧㄢㄋㄠ` and QP can use `ㄉㄋ`. Nei
 
 Measure prediction quality on shortcuts absent from the learned mapping tables. Evaluate shape-based continuous input separately with each dictionary’s actual codes. A phonetic index cannot supply Dayi or Array readings.
 
-## 5. macOS implementation
+## 5. LIME macOS implementation
+
+### LIME macOS
+
+The owner made these decisions on 2026-12-23.
+
+- The macOS version is called LIME macOS.
+- LIME macOS lives in the [limeime repository](https://github.com/lime-ime/limeime).
+- The LIME project is in charge of the app.
+- DIME supports Windows only.
+
+lime-core will give LIME macOS these functions. DIME on Windows uses the same code.
+
+- The desktop session with 智慧選字.
+- Search and learning.
+- The database, backup, and restore.
+- Reverse lookup.
+
+### One input method in macOS
+
+macOS sees one input method, LIME. OpenVanilla does the same.
+
+- The user chooses the input method inside LIME.
+- LIME keeps the list of input methods and their order.
+- LIME keeps the active input method and the switching shortcut.
+- The list is in the database.
+
+### Reverse lookup
+
+Reverse lookup uses our own tables in lime-core. On Windows, DIME asks other registered input methods through the TSF interface `ITfReverseConversion`. We know of no such service on macOS.
+
+### Build and C interface
+
+Build lime-core for macOS on arm64 and x86_64. Include both builds in the static XCFramework for Apple systems.
+
+The desktop session needs a plain C interface. Pass text as UTF-8 with explicit lengths. Use the same form for the converter and the merge.
+
+Today, the database and session parts compile only for Windows. See [the Windows-only parts](../README.md#what-is-windows-only).
 
 ### SQLite dictionaries
 
-Keep the full Windows Dayi table and its generated three-code shortcuts in the [`dayi` table in `lime.db`](LIME_CORE.md#dayi-table). This work is complete on the development branches. The table uses LIME’s `dayi` schema. DIME imports it one time and then answers the Dayi mapping lookups from it.
+On Windows, keep the full Dayi table and its generated three-code shortcuts in the [`dayi` table in `lime.db`](LIME_CORE.md#dayi-table). This work is complete on the development branches. The table uses LIME’s `dayi` schema. DIME imports it one time and then answers the Dayi mapping lookups from it.
 
 Use SQLite for runtime dictionary lookup. Accept CIN as an import and export format. Support [LIME’s portable dictionary format](https://github.com/lime-ime/limeime/blob/be9fa5adf4600e74829076775bfd1ed3b8d1eb41/docs/LIMEDB_SPEC.md) and verified legacy archives. Open the extracted SQLite database after validating its format and expected tables.
 
 - Read the `custom` mapping table or the legacy input-method table. Read `im` metadata for keys, radical labels, selection keys, and termination keys.
 - Preserve source order explicitly during import. Validate duplicate handling, custom table priority, short codes, character filters, and punctuation. Keep ranking rules separate from the database’s default row order.
 - Index exact codes, prefixes, and reverse lookups. Measure leading wildcards separately. Preserve DIME’s wildcard and literal punctuation semantics.
-- Verify redistribution rights for each dictionary. Keep Windows Table Text Service data on Windows. Provide an import path when a table cannot ship with macOS.
+- Verify redistribution rights for each dictionary. Keep Windows Table Text Service data on Windows. Provide an import path when a table cannot ship with LIME macOS.
+- LIME macOS can ship or offer the 大易 tables of LIME. The author of 大易 gave LIME a license. `LICENSE.md` of limeime names it. The Windows Dayi table stays on Windows.
 
 The inspected LIME `array.limedb` contained 32,850 mappings. DIME’s `Array.cin` contained the same mappings plus `hg8` → `㇯`. Candidate lists matched in source order for 29,494 of 29,495 codes. This comparison covers those two versions only.
 
@@ -325,7 +363,7 @@ Repeat these measurements with the Rust implementation, file-backed databases, c
 
 ### Rust and Swift responsibilities
 
-Keep the Rust engine independent of Windows and Apple headers. Expose a small C interface with explicit text lengths, memory ownership, and error results. Swift owns [InputMethodKit](https://developer.apple.com/documentation/inputmethodkit), application callbacks, candidate windows, and settings. Rust owns input rules and the desktop composition state.
+Keep the Rust engine independent of Windows and Apple headers. Expose a small plain C interface with UTF-8 text, explicit lengths, memory ownership, and error results. Swift owns [InputMethodKit](https://developer.apple.com/documentation/inputmethodkit), application callbacks, candidate windows, and settings. Rust owns input rules and the desktop composition state.
 
 - Give each document its own input state. Keep the current reading separate from converted text. For `天氣ㄊ`, switching to English commits only `天氣`.
 - Return explicit actions to update marked text, commit a prefix, cancel, or pass a key to the host. Record learning only after the host accepts the edit.
@@ -333,7 +371,7 @@ Keep the Rust engine independent of Windows and Apple headers. Expose a small C 
 - Distinguish input units, Rust byte offsets, and application UTF-16 ranges. For `天`, `𠀀`, and `氣象`, the cumulative UTF-16 offsets are 1, 3, and 5.
 - Preserve manual selection, contextual preselection, and smart selection. Compare character filtering with the Windows CP950 round-trip check.
 
-Use [SmartBuffer.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/SmartBuffer.h), [SmartSelection.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/SmartSelection.h), and [the smart selection design](https://github.com/jrywu/DIME/blob/master/docs/SMART_SELECTION.md) as behavioral references. Reuse the algorithms where appropriate. The macOS implementation does not require a preliminary rewrite of the Windows loader or dictionary parser.
+Use [SmartBuffer.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/SmartBuffer.h), [SmartSelection.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/SmartSelection.h), and [the smart selection design](https://github.com/jrywu/DIME/blob/master/docs/SMART_SELECTION.md) as behavioral references. Reuse the algorithms where appropriate. LIME macOS does not require a preliminary rewrite of the Windows loader or dictionary parser.
 
 ## 6. Delivery and acceptance
 
@@ -343,10 +381,10 @@ Use [SmartBuffer.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0
 | 1. Windows replacement | Run every existing test against Rust. Preserve Smart IM behavior and the legacy profile before changing storage or prediction. |
 | 2. Common database | Verify the rename of the DIME profile, fresh DIME initialization, and in-place LIME upgrades. Verify repeatable migration, download, import, updates, backup, restore, concurrent Windows clients, and iOS synchronization. |
 | 3. Associated phrases | Compare vocabulary completion and next-word prediction on copies of both products’ data. Verify custom order, fallback, and keyboard behavior. |
-| 4. macOS desktop port | Start with Array 30 in TextEdit. Add Array 40, Phonetic, Dayi, and custom tables. Exercise the Rust DBServer from Swift Settings. Compare complete input sequences with Windows. |
+| 4. LIME macOS desktop port | Start with Array 30 in TextEdit. Add Array 40, Phonetic, Dayi, and custom tables. Check the input method list, the switching shortcut, and reverse lookup. Exercise the Rust DBServer from Swift Settings. Compare complete input sequences with Windows. |
 | 5. Replace mobile search | Keep Java and Swift entry points as temporary adapters. Compare exact lookup, ordering, paging, LD, QP, and consumed key ranges. Measure new predictions separately. |
 
-The macOS port can proceed alongside mobile work once the query and session interfaces are stable. A mobile release is not a prerequisite. Keep the platform release schedules independent.
+The LIME macOS port can proceed alongside mobile work once the query and session interfaces are stable. A mobile release is not a prerequisite. Keep the platform release schedules independent.
 
 ### How to transfer ownership safely
 
@@ -381,4 +419,4 @@ Use temporary database copies. Only one implementation may commit text or update
 
 - Select the final table layout and synchronization key encoding after testing upgrades on both mobile platforms.
 - Set ranking weights and performance targets from baseline measurements. Decide how much historical learning can transfer without distorting frequency estimates.
-- Confirm which dictionary assets can ship with macOS. Review the macOS settings, installer, and release process separately.
+- Confirm which dictionary assets can ship with LIME macOS. Review its settings, installer, and release process separately.

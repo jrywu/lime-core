@@ -15,6 +15,7 @@ mod common;
 mod converter;
 #[cfg(windows)]
 mod dayi;
+#[cfg(windows)]
 mod dayi2;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;

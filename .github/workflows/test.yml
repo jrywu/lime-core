@@ -77,3 +77,29 @@ jobs:
           persist-credentials: false
       - name: Test the builder of the common database
         run: python tests/test_common_seed.py
+
+  # This job only checks that the library compiles. It does not link the library or run tests.
+  mobile:
+    name: Compile for ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android
+            target: aarch64-linux-android
+          - name: iOS
+            target: aarch64-apple-ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+          rustc --version
+      - name: Compile the library
+        run: cargo check --locked --target ${{ matrix.target }}
+      - name: Compile the library with all features
+        run: cargo check --locked --all-features --target ${{ matrix.target }}
