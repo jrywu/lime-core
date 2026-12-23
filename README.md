@@ -4,6 +4,8 @@ lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) 
 
 DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME does not use the core yet.
 
+LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
+
 This repository contains source code only. It contains no dictionary, language model, or other data file.
 
 ## Contents
@@ -158,7 +160,7 @@ git add .gitmodules <path>
 ## Documents
 
 - [lime-core for DIME and LIME](docs/LIME_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
-- [A shared Rust input engine for DIME and LIME](docs/DIME_LIME_MACOS_PORT.md) contains the plan for macOS, Android, and iOS.
+- [A shared Rust input engine for DIME and LIME](docs/LIME_MACOS_PORT.md) contains the plan for LIME macOS, Android, and iOS.
 
 These documents record the completed work and the plan for the remaining work.
 
