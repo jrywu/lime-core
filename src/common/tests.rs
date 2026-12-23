@@ -88,9 +88,10 @@ fn each_model_version_gets_the_tables() {
 #[test]
 fn another_version_of_the_table_cj_comes_without_a_new_model() {
     let files = Files::new(3);
+    run(&open(&files.seed), "UPDATE im SET desc='lime-core-cj-5-a' WHERE title='version'").unwrap();
     assert_eq!(files.upgrade(), Ok(true));
     run(&open(&files.live), "UPDATE cj SET score=3 WHERE word='冐'").unwrap();
-    for sql in ["UPDATE cj SET basescore=5 WHERE word='日'", "UPDATE im SET desc='cj-2' WHERE title='version'"] {
+    for sql in ["UPDATE cj SET basescore=5 WHERE word='日'", "UPDATE im SET desc='lime-core-cj-5-a-b' WHERE title='version'"] {
         run(&open(&files.seed), sql).unwrap();
     }
     assert_eq!(files.upgrade(), Ok(true));

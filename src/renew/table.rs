@@ -5,15 +5,19 @@
 //!
 //! Each part is one short transaction. After a stop, each row has its old or its new values, and `version` is still the
 //! old one. The next call finds the remaining differences.
-//! Only DIME calls this step. In a database of LIME, `cj` can be a table that the user selected.
+//! The step changes only a table that a supplied file of DIME gave: its version starts with `lime-core-cj-` and does not
+//! end with `-lime`, the mark of a download file of LIME. Any other `cj` is a table that the user selected. It stays as it
+//! is. The step never reads or writes `cj5`, `lime_cj`, and `lime_cj5`.
 use super::{PART, PAUSE, check_seed, pause_after, step};
 use crate::common::{self, attach_read_only, changed, count, run};
 use crate::sqlite::{Connection, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const DIFFERENT: &str = "SELECT count(*) FROM seed.im AS s JOIN main.im AS m ON m.code=s.code AND m.title=s.title
-    WHERE s.code='cj' AND s.title='version' AND s.desc IS NOT NULL AND m.desc IS NOT s.desc";
+/// More than one row for the version is not the form of a supplied table.
+const DIFFERENT: &str = "SELECT count(*)=1 AND min(m.desc GLOB 'lime-core-cj-*' AND m.desc NOT GLOB '*-lime') AND min(m.desc<>s.desc)
+    FROM main.im AS m, seed.im AS s WHERE m.code='cj' AND m.title='version' AND s.code='cj' AND s.title='version'
+    AND s.desc GLOB 'lime-core-cj-*' AND s.desc NOT GLOB '*-lime'";
 
 /// Open the database and attach the seed. Return `None` if there is nothing to do.
 fn open(path: &str, seed: &str, read_only: bool) -> Result<Option<Connection>> {
@@ -30,7 +34,8 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<Option<Connection>> {
             return Ok(None);
         }
     }
-    Ok((count(&db, DIFFERENT)? != 0).then_some(db))
+    // The result is NULL if a version is missing, and the number is then 0.
+    Ok((count(&db, DIFFERENT)? == 1).then_some(db))
 }
 
 /// The seed has another version of the table.
