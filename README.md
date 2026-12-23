@@ -40,6 +40,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
 | [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore, with the result of the restore safety test. |
 | [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | The plan for continuous input (LD) and Quick Phrase (QP). It is a discussion. |
+| [docs/LIME_LD_RESULTS.md](docs/LIME_LD_RESULTS.md) | The results of the search for LIME: differences, time, memory, and SQLite versions |
 | [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
 
 ## C interface
@@ -237,7 +238,7 @@ The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h`. The oldest SQLite that works is 3.25, and lime-core checks the version. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.

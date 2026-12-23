@@ -11,10 +11,10 @@ const ROW: i32 = 100;
 const DONE: i32 = 101;
 #[cfg(any(windows, feature = "continuous"))]
 const SQL_NULL: i32 = 5;
-/// The first version with each function that the statements use: UPSERT (3.24) and window functions (3.25).
-/// The statements use nothing that is newer than 3.35. iOS 15 has 3.36.
+/// The first version that works: before 3.34, `BEGIN IMMEDIATE` fails if an attached file is read-only.
+/// The statements use nothing that is newer than 3.35. iOS 16 has 3.39.
 #[cfg(any(not(windows), all(feature = "backup", feature = "continuous")))]
-pub const OLDEST: i32 = 3_025_000;
+pub const OLDEST: i32 = 3_034_000;
 /// The version of SQLite is lower than `OLDEST`. SQLite does not use this value.
 #[cfg(feature = "backup")]
 pub const OLD: i32 = -3;

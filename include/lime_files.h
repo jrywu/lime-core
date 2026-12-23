@@ -47,7 +47,7 @@ enum {
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
     LIME_OUTDATED = 20,        /* A restore or an import changed the generation, or the table changed. Not in this header. */
     LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
-    LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.25. */
+    LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. */
     LIME_INTERNAL = 100
 };
 

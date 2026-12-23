@@ -29,7 +29,7 @@ extern "C" {
 #endif
 
 /* The version of the SQLite library, for example 3051002. Call this function when LIME starts. LIME_OLD_SQLITE: the
- * version is older than 3.25, and lime-core cannot work. lime_ld_open makes the same check. `version` can be null. */
+ * version is older than 3.34, and lime-core cannot work. lime_ld_open makes the same check. `version` can be null. */
 LimeResult lime_sqlite_version(int32_t *version);
 
 typedef struct LimeLd LimeLd;             /* One session, for one table */
