@@ -26,7 +26,7 @@ DIME keeps Windows TSF, CIN and Windows Table Text Service (TTS) lookup, setting
 
 The Windows target is Windows 10 or later. DIME v1.3.730 is the last version that supports Windows 8. Making Rust the default is planned. DIME 2.0 installers always include the Rust session. The project build still defaults to C++ for comparison. The Rust session still uses the v3 model schema.
 
-The [file rename](#step-1-file-rename) is complete. The [Dayi table](#dayi-table) is complete on the development branches. The rest of the common LIME schema and [backup and restore](#backup-and-restore) are planned. The common schema must pass its own checks after the Windows replacement passes the v3 compatibility checks.
+The [file rename](#step-1-file-rename) is complete. The [Dayi table](#dayi-table) and the [backup and restore](#backup-and-restore) of DIME are complete on the development branches. The rest of the common LIME schema and the restore between DIME and LIME are planned. The common schema must pass its own checks after the Windows replacement passes the v3 compatibility checks.
 
 ### Open checks
 
@@ -186,7 +186,7 @@ Use LIME’s input-method database as the starting point. Add DIME’s language 
 
 Use the same workflow in Settings on Windows, macOS, Android, and iOS. Users can list, download, import, enable, update, export, and remove IM tables. They can edit personal entries, retain learning during replacement, back up a profile, restore it, and reset it. The Windows command line calls the same operations. Native clients handle presentation, file access, network transfer, and permissions.
 
-The installer or app bundle supplies a read-only seed. Each profile owns a writable working database. The two files serve different roles and use the same schema. On iOS, Settings owns cold and the keyboard owns hot. Both copies use that schema. Synchronization and process locks remain platform-specific. They do not change the meaning of an operation.
+The installer or app bundle supplies a read-only seed. Each profile owns a writable working database. The two files serve different roles and use the same schema. On iOS, Settings owns cold and the keyboard owns hot. Both copies use that schema. LIME can divide the tables between several live files. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#76-one-content-different-live-files). Synchronization and process locks remain platform-specific. They do not change the meaning of an operation.
 
 ### DIME 2.0 database
 
@@ -202,7 +202,7 @@ DIME uses `Phrase.db` until the rename succeeds. When both files exist, DIME use
 
 #### Step 2: common schema
 
-The common LIME schema is planned. Use the database format to identify a v3 file. The file name alone cannot identify the schema. The owner still needs to decide whether to keep or reset learned counts, corrections, and custom order from a v3 profile.
+The common LIME schema is planned. [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#7-common-database) defines its tables, its version numbers, and the upgrade. Use the database format to identify a v3 file. The file name alone cannot identify the schema. The upgrade keeps the learned counts, the corrections, and the custom order of a v3 profile.
 
 1. Verify compatibility with the v3 schema before changing the format.
 2. Under the profile lock, open the existing database or resume the pending change.
@@ -214,7 +214,7 @@ Step 1 always leaves an unused `Phrase.db` in place. If step 2 adds cleanup, wai
 
 #### Existing LIME profiles
 
-Upgrade LIME v105 in place under its existing `lime.db` name. Retain IM tables, `related` pairs, scores, and per-IM LD and QP preferences. Add `ngram`, model metadata, and missing maintenance tables. Do not count shortcut scores as independent word commits. Both products then use the same schema and upgrade procedure.
+Keep `lime.db` of LIME with the number 105. Retain IM tables, `related` pairs, scores, and per-IM LD and QP preferences. LIME keeps the supplied model and the learned `ngram` rows in two more files (**proposal**). One converter copies old phrase learning into `ngram`. It uses the largest score of each phrase, because shortcut scores are not independent word commits. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#9-converter-for-old-lime-learning).
 
 ### Dayi table
 
@@ -285,7 +285,7 @@ Existing Windows CIN loading and `Phrase.cin` synchronization are separate from 
 | Dictionary | One input method, table role, variant, and content revision | After installing or replacing that table |
 | Backup format | Archive layout and compatibility rules | When the archive contract changes |
 
-Record the content digest and supported reader versions with each release. Identify LIME v105 by its layout before interpreting version numbers. Assign a common format identifier and schema revision to the DIME seed and upgraded LIME profiles. Both products then follow one migration history.
+Record the content digest and supported reader versions with each release. Identify LIME v105 by its layout before interpreting version numbers. The common number is 105, and `ngram_schema` in `metadata` gives the version of the model tables (**proposal**). Both products then follow one migration history.
 
 ### Upgrade procedure
 
@@ -331,7 +331,7 @@ Provide the same DBServer operations to desktop settings, the Windows command li
 
 Include a manifest with format versions, content digests, included resources, and any exclusions. LIME restores must also recognize existing archives with `lime.db`, `preferences/lime_prefs.json`, and supported legacy preferences. Preserve the [iOS hot snapshot and restore protocol](DIME_LIME_MACOS_PORT.md#current-backup-and-restore-paths). Never substitute a stale cold copy when the keyboard cannot publish a backup.
 
-Restore into staging first. Validate archive paths, sizes, required entries, checksums, SQLite integrity, and supported versions. Upgrade older data in staging. Reuse the replacement and recovery procedure above. Restore recorded counts exactly. Never add them to the current counts. Separate database success from preference or notification failures so retries cannot repeat a restore.
+Restore into staging first. Validate archive paths, sizes, required entries, checksums, SQLite integrity, and supported versions. Upgrade older data in staging. Reuse the replacement and recovery procedure above. A restore inside one product restores the recorded counts exactly. A restore between DIME and LIME keeps the larger count (**proposal**). Never add counts to the current counts. Separate database success from preference or notification failures so retries cannot repeat a restore.
 
 On iOS, publish a fresh restore epoch and rebuild hot from the restored cold database. Discard obsolete delivery records. A routine model update must preserve pending learning and must not trigger a factory reset.
 

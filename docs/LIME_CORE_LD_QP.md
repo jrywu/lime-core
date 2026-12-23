@@ -339,7 +339,8 @@ Rules for design B (**proposal**):
 2. If the full input is a code of the table, the rows of the table come first, in the order of the table. This keeps a user's own order, custom phrases, and rows that LIME learned.
 3. Results from the model follow. The core removes duplicates.
 4. For an input that is longer than one code and has no table row, the results of the model come first.
-5. LIME counts for learned rows stay in the table. The core does not copy them to the model, because one use can raise several rows.
+5. The counts of learned rows stay in the table. One converter also copies them to the model (**decided** on 2026-12-23). It takes the largest score of each phrase, because one use can raise several rows. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#9-converter-for-old-lime-learning).
+6. If the core can derive the code of a row and also finds the phrase, the phrase uses the position from the core. No row is skipped or deleted in the next release. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#10-phrase-rows-after-the-conversion).
 
 ### 5.3 What a user would lose without the phrase rows
 
@@ -563,7 +564,7 @@ The store of DIME already has the model, the transitions, and the reading rows. 
 LIME uses the session instead of the search code in both `SearchServer` classes. LIME needs these things first:
 
 1. A SQLite provider for Android and iOS. `src/sqlite.rs` works only on Windows today.
-2. The table `ngram` in `lime.db`. The v105 database has no model.
+2. The table `ngram`. The v105 database has no model. LIME can keep it in separate files. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#76-one-content-different-live-files).
 3. The outbox type of section 5.7 on iOS.
 
 The size changes like this: `phonetic` (2.0 MB) and the model (16.2 MB) replace `phoneticcomplete` (7.4 MB). As compressed files, they are 0.6 MB, 6.1 MB, and 3.1 MB. A model with only phrases and readings takes 9.5 MB, but 你好 then loses its transition.
@@ -819,7 +820,7 @@ The owner decided for design B. **Recommendations for the details (proposal):**
 
 ## 11. Steps
 
-These steps apply only after the owner approves the start of engine work. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
+These steps apply only after the owner approves the start of engine work. The next LIME release needs steps 3 to 9 and 13 to 15 for `phonetic`. See [LIME_CORE_DBSERVER.md](LIME_CORE_DBSERVER.md#105-dependency). No step contains LD for 倉頡 yet. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
 
 | Step | Content | Test | Depends on | Waits for the LIME fixes |
 |---|---|---|---|---|
@@ -835,7 +836,7 @@ These steps apply only after the owner approves the start of engine work. Phonet
 | 10 | 連打快拼 in DIME for phonetic | DIME test suite, 智慧選字 unchanged | 7 to 9 | Yes, through step 7 |
 | 11 | LD for Dayi, and then for Array with short codes | New cases for short codes and for a CIN file | 5, 7, 8 | Yes, through step 7 |
 | 12 | Dayi 二碼模式, with the engine of 智慧選字 | The tests of LIME_CORE_DAYI2.md, section 6 | The values in `code3r` | No |
-| 13 | SQLite provider for Android and iOS. `ngram` in the LIME database. | The same cases on each platform | 6 | No |
+| 13 | SQLite provider for Android and iOS. `ngram` in the files of LIME. | The same cases on each platform | 6 | No |
 | 14 | LIME Android behind a switch | LIME tests, count of taps | 8, 9, 13 | Yes |
 | 15 | LIME iOS with the outbox | Hot and cold tests, with and without Full Access. The cases must run on iOS first. | 14 | Yes |
 

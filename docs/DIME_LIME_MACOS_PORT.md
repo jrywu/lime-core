@@ -107,7 +107,7 @@ Measure the first suggestion hit rate, the first-page hit rate, and the 95th per
 
 ## 3. Common DIME and LIME user database
 
-Keep LIME’s IM tables and legacy `related` associations alongside DIME’s `ngram` model in one `lime.db` per owner. DIME adds the IM tables to its existing model database. LIME adds the model tables to its existing IM database. Both products use the same operations for downloads, imports, upgrades, edits, backup, restore, and reset.
+Keep LIME’s IM tables and legacy `related` associations alongside DIME’s `ngram` model. DIME keeps all tables in one `lime.db`. LIME can keep the model and the learning in separate files. See [the common database](LIME_CORE_DBSERVER.md#7-common-database). DIME adds the IM tables to its existing model database. LIME adds the same model tables to its data. Both products use the same operations for downloads, imports, upgrades, edits, backup, restore, and reset.
 
 ### Model compatibility
 
@@ -149,7 +149,7 @@ Use one learning policy and one transaction for each confirmed action. Language 
 
 For example, learning `半導體` in Dayi can improve phrase predictions in Array and Phonetic. Dayi key preferences must stay local to Dayi.
 
-Existing LIME scores cannot reconstruct every commit. One action can update a mapping, a related pair, and two phonetic shortcuts. Adding those scores would count the same evidence several times. Preserve source scores by input method. Import validated vocabulary separately. Defer conversion of historical frequencies until a replay test supports the weighting rule.
+Existing LIME scores cannot reconstruct every commit. One action can update a mapping, a related pair, and two phonetic shortcuts. Adding those scores would count the same evidence several times. Preserve source scores by input method. Import validated vocabulary separately. The owner decided on 2026-12-23 to convert old phrase learning with the largest score of each phrase. See [the converter](LIME_CORE_DBSERVER.md#9-converter-for-old-lime-learning). A replay test must still check the weight of these counts.
 
 Make migration repeatable. Record the source revision and migration state in the same transaction as the imported data. Retain a rollback copy. Stop duplicate writes when the new learning path takes over. Preserve the distinction between recording scores and using them for sorting. Respect learning settings and exclude protected fields.
 
@@ -226,7 +226,7 @@ Use ordinary transactions and targeted cache invalidation for individual edits. 
 
 | Operation | What it preserves | Effect on restore |
 |---|---|---|
-| Full application backup | A consistent `lime.db` snapshot with installed tables, the integrated model, personal data, and permitted preference files | Replace the destination data. Do not add the backup’s scores to current scores. |
+| Full application backup | A consistent `lime.db` snapshot with installed tables, the integrated model, personal data, and permitted preference files | Inside one product, replace the destination data. Between DIME and LIME, merge the data with the larger score (**proposal**). Do not add the backup’s scores to current scores. |
 | Per-IM learning backup | Selected codes, words, and learned scores for one IM during removal or replacement | Reapply eligible preferences to that IM once. Leave global language learning unchanged. |
 | Dictionary exchange | One IM and its metadata, or the legacy association list, in the supported exchange format | Import only the requested data. Keep other IMs, internal model records, and synchronization state intact. |
 
