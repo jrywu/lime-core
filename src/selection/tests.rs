@@ -155,13 +155,13 @@ fn learning_does_not_cross_a_boundary() {
         for u in &mut units {
             (u.locked, u.span, u.key) = (true, 1, &key);
         }
-        assert!(corrections(&units, false).is_empty());
-        context_choices(&units, false, None)
+        (corrections(&units, false), context_choices(&units, false, None))
     };
-    assert_eq!(learned(&text), [(wide("*k k"), wide("甲丁")), (wide("@k k"), wide("甲丁"))]);
+    // The user selected both characters, so the phrase has no keys.
+    assert_eq!(learned(&text), (vec![wide("甲丁")], vec![(wide("@k k"), wide("甲丁"))]));
     text.boundary[0] = true;
-    // The selection of each character has already taught its own code.
-    assert_eq!(learned(&text), [(wide("甲"), wide("@k:丁"))]);
+    // The selection of each character has already taught its own code. All modes share the pair.
+    assert_eq!(learned(&text), (vec![], vec![(wide("甲"), wide("丁")), (wide("甲"), wide("@k:丁"))]));
 }
 
 impl Dictionary for Model {
@@ -191,9 +191,17 @@ impl Learning {
     }
     /// The result, with the choice of the user for some units. The two rows of the text are units.
     fn best(&mut self, two_key: bool) -> String {
+        self.graph(two_key).0
+    }
+    fn graph(&mut self, two_key: bool) -> (String, Graph) {
+        // 智慧選字 has the full codes as its keys.
+        let keys = if two_key { KEYS } else { ["f1", "f2"] };
+        self.graph_of(two_key, keys)
+    }
+    fn graph_of(&mut self, two_key: bool, keys: [&str; 2]) -> (String, Graph) {
         self.model.begin().unwrap();
         let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
-        let keys = KEYS.map(wide);
+        let keys = keys.map(wide);
         let units: Vec<_> = (0..2)
             .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][0], key: &keys[i], two_key, ..Default::default() })
             .collect();
@@ -204,7 +212,33 @@ impl Learning {
         for choice in graph.choices() {
             result[choice.position] = choice.selected as usize;
         }
-        (0..2).map(|i| CHOICES[i].chars().nth(result[i]).unwrap()).collect()
+        ((0..2).map(|i| CHOICES[i].chars().nth(result[i]).unwrap()).collect(), graph)
+    }
+    /// The user selects a part of the text. `sent` is false if the text ends without Enter.
+    fn pick(&mut self, text: &str, start: usize, span: usize, two_key: bool, sent: bool) {
+        let graph = self.graph(two_key).1;
+        let values: Vec<_> = text.chars().map(|c| wide(&c.to_string())).collect();
+        let keys = if two_key { KEYS } else { ["f1", "f2"] }.map(wide);
+        let units: Vec<_> = (0..2)
+            .map(|i| Unit {
+                value: &values[i], key: &keys[i], two_key, end: i == 1, locked: (start..start + span).contains(&i),
+                span: if i == start { span } else { 0 }, ..Default::default()
+            })
+            .collect();
+        let mut save = |words: Vec<Word>, pairs: Vec<(Word, Word)>| {
+            let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
+            if !rows.is_empty() {
+                self.model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+            }
+        };
+        if two_key {
+            save(vec![], selection_choices(&units, start, Some(&graph)));
+        }
+        if sent {
+            let mut pairs = context_choices(&units, false, None);
+            pairs.extend(accepted_choices(&units));
+            save(corrections(&units, false), pairs);
+        }
     }
     fn learn(&mut self, text: &str, locked: &[usize], op: impl Fn(&[Unit]) -> Vec<(Word, Word)>) {
         let values: Vec<_> = text.chars().map(|c| wide(&c.to_string())).collect();
@@ -221,8 +255,8 @@ impl Learning {
     }
     /// The user selects one character and presses Enter.
     fn select(&mut self, text: &str, index: usize) {
-        self.learn(text, &[index], |u| selection_choices(u, index));
-        // The first list has the words of all modes. It must be empty.
+        self.learn(text, &[index], |u| selection_choices(u, index, None));
+        // One selected character with its neighbor is not a phrase for all modes. The first list is empty.
         self.learn(text, &[index], |u| corrections(u, false).into_iter().map(|w| (vec![], w)).chain(context_choices(u, false, None)).collect());
     }
     fn rows(&mut self) -> Vec<String> {
@@ -261,7 +295,7 @@ fn sent_text_has_less_effect_than_a_selection() {
     let accepted = db.best(true);
     // The accepted rows have no effect on the other modes, also if they use the same keys.
     assert_eq!(db.best(false), "甲丙");
-    db.learn("甲丙", &[0], |u| selection_choices(u, 0));
+    db.learn("甲丙", &[0], |u| selection_choices(u, 0, None));
     assert_eq!(db.best(true), "甲丙");
     // Text that the user sends later does not win against the selection of the same keys.
     let mut db = Learning::new();
@@ -278,9 +312,9 @@ fn sent_text_has_less_effect_than_a_selection() {
 fn a_selection_forgets_only_different_characters() {
     let mut db = Learning::new();
     db.learn("甲丙", &[], accepted_choices);
-    db.learn("甲丁", &[1], |u| selection_choices(u, 1));
+    db.learn("甲丁", &[1], |u| selection_choices(u, 1, None));
     db.learn("甲丁", &[], |_| vec![(wide("@#e/k1 #e/k2"), wide("甲丁")), (wide("@#e/k1 #e/k9"), wide("甲丙")), (wide("@k1"), wide("甲"))]);
-    db.learn("乙丁", &[0], |u| selection_choices(u, 0));
+    db.learn("乙丁", &[0], |u| selection_choices(u, 0, None));
     assert_eq!(db.rows(), ["@#e/k1 #e/k9=甲丙:1", "@#e/k1=乙:1", "@#e/k2=丁:1", "@k1=甲:1"]);
 }
 
@@ -292,6 +326,99 @@ fn a_new_selection_replaces_the_corrected_phrase() {
     db.select("甲丙", 0);
     assert_eq!(db.rows(), ["*#e/k1 #e/k2=甲丙:1", "@#e/k1=甲:1"]);
     assert_eq!(db.best(true), "甲丙");
+}
+
+#[test]
+fn a_selected_phrase_of_the_two_key_mode_is_for_all_modes() {
+    let mut db = Learning::new();
+    assert_eq!((db.best(true), db.best(false)), ("甲丙".into(), "甲丙".into()));
+    db.pick("乙丙", 0, 2, true, true);
+    // One selection is one use. The row with the keys is only the choice for this code.
+    assert_eq!(db.rows(), ["=乙丙:1", "@#e/k1 #e/k2=乙丙:1"]);
+    assert_eq!((db.best(true), db.best(false)), ("乙丙".into(), "乙丙".into()));
+    // The other direction, from 智慧選字
+    let mut db = Learning::new();
+    db.pick("乙丙", 0, 2, false, true);
+    assert_eq!(db.rows(), ["=乙丙:1", "@f1 f2=乙丙:1"]);
+    assert_eq!((db.best(true), db.best(false)), ("乙丙".into(), "乙丙".into()));
+    // Text without a selection, and one selected character, do not change 智慧選字.
+    let mut db = Learning::new();
+    for _ in 0..50 {
+        db.learn("乙丙", &[], accepted_choices);
+    }
+    db.pick("乙丙", 0, 1, true, true);
+    assert_eq!(db.best(true), "乙丙");
+    assert_eq!(db.best(false), "甲丙");
+    assert!(db.rows().iter().all(|row| row.contains("#e/")), "{:?}", db.rows());
+}
+
+#[test]
+fn shared_and_tagged_uses_do_not_add_up() {
+    let value = |rows: &[(&str, &str)]| {
+        let mut db = Learning::new();
+        db.learn("乙丙", &[], |_| rows.iter().map(|(c, w)| (wide(c), wide(w))).collect());
+        let graph = db.graph(true).1;
+        graph.layers[1].paths.iter().filter(|p| p.word == wide("乙丙")).map(|p| p.score).fold(f64::MIN, f64::max)
+    };
+    let shared = value(&[("", "乙丙")]);
+    assert_eq!(value(&[("*#e/k1 #e/k2", "乙丙")]), shared); // An old row of the trial
+    assert_eq!(value(&[("", "乙丙"), ("*#e/k1 #e/k2", "乙丙")]), shared);
+    assert_eq!(value(&[("", "乙丙"), ("+#e/k1 #e/k2", "乙丙")]), shared);
+    assert!(value(&[("", "乙丙"), ("", "乙丙")]) > shared); // Two selections
+    assert!(value(&[("+#e/k1 #e/k2", "乙丙")]) < shared);
+}
+
+#[test]
+fn a_correction_in_the_two_key_mode_replaces_a_shared_phrase() {
+    for (picks, two_key) in [(1, true), (5, true), (1, false), (5, false)] {
+        for (start, span) in [(0, 1), (0, 2)] {
+            let mut db = Learning::new();
+            for _ in 0..picks {
+                db.pick("甲丙", 0, 2, two_key, true);
+            }
+            assert_eq!(db.best(true), "甲丙");
+            db.pick("乙丙", start, span, true, true);
+            assert_eq!(db.best(true), "乙丙", "{picks} {two_key} {span}");
+            // The shared row keeps its uses. One selected character does not change 智慧選字.
+            assert!(db.rows().contains(&format!("=甲丙:{picks}")));
+            assert!(db.rows().contains(&format!("!#e/k1 #e/k2=甲丙:{picks}")));
+            if span == 1 || picks > 1 {
+                assert_eq!(db.best(false), "甲丙");
+            }
+            // A new selection of the first phrase counts again, in each mode.
+            for again in [true, false] {
+                db.pick("甲丙", 0, 2, again, true);
+                // A phrase that the user selected for this code stays the choice for the code.
+                assert_eq!(db.best(true), if again || span == 1 { "甲丙" } else { "乙丙" });
+                db.pick("乙丙", start, span, true, true);
+                assert_eq!(db.best(true), "乙丙");
+            }
+        }
+    }
+    // The selection has its effect before Enter. A phrase that nobody selected gives no row.
+    let mut db = Learning::new();
+    db.pick("乙丙", 0, 1, true, false);
+    assert_eq!(db.rows(), ["@#e/k1=乙:1"]);
+    let mut db = Learning::new();
+    db.pick("甲丙", 0, 2, false, true);
+    db.pick("乙丙", 0, 1, true, false);
+    assert_eq!(db.rows(), ["!#e/k1 #e/k2=甲丙:1", "=甲丙:1", "@#e/k1=乙:1", "@f1 f2=甲丙:1"]);
+}
+
+#[test]
+fn a_choice_for_the_keys_has_priority_over_a_shared_pair() {
+    let row = |c: &str, w: &str| (wide(c), wide(w));
+    for (two_key, keys) in [(true, KEYS), (false, ["f1", "f2"])] {
+        let mut db = Learning::new();
+        let own = |word: &str| row("甲", &format!("@{}:{word}", keys[1]));
+        db.learn("甲丁", &[], |_| vec![row("甲", "丁"); 3]);
+        assert_eq!(db.best(two_key), "甲丁");
+        // A later correction in this mode
+        db.learn("甲丙", &[], |_| vec![own("丙")]);
+        assert_eq!(db.best(two_key), "甲丙");
+        db.learn("甲丁", &[], |_| vec![own("丁")]);
+        assert_eq!(db.best(two_key), "甲丁");
+    }
 }
 
 #[test]
@@ -312,7 +439,8 @@ fn corrected_phrases_of_the_two_key_mode_have_their_own_keys() {
             .collect();
         (corrections(&units, false).len(), own)
     };
-    assert_eq!(rows(&[(0, 2), (1, 0)], true), (0, vec!["*#e/a #e/b甲乙".to_string()])); // A selected phrase
+    assert_eq!(rows(&[(0, 2), (1, 0)], true), (1, vec![])); // A selected phrase is for all modes.
+    assert_eq!(rows(&[(0, 1), (1, 1)], true), (1, vec![])); // The user selected both characters.
     assert_eq!(rows(&[(1, 1)], true), (0, vec!["*#e/a #e/b甲乙".to_string()])); // A character with its neighbor
     assert_eq!(rows(&[(3, 1)], true), (0, vec![])); // A mark is not a neighbor.
     assert_eq!(rows(&[(1, 1)], false), (1, vec![]));
