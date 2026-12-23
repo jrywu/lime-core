@@ -19,6 +19,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the score of a selected row |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
+| [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
 | [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
 | [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The C interface with file paths for LIME, and its progress and cancellation (feature `backup`) |
 | [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds, and their C interface for LIME |
@@ -129,6 +130,20 @@ A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of 
 
 `lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. These functions accept each phrase of the list, also a phrase of an earlier version with one character or with punctuation. In the two-key mode, one newer correction of the same keys wins against an added phrase. The row then has the mark -3. The list still has the phrase, but the graph does not see it until the user selects or adds it again. A merge keeps a phrase that was added on one side.
 
+`Model::learn` clears the uses of the other words with the same keys. Thus the keys of each table start with their own prefix:
+
+| Table of LIME | Method of DIME | Prefix |
+|---|---|---|
+| `phonetic` | `Phonetic` | None |
+| `dayi` | `Dayi` | `#d/` |
+| `dayi_two_key`, the two-key mode of `dayi` | `DayiTwoKey` | `#e/` |
+| `array` | `Array` | `#a/` |
+| `cj` | `Cangjie` | `#c/` |
+| `custom` | `Other`, the own table of the user | `#g/` |
+| Each other table, for example `cj5` | None | `#`, the name, and `/`, for example `#cj5/` |
+
+The functions of [lime_phrases.h](include/lime_phrases.h) take the name of the table, and the list gives it back. They accept only the known names. They refuse a key with the prefix of another table. A merge, a backup, and the list keep the rows with an unknown prefix. The list gives an empty name for them. The converter for old LIME learning writes rows without keys, so these rows have no prefix.
+
 ### Safety backups
 
 Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
@@ -175,6 +190,13 @@ The safety test with a complete database is not in the default run. Set `LIME_TE
 ```powershell
 $env:LIME_TEST_SEED = '<path>'
 cargo test --release --features backup safety_with_the_supplied_database -- --ignored --nocapture
+```
+
+[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. LIME can use this file for tests on GitHub. After a change in the script, make the file again:
+
+```powershell
+python scripts\build_artificial_model.py
+python tests\test_artificial_model.py
 ```
 
 The tests create their SQLite databases in the temporary directory and remove them. They need `winsqlite3.dll`, which is a part of Windows 10 and later.

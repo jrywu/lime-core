@@ -60,7 +60,8 @@ PhraseState lime_model_phrase_remove(Model*, PhraseMethod, const Pair* units, si
 PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, size_t count);
 // List all added phrases, sorted by their keys. If the number of keys and characters differs, the phrase is one unit
 // with all keys and the complete text. The keys have their prefixes, and the other functions accept
-// these units again. The method is that of the first unit. Returns 0 after a failure. The visitor must not throw.
+// these units again. The method is that of the first unit. LIME has more prefixes, for example "#cj5/". The method of
+// such a phrase is Phonetic, and its keys show the prefix. Returns 0 after a failure. The visitor must not throw.
 typedef void (*PhraseVisit)(void* context, PhraseMethod, PhraseState, const Pair* units, size_t count);
 int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 // The first wordCount pairs are words without a context. A pair with the context "^#c/" and a code of the table cj is

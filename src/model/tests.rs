@@ -272,3 +272,40 @@ fn added_phrases_keep_their_mark() {
     assert_eq!(reader.change_phrase(&phrase, Change::Add, 0, ANY_GENERATION), Err(8));
     assert_eq!(reader.change_phrase(&phrase, Change::Remove, 0, ANY_GENERATION), Err(8));
 }
+
+/// `learn` clears the uses of the other words with the same keys. Each table of LIME thus has its own prefix.
+#[cfg(feature = "backup")]
+#[test]
+fn learning_in_one_table_does_not_change_another_table() {
+    use crate::phrases::{Change, Phrase, State, Table};
+    let tmp = Fixture::new();
+    let mut model = Model::open(&tmp.database("live.db"), "", false, false).unwrap();
+    let tables = [("cj5", "#cj5/"), ("scj", "#scj/"), ("cj", "#c/"), ("cj4", "#cj4/"), ("array", "#a/"), ("array10", "#array10/"),
+        ("imtable2", "#imtable2/"), ("imtable10", "#imtable10/"), ("custom", "#g/"), ("phonetic", "")];
+    let keys = |prefix: &str| wide(&format!("@{prefix}ab"));
+    let two = |prefix: &str| wide(&format!("@{prefix}ab {prefix}c"));
+    let units = [("ab".to_string(), "明".to_string()), ("c".to_string(), "日".to_string())];
+    let words = ["明", "名", "鳴"];
+    for (i, (name, prefix)) in tables.iter().enumerate() {
+        // An added phrase and a learned phrase have the same keys.
+        let phrase = Phrase::new_in(Table::named(name).unwrap(), &units).unwrap();
+        assert_eq!(model.change_phrase(&phrase, Change::Add, 0, ANY_GENERATION), Ok(State::None), "{name}");
+        model.learn(&[(&keys(prefix), &wide(words[i % 3])), (&two(prefix), &wide("明日"))], 0, ANY_GENERATION).unwrap();
+    }
+    let uses = |model: &mut Model, prefix: &str| -> Vec<(String, i32)> {
+        let rows = model.scan(&keys(prefix), &[]).unwrap().into_iter();
+        rows.filter(|row| row.1.uses != 0).map(|(word, e)| (String::from_utf16(&word).unwrap(), e.uses)).collect()
+    };
+    for (i, (name, prefix)) in tables.iter().enumerate() {
+        assert_eq!(uses(&mut model, prefix), [(words[i % 3].to_string(), 1)], "{name}");
+        assert_eq!(model.scan(&two(prefix), &[]).unwrap(), [(wide("明日"), Entry { base: -100.0, uses: 1, order: -1 })], "{name}");
+    }
+    // Another word for the same keys of cj5 replaces only the word of cj5.
+    model.learn(&[(&keys("#cj5/"), &wide("鳴")), (&two("#cj5/"), &wide("鳴日"))], 0, ANY_GENERATION).unwrap();
+    for (i, (name, prefix)) in tables.iter().enumerate() {
+        let word = if *name == "cj5" { "鳴" } else { words[i % 3] };
+        assert_eq!(uses(&mut model, prefix), [(word.to_string(), 1)], "{name}");
+        let phrase = Phrase::stored_in(Table::named(name), &units).unwrap();
+        assert_eq!(phrase.state(&mut model.db), Ok(State::Added), "{name}");
+    }
+}

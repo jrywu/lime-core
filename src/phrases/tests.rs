@@ -239,3 +239,56 @@ fn one_counted_use_and_its_undo() {
     }
     assert_eq!(weather().change(&mut db, Change::Add, 2, ANY_GENERATION), Err(MISUSE));
 }
+
+#[cfg(feature = "backup")]
+#[test]
+fn a_prefix_belongs_to_one_table() {
+    let mut prefixes: Vec<_> = Table::all().map(Table::prefix).collect();
+    for table in Table::all() {
+        assert_eq!(Table::named(table.name()), Some(table));
+        assert_eq!(Table::of(&format!("{}ab", table.prefix())), Some(table));
+        assert_eq!(Table::of(&table.prefix()), Some(table));
+    }
+    prefixes.sort();
+    prefixes.dedup();
+    assert_eq!(prefixes.len(), TABLES.len() + 1);
+    for name in ["", "cj6", "CJ5", "cj5 ", "#cj5/", "imtable1", "imtable11", "related", "keyboard", "other"] {
+        assert_eq!(Table::named(name), None, "{name}");
+    }
+    // Only the prefix of the list is correct for these tables, and other prefixes are from a later version.
+    for key in ["#cj/a", "#dayi/a", "#phonetic/a", "#custom/a", "#cj6/a", "#cj50/a", "#x/"] {
+        assert_eq!(Table::of(key), None, "{key}");
+    }
+    for key in ["", "#", "#/", "#/a", "a#c/", "/", "cj5/a", "# /a", "#C/a"] {
+        assert_eq!(Table::of(key).map(Table::name), Some("phonetic"), "{key}");
+    }
+}
+
+/// The keys of the tables cj, cj4, and cj5 never mix, and DIME sees the own names of LIME as they are.
+#[cfg(feature = "backup")]
+#[test]
+fn a_table_refuses_the_keys_of_another_table() {
+    let make = |name: &str, key: &str| Phrase::new_in(Table::named(name).unwrap(), &units(&[(key, "明"), ("b", "日")]));
+    let first = |name: &str, key: &str| make(name, key).map(|p| String::from_utf16(&p.contexts[0]).unwrap());
+    let tables = [("cj", "#c/"), ("cj4", "#cj4/"), ("cj5", "#cj5/"), ("custom", "#g/"), ("phonetic", ""), ("dayi_two_key", "#e/")];
+    for (name, prefix) in tables {
+        assert_eq!(first(name, "A;"), Some(format!("@{prefix}a; {prefix}b")));
+        for (other, start) in tables {
+            let expected = (other == name || start.is_empty()).then(|| format!("@{prefix}a {prefix}b"));
+            assert_eq!(first(name, &format!("{start}A")), expected, "{name} {other}");
+            // Each function for a phrase in the file has the same rule.
+            let keys = units(&[(&format!("{start}a"), "明"), (&format!("{start}b"), "日")]);
+            let found = Phrase::stored_in(Table::named(name), &keys);
+            assert_eq!(found.is_some(), other == name || start.is_empty(), "{name} {other}");
+        }
+        assert_eq!((make(name, &format!("{prefix}#later/a")).is_some(), make(name, prefix)), (!prefix.is_empty(), None));
+    }
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    change(&mut db, &make("cj5", "a").unwrap(), Change::Add);
+    let found = list(&mut db).unwrap();
+    assert_eq!(found, [Listed { method: Method::Phonetic, units: units(&[("#cj5/a", "明"), ("#cj5/b", "日")]) }]);
+    // DIME can remove the phrase with the method and the units of its list.
+    let phrase = Phrase::stored(found[0].method, &found[0].units).unwrap();
+    assert_eq!(change(&mut db, &phrase, Change::Remove), State::Added);
+}

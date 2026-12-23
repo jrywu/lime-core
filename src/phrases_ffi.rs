@@ -5,7 +5,7 @@ use crate::check::text;
 use crate::common;
 use crate::failure::{Code, Failure, Result, fail};
 use crate::lime_files::{FileResult, INTERNAL, Utf8};
-use crate::phrases::{self, Change, Method, Phrase, State};
+use crate::phrases::{self, Change, Phrase, State, Table};
 use crate::sqlite::Connection;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -16,7 +16,7 @@ pub struct Unit {
     character: Utf8,
 }
 
-type Visit = unsafe extern "C" fn(*mut c_void, i32, i32, *const Unit, usize);
+type Visit = unsafe extern "C" fn(*mut c_void, Utf8, i32, *const Unit, usize);
 
 fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
     match catch_unwind(AssertUnwindSafe(work)) {
@@ -34,9 +34,10 @@ fn open(path: Utf8, read_only: bool) -> Result<Connection> {
 }
 
 /// A new phrase, or a phrase that can be in the file.
-type Make = fn(Method, &[(String, String)]) -> Option<Phrase>;
+type Make = fn(Option<Table>, &[(String, String)]) -> Option<Phrase>;
 
-unsafe fn phrase(make: Make, method: i32, units: *const Unit, count: usize) -> Result<Phrase> {
+/// An empty name is for a phrase of the list with an unknown prefix.
+unsafe fn phrase(make: Make, table: Utf8, units: *const Unit, count: usize) -> Result<Phrase> {
     let read = || {
         // The limit protects the read of the array.
         if units.is_null() || count > phrases::UNITS {
@@ -47,7 +48,8 @@ unsafe fn phrase(make: Make, method: i32, units: *const Unit, count: usize) -> R
         let key = |key: &Utf8| if key.is_empty() { Ok(String::new()) } else { key.text("key").map(String::from) };
         let units: Result<Vec<_>> =
             units.iter().map(|u| Ok((key(&u.key)?, u.character.text("character")?.to_string()))).collect();
-        make(Method::from_number(method)?, &units.ok()?)
+        let table = if table.is_empty() { None } else { Some(Table::named(table.text("table").ok()?)?) };
+        make(table, &units.ok()?)
     };
     read().map_or_else(|| fail(Code::Argument, "phrase"), Ok)
 }
@@ -59,11 +61,11 @@ unsafe fn write(output: *mut i32, value: i32) {
 }
 
 unsafe fn change(
-    learning: Utf8, method: i32, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
 ) -> FileResult {
     run(|| {
-        let make = if change == Change::Add { Phrase::new } else { Phrase::stored };
-        let phrase = unsafe { phrase(make, method, units, count) }?;
+        let make: Make = if change == Change::Add { |table, units| Phrase::new_in(table?, units) } else { Phrase::stored_in };
+        let phrase = unsafe { phrase(make, table, units, count) }?;
         let mut db = open(learning, false)?;
         let state = phrase.change(&mut db, change, options, generation)?;
         db.close()?;
@@ -74,24 +76,24 @@ unsafe fn change(
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_phrase_add(
-    learning: Utf8, method: i32, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { change(learning, method, units, count, options, generation, before, Change::Add) }
+    unsafe { change(learning, table, units, count, options, generation, before, Change::Add) }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_phrase_remove(
-    learning: Utf8, method: i32, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { change(learning, method, units, count, options, generation, before, Change::Remove) }
+    unsafe { change(learning, table, units, count, options, generation, before, Change::Remove) }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_phrase_state(
-    learning: Utf8, method: i32, units: *const Unit, count: usize, state: *mut i32,
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, state: *mut i32,
 ) -> FileResult {
     run(|| {
-        let phrase = unsafe { phrase(Phrase::stored, method, units, count) }?;
+        let phrase = unsafe { phrase(Phrase::stored_in, table, units, count) }?;
         let found = phrase.state(&mut open(learning, true)?)?;
         unsafe { write(state, found as i32) };
         Ok(())
@@ -106,7 +108,8 @@ unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Visit, context: *mu
         for phrase in &phrases {
             let units: Vec<_> =
                 phrase.units.iter().map(|(key, ch)| Unit { key: Utf8::view(key), character: Utf8::view(ch) }).collect();
-            unsafe { visit(context, phrase.method as i32, State::Added as i32, units.as_ptr(), units.len()) };
+            let table = phrase.units.first().and_then(|(key, _)| Table::of(key)).map_or("", Table::name);
+            unsafe { visit(context, Utf8::view(table), State::Added as i32, units.as_ptr(), units.len()) };
         }
         Ok(())
     })

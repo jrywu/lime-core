@@ -878,3 +878,42 @@ fn errors_have_stable_codes() {
     fs::write(f.path("lime.db"), vec![7; 5000]).unwrap();
     assert_eq!(f.convert(&mut Seen::default()), FileResult { code: 6, sqlite: 26 });
 }
+
+/// The package of LIME has the learning of all tables, also of a table that this version does not know.
+#[test]
+fn a_backup_keeps_unknown_prefixes() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let rows = "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#cj5/a','明',2,NULL),('@#later9/a #later9/b','明日',3,-1)";
+    sql_run(&f.open("learning.db"), rows).unwrap();
+    let none = Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe {
+        lime_package_write(p("lime.db"), p("learning.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
+    });
+    assert_eq!(result, OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let path = Manifest::read(&reader).unwrap().files.into_iter().find(|x| x.role == "learning").unwrap().path;
+    let entry = reader.entries.iter().find(|e| e.name == path).unwrap();
+    reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
+    let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
+    let found = crate::fixture::rows(&f.open("copy.db"), query);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#later9/a #later9/b|明日|3|-1"]);
+}
+
+/// The artificial model works as the supplied file of a LIME database with a model.
+#[test]
+fn the_artificial_model_is_a_supplied_model() {
+    let f = Fixture::new();
+    fs::write(f.path("supplied.db"), include_bytes!("../../txt/artificial_model.sqlite")).unwrap();
+    let supplied = f.path("supplied.db");
+    f.package();
+    fs::copy(f.path("dime.db"), f.path("lime.db")).unwrap();
+    let mut seen = Seen::default();
+    let result = f.call(&mut seen, |p, c| unsafe {
+        lime_model_renew(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c)
+    });
+    assert_eq!(result, OK, "{:?}", seen.lines);
+    let supplied = f.count("supplied.db", "SELECT count(*) FROM ngram");
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL"), supplied);
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='天氣'"), 7);
+}

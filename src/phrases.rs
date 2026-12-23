@@ -5,6 +5,8 @@
 //! an empty context. DIME 2.0 trial versions wrote the mark 1. Each positive number is thus an added phrase.
 //! The graph tests only for a number that is not 0, so each mark gives the same score.
 use crate::common::current;
+#[cfg(feature = "backup")]
+use crate::common::TABLES;
 use crate::sqlite::{Connection, Result};
 
 /// The mark that this version writes. The number -2 is reserved for a blocked phrase. The number -3 is an added
@@ -39,21 +41,30 @@ pub enum Method {
     Dayi,
     Array,
     DayiTwoKey,
-    /// All other tables. The prefix does not tell them apart.
+    /// The own table of a DIME user, and the table `custom` of LIME
     Other,
     /// The table `cj`
     Cangjie,
 }
 
-/// The start of a stored key. A phonetic key has no prefix.
-const PREFIXES: [(Method, &str); 5] = [
-    (Method::Dayi, "#d/"),
-    (Method::Array, "#a/"),
-    (Method::DayiTwoKey, "#e/"),
-    (Method::Other, "#g/"),
-    (Method::Cangjie, "#c/"),
+/// The start of a stored key: the method of DIME, the table of LIME, and the prefix. Each other table of LIME has the
+/// prefix `#`, its name, and `/`. A phonetic key has no prefix.
+///
+/// Each table needs its own prefix, because `Model::learn` clears the uses of the other words with the same keys.
+const PREFIXES: [(Method, &str, &str); 5] = [
+    (Method::Dayi, "dayi", "#d/"),
+    (Method::Array, "array", "#a/"),
+    (Method::DayiTwoKey, DAYI_TWO_KEY, "#e/"),
+    (Method::Other, "custom", "#g/"),
+    (Method::Cangjie, "cj", "#c/"),
 ];
+/// The table without a prefix
+#[cfg(feature = "backup")]
+const PHONETIC: &str = "phonetic";
+/// The two-key mode uses the table `dayi`. Its keys have their own name in the C interface.
+const DAYI_TWO_KEY: &str = "dayi_two_key";
 
+#[cfg_attr(not(windows), allow(dead_code))] // Only DIME uses the numbers of the methods.
 impl Method {
     pub fn from_number(number: i32) -> Option<Self> {
         [Self::Phonetic, Self::Dayi, Self::Array, Self::DayiTwoKey, Self::Other, Self::Cangjie]
@@ -62,17 +73,83 @@ impl Method {
     }
 
     fn of(key: &str) -> Self {
-        PREFIXES.iter().find(|(_, prefix)| key.starts_with(prefix)).map_or(Self::Phonetic, |p| p.0)
+        PREFIXES.iter().find(|p| key.starts_with(p.2)).map_or(Self::Phonetic, |p| p.0)
     }
 
     /// The key of the input method without the prefix
     fn code(key: &str) -> &str {
-        PREFIXES.iter().find_map(|(_, prefix)| key.strip_prefix(prefix)).unwrap_or(key)
+        PREFIXES.iter().find_map(|p| key.strip_prefix(p.2)).unwrap_or(key)
     }
 
     fn prefix(self) -> &'static str {
-        PREFIXES.iter().find(|p| p.0 == self).map_or("", |p| p.1)
+        PREFIXES.iter().find(|p| p.0 == self).map_or("", |p| p.2)
     }
+}
+
+/// A table of LIME
+#[cfg(feature = "backup")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Table(&'static str);
+
+#[cfg(feature = "backup")]
+impl Table {
+    fn all() -> impl Iterator<Item = Self> {
+        TABLES.into_iter().chain([DAYI_TWO_KEY]).map(Self)
+    }
+
+    /// Only the known names are tables.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::all().find(|table| table.0 == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+
+    fn prefix(self) -> String {
+        match PREFIXES.iter().find(|p| p.1 == self.0) {
+            Some(known) => known.2.to_string(),
+            None if self.0 == PHONETIC => String::new(),
+            None => format!("#{}/", self.0),
+        }
+    }
+
+    /// The table of a stored key. The result is None for a prefix that this version does not know.
+    pub fn of(key: &str) -> Option<Self> {
+        let prefix = start(key).unwrap_or("");
+        Self::all().find(|table| table.prefix() == prefix)
+    }
+
+    /// The keys in lowercase and without the prefix of this table. The result is None if a key has the prefix of
+    /// another table.
+    fn bare(self, units: &[(String, String)]) -> Option<Vec<(String, String)>> {
+        let prefix = self.prefix();
+        let bare = |(key, character): &(String, String)| {
+            let key = key.to_ascii_lowercase();
+            let code = match key.strip_prefix(&prefix) {
+                Some(code) if !prefix.is_empty() => code,
+                _ if start(&key).is_some() => return None,
+                _ => &key,
+            };
+            Some((code.to_string(), character.clone()))
+        };
+        units.iter().map(bare).collect()
+    }
+
+    fn context(self, bare: &[(String, String)]) -> Vec<u16> {
+        let prefix = self.prefix();
+        let keys: Vec<_> = bare.iter().map(|(code, _)| format!("{prefix}{code}")).collect();
+        format!("@{}", keys.join(" ")).encode_utf16().collect()
+    }
+}
+
+/// The prefix of a key, also a prefix of a later version: `#`, a name, and `/`.
+#[cfg(feature = "backup")]
+fn start(key: &str) -> Option<&str> {
+    let end = key.find('/')?;
+    let name = key[..end].strip_prefix('#')?;
+    let good = !name.is_empty() && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'));
+    good.then_some(&key[..=end])
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +172,7 @@ pub struct Phrase {
 /// A phrase in the list. The keys have their prefixes, so the host can give the units back.
 #[derive(Debug, PartialEq)]
 pub struct Listed {
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub method: Method,
     pub units: Vec<(String, String)>,
 }
@@ -104,7 +182,28 @@ fn ideograph(ch: char) -> bool {
     matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
 }
 
+/// A key and one Chinese character for each unit. `code` gives the key without its prefix.
+fn valid(units: &[(String, String)], code: impl Fn(&str) -> &str) -> bool {
+    LENGTH.contains(&units.len())
+        && units.iter().all(|(key, character)| {
+            let mut chars = character.chars();
+            let single = chars.next().is_some_and(ideograph) && chars.next().is_none();
+            single && !code(key).is_empty() && !key.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+}
+
+fn text(units: &[(String, String)]) -> Vec<u16> {
+    units.iter().flat_map(|u| u.1.encode_utf16()).collect()
+}
+
+/// The context with the exact keys of the units
+fn exact(units: &[(String, String)]) -> Vec<u16> {
+    let keys: Vec<_> = units.iter().map(|u| u.0.as_str()).collect();
+    format!("@{}", keys.join(" ")).encode_utf16().collect()
+}
+
 /// Join the keys. A key with a prefix keeps it.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn join(method: Method, units: &[(String, String)]) -> Vec<u16> {
     let mut context = String::new();
     for (key, _) in units {
@@ -119,33 +218,47 @@ fn join(method: Method, units: &[(String, String)]) -> Vec<u16> {
 
 impl Phrase {
     /// A new phrase: a key and one Chinese character for each unit. Return None if the units cannot be a phrase.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn new(method: Method, units: &[(String, String)]) -> Option<Self> {
-        if !LENGTH.contains(&units.len()) {
-            return None;
-        }
-        for (key, character) in units {
-            let mut chars = character.chars();
-            let single = chars.next().is_some_and(ideograph) && chars.next().is_none();
-            if !single || Method::code(key).is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return None;
-            }
-        }
-        let word = units.iter().flat_map(|u| u.1.encode_utf16()).collect();
-        Some(Self { contexts: vec![join(method, units)], word })
+        valid(units, Method::code).then(|| Self { contexts: vec![join(method, units)], word: text(units) })
+    }
+
+    /// As `new`, for a table of LIME. A key with the prefix of another table is not possible.
+    #[cfg(feature = "backup")]
+    pub fn new_in(table: Table, units: &[(String, String)]) -> Option<Self> {
+        let bare = table.bare(units)?;
+        valid(&bare, |key| key).then(|| Self { contexts: vec![table.context(&bare)], word: text(units) })
     }
 
     /// A phrase that can be in the file. It accepts each phrase of the list, also a phrase of an earlier version
     /// that `new` refuses. The units of the list have the exact text of the row.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn stored(method: Method, units: &[(String, String)]) -> Option<Self> {
-        let word: Vec<_> = units.iter().flat_map(|u| u.1.encode_utf16()).collect();
+        let word = text(units);
         let first = units.first()?;
         let mut contexts = vec![join(method, units)];
         if Method::of(&first.0) == method {
-            let keys: Vec<_> = units.iter().map(|u| u.0.as_str()).collect();
-            contexts.insert(0, format!("@{}", keys.join(" ")).encode_utf16().collect());
+            contexts.insert(0, exact(units));
             contexts.dedup();
         }
         (!word.is_empty()).then_some(Self { contexts, word })
+    }
+
+    /// As `stored`, for a table of LIME. No table is for a phrase of the list with an unknown prefix.
+    #[cfg(feature = "backup")]
+    pub fn stored_in(table: Option<Table>, units: &[(String, String)]) -> Option<Self> {
+        let word = text(units);
+        let mut contexts = Vec::new();
+        if Table::of(&units.first()?.0) == table {
+            contexts.push(exact(units));
+        }
+        if let Some(table) = table
+            && let Some(bare) = table.bare(units)
+        {
+            contexts.push(table.context(&bare));
+            contexts.dedup();
+        }
+        (!word.is_empty() && !contexts.is_empty()).then_some(Self { contexts, word })
     }
 
     pub fn state(&self, db: &mut Connection) -> Result<State> {

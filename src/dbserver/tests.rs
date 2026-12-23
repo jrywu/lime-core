@@ -893,3 +893,17 @@ fn the_time_is_in_utc() {
     // The hour can change between the two calls.
     assert!(text.starts_with(hour.trim()) || text[14..16] == *"00" || text[14..16] == *"59", "{text} {hour}");
 }
+
+/// The learning of the tables of LIME and of a later version
+#[test]
+fn a_backup_and_a_restore_keep_unknown_prefixes() {
+    let (first, second) = (Computer::new(&[("天氣", 4)]), Computer::new(&[]));
+    let rows = "INSERT INTO ngram VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1)";
+    crate::common::run(&open(&first.path("data/lime.db")), rows).unwrap();
+    let file = first.path("copy.limedb");
+    first.backup(&file).0.unwrap();
+    second.restore(&file).0.unwrap();
+    let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
+    let found = crate::fixture::rows(&open(&second.path("data/lime.db")), query);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#later9/a #later9/b|明日|3|-1"]);
+}

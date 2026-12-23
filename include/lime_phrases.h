@@ -17,15 +17,18 @@
 extern "C" {
 #endif
 
-/* The input method of the keys. */
-enum {
-    LIME_METHOD_PHONETIC = 0,
-    LIME_METHOD_DAYI = 1,
-    LIME_METHOD_ARRAY = 2,
-    LIME_METHOD_DAYI_TWO_KEY = 3,
-    LIME_METHOD_OTHER = 4,     /* All other tables. The file does not tell them apart. */
-    LIME_METHOD_CANGJIE = 5    /* The table cj. Do not use LIME_METHOD_OTHER for it. */
-};
+/* `table` is the name of a table of lime.db, for example "cj5". The names are: phonetic, dayi, array, array10, cj, cj4,
+ * cj5, scj, ecj, ez, hs, pinyin, tricode, wb, custom, and imtable2 to imtable10. Another name gives LIME_ARGUMENT.
+ *
+ * The learned words of each table are separate. The keys in the file start with a prefix:
+ *   phonetic   no prefix
+ *   dayi       "#d/", and "#e/" for the keys of the two-key mode (LIME_TABLE_DAYI_TWO_KEY)
+ *   array      "#a/"
+ *   cj         "#c/"
+ *   custom     "#g/". The own table of a DIME user has the same prefix.
+ *   others     "#", the name of the table, and "/", for example "#cj5/"
+ * LIME must use the same prefixes for all keys that it gives to the learning of lime-core. */
+#define LIME_TABLE_DAYI_TWO_KEY "dayi_two_key"
 
 /* The state of a phrase. RESERVED: a later version gave the phrase a mark, for example for a blocked phrase. Accept
  * other values too, and handle them as RESERVED.
@@ -35,7 +38,8 @@ enum {
 enum { LIME_PHRASE_NONE = 0, LIME_PHRASE_ADDED = 1, LIME_PHRASE_RESERVED = 2 };
 
 /* One character and its key: the code of the character, for example "wu0". The library adds the prefix of the
- * input method and changes A-Z to a-z. A key that has a prefix keeps it. */
+ * table and changes A-Z to a-z. A key can already have the prefix of its table. A key with the prefix of another
+ * table gives LIME_ARGUMENT. */
 typedef struct { LimeUtf8 key, character; } LimeUnit;
 
 /* Add one phrase of 2 to 8 units. Each unit has a key without a space, and exactly one Chinese character. A
@@ -48,7 +52,7 @@ typedef struct { LimeUtf8 key, character; } LimeUnit;
  * LIME_PHRASE_NONE, and give it the same options. An add replaces a RESERVED mark, and no function brings it
  * back. Thus ask the user before an add to such a phrase. */
 enum { LIME_PHRASE_COUNT_USE = 1 };
-LimeResult lime_phrase_add(LimeUtf8 learning, int32_t method, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_add(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                            int32_t options, int32_t generation, int32_t *before);
 
 /* Take back what lime_phrase_add wrote. This function and lime_phrase_state accept each phrase of the list. Such
@@ -56,18 +60,20 @@ LimeResult lime_phrase_add(LimeUtf8 learning, int32_t method, const LimeUnit *un
  * accept 1 to 64 units. The scores of the row stay. The function deletes the row only if it has
  * no score. The removal of a phrase that is not added changes nothing. LIME_PHRASE_COUNT_USE also takes back
  * one use. Give this option only for the undo of an add with this option. */
-LimeResult lime_phrase_remove(LimeUtf8 learning, int32_t method, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_remove(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                               int32_t options, int32_t generation, int32_t *before);
 
 /* Tell if the user added the phrase. */
-LimeResult lime_phrase_state(LimeUtf8 learning, int32_t method, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                              int32_t *state);
 
 /* List all added phrases, sorted by their keys. A phrase of an earlier version can have a different number of keys
- * and characters. It is then one unit with all keys and the complete text. `method` is the input method of the first unit. The keys have
- * their prefixes ("#d/", "#a/", "#e/", "#g/", "#c/"), and the other functions accept these units again. The text is
- * valid until the callback returns. The file is closed before the first callback. */
-typedef void (*LimePhraseVisit)(void *context, int32_t method, int32_t state, const LimeUnit *units, size_t count);
+ * and characters. It is then one unit with all keys and the complete text. `table` is the name of the table of the
+ * first unit. The keys have their prefixes. lime_phrase_state and lime_phrase_remove accept this name and these units.
+ * A later version can write other prefixes. The name is then empty (size 0), and the two functions accept the empty
+ * name for these units. The texts are valid until the callback returns. The file is closed before the first
+ * callback. */
+typedef void (*LimePhraseVisit)(void *context, LimeUtf8 table, int32_t state, const LimeUnit *units, size_t count);
 LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
 
 /* The generation of the file. A restore and a table import change it. */

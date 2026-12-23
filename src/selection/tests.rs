@@ -689,3 +689,25 @@ fn corrections_give_the_order_of_the_trial_version() {
     let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(hash, "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
 }
+
+/// txt/artificial_model.sqlite is large enough for a sentence.
+#[test]
+fn the_artificial_model_selects_a_sentence() {
+    let folder = Fixture::new();
+    let path = folder.path("model.db");
+    std::fs::write(&path, include_bytes!("../../txt/artificial_model.sqlite")).unwrap();
+    let mut model = Model::open(&path, "", true, false).unwrap();
+    let choices = ["金今", "添天", "添天", "器汽氣", "很", "好"].map(|text| text.chars().map(|c| wide(&c.to_string())).collect::<Vec<_>>());
+    let keys = ["rup", "wu0", "wu0", "fu4", "cp3", "cl3"].map(wide);
+    let units: Vec<_> = choices
+        .iter()
+        .zip(&keys)
+        .map(|(words, key)| Unit { words: words.iter().map(Vec::as_slice).collect(), key, ..Default::default() })
+        .collect();
+    let mut graph = Graph::default();
+    graph.build(&mut model, &[], &units, true).unwrap();
+    let mut found = graph.choices();
+    found.sort_by_key(|c| c.position);
+    let text: Vec<_> = found.iter().map(|c| String::from_utf16(&choices[c.position][c.selected as usize]).unwrap()).collect();
+    assert_eq!(text.concat(), "今天天氣很好");
+}

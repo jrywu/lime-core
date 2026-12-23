@@ -710,3 +710,24 @@ fn the_built_in_scores_of_scj() {
     let lines = into_dime(&other, &phone);
     assert!(matches!(left(&lines, "scj")[..], [(77_000.., "unknown-scores")]), "{lines:?}");
 }
+
+/// A row with the prefix of a table that the product does not have, or of a later version
+#[test]
+fn rows_with_unknown_prefixes_go_with_the_learning() {
+    let folder = Fixture::new();
+    let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
+    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    sql(&computer, "INSERT INTO ngram VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1),('@#scj/a','名',NULL,4,NULL)");
+    sql(&model, "INSERT INTO ngram VALUES('@#cj5/a','鳴',NULL,6,NULL),('@#other/a','鳴',NULL,7,-1)");
+    let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context,word";
+    let wanted = ["@#cj5/a|明|2|~", "@#cj5/a|鳴|6|~", "@#later9/a #later9/b|明日|3|-1", "@#other/a|鳴|7|-1", "@#scj/a|名|4|~"];
+    for _ in 0..2 {
+        // From DIME into LIME, and then into another DIME
+        let lines = into_lime(&new, &model, &computer);
+        assert_eq!((all(&model, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
+        let db = open(&second);
+        run(&db, &format!("ATTACH DATABASE '{model}' AS pack")).unwrap();
+        assert_eq!(merge_model(&db, "pack").unwrap().left, []);
+        assert_eq!(all(&second, query), wanted);
+    }
+}

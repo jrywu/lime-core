@@ -4,10 +4,11 @@ use crate::fixture::{Fixture, open as open_file, rows};
 #[derive(Default)]
 struct Seen(Vec<String>);
 
-unsafe extern "C" fn on_phrase(context: *mut c_void, method: i32, state: i32, units: *const Unit, count: usize) {
+unsafe extern "C" fn on_phrase(context: *mut c_void, table: Utf8, state: i32, units: *const Unit, count: usize) {
     let units = unsafe { std::slice::from_raw_parts(units, count) };
     let text: Vec<_> = units.iter().map(|u| format!("{}={}", u.key.text("").unwrap(), u.character.text("").unwrap())).collect();
-    unsafe { &mut *context.cast::<Seen>() }.0.push(format!("{method} {state} {}", text.join(" ")));
+    let table = if table.is_empty() { "?" } else { table.text("").unwrap() };
+    unsafe { &mut *context.cast::<Seen>() }.0.push(format!("{table} {state} {}", text.join(" ")));
 }
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
@@ -31,68 +32,117 @@ fn the_functions_of_the_c_interface() {
     unsafe {
         assert_eq!(lime_phrase_generation(file, &mut generation), OK);
         assert_eq!(generation, 0);
-        assert_eq!(lime_phrase_state(file, 1, two.as_ptr(), 2, &mut state), OK);
+        assert_eq!(lime_phrase_state(file, Utf8::view("dayi"), two.as_ptr(), 2, &mut state), OK);
         assert_eq!(state, 0);
-        assert_eq!(lime_phrase_add(file, 1, two.as_ptr(), 2, 0, generation, &mut state), OK);
+        assert_eq!(lime_phrase_add(file, Utf8::view("dayi"), two.as_ptr(), 2, 0, generation, &mut state), OK);
         assert_eq!(state, 0);
-        assert_eq!(lime_phrase_add(file, 1, two.as_ptr(), 2, 0, -1, std::ptr::null_mut()), OK);
-        assert_eq!(lime_phrase_state(file, 1, two.as_ptr(), 2, &mut state), OK);
+        assert_eq!(lime_phrase_add(file, Utf8::view("dayi"), two.as_ptr(), 2, 0, -1, std::ptr::null_mut()), OK);
+        assert_eq!(lime_phrase_state(file, Utf8::view("dayi"), two.as_ptr(), 2, &mut state), OK);
         assert_eq!(state, 1);
         let mut seen = Seen::default();
         assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
-        assert_eq!(seen.0, ["1 1 #d/a1=天 #d/b;=氣"]);
+        assert_eq!(seen.0, ["dayi 1 #d/a1=天 #d/b;=氣"]);
         assert_eq!(rows(&live, "PRAGMA journal_mode"), ["wal"]);
 
         // An earlier version stored these phrases. The functions accept the units of the list, but not for an add.
         for (key, character) in [("", "，"), ("#d/", "一"), ("a", "〇")] {
             crate::common::run(&live, &format!("INSERT INTO ngram VALUES('@{key}','{character}',NULL,0,1)")).unwrap();
             let one = [Unit { key: Utf8::view(key), character: Utf8::view(character) }];
-            let method = i32::from(!key.is_empty() && key != "a");
-            assert_eq!(lime_phrase_add(file, method, one.as_ptr(), 1, 0, -1, &mut state).code, 18);
-            assert_eq!(lime_phrase_state(file, method, one.as_ptr(), 1, &mut state), OK);
+            let table = Utf8::view(if key == "#d/" { "dayi" } else { "phonetic" });
+            assert_eq!(lime_phrase_add(file, table, one.as_ptr(), 1, 0, -1, &mut state).code, 18);
+            assert_eq!(lime_phrase_state(file, table, one.as_ptr(), 1, &mut state), OK);
             assert_eq!(state, 1);
-            assert_eq!(lime_phrase_remove(file, method, one.as_ptr(), 1, 0, -1, &mut state), OK);
+            assert_eq!(lime_phrase_remove(file, table, one.as_ptr(), 1, 0, -1, &mut state), OK);
             assert_eq!(state, 1);
         }
 
         // A wrong call changes nothing.
         let long = units(&[("a", "天"), ("b", "")]);
-        for (method, list, count, generation, code) in [
-            (1, two.as_ptr(), 0, -1, 18), (6, two.as_ptr(), 2, -1, 18), (1, std::ptr::null(), 2, -1, 18),
-            (1, two.as_ptr(), usize::MAX, -1, 18), (1, long.as_ptr(), 2, -1, 18), (1, two.as_ptr(), 2, 3, 20),
+        for (table, list, count, generation, code) in [
+            ("dayi", two.as_ptr(), 0, -1, 18), ("dayi", std::ptr::null(), 2, -1, 18), ("dayi", two.as_ptr(), usize::MAX, -1, 18),
+            ("dayi", long.as_ptr(), 2, -1, 18), ("dayi", two.as_ptr(), 2, 3, 20), ("", two.as_ptr(), 2, -1, 18),
+            ("Dayi", two.as_ptr(), 2, -1, 18), ("cj6", two.as_ptr(), 2, -1, 18), ("imtable1", two.as_ptr(), 2, -1, 18),
+            ("related", two.as_ptr(), 2, -1, 18), ("cj5/", two.as_ptr(), 2, -1, 18),
         ] {
             state = 9;
-            assert_eq!(lime_phrase_remove(file, method, list, count, 0, generation, &mut state).code, code);
+            assert_eq!(lime_phrase_remove(file, Utf8::view(table), list, count, 0, generation, &mut state).code, code, "{table}");
+            assert_eq!(lime_phrase_add(file, Utf8::view(table), list, count, 0, generation, &mut state).code, code, "{table}");
             assert_eq!(state, 9);
         }
-        assert_eq!(lime_phrase_remove(file, 1, two.as_ptr(), 2, 0, 0, &mut state), OK);
+        assert_eq!(lime_phrase_remove(file, Utf8::view("dayi"), two.as_ptr(), 2, 0, 0, &mut state), OK);
         assert_eq!(state, 1);
         assert_eq!(rows(&live, "ngram"), before);
-        assert_eq!(lime_phrase_add(file, 1, two.as_ptr(), 2, 2, -1, &mut state).code, 18);
+        assert_eq!(lime_phrase_add(file, Utf8::view("dayi"), two.as_ptr(), 2, 2, -1, &mut state).code, 18);
         let missing = folder.path("missing.db");
-        assert_eq!(lime_phrase_add(Utf8::view(&missing), 1, two.as_ptr(), 2, 0, -1, &mut state), FileResult { code: 12, sqlite: 14 });
+        assert_eq!(lime_phrase_add(Utf8::view(&missing), Utf8::view("dayi"), two.as_ptr(), 2, 0, -1, &mut state), FileResult { code: 12, sqlite: 14 });
         assert!(!std::path::Path::new(&missing).exists());
     }
 }
 
-/// The numbers of `lime_phrases.h` and the prefixes that they write
+/// Each table with its prefix. The list gives the name back.
 #[test]
-fn each_number_of_the_header_writes_its_prefix() {
+fn each_table_has_its_own_prefix() {
     let folder = Fixture::new();
     let path = folder.database("learning.db");
     let file = Utf8::view(&path);
-    let two = units(&[("ab", "明"), ("a", "日")]);
-    for (method, first) in [(0, "ab"), (1, "#d/ab"), (2, "#a/ab"), (3, "#e/ab"), (4, "#g/ab"), (5, "#c/ab")] {
+    let two = units(&[("ab", "明"), ("A", "日")]);
+    let special = [("phonetic", ""), ("dayi", "#d/"), ("dayi_two_key", "#e/"), ("array", "#a/"), ("custom", "#g/"), ("cj", "#c/")];
+    let names: Vec<_> = common::TABLES.into_iter().chain(["dayi_two_key"]).collect();
+    let mut wanted = Vec::new();
+    for name in &names {
         let mut state = 9;
-        let mut seen = Seen::default();
         unsafe {
-            assert_eq!(lime_phrase_add(file, method, two.as_ptr(), 2, 0, -1, &mut state), OK);
-            assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
-            assert_eq!(lime_phrase_remove(file, method, two.as_ptr(), 2, 0, -1, &mut state), OK);
+            // No other table has the phrase.
+            assert_eq!(lime_phrase_state(file, Utf8::view(name), two.as_ptr(), 2, &mut state), OK);
+            assert_eq!(state, 0, "{name}");
+            assert_eq!(lime_phrase_add(file, Utf8::view(name), two.as_ptr(), 2, 0, -1, &mut state), OK);
+            assert_eq!(state, 0, "{name}");
         }
+        let prefix = special.iter().find(|s| s.0 == *name).map_or(format!("#{name}/"), |s| s.1.to_string());
+        wanted.push(format!("{name} 1 {prefix}ab=明 {prefix}a=日"));
+    }
+    let list = || {
+        let mut seen = Seen::default();
+        assert_eq!(unsafe { lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()) }, OK);
+        seen.0.sort();
+        seen.0
+    };
+    wanted.sort();
+    assert_eq!(list(), wanted);
+    for name in &names {
+        let mut state = 9;
+        assert_eq!(unsafe { lime_phrase_remove(file, Utf8::view(name), two.as_ptr(), 2, 0, -1, &mut state) }, OK);
         assert_eq!(state, 1);
-        assert_eq!(seen.0.len(), 1);
-        assert!(seen.0[0].starts_with(&format!("{method} 1 {first}=明 ")), "{:?}", seen.0);
+        wanted.retain(|line| !line.starts_with(&format!("{name} ")));
+        assert_eq!(list(), wanted);
+    }
+}
+
+/// A later version can have more tables. The host can show and remove such a phrase, but not add one.
+#[test]
+fn a_phrase_with_an_unknown_prefix_stays_in_the_list() {
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    let file = Utf8::view(&path);
+    crate::common::run(&open_file(&path), "INSERT INTO ngram VALUES('@#new9/ab #new9/a','明日',NULL,0,-1)").unwrap();
+    let mut seen = Seen::default();
+    let same = units(&[("#new9/ab", "明"), ("#new9/a", "日")]);
+    let mut state = 9;
+    unsafe {
+        assert_eq!(lime_phrase_list(file, on_phrase, (&mut seen as *mut Seen).cast()), OK);
+        assert_eq!(seen.0, ["? 1 #new9/ab=明 #new9/a=日"]);
+        for table in ["", "phonetic", "cj5"] {
+            assert_eq!(lime_phrase_add(file, Utf8::view(table), same.as_ptr(), 2, 0, -1, &mut state).code, 18);
+        }
+        for table in ["phonetic", "cj5"] {
+            assert_eq!(lime_phrase_state(file, Utf8::view(table), same.as_ptr(), 2, &mut state).code, 18);
+        }
+        assert_eq!(state, 9);
+        assert_eq!(lime_phrase_state(file, Utf8::view(""), same.as_ptr(), 2, &mut state), OK);
+        assert_eq!(state, 1);
+        assert_eq!(lime_phrase_remove(file, Utf8::view(""), same.as_ptr(), 2, 0, -1, &mut state), OK);
+        assert_eq!(lime_phrase_state(file, Utf8::view(""), same.as_ptr(), 2, &mut state), OK);
+        assert_eq!(state, 0);
     }
 }
 
@@ -108,9 +158,9 @@ fn a_file_without_write_access_refuses_a_change() {
     let mut state = 9;
     let results = unsafe {
         [
-            lime_phrase_add(Utf8::view(&path), 0, two.as_ptr(), 2, 0, -1, &mut state),
-            lime_phrase_remove(Utf8::view(&path), 0, two.as_ptr(), 2, 0, -1, &mut state),
-            lime_phrase_state(Utf8::view(&path), 0, two.as_ptr(), 2, &mut state),
+            lime_phrase_add(Utf8::view(&path), Utf8::view("phonetic"), two.as_ptr(), 2, 0, -1, &mut state),
+            lime_phrase_remove(Utf8::view(&path), Utf8::view("phonetic"), two.as_ptr(), 2, 0, -1, &mut state),
+            lime_phrase_state(Utf8::view(&path), Utf8::view("phonetic"), two.as_ptr(), 2, &mut state),
         ]
     };
     std::fs::set_permissions(&path, old).unwrap();
