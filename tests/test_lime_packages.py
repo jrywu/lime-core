@@ -306,7 +306,7 @@ class Packages(unittest.TestCase):
         # cj has the order of DIME. phonetic does not keep the present pair (zz, 你), and 妳 stays the first of su3.
         self.assertEqual((self.lines[0][8], self.lines[4][8:10]), (0, (1, 2)))
         self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-6-41ff4f3dcd-lime'))
-        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-7-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-8-41ff4f3dcd-lime'))
         self.assertTrue(pack.im_rows('cj5', 'small', 1, model='abcdef0123')[1][2].endswith('-model-abcdef01-lime'))
 
     def test_notice(self):
@@ -545,6 +545,7 @@ class Packages(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack.read_dime_phonetic(path)
 
+    @mock.patch.object(pack, 'dime_cangjie_order', dict)
     def test_release_check(self):
         rows = [('a', None, '甲', None, 0, 5), ('a', None, '乙', None, 0, 5)]
         value = {'甲': 1, '乙': 9, '丙': 0}.get
@@ -554,6 +555,26 @@ class Packages(unittest.TestCase):
                                     ('cj5', rows, [('a', '乙')]), ('cj', [('a', None, '甲', None, 0, 310666)], []), ('cj', [('a', None, '甲', None, 0, 1.0)], [])):
             with self.assertRaises(ValueError):
                 pack.check_release(table, wrong, pairs, value)
+
+    def test_all_dime_codes(self):
+        # Each character of a cj file has all its codes of DIME, also a character outside the set that only a present package has.
+        pairs = [('abpq', '晕'), ('zz', '𠄏'), ('oin', '重')]
+        packages = dict.fromkeys(('cj', 'cjbig5', 'cjhk'), pairs)
+        dime = {(row[0], row[2]) for row in cangjie.build('cj')[0]}
+        for name, characters in RELEASED_FILES['cj']:
+            rows = pack.release_rows('cj', characters, {'重': 50}, packages, self.amounts)
+            found, words = {(row[0], row[2]) for row in rows}, {row[2] for row in rows}
+            self.assertEqual({pair for pair in dime - found if pair[1] in words}, set(), name)
+            self.assertLessEqual({*pairs, ('abkq', '晕'), ('yyyak', '〖'), ('yyyal', '〗')}, found, name)
+            for code, places in pack.dime_cangjie_order().items():
+                if code in ('abkq', 'yyyak', 'oin'):
+                    group = [row[2] for row in rows if row[0] == code]
+                    self.assertEqual(group, sorted(group, key=lambda word: places.get(word, len(places))))
+            self.assertEqual(pack.missing_dime_codes(rows), [])
+            less = [row for row in rows if (row[0], row[2]) != ('abkq', '晕')]
+            self.assertEqual(pack.missing_dime_codes(less), [('abkq', '晕')])
+            with self.assertRaises(ValueError):
+                pack.check_release('cj', less, [], {}.get)
 
     def test_value_rules(self):
         self.assertEqual([lime_values.whole_number(0, 1, present) for present in (0, 1, 2, 123003)], [0, 2, 3, 18])
@@ -575,12 +596,13 @@ class Packages(unittest.TestCase):
 
     def test_release_notice(self):
         path = self.folder / 'release-license.txt'
-        path.write_text('invented license\n智慧選字程式改寫自 A\nMcBopomofo 注音對照表\nDIMESettings.exe B\n', 'utf-8-sig')
+        path.write_text('invented license\nlime.db 由 DIME 製作\n散布 lime.db 時\n智慧選字程式改寫自 A\nMcBopomofo 注音對照表\nDIMESettings.exe B\n', 'utf-8-sig')
         notice = pack.release_notice([path])
         self.assertTrue(notice.startswith('THE DOWNLOAD FILES OF LIME'))
-        for part in ('CC BY 4.0', '「DIME 智慧選字詞庫」', 'OpenVanilla', 'McBopomofo', 'Cangjie3-Plus', 'Cangjie5', 'libcangjie', 'invented license', '注音對照表'):
+        for part in ('CC BY 4.0', '「DIME 智慧選字詞庫」', 'OpenVanilla', 'McBopomofo', 'Cangjie3-Plus', 'Cangjie5', 'libcangjie', 'invented license', '注音對照表',
+                     '\nDIME 的語言模型由 DIME 製作\n散布 DIME 的語言模型時\n'):
             self.assertIn(part, notice)
-        for part in ('DIMESettings', '程式改寫自', 'BY-SA', '\ufeff'):
+        for part in ('DIMESettings', '程式改寫自', 'BY-SA', 'lime.db', '\ufeff'):
             self.assertNotIn(part, notice)
 
     def test_rows_sha256(self):

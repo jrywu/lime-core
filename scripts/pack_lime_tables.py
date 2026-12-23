@@ -41,8 +41,8 @@ import read_moe_dictionaries as dictionaries
 LIME_SCALE = 0.467
 # Increase these numbers after a change of the rows in the packages.
 CANGJIE_RULES = 6
-# cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
-HKSCS_RULES = 7
+# These files have their own number, because some changes were only in their rows.
+FILE_RULES = {('cj', 'big5'): 7, ('cj', 'hkscs'): 8}
 PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 6}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 3
@@ -257,6 +257,12 @@ def dime_cangjie_order():
     return {code: {row[2]: i for i, row in enumerate(group)} for code, group in by_code(cangjie.build('cj')[0]).items()}
 
 
+def missing_dime_codes(rows):
+    """The pairs of the table cj of DIME that are missing, although the character is in the file."""
+    pairs, words = {(row[0], row[2]) for row in rows}, {row[2] for row in rows}
+    return sorted((code, word) for code, places in dime_cangjie_order().items() for word in places if word in words and (code, word) not in pairs)
+
+
 def dime_cangjie_rows(value):
     """The rows of the table cj for DIME with the new values. DIME shows each code in the same order as before."""
     rows, _ = cangjie.build('cj')
@@ -303,6 +309,10 @@ def check_release(table, rows, pairs, value):
         before[code] = number
     if len({(row[0], row[2]) for row in rows}) != len(rows):
         raise ValueError(f'{table}: a pair is in the file two times')
+    if table == 'cj':
+        lost = missing_dime_codes(rows)
+        if lost:
+            raise ValueError(f'cj: {len(lost)} codes of DIME are missing: {lost[:9]}')
     missing, changed = check_present(rows, pairs, value)
     if table != 'phonetic' and missing or table == 'cj5' and changed:
         raise ValueError(f'{table}: missing {missing[:9]}, another first candidate {changed[:9]}')
@@ -495,9 +505,11 @@ def table_rows(table, characters, present, packages, phrase_values=False, wrong=
     wrong: the present pairs of phrases with a wrong code. key: the sort key of the phrases."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
-        rows, _ = cangjie.build(table, characters, value, symbols=True)
-        rows = punctuation(value) + rows if table == 'cj' else rows
-        return keep_present_codes(rows, present_pairs(table, characters, packages), value)
+        marks, pairs = punctuation(value) if table == 'cj' else [], present_pairs(table, characters, packages)
+        # A present package can have a character outside the set. This character also gets all its other codes.
+        more = {row[2] for row in marks} | {word for _, word in pairs}
+        rows, _ = cangjie.build(table, characters, value, symbols=True, more=more)
+        return keep_present_codes(marks + rows, pairs, value)
     # A phrase that LIME already has does not need the minimum count.
     rows = phonetic.build(table, cangjie.SETS[characters], value, present)
     return keep_present_readings(rows, present_pairs(table, characters, packages), value, wrong, key)
@@ -507,7 +519,7 @@ def im_rows(table, characters, amount, phrase_values=False, model=''):
     """The rows of the table im: title, desc, keyboard. model: the SHA-256 value of the model that has a share in the order."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
-        rules = HKSCS_RULES if (table, characters) == ('cj', 'hkscs') else CANGJIE_RULES
+        rules = FILE_RULES.get((table, characters), CANGJIE_RULES)
         version, source = cangjie.metadata(table, amount, characters, rules)[0][2], cangjie.TABLES[table]['source']
         version += f'{"-model-" + model[:8] if model else ""}-lime'
         source += MODEL_SOURCE if model else ''
@@ -605,7 +617,8 @@ def release_notice(license_paths):
             raise ValueError(f'data/NOTICE.txt does not contain once: {old}')
         text = text.replace(old, new)
     line = '-' * 72
-    texts = [PROGRAM_NOTICES.sub('', path.read_text('utf-8-sig')).strip('\n') for path in license_paths]
+    # lime.db is the file name of the model in DIME. In LIME, it is the name of the database of the app.
+    texts = [re.sub(r'lime\.db ?', 'DIME 的語言模型', PROGRAM_NOTICES.sub('', path.read_text('utf-8-sig'))).strip('\n') for path in license_paths]
     return f'{RELEASE_NOTICE}\n{text.rstrip()}\n\n{line}\n4. DIME 智慧選字詞庫 (base scores)\n\n' + f'\n\n{line}\n'.join(texts) + '\n'
 
 

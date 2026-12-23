@@ -197,11 +197,12 @@ def other_forms(pairs):
     return result - set(pairs)
 
 
-def build(table, characters='full', value=None, symbols=False):
+def build(table, characters='full', value=None, symbols=False, more=frozenset()):
     """Return the sorted rows and a report with the number of rows for each rule.
 
     value(word) gives basescore for another scale. Then a derived code has the same value as the other codes.
-    symbols=True keeps the symbols that have a code with z first."""
+    symbols=True keeps the symbols that have a code with z first.
+    more: characters outside the set that also keep their codes, without the codes that start with z."""
     source = list(source_pairs(table))
     pairs = set(source)
     report = {'source rows': len(source), 'duplicate rows': len(source) - len(pairs)}
@@ -243,7 +244,7 @@ def build(table, characters='full', value=None, symbols=False):
             if others and values[pair] < max(FREQUENT, TIMES * max(others)):
                 values[pair] = min(values[pair], *others)
     if characters != 'full':
-        remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word))
+        remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word) and (word not in more or code[0] == 'z'))
     report['rows'] = len(pairs)
 
     def order(pair):
