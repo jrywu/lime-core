@@ -229,10 +229,18 @@ fn stops_at_random_times_and_two_processes() {
     for _ in 0..4 {
         let files = Files::new(3);
         large(&files, 30000);
-        for _ in 0..5 {
+        for round in 0..5 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let mut children = [start(&files), start(&files)];
-            std::thread::sleep(Duration::from_millis((seed >> 33) % time));
+            if round == 0 {
+                // On a busy computer, no random time can be in the short step of the tables. So this stop waits for it.
+                let part = |db: Connection| unfinished(&db).is_ok_and(|names| !names.is_empty());
+                while !part(open(&files.live)) && children[0].try_wait().unwrap().is_none() {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis((seed >> 33) % time));
+            }
             for child in &mut children {
                 stops += i32::from(child.try_wait().unwrap().is_none());
                 let _ = child.kill();

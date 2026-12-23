@@ -311,6 +311,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 
 /// Add the missing tables only. The caller has the lock, or no other process uses the file.
 #[cfg(windows)]
+#[cfg_attr(not(feature = "backup"), allow(dead_code))]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     upgrade_tables(path, seed, renew::PART, Duration::ZERO)
 }
