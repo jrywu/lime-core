@@ -3,7 +3,7 @@
 This document defines `DBServer` in lime-core. `DBServer` does the maintenance of `lime.db`: backup, restore, upgrade, import, and export. The core has no code for it yet.
 
 - [LIME_CORE.md](LIME_CORE.md#5-dbserver-upgrades-and-recovery) has the rules for schema upgrades, model updates, and table installation.
-- [DIME_LIME_MACOS_PORT.md](DIME_LIME_MACOS_PORT.md#database-maintenance-and-dbserver) describes the current LIME code on Android and iOS.
+- [LIME_MACOS_PORT.md](LIME_MACOS_PORT.md#database-maintenance-and-dbserver) describes the current LIME code on Android and iOS.
 - The marks are **decided** (by the owner), **proposal**, and **open**.
 
 ## Summary

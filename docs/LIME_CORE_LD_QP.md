@@ -4,7 +4,7 @@ This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust c
 
 - [LD_QP.md](LD_QP.md) records the behavior of LIME today, the platform differences, the bugs, and the reference cases. This document refers to those bugs by number.
 - [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) defines the behavior and the data of Dayi 二碼模式.
-- [LIME_CORE.md](LIME_CORE.md) and the [four-platform plan](DIME_LIME_MACOS_PORT.md) describe the core and the common database.
+- [LIME_CORE.md](LIME_CORE.md) and the [four-platform plan](LIME_MACOS_PORT.md) describe the core and the common database.
 - The marks in this document are **decided** (by the owner), **accepted** (a proposal that the owner accepted), **proposal**, and **open**. "Not measured yet" marks a missing number.
 - All measurements ran on one desktop PC on 2026-12-22 with copies of the data. Section 9.6 gives the limits.
 
@@ -96,7 +96,7 @@ On a touch keyboard, users usually do not type an end key for each code. The goa
 |---|---|---|
 | Windows (DIME) | Physical | The choice of the user in 重碼選字方式 |
 | Windows (DIME) | Touch | The choice of the user in 重碼選字方式. No automatic change for now. |
-| macOS (DIME) | Physical | 智慧選字 and 連打快拼 are choices |
+| macOS (LIME) | Physical | 智慧選字 and 連打快拼 are choices |
 | Android (LIME) | Touch | 連打快拼 |
 | Android (LIME) | Physical keyboard attached | 智慧選字 is a choice |
 | iOS (LIME) | Touch only | 連打快拼. iOS does not give physical key input to a third-party keyboard. |
@@ -923,7 +923,7 @@ Decisions 1 to 13 are from 2026-12-22. Decisions 14 and 15 are from 2026-12-23.
 
 ## 13. Result of steps 3 to 6
 
-This section records the first part of the engine work (2026-12-23). It has no session, no learning, no QP, and no C interface. The Cargo feature `continuous` contains it. A build without this feature has the same size as before (`lime_core.dll`: 381,952 bytes).
+This section records the first part of the engine work (2026-12-23). It has no session, no learning, no QP, and no C interface. The Cargo feature `continuous` contains it. A build without this feature has the same size as a build without this work (`lime_core.dll`, x64: 381,952 bytes at the start, and 408,576 bytes after the merge of 61b4f85).
 
 ### 13.1 Modules
 
