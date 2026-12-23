@@ -227,9 +227,9 @@ The rows come from the word probabilities of the model file. Give the model to t
 
 - **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. After a single character, the last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
 - **Amount:** 54,000 rows after a single character, and 25,000 rows after a word of two or more characters. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions. [File of related](#file-of-related) has the measurements.
-- **Common phrases:** LIME knows a phrase as a whole only from the row "first character + rest", for example 公 + 開賽. Each phrase of the model with two to four characters and a count of 10 or more in `phrase.occ` has this row. These rows are not part of the limits above. The value comes from the model. The model has a filter for names of persons, so 105 phrases have no row. A few of them are not names, for example 謝謝你.
+- **Common phrases:** LIME knows a phrase as a whole only from the row "first character + rest", for example 公 + 開賽. Each phrase of the model with two to four characters and a count of 10 or more in `phrase.occ` has this row. These rows are not part of the limits above. The value comes from the model. The model has a filter for names of persons, so 98 phrases have no row. The filter also removes a few phrases that are no names. These come back: a surname and a title (李總統), a word and 你, 您 or 裡 (謝謝你), and the list `NO_NAMES`. Their value is the count multiplied by the median ratio of the other added phrases.
 - **Words after a word:** two words that follow each other have the weight 0.3 after a word of two or more characters, and the value is multiplied by the square root of the length of the suggestion. Thus 今天 gives 上午 before 在.
-- **Forms:** the model has some simplified and Japanese forms from its texts, for example 没有. The rows get the traditional form. The list is `FORMS`.
+- **Texts that are no phrases:** LIME also compares `basescore` between texts with the same reading, for example 個國 and 各國. A text of a single character and a suggestion that is no phrase gets a quarter of its value. The first 15 suggestions of each character keep their order, so such a text there stays above the next suggestion.
 - **`basescore`:** the value of the pair multiplied by 100,000,000, as an integer of 1 or more. The value is the probability with the weights above. `score` is 0.
 - **License:** the rows are adapted from the model, so they have its license. Older models with UD Chinese-GSD have the license CC BY-SA 4.0. Keep the rows in their own file. Do not add them to a file with the other tables. Do not commit them here.
 
@@ -274,21 +274,21 @@ The rows come from the word probabilities of the model file. Give the model to t
 [pack_related_table.py](../scripts/pack_related_table.py) makes `related.limedb` from the model. All rows come from the model. The script only reads the model. Run it again after a change of the model:
 
 ```sh
-python scripts/pack_related_table.py <output folder> --model <model lime.db> --model-license <Phrase-LICENSE.txt of the model>
+python scripts/pack_related_table.py <output folder> --model <model lime.db> --model-license <Phrase-LICENSE.txt of the model> <TATOEBA_CONTRIBUTORS.txt of the model>
 ```
 
 - **Order:** the best suggestion of the model has the highest `basescore`, so LIME shows it first. `score` is 0.
-- **License:** `related-LICENSE.txt` contains the license of the model and the list of the changes.
+- **License:** `related-LICENSE.txt` contains the license of the model, the list of the changes, and the authors of the Tatoeba sentences. The license of these sentences (CC BY 2.0 FR) requires the names.
 - **Values:** [lime_related_files.tsv](../scripts/lime_related_files.tsv) has the present numbers and SHA-256 values. The hash of the rows is explained above.
 - `related-comparison.md` shows the first five suggestions of 30 common characters. Do not commit it, because it contains rows of the model.
 
-**Hit rate:** the table shows how often the next text is in the first 1, 5, or 15 suggestions, in percent. It is the mean of five texts with 60,000 characters each: news of 中央研究院, 外交部, 行政院, and 大陸委員會, and sentences of Tatoeba. The rules and the sizes were chosen with other texts: news of 國際貿易署, 國家通訊傳播委員會, and 國史館.
+**Hit rate:** the table shows how often the next text is in the first 1, 5, or 15 suggestions, in percent. It is the mean of five texts: news of 中央研究院, 外交部, 行政院, and 大陸委員會 with 60,000 characters each, and the test part of Tatoeba with 30,000 characters. The model does not contain the test part. The rules and the sizes were chosen with other texts: news of 國際貿易署, 國家通訊傳播委員會, and 國史館, and the development part of Tatoeba.
 
 | Table | Rows | After a character: 1 / 5 / 15 | After a word of two or more characters: 1 / 5 / 15 | Bytes of the file |
 |---|---:|---:|---:|---:|
-| Present LIME | 64,326 | 15.2 / 29.8 / 36.5 | 0.2 / 0.8 / 1.7 | |
-| Rules 1 | 64,326 | 16.8 / 34.5 / 45.6 | 1.9 / 5.8 / 10.8 | 916,652 |
-| **Rules 2** | 93,456 | 16.8 / 34.5 / 45.7 | 3.3 / 9.1 / 15.7 | 1,375,884 |
+| Present LIME | 64,326 | 15.1 / 29.7 / 36.3 | 0.2 / 0.8 / 1.7 | |
+| Rules 2, model 1005ec3e | 93,456 | 16.7 / 34.4 / 45.5 | 3.2 / 8.9 / 15.3 | 1,375,884 |
+| **Rules 3, model 36a4ebf5** | 93,301 | 16.7 / 34.5 / 45.7 | 3.4 / 9.4 / 15.8 | 1,369,688 |
 
 **Users of released LIME:** these are the results of the code of LIME at 1ec43469.
 

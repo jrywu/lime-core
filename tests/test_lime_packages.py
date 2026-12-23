@@ -99,17 +99,29 @@ class Rows(unittest.TestCase):
         db = sqlite3.connect(':memory:')
         db.execute('CREATE TABLE ngram(context TEXT, word TEXT, basescore REAL)')
         db.executemany('INSERT INTO ngram VALUES(?,?,?)', [
-            ('', '今天', -3), ('', '公開賽', -5), ('', '産業', -6), ('今天', '在', -1), ('今天', '上午', -1), ('没', '有', -1), ('', '没', -5)])
+            ('', '今天', -3), ('', '公開賽', -5), ('', '產業', -6), ('今天', '在', -1), ('今天', '上午', -1), ('', '謝謝', -4)])
         values = {row[:2]: row[3] for row in related.build(db)}
         # After a word: 0.3 x 10^-3 x 10^-1 x 10^8, and the length to the power 0.5.
         self.assertEqual((values['今天', '在'], values['今天', '上午']), (3000, round(3000 * 2 ** 0.5)))
-        # Simplified and Japanese forms get the traditional form.
-        self.assertEqual((values['產', '業'], values['沒', '有']), (100, 10))
-        self.assertFalse(any(first + second != (first + second).translate(related.FORMS) for first, second in values))
         # A common phrase has its row without a place in the limits. A phrase that is not in the model has no row.
         with mock.patch.multiple(related, CHARACTER_ROWS=0, WORD_ROWS=0):
-            self.assertEqual({row[:2]: row[3] for row in related.build(db)}, {('今', '天'): 100000, ('公', '開賽'): 1000, ('產', '業'): 100})
+            values = {row[:2]: row[3] for row in related.build(db)}
+        # These phrases come back. The filter for names removed them, so they are not in the model.
+        back = {('謝', '謝你'), ('謝', '謝您'), ('李', '總統'), ('蔡', '總統'), ('吳', '先生'), ('高', '男組')}
+        others = {pair for pair in values.keys() - back if pair[1] not in related.TITLES}
+        self.assertEqual(others, {('今', '天'), ('公', '開賽'), ('產', '業'), ('謝', '謝')})
+        self.assertEqual((values.keys() & back, values['今', '天'], values['公', '開賽']), (back, 100000, 1000))
+        self.assertAlmostEqual(values['李', '總統'] / values['吳', '先生'], cangjie.counts()['李總統'] / cangjie.counts()['吳先生'], 1)
         db.close()
+
+    def test_other_texts(self):
+        rows = [('個', '國', 0, 100), ('個', '人', 0, 80), ('個', '與', 0, 60), ('個', '性', 0, 20), ('個人', '與', 0, 50)]
+        # The order stays, so 個國 stops above 個人. 個與 gets a quarter, but it stays above 個性.
+        expected = [('個', '國', 0, 81), ('個', '人', 0, 80), ('個', '與', 0, 21), ('個', '性', 0, 20), ('個人', '與', 0, 50)]
+        self.assertEqual(related.lower_other_texts(rows, {'個人', '個性'}), expected)
+        # After the first FIXED suggestions, the order can change.
+        with mock.patch.object(related, 'FIXED', 1):
+            self.assertEqual([row[1:4:2] for row in related.lower_other_texts(rows, {'個人', '個性'})][:4], [('國', 81), ('人', 80), ('性', 20), ('與', 15)])
 
 
 class Related(unittest.TestCase):
@@ -117,13 +129,15 @@ class Related(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             license_file = folder / 'license.txt'
-            license_file.write_text('invented license', 'utf-8')
+            license_file.write_text('invented license\n', 'utf-8')
+            authors = folder / 'authors.txt'
+            authors.write_text('invented authors', 'utf-8')
             model = model_file(folder)
             before = model.read_bytes()
-            line = pack_related.write(folder, model, license_file)
+            line = pack_related.write(folder, model, [license_file, authors])
             again = folder / 'again'
             again.mkdir()
-            self.assertEqual(pack_related.write(again, model, license_file), line)
+            self.assertEqual(pack_related.write(again, model, [license_file, authors]), line)
             self.assertEqual(model.read_bytes(), before)
             self.assertEqual((again / 'related.limedb').read_bytes(), (folder / 'related.limedb').read_bytes())
             self.assertEqual([path.name for path in folder.glob('*.limedb')], ['related.limedb'])
@@ -143,7 +157,9 @@ class Related(unittest.TestCase):
                 self.assertEqual([row[0] for row in db.execute(one, (word,))], expected)
                 self.assertEqual([row[0] for row in db.execute(two, ('無' + word, word))], expected)
             db.close()
-            self.assertTrue((folder / 'related-LICENSE.txt').read_text('utf-8-sig').endswith('invented license'))
+            license_text = (folder / 'related-LICENSE.txt').read_text('utf-8-sig')
+            self.assertIn('invented license\n', license_text)
+            self.assertTrue(license_text.endswith('invented authors'))
             lines = (folder / 'related-comparison.md').read_text('utf-8-sig').splitlines()
             self.assertEqual(len(lines), 4 + pack_related.CHARACTERS)
 
