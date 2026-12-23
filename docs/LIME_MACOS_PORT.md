@@ -348,7 +348,7 @@ Use SQLite for runtime dictionary lookup. Accept CIN as an import and export for
 - Preserve source order explicitly during import. Validate duplicate handling, custom table priority, short codes, character filters, and punctuation. Keep ranking rules separate from the database’s default row order.
 - Index exact codes, prefixes, and reverse lookups. Measure leading wildcards separately. Preserve DIME’s wildcard and literal punctuation semantics.
 - Verify redistribution rights for each dictionary. Keep Windows Table Text Service data on Windows. Provide an import path when a table cannot ship with LIME macOS.
-- Never ship the 大易 table. A Mac has no Windows file to build it from. The user imports a table or restores a backup.
+- LIME macOS can ship or offer the 大易 tables of LIME. The author of 大易 gave LIME a license. `LICENSE.md` of limeime names it. The Windows Dayi table stays on Windows.
 
 The inspected LIME `array.limedb` contained 32,850 mappings. DIME’s `Array.cin` contained the same mappings plus `hg8` → `㇯`. Candidate lists matched in source order for 29,494 of 29,495 codes. This comparison covers those two versions only.
 
@@ -381,7 +381,7 @@ Use [SmartBuffer.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0
 | 1. Windows replacement | Run every existing test against Rust. Preserve Smart IM behavior and the legacy profile before changing storage or prediction. |
 | 2. Common database | Verify the rename of the DIME profile, fresh DIME initialization, and in-place LIME upgrades. Verify repeatable migration, download, import, updates, backup, restore, concurrent Windows clients, and iOS synchronization. |
 | 3. Associated phrases | Compare vocabulary completion and next-word prediction on copies of both products’ data. Verify custom order, fallback, and keyboard behavior. |
-| 4. LIME macOS desktop port | Start with Array 30 in TextEdit. Add Array 40, Phonetic, an imported Dayi table, and custom tables. Check the input method list, the switching shortcut, and reverse lookup. Exercise the Rust DBServer from Swift Settings. Compare complete input sequences with Windows. |
+| 4. LIME macOS desktop port | Start with Array 30 in TextEdit. Add Array 40, Phonetic, Dayi, and custom tables. Check the input method list, the switching shortcut, and reverse lookup. Exercise the Rust DBServer from Swift Settings. Compare complete input sequences with Windows. |
 | 5. Replace mobile search | Keep Java and Swift entry points as temporary adapters. Compare exact lookup, ordering, paging, LD, QP, and consumed key ranges. Measure new predictions separately. |
 
 The LIME macOS port can proceed alongside mobile work once the query and session interfaces are stable. A mobile release is not a prerequisite. Keep the platform release schedules independent.
