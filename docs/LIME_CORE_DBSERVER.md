@@ -599,7 +599,7 @@ A user can still make a ZIP file by hand from the DIME file `lime.db`. Released 
 
 A user can add a phrase in 智慧選字. DIME and LIME use the same functions of lime-core for it: add, remove, tell the state, and list. The headers are `include/model.h` for DIME and `include/lime_phrases.h` for LIME.
 
-**The row.** One phrase is one row of `ngram`. A new phrase has 2 to 8 Chinese characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, and of another table with `#g/`. A phonetic key has no prefix.
+**The row.** One phrase is one row of `ngram`. A new phrase has 2 to 8 Chinese characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, of the table `cj` with `#c/`, and of another table with `#g/`. A phonetic key has no prefix. A key of `cj` starts with `#c/` for each 倉頡 file that the table can contain. LIME uses `LIME_METHOD_CANGJIE` for this table.
 
 **The mark is a negative number in `customorder`.** No new column is necessary.
 
