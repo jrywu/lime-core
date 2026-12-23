@@ -1,5 +1,4 @@
 ﻿//! DIME v3 model storage. The host selects the profile, seed, and access policy.
-use crate::common;
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -193,7 +192,7 @@ impl Model {
             // A failed optional upgrade leaves the old model available.
             let seed: Vec<_> = seed.encode_utf16().collect();
             if db.execute(c"ATTACH DATABASE ? AS seed", &[&seed]).is_ok() {
-                if common::model_seed(&db) {
+                if crate::common::model_seed(&db) {
                     let _ = db.write(upgrade);
                 }
                 let _ = db.execute(c"DETACH DATABASE seed", &[]);

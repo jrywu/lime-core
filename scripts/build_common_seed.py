@@ -6,8 +6,8 @@
 #   --keyboards  Database/lime.db of LIME. The script reads the rows of keyboard and compares the columns.
 #                It never copies the old related rows.
 #   --cangjie    The output folder of scripts/build_cangjie_tables.py (cj.tsv, cj5.tsv, im.tsv)
-#   --related    New rows for related: a TSV file with the heading pword, cword, basescore.
-#                Without this option, the table is empty.
+#   --related    The file related.tsv of scripts/build_related_table.py, made from the same model.
+#                Its rows have the license of the model. Without this option, the table is empty.
 #   --cj5        Also fill cj5
 #   --date       The date in the im rows. The same input and the same SQLite versions give the same file.
 # src/common/schema.sql contains the tables. The table dayi is always empty.
@@ -95,8 +95,8 @@ def add_table(db, table, folder, date):
 
 def add_related(db, path):
     rows, seen = [], set()
-    for first, second, base in tsv(path, ['pword', 'cword', 'basescore']):
-        if not first or not second or (first, second) in seen or not 0 <= int(base) <= 1_000_000:
+    for first, second, score, base in tsv(path, ['pword', 'cword', 'score', 'basescore']):
+        if not first or not second or (first, second) in seen or int(score) or not 0 <= int(base) <= 1_000_000:
             raise ValueError(f'related: wrong or repeated row {first!r}, {second!r}')
         seen.add((first, second))
         rows.append((first, second, int(base)))

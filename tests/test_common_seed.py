@@ -34,7 +34,7 @@ class Seed(unittest.TestCase):
         self.write('cj5.tsv', 'code\tcode3r\tword\trelated\tscore\tbasescore', 'a\t\t日\t\t0\t900')
         self.write('im.tsv', 'code\ttitle\tdesc', *[f'{table}\t{title}\t{value}' for table, amount in (('cj', 3), ('cj5', 1))
                    for title, value in (('version', f'{table}-1'), ('source', 's'), ('name', 'n'), ('amount', amount))])
-        self.write('related.tsv', 'pword\tcword\tbasescore', '你\t好\t90', '我\t們\t80')
+        self.write('related.tsv', 'pword\tcword\tscore\tbasescore', '你\t好\t0\t90', '我\t們\t0\t80')
 
     def run_sql(self, name, *statements):
         with sqlite3.connect(self.folder / name) as db:
@@ -94,8 +94,9 @@ class Seed(unittest.TestCase):
                 self.refuse()
 
     def test_refused_rows(self):
-        head = 'pword\tcword\tbasescore'
-        for lines in (['你\t好\t1'], [head, '你\t\t1'], [head, '你\t好\t1', '你\t好\t2'], [head, '你\t好\t-1'], [head, '你\t好']):
+        head = 'pword\tcword\tscore\tbasescore'
+        for lines in (['你\t好\t0\t1'], [head, '你\t\t0\t1'], [head, '你\t好\t0\t1', '你\t好\t0\t2'], [head, '你\t好\t0\t-1'],
+                      [head, '你\t好\t1\t1'], [head, '你\t好\t0']):
             with self.subTest(lines):
                 self.write('related.tsv', *lines)
                 self.refuse(related=self.folder / 'related.tsv')

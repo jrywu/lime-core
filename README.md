@@ -14,6 +14,9 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for Windows |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
 | [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
+| [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
+| [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
+| [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
 | [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
@@ -22,9 +25,6 @@ This repository contains source code only. It contains no dictionary, language m
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
-| [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
-| [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
-| [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
 
@@ -58,7 +58,7 @@ The key `generation` in the table `metadata` is an integer. A restore and an imp
 
 A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. The number 105 alone does not show that a database has a model.
 
-`lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. All changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took about 160 ms on one PC.
+`lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. All changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
 
 [scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file.
 
