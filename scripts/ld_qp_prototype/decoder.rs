@@ -811,12 +811,47 @@ fn code_sets(m: &Model) {
     println!("codes {:.1} s", start.elapsed().as_secs_f64());
 }
 
+// Write the inputs and the first 30 results, so that another program can compare its results.
+fn dump(m: &Model) {
+    let mut out = String::new();
+    let mut seed = 20261223u64;
+    for im in ["phonetic", "dayi", "array"] {
+        let modes: &[&str] = if im == "phonetic" { &["no tone", "random tones", "all tones", "all tones and Space"] } else { &["full codes"] };
+        let t = if im == "phonetic" { Table::mixed(true, m) } else { Table::load(&format!("{im}.tsv"), false, m) };
+        for (number, mode) in modes.iter().enumerate() {
+            let mut list: Vec<(String, String, Vec<String>)> = read(&format!("sample_{im}.tsv")).into_iter().filter(|r| r[0] != "unscored")
+                .map(|r| (r[0].clone(), r[1].clone(), r[2].split(' ').map(String::from).collect())).collect();
+            let sentences = std::path::Path::new(&format!("sentences_{im}.tsv")).exists();
+            if sentences {
+                list.extend(read(&format!("sentences_{im}.tsv")).into_iter().map(|r| ("sentences".to_string(), r[0].replace('/', ""), r[1].split(' ').map(String::from).collect())));
+            }
+            for (group, word, codes) in list {
+                let typed: Vec<String> = codes.iter().map(|code| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    let body = bare(code);
+                    if im != "phonetic" { return code.clone(); }
+                    match number { 0 => body, 1 => if seed >> 40 & 1 == 1 { code.clone() } else { body }, 2 => code.clone(), _ => if body == *code { body + " " } else { code.clone() } }
+                }).collect();
+                let bonus = if im == "phonetic" { 0.75 } else { 0.0 };
+                let found: Vec<String> = decode(m, &t, &typed.concat(), false, bonus).iter().map(|p| p.text.to_string()).collect();
+                out += &format!("{im}\t{mode}\t{group}\t{word}\t{}\t{}\n", typed.join("|"), found.join(","));
+            }
+        }
+    }
+    std::fs::write("dump.tsv", out).unwrap();
+}
+
 fn main() {
     let start = Instant::now();
     let mut m = Model::load();
     println!("model: {} phrases, {} characters, load {:.0} ms, heap {:.1} MB (prototype layout)",
         m.words.len(), m.single.len(), start.elapsed().as_secs_f64() * 1e3, mb(USED.load(Relaxed)));
     let only = std::env::args().nth(1).unwrap_or_default();
+    if only == "dump" {
+        return dump(&m);
+    }
     if only.is_empty() || only == "boundary" {
         boundary(&m);
     }

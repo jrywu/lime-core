@@ -12,6 +12,10 @@ const INTERNAL_ERROR: i32 = 5;
 #[cfg(windows)]
 mod dayi;
 mod dayi2;
+#[cfg(feature = "continuous")]
+mod codes;
+#[cfg(feature = "continuous")]
+mod continuous;
 #[cfg(any(windows, feature = "continuous"))]
 mod entry;
 #[cfg(feature = "continuous")]
@@ -38,6 +42,8 @@ mod selection_ffi;
 mod session;
 #[cfg(windows)]
 mod sqlite;
+#[cfg(all(windows, feature = "continuous"))]
+mod table;
 #[cfg(all(test, feature = "continuous-cases"))]
 mod cases;
 

@@ -152,7 +152,7 @@ def main():
     parser.add_argument("--lime", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--shortcode", help="Array-shortcode.cin of the DIME installer, for the part 'codes'")
-    parser.add_argument("--only", choices=["qp", "boundary", "taps", "codes"], help="Run only one part.")
+    parser.add_argument("--only", choices=["qp", "boundary", "taps", "codes", "dump"], help="Run only one part. dump writes dump.tsv for scripts/evaluate_ld_core.py.")
     parser.add_argument("--keep", help="Copy the text files to this folder.")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -238,9 +238,9 @@ def main():
         program = work / "decoder.exe"
         subprocess.run(["rustc", "--edition", "2024", "-O", str(HERE / "decoder.rs"), "-o", str(program)], check=True)
         sys.stdout.flush()
+        subprocess.run([str(program), *([args.only] if args.only else [])], cwd=work, check=True)
         if args.keep:
             shutil.copytree(work, args.keep, dirs_exist_ok=True)
-        subprocess.run([str(program), *([args.only] if args.only else [])], cwd=work, check=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

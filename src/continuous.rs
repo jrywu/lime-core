@@ -1,0 +1,566 @@
+﻿//! The 連打 search. The user types the codes of several characters without an end key.
+//! The search considers each way to divide the keys, and the language model ranks the results.
+//! docs/LIME_CORE_LD_QP.md defines the behavior.
+//!
+//! The search reads only. The result depends on the keys and the data only. The work for the earlier
+//! keys stays in memory, and it has the same content as a new search for these keys.
+//! This module does not depend on a platform, on a SQLite provider, or on an input method.
+use crate::codes::{Codes, Match, Word};
+use crate::entry::{Entry, Result};
+use crate::selection::{Dictionary, character, highest, score};
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// The number of results that the search keeps for each position.
+const PATHS: usize = 30;
+/// The number of characters of one piece that can be a word alone. A phrase can use all characters.
+const SINGLES: usize = 40;
+/// The number of characters of the longest phrase.
+const LONGEST_PHRASE: usize = 8;
+/// The score of a character that the model does not contain.
+const UNKNOWN: f64 = -10.0;
+
+/// The list starts with this number of phrases at most.
+pub const PHRASES_FIRST: usize = 3;
+/// Then the characters of the first syllable follow, up to this number.
+pub const CHARACTERS_FIRST: usize = 5;
+/// The number of results for the full keys that are not a row of the table or a known phrase.
+pub const FULL_RESULTS: usize = 10;
+
+/// The number of keys of each character of a word.
+type Cuts = [u8; LONGEST_PHRASE];
+
+struct Path {
+    score: f64,
+    /// The score of the front character. It decides between equal scores.
+    front: f64,
+    word: Rc<[u16]>,
+    cuts: Cuts,
+    start: usize,
+    prior: usize,
+    text: Rc<[u16]>,
+}
+
+/// A word that can continue the paths of its start position.
+struct Edge {
+    start: usize,
+    word: Rc<[u16]>,
+    cuts: Cuts,
+    base: f64,
+}
+
+/// A phrase with characters that the keys do not contain yet.
+#[derive(Clone)]
+struct Partial {
+    start: usize,
+    word: Rc<[u16]>,
+    base: f64,
+    /// The number of UTF-16 units and of characters that the keys contain.
+    offset: usize,
+    count: usize,
+    cuts: Cuts,
+}
+
+/// The characters of the piece from `start` to this position. They can start a phrase.
+struct Head {
+    start: usize,
+    characters: Vec<Word>,
+}
+
+/// The transitions from one word.
+struct Following {
+    fallback: f64,
+    next: HashMap<Word, f64>,
+}
+
+/// The characters for one piece.
+#[derive(Default)]
+struct Piece {
+    list: Vec<(Word, Match)>,
+    grades: HashMap<Word, Match>,
+}
+
+/// The results for the keys before one position.
+#[derive(Default)]
+struct Position {
+    /// The last key can start a code, so an earlier result can end before it.
+    starts: bool,
+    paths: Vec<Path>,
+    partials: Vec<Partial>,
+    heads: Vec<Head>,
+    /// The words from the first key to this position that the model contains, with their score.
+    words: Vec<(Rc<[u16]>, Cuts, f64)>,
+    /// The pieces that end here, with their start position.
+    pieces: Vec<(usize, Rc<Piece>)>,
+    /// The rows of the table for the keys to this position as one code.
+    rows: Vec<(Word, Match)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// A row of the table for exactly these keys.
+    Row,
+    /// A phrase of the model.
+    Phrase,
+    /// Several words. The model does not contain the text as one phrase.
+    Joined,
+    Character,
+    /// The keys are correct, but the user typed another tone. This is no exact match.
+    Contrary,
+}
+
+/// One result. A pick uses the keys of its characters, and the other keys remain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub text: Word,
+    pub kind: Kind,
+    /// The number of keys of the result.
+    pub keys: usize,
+    /// The number of keys of each character. It is empty for a row whose code is no joined code.
+    pub cuts: Vec<usize>,
+}
+
+/// The search for one input. Drop it at the end of the input.
+pub struct Search {
+    keys: Word,
+    /// The position after each key. The first position is before the first key.
+    positions: Vec<Position>,
+    /// The version of the data. Another version starts the search again.
+    version: Vec<i32>,
+    /// The addition to the score of each known phrase. It depends on the input method.
+    bonus: f64,
+    /// Rows of the model for this input. They depend on the data only.
+    phrases: HashMap<Word, Rc<[(Rc<[u16]>, f64)]>>,
+    following: HashMap<Rc<[u16]>, Rc<Following>>,
+    singles: HashMap<Word, f64>,
+    pieces: HashMap<Word, Rc<Piece>>,
+}
+
+fn base(entry: Entry) -> f64 {
+    if entry.base <= -100.0 && entry.order == 0 && entry.uses == 0 {
+        UNKNOWN
+    } else {
+        score(entry)
+    }
+}
+
+fn cuts(keys: &Cuts) -> Vec<usize> {
+    keys.iter().filter(|&&n| n > 0).map(|&n| usize::from(n)).collect()
+}
+
+fn count(word: &[u16]) -> usize {
+    char::decode_utf16(word.iter().copied()).count()
+}
+
+impl Search {
+    pub fn new(bonus: f64) -> Self {
+        Self {
+            keys: Word::new(),
+            positions: vec![Position::default()],
+            version: Vec::new(),
+            bonus,
+            phrases: HashMap::new(),
+            following: HashMap::new(),
+            singles: HashMap::new(),
+            pieces: HashMap::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new(self.bonus);
+    }
+
+    /// Search for these standard keys. The search uses the results for the keys that are the same as
+    /// before. `version` changes when the data of the model or of the table changes.
+    pub fn update(
+        &mut self,
+        db: &mut impl Dictionary,
+        codes: &mut impl Codes,
+        version: &[i32],
+        keys: &[u16],
+    ) -> Result<()> {
+        if self.version != version {
+            self.clear();
+            self.version = version.to_vec();
+        }
+        let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
+        self.keys.truncate(same);
+        self.positions.truncate(same + 1);
+        for &key in &keys[same..] {
+            self.keys.push(key);
+            match self.extend(db, codes) {
+                Ok(position) => self.positions.push(position),
+                Err(error) => {
+                    self.clear();
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn single(&mut self, db: &mut impl Dictionary, word: &[u16]) -> Result<f64> {
+        if let Some(&value) = self.singles.get(word) {
+            return Ok(value);
+        }
+        let value = base(db.lookup(word)?);
+        self.singles.insert(word.to_vec(), value);
+        Ok(value)
+    }
+
+    /// Read the phrases that start with the characters of a finished piece.
+    fn open_heads(&mut self, db: &mut impl Dictionary, position: usize) -> Result<()> {
+        for head in std::mem::take(&mut self.positions[position].heads) {
+            for first in head.characters {
+                if !self.phrases.contains_key(&first) {
+                    let rows = db.scan(&[], &first)?.into_iter().filter(|(word, entry)| {
+                        let known = entry.base > -100.0 || entry.uses != 0 || entry.order != 0;
+                        known && count(word) <= LONGEST_PHRASE
+                    });
+                    let rows = rows.map(|(word, entry)| (word.into(), base(entry))).collect();
+                    self.phrases.insert(first.clone(), rows);
+                }
+                let mut cuts = Cuts::default();
+                cuts[0] = (position - head.start) as u8;
+                let partials = self.phrases[&first].iter().map(|(word, base)| Partial {
+                    start: head.start,
+                    word: word.clone(),
+                    base: *base,
+                    offset: first.len(),
+                    count: 1,
+                    cuts,
+                });
+                self.positions[position].partials.extend(partials);
+            }
+        }
+        Ok(())
+    }
+
+    /// The results for the position after the last key.
+    fn extend(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<Position> {
+        let end = self.keys.len();
+        let mut out = Position { starts: codes.starts(self.keys[end - 1]), ..Position::default() };
+        let mut edges = Vec::new();
+        let longest = codes.longest().min(usize::from(u8::MAX));
+        for start in end.saturating_sub(longest)..end {
+            if start > 0 && self.positions[start].pieces.is_empty() {
+                continue;
+            }
+            let keys = &self.keys[start..end];
+            let piece = match self.pieces.get(keys) {
+                Some(piece) => piece.clone(),
+                None => {
+                    let list = codes.piece(keys)?;
+                    let grades = list.iter().cloned().collect();
+                    let piece = Rc::new(Piece { list, grades });
+                    self.pieces.insert(keys.to_vec(), piece.clone());
+                    piece
+                }
+            };
+            if !piece.list.is_empty() {
+                self.join(db, start, end, &piece, &mut edges, &mut out)?;
+                out.pieces.push((start, piece));
+            }
+        }
+        out.rows = codes.direct(&self.keys)?;
+        // Two divisions of the keys can give the same phrase.
+        let mut seen = HashSet::new();
+        out.partials.retain(|p| seen.insert((p.start, p.word.clone(), p.offset)));
+        out.words = edges
+            .iter()
+            .filter(|edge| edge.start == 0 && edge.cuts[1] > 0)
+            .map(|edge| (edge.word.clone(), edge.cuts, edge.base))
+            .collect();
+        out.paths = self.rank(db, edges)?;
+        Ok(out)
+    }
+
+    /// Add the words that end with this piece, and keep the phrases that continue after it.
+    fn join(
+        &mut self,
+        db: &mut impl Dictionary,
+        start: usize,
+        end: usize,
+        piece: &Piece,
+        edges: &mut Vec<Edge>,
+        out: &mut Position,
+    ) -> Result<()> {
+        let exact = || piece.list.iter().filter(|(_, grade)| *grade == Match::Exact).map(|(word, _)| word);
+        let size = (end - start) as u8;
+        if start == 0 || !self.positions[start].paths.is_empty() {
+            let mut singles = Vec::new();
+            for word in exact() {
+                singles.push((self.single(db, word)?, word));
+            }
+            // The sort is stable, so equal scores keep the order of the table.
+            singles.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut cuts = Cuts::default();
+            cuts[0] = size;
+            edges.extend(singles.iter().take(SINGLES).map(|&(base, word)| Edge {
+                start,
+                word: word.as_slice().into(),
+                cuts,
+                base,
+            }));
+            let characters: Vec<_> = exact().cloned().collect();
+            if !characters.is_empty() {
+                out.heads.push(Head { start, characters });
+            }
+        }
+        self.open_heads(db, start)?;
+        for partial in &self.positions[start].partials {
+            let next = character(&partial.word[partial.offset..]);
+            if !matches!(piece.grades.get(next), Some(Match::Exact | Match::InPhrase)) {
+                continue;
+            }
+            let mut cuts = partial.cuts;
+            cuts[partial.count] = size;
+            if partial.offset + next.len() == partial.word.len() {
+                edges.push(Edge {
+                    start: partial.start,
+                    word: partial.word.clone(),
+                    cuts,
+                    base: partial.base + self.bonus,
+                });
+            } else {
+                out.partials.push(Partial {
+                    offset: partial.offset + next.len(),
+                    count: partial.count + 1,
+                    cuts,
+                    ..partial.clone()
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Following>> {
+        if let Some(found) = self.following.get(word) {
+            return Ok(found.clone());
+        }
+        let mut mass = 0.0;
+        let mut next: HashMap<Word, f64> = HashMap::new();
+        let mut contexts = vec![word.to_vec()];
+        if count(word) == 1 {
+            // The pairs of characters from the texts of the model.
+            contexts.push([&[b'~' as u16], &word[..]].concat());
+        }
+        for (i, context) in contexts.iter().enumerate() {
+            for (word, entry) in db.scan(context, &[])? {
+                if i == 0 && entry.base > -100.0 {
+                    mass += 10f64.powf(entry.base);
+                }
+                // A row with `@` belongs to the corrections of 智慧選字.
+                if word.first() == Some(&(b'@' as u16)) || base(entry) <= UNKNOWN {
+                    continue;
+                }
+                let value = next.entry(word).or_insert(f64::MIN);
+                *value = value.max(score(entry));
+            }
+        }
+        let found = Rc::new(Following { fallback: (1.0 - mass).max(0.001).log10(), next });
+        self.following.insert(word.clone(), found.clone());
+        Ok(found)
+    }
+
+    /// Join the words to the paths of their start position, and keep the best different texts.
+    fn rank(&mut self, db: &mut impl Dictionary, edges: Vec<Edge>) -> Result<Vec<Path>> {
+        struct Joined {
+            score: f64,
+            front: f64,
+            edge: usize,
+            prior: usize,
+        }
+        let mut found = Vec::new();
+        let mut follow: HashMap<usize, Vec<Rc<Following>>> = HashMap::new();
+        for (i, edge) in edges.iter().enumerate() {
+            if edge.start == 0 {
+                let front = self.single(db, character(&edge.word))?;
+                found.push(Joined { score: edge.base, front, edge: i, prior: 0 });
+                continue;
+            }
+            if !follow.contains_key(&edge.start) {
+                let last: Vec<_> = self.positions[edge.start].paths.iter().map(|p| p.word.clone()).collect();
+                let rows = last.iter().map(|word| self.follow(db, word)).collect::<Result<_>>()?;
+                follow.insert(edge.start, rows);
+            }
+            let paths = &self.positions[edge.start].paths;
+            for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
+                let pair = next.next.get(&edge.word[..]).map_or(f64::MIN, |pair| path.score + pair);
+                let score = highest(path.score + edge.base, pair, next.fallback);
+                found.push(Joined { score, front: path.front, edge: i, prior });
+            }
+        }
+        let text = |joined: &Joined| -> Word {
+            let edge = &edges[joined.edge];
+            let before = self.positions[edge.start].paths.get(joined.prior).filter(|_| edge.start > 0);
+            [before.map_or(&[][..], |path| &path.text), &edge.word].concat()
+        };
+        let order = |a: &Joined, b: &Joined| -> Ordering {
+            b.score.total_cmp(&a.score).then_with(|| b.front.total_cmp(&a.front)).then_with(|| text(a).cmp(&text(b)))
+        };
+        // Only a small part of the list is necessary. Sort more of it only if many texts are equal.
+        let mut paths = Vec::new();
+        let mut seen: HashSet<Rc<[u16]>> = HashSet::new();
+        let mut done = 0;
+        while done < found.len() && paths.len() < PATHS {
+            let rest = &mut found[done..];
+            let size = rest.len().min(PATHS * 4);
+            if size < rest.len() {
+                rest.select_nth_unstable_by(size, order);
+            }
+            rest[..size].sort_by(order);
+            for joined in &rest[..size] {
+                let whole: Rc<[u16]> = text(joined).into();
+                if paths.len() < PATHS && seen.insert(whole.clone()) {
+                    let edge = &edges[joined.edge];
+                    paths.push(Path {
+                        score: joined.score,
+                        front: joined.front,
+                        word: edge.word.clone(),
+                        cuts: edge.cuts,
+                        start: edge.start,
+                        prior: joined.prior,
+                        text: whole,
+                    });
+                }
+            }
+            done += size;
+        }
+        Ok(paths)
+    }
+
+    /// The number of keys of each character of a phrase, if its characters fit the typed keys.
+    fn align(&self, word: &[u16], end: usize) -> Option<Vec<usize>> {
+        let mut before = word;
+        let last = match word {
+            [] => return None,
+            [.., 0xd800..=0xdbff, 0xdc00..=0xdfff] => word.len() - 2,
+            _ => word.len() - 1,
+        };
+        before = &before[..last];
+        self.positions[end].pieces.iter().find_map(|(start, piece)| {
+            let grade = *piece.grades.get(&word[last..])?;
+            if before.is_empty() {
+                return (*start == 0 && grade == Match::Exact).then(|| vec![end]);
+            }
+            if grade == Match::Contrary || *start == 0 {
+                return None;
+            }
+            let mut parts = self.align(before, *start)?;
+            parts.push(end - start);
+            Some(parts)
+        })
+    }
+
+    /// The number of keys of each character of a path.
+    fn path_cuts(&self, end: usize, path: &Path) -> Vec<usize> {
+        let mut parts = vec![cuts(&path.cuts)];
+        let (mut start, mut prior) = (path.start, path.prior);
+        debug_assert!(start < end);
+        while start > 0 {
+            let path = &self.positions[start].paths[prior];
+            parts.push(cuts(&path.cuts));
+            (start, prior) = (path.start, path.prior);
+        }
+        parts.into_iter().rev().flatten().collect()
+    }
+
+    /// The results for all keys that form complete codes, in the order of their score.
+    /// The number is the position after these keys.
+    pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
+        let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
+        let end = end.unwrap_or(0);
+        (end, self.positions[end].paths.iter().map(|path| (&path.text[..], path.score)))
+    }
+
+    /// The list for the user. Each text appears one time.
+    ///
+    /// The order is: phrases, characters of the first syllable, other phrases, other characters, and
+    /// the rows that contradict a typed tone. A phrase with more keys is before a phrase with fewer
+    /// keys. If the full input is one code, its characters are before the phrases.
+    pub fn candidates(&self) -> Vec<Candidate> {
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST)
+    }
+
+    pub(crate) fn list(&self, phrases_first: usize, characters_first: usize) -> Vec<Candidate> {
+        let last = self.positions.len() - 1;
+        let (end, _) = self.results();
+        let ends = || (1..=last).rev().filter(|&end| end == last || self.positions[end + 1].starts);
+        let mut phrases = Vec::new();
+        let mut contrary = Vec::new();
+        for position in ends() {
+            let here = &self.positions[position];
+            for (word, grade) in here.rows.iter().filter(|(word, _)| count(word) > 1) {
+                let cuts = self.align(word, position);
+                let fits = *grade == Match::Exact || cuts.is_some();
+                let kind = if fits { Kind::Row } else { Kind::Contrary };
+                let row = Candidate { text: word.clone(), kind, keys: position, cuts: cuts.unwrap_or_default() };
+                if fits { phrases.push(row) } else { contrary.push(row) }
+            }
+            let phrase = |text: &[u16], cuts| {
+                let known = here.words.iter().any(|(word, ..)| **word == *text);
+                let kind = if known { Kind::Phrase } else { Kind::Joined };
+                Candidate { text: text.to_vec(), kind, keys: position, cuts }
+            };
+            if position == end {
+                let full = here.paths.iter().filter(|path| count(&path.text) > 1).take(FULL_RESULTS);
+                phrases.extend(full.map(|path| phrase(&path.text, self.path_cuts(position, path))));
+            }
+            let mut words: Vec<_> = here.words.iter().collect();
+            words.sort_by(|a, b| {
+                let front = |word: &[u16]| self.singles.get(character(word)).copied().unwrap_or(UNKNOWN);
+                b.2.total_cmp(&a.2).then_with(|| front(&b.0).total_cmp(&front(&a.0))).then_with(|| a.0.cmp(&b.0))
+            });
+            phrases.extend(words.into_iter().map(|(word, keys, _)| phrase(word, cuts(keys))));
+        }
+
+        let characters = |position: usize| -> Vec<Candidate> {
+            let here = &self.positions[position];
+            let piece = here.pieces.iter().find(|(start, _)| *start == 0);
+            // The rows for the full input also contain the symbols.
+            let list = if position == last { Some(&here.rows) } else { piece.map(|(_, piece)| &piece.list) };
+            let list = list.into_iter().flatten().filter(|(word, _)| count(word) == 1);
+            let kind = |grade| if grade == Match::Exact { Kind::Character } else { Kind::Contrary };
+            list.map(|(word, grade)| Candidate {
+                text: word.clone(),
+                kind: kind(*grade),
+                keys: position,
+                cuts: vec![position],
+            })
+            .collect()
+        };
+        let whole = last > 0 && characters(last).iter().any(|c| c.kind == Kind::Character);
+        let first = match self.positions[end].paths.first() {
+            _ if whole => last,
+            Some(path) if end > 0 => self.path_cuts(end, path)[0],
+            _ => last,
+        };
+        let (mut near, mut far) = (Vec::new(), Vec::new());
+        for position in [first].into_iter().chain(ends().filter(|&p| p != first)) {
+            for one in characters(position) {
+                match one.kind {
+                    Kind::Contrary => contrary.push(one),
+                    _ if position == first => near.push(one),
+                    _ => far.push(one),
+                }
+            }
+        }
+
+        let others = near.split_off(near.len().min(characters_first));
+        let mut seen = HashSet::new();
+        phrases.retain(|c| seen.insert(c.text.clone()));
+        let more = phrases.split_off(phrases.len().min(phrases_first));
+        let groups = if whole {
+            [near, phrases, others, more, far, contrary]
+        } else {
+            [phrases, near, more, others, far, contrary]
+        };
+        let mut seen = HashSet::new();
+        groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;
