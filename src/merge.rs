@@ -264,8 +264,9 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         }
     }
     if exists(db, "pack", "related")? {
-        let (pack, mut own) = (Base::find(db, "pack")?, Base::find(db, "main")?);
+        let mut own = Base::find(db, "main")?;
         own.complete(db)?;
+        let pack = Base::find(db, "pack")?.compare(db, "pack", &own)?;
         let places = if dime { pack.places(db, &own)? } else { Vec::new() };
         lines.push(merge_related(db, &pack, &own, &places)?);
     }
@@ -696,6 +697,27 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
             stmt.again(&[&wide(&value.to_string()), &wide(first), &wide(second)])?;
         }
     }
+    if !pack.sure {
+        // Each pair can be from the user. The equal number of a table is then a chance, and it would hide the pair later.
+        run(db, "UPDATE temp.pairs SET base=CASE kind WHEN 0 THEN 0 ELSE base END, kind=1 WHERE kind>0 OR score=0")?;
+    }
+    // The same is true for a pair of the user that has by chance the number of a supplied pair.
+    let mut hidden = Vec::new();
+    {
+        let mut stmt = db.once(c"SELECT pword,cword,base FROM temp.pairs WHERE kind=1 AND score=0 AND base>0")?;
+        while stmt.next()? {
+            let (first, second) = (stmt.text(0)?, stmt.text(1)?);
+            if own.hides(&String::from_utf16_lossy(&first), &String::from_utf16_lossy(&second), i64::from(stmt.int(2))) {
+                hidden.push((first, second));
+            }
+        }
+    }
+    if !hidden.is_empty() {
+        let mut stmt = db.once(c"UPDATE temp.pairs SET score=1 WHERE pword=? AND cword=?")?;
+        for (first, second) in hidden {
+            stmt.again(&[&first, &second])?;
+        }
+    }
     let left = format!("SELECT count(*) FROM pack.related WHERE NOT ({good}) AND {score}>0 OR typeof({score}) NOT IN ('integer','null')");
     line.leave(count(db, &left)?, "wrong-type");
     const PAIR: &str = "p.pword=t.pword AND p.cword=t.cword";
@@ -704,6 +726,15 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         &format!(
             "UPDATE main.related AS t SET score=(SELECT p.score FROM temp.pairs AS p WHERE {PAIR})
             WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.score>coalesce(t.score,0))"
+        ),
+    )?;
+    // A pair of the user without a number is also a supplied pair here. A later table can be without it, and only a score
+    // keeps it then.
+    line.changed += changed(
+        db,
+        &format!(
+            "UPDATE main.related AS t SET score=1 WHERE coalesce(t.score,0)<=0 AND t._id NOT IN (SELECT row FROM temp.own_kinds)
+            AND EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.kind=1 AND p.base<=0)"
         ),
     )?;
     // The user wrote this `basescore`. LIME writes 0 for a pair that it learned, so 0 counts only for a supplied pair
@@ -721,13 +752,11 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         c"DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.related AS t WHERE t.pword=pairs.pword AND t.cword=pairs.cword)",
         &[],
     )?;
+    // Each pair that is not certainly a supplied one stays. LIME before 2015 had supplied pairs without a number. They stay
+    // too, because pairs of a text file look the same.
     line.added = changed(
         db,
-        &format!(
-            "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base
-            FROM temp.pairs AS p WHERE score>0 OR {WRITTEN} OR row>{} AND kind>0 ORDER BY row",
-            pack.old
-        ),
+        "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base FROM temp.pairs WHERE score>0 OR kind>0 ORDER BY row",
     )?;
     line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
     for name in ["pairs", "pack_kinds", "own_kinds"] {
@@ -788,7 +817,7 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
     let mut prepare = |db: &mut Connection| -> Result<bool> {
         run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
-        let pack = Base::find(db, "live")?.and(&own);
+        let pack = Base::find(db, "live")?.compare(db, "pack", &own)?;
         // If the old table has the list of the new rows, its edits have the new scale. A second number would move them.
         let current = own.is_in(db, "live")? || own.is_numbered(db, "live")?;
         let changes = pack.changes(db, !current)?;
@@ -806,6 +835,10 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
                 &[&wide(&value.to_string()), &wide(&first), &wide(&second)],
             )?
             .finish()?;
+            // With the supplied number, the next table would not find this pair of the user.
+            if own.hides(&first, &second, value) {
+                db.query(c"UPDATE main.related SET score=1 WHERE pword=? AND cword=? AND score<=0", &[&wide(&first), &wide(&second)])?.finish()?;
+            }
         }
         let pairs = |schema: &str| format!("SELECT pword,cword FROM {schema}.related");
         line.added = count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", pairs("main"), pairs("pack")))?;

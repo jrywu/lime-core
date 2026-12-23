@@ -24,10 +24,6 @@ const MAX_BYTES: u64 = 64 << 20;
 /// SQLite refuses a statement with more than 1,000,000 bytes, and one byte of data has two digits.
 const PART: usize = 200_000;
 
-/// The last number of a supplied row in `related` of released LIME. Before 2015, LIME had other rows, all without a
-/// `basescore`, and the list does not have them. This number is only for a database without its own list.
-const OLD_PAIRS: i32 = 64_326;
-
 /// The meaning of a row. The values are in a temporary table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -54,9 +50,10 @@ pub struct Base {
     /// Other supplied tables. A merge can bring their learned rows, and an equal row has no value of the user. They
     /// are not the origin of the rows here, so they show no edit.
     others: Vec<List>,
-    /// A pair up to this row can be an old supplied pair that no list has. It belongs to the user only if it has a
-    /// score or a `basescore`.
-    pub old: i32,
+    /// The database has no list and no number of its supplied rows.
+    unlisted: bool,
+    /// The rows show which of them are supplied. Otherwise each pair can be from the user, for example from a text file.
+    pub sure: bool,
 }
 
 fn place(rows: u64, first: &str, second: &str) -> u64 {
@@ -124,6 +121,24 @@ impl List {
         data.next().is_none().then_some(Self { rows, entries })
     }
 
+    /// At least half of the pairs of this list are there, and 9 of 10 of them have its number. With `main`, only the
+    /// numbers of the pairs that `main` does not have count.
+    fn describes(&self, rows: &[(String, String, i64)], main: Option<&List>) -> bool {
+        let (mut present, mut known, mut equal) = (HashSet::new(), HashSet::new(), HashSet::new());
+        for (first, second, base) in rows {
+            let found = self.find(first, second);
+            let Some(entry) = found.first() else { continue };
+            present.insert(entry.0);
+            if main.is_none_or(|main| main.find(first, second).is_empty()) {
+                known.insert(entry.0);
+                if found.iter().any(|entry| entry.1 == *base) {
+                    equal.insert(entry.0);
+                }
+            }
+        }
+        present.len() as u64 * 2 >= self.rows && !known.is_empty() && equal.len() * 10 >= known.len() * 9
+    }
+
     /// The base scores of all rows at the place of this pair. Two pairs can have one place.
     fn find(&self, first: &str, second: &str) -> &[(u64, i64)] {
         let place = place(self.rows, first, second);
@@ -158,13 +173,14 @@ fn list(db: &Connection, schema: &str, last: i32) -> Result<List> {
     Ok(List::new(&rows))
 }
 
-/// The list that a database carries. A damaged list has no effect.
+/// The list that a database carries. A damaged list has no effect. LIME 7 writes a start of 36 bytes before the list, and
+/// it has other data from the part 1,000,000.
 fn carried(db: &Connection, schema: &str) -> Result<Option<List>> {
     if common::columns(db, schema, TABLE, &["part", "data"])?.len() < 2 {
         return Ok(None);
     }
     let mut data = Vec::new();
-    let sql = CString::new(format!("SELECT hex(data) FROM {schema}.{TABLE} ORDER BY part")).map_err(|_| 1)?;
+    let sql = CString::new(format!("SELECT hex(data) FROM {schema}.{TABLE} WHERE part<1000000 ORDER BY part")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
     while stmt.next()? {
         let digits: Vec<_> = stmt.text(0)?.iter().map(|unit| char::from(*unit as u8).to_digit(16).unwrap_or(0) as u8).collect();
@@ -173,20 +189,21 @@ fn carried(db: &Connection, schema: &str) -> Result<Option<List>> {
             return Ok(None);
         }
     }
-    Ok(List::read(&data))
+    let start = if data.starts_with(b"LRB\x01") { 36 } else { 0 };
+    Ok(data.get(start..).and_then(List::read))
 }
 
 impl Base {
     /// Find the supplied rows of a database: its own list, or its number of rows, or the table of released LIME.
     pub fn find(db: &Connection, schema: &str) -> Result<Self> {
         let released = List::read(RELEASED).ok_or(1)?;
-        let mut result = Self { list: carried(db, schema)?, first: 0, others: Vec::new(), old: 0 };
+        let mut result = Self { list: carried(db, schema)?, first: 0, others: Vec::new(), unlisted: false, sure: true };
         if result.list.is_none() {
             match common::related_rows(db, schema)? {
                 Some(rows) => result.first = rows,
                 None => {
                     result.list = Some(released);
-                    result.old = OLD_PAIRS;
+                    result.unlisted = true;
                     return Ok(result);
                 }
             }
@@ -197,13 +214,27 @@ impl Base {
 
     /// All rows of `related` are supplied.
     pub fn all(db: &Connection, schema: &str) -> Result<Self> {
-        Ok(Self { list: Some(list(db, schema, i32::MAX)?), first: 0, others: Vec::new(), old: 0 })
+        Ok(Self { list: Some(list(db, schema, i32::MAX)?), first: 0, others: vec![List::read(RELEASED).ok_or(1)?], unlisted: false, sure: true })
     }
 
-    /// Also know the unchanged rows of a new supplied table.
-    pub fn and(mut self, other: &Self) -> Self {
-        self.others.extend(other.list.clone());
-        self
+    /// For a database without a list: find the tables that gave the rows, the released one or the one of `other`. A pair
+    /// with a number of a table is a supplied pair only if the rows have nearly this complete table.
+    pub fn compare(mut self, db: &Connection, schema: &str, other: &Self) -> Result<Self> {
+        if !self.unlisted {
+            return Ok(self);
+        }
+        let mut rows = Vec::new();
+        pairs(db, schema, |_, first, second, base| rows.push((first, second, base)))?;
+        let tables: Vec<_> = self.list.take().into_iter().chain(other.list.clone()).collect();
+        let found = tables.iter().position(|list| list.describes(&rows, None)).inspect(|i| self.list = Some(tables[*i].clone()));
+        self.sure = found.is_some();
+        self.others = match &self.list {
+            // An import can have added the other table.
+            Some(main) => tables.iter().filter(|list| *list != main && list.describes(&rows, Some(main))).cloned().collect(),
+            None => Vec::new(),
+        };
+        self.list = self.list.or_else(|| tables.into_iter().next());
+        Ok(self)
     }
 
     /// Replace the number of rows with a list. The caller does this before the first change of the rows.
@@ -237,6 +268,11 @@ impl Base {
     pub fn is_numbered(&self, db: &Connection, schema: &str) -> Result<bool> {
         let rows = self.list.as_ref().map(|list| list.rows);
         Ok(!exists(db, schema, TABLE)? && common::related_rows(db, schema)?.map(|rows| rows.max(0) as u64) == rows)
+    }
+
+    /// The next comparison would find a supplied pair, because a known table has this pair with this number.
+    pub fn hides(&self, first: &str, second: &str, base: i64) -> bool {
+        self.list.iter().chain(&self.others).any(|list| list.find(first, second).iter().any(|entry| entry.1 == base))
     }
 
     fn kind(&self, id: i32, first: &str, second: &str, base: i64) -> Kind {
@@ -433,7 +469,7 @@ impl Base {
 #[cfg(test)]
 pub fn carry(path: &str, rows: &[(&str, &str, i64)]) {
     let rows: Vec<_> = rows.iter().map(|(first, second, base)| (first.to_string(), second.to_string(), *base)).collect();
-    let base = Base { list: Some(List::new(&rows)), first: 0, others: Vec::new(), old: 0 };
+    let base = Base { list: Some(List::new(&rows)), first: 0, others: Vec::new(), unlisted: false, sure: true };
     base.write(&Connection::open(path, false).unwrap(), "main").unwrap();
 }
 
@@ -464,7 +500,7 @@ mod tests {
         let list = List::new(&[row("甲")]);
         let wanted = place(1, "前", "甲");
         let other = (0..).map(|n| n.to_string()).find(|word| place(1, "前", word) == wanted).unwrap();
-        let base = Base { list: Some(list), first: 0, others: Vec::new(), old: 0 };
+        let base = Base { list: Some(list), first: 0, others: Vec::new(), unlisted: false, sure: true };
         let old = HashMap::from([("後".to_string(), vec![Old { id: 1, second: "乙".into(), score: 1, base: 0, kind: Kind::Added }])]);
         let deleted = |words: &[&str]| {
             let rows = words.iter().zip(1..).map(|(word, id)| (id, word.to_string(), 9)).collect();
@@ -479,7 +515,7 @@ mod tests {
     #[test]
     fn a_row_of_another_supplied_table_has_no_value_of_the_user() {
         let list = |rows: &[(&str, i64)]| List::new(&rows.iter().map(|(word, base)| ("前".into(), word.to_string(), *base)).collect::<Vec<_>>());
-        let base = Base { list: Some(list(&[("甲", 900), ("乙", 800)])), first: 0, others: vec![list(&[("甲", 4), ("丙", 3)])], old: 0 };
+        let base = Base { list: Some(list(&[("甲", 900), ("乙", 800)])), first: 0, others: vec![list(&[("甲", 4), ("丙", 3)])], unlisted: false, sure: true };
         let kind = |word: &str, value: i64| base.kind(1, "前", word, value);
         assert_eq!([kind("甲", 900), kind("甲", 4), kind("丙", 3)], [Kind::Supplied; 3]);
         assert_eq!([kind("甲", 5), kind("乙", 3)], [Kind::Edited; 2]);
@@ -491,7 +527,7 @@ mod tests {
     fn the_released_list_knows_its_rows() {
         let list = List::read(RELEASED).unwrap();
         assert_eq!((list.rows, list.entries.len()), (64_325, 64_325));
-        let base = Base { list: Some(list), first: 0, others: Vec::new(), old: 0 };
+        let base = Base { list: Some(list), first: 0, others: Vec::new(), unlisted: false, sure: true };
         assert_eq!(base.kind(1, "generated", "pair", 16), Kind::Added);
     }
 

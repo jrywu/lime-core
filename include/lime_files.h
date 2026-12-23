@@ -99,6 +99,8 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * - A pair of the user stays. If it has a `basescore` from the user, it keeps its place in the order of its first
  *   word, and gets a new number for this place ("placed-pairs" in the report). The new table has another scale. A
  *   pair that the user moved down never gets a number above the new supplied number.
+ * - Without a list, the rows can be from a text file of the user. Then each pair stays, if the rows are not nearly a
+ *   complete known table. A pair of the user that looks like a supplied pair gets the score 1, so it also stays later.
  * - An old supplied pair without a score and without an edit stays out ("supplied-pairs" in the report).
  * - A supplied pair that the user deleted or gave other words stays out ("deleted-pairs" in the report). All new rows
  *   come if the old table is empty, or if more than 1 in 20 of its supplied rows is missing. An import probably

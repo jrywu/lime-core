@@ -241,8 +241,8 @@ fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
     for _ in 0..2 {
         into_lime(&new, &model, &computer);
         // DIME has no list for 甲四, so its value looks like a value of the user. DIME knows the released table of LIME.
-        // A pair of the user with the value 0 and without a score says nothing about a supplied value.
-        assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|99", "甲|三|2|88", "甲|四|3|40", "甲|二|0|20", "甲|六|0|7"]);
+        // A pair of the user with the value 0 says nothing about a supplied value. It gets a score, so it stays later.
+        assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|99", "甲|三|2|88", "甲|四|3|40", "甲|二|1|20", "甲|六|0|7"]);
     }
 }
 
@@ -296,6 +296,53 @@ fn an_edited_pair_keeps_its_place_in_a_database_with_another_table() {
     }
     into_dime(&computer, &same);
     assert_eq!(all(&computer, "SELECT basescore FROM related WHERE pword='五' AND cword='丙'"), ["6123"]);
+}
+
+/// The user imported 5,000 own pairs into LIME 6 from a text file. Nothing shows who made them, so a restore in DIME keeps all
+/// of them, and each later model does the same. Some pairs are also in a model, and some have by chance its number.
+#[test]
+fn all_pairs_of_a_text_file_stay_in_dime() {
+    for (number, size) in [(0, 5000), (1, 5000), (0, 200), (1, 200)] {
+        let folder = Fixture::new();
+        let numbers = |from: i32, to: i32| format!("WITH RECURSIVE n(i) AS (SELECT {from} UNION ALL SELECT i+1 FROM n WHERE i<{to})");
+        // Each model has the common pairs 前1 to 前9000 and 1,000 own pairs of the user with the number 1 or a larger one.
+        let model = |name: &str, version: i32, own: i32| {
+            let path = dime(&folder, name);
+            sql(&path, "DELETE FROM related");
+            sql(&path, &format!("INSERT INTO related(pword,cword,score,basescore) {} SELECT '前'||i,'字',0,i FROM n", numbers(1, 9000)));
+            sql(&path, &format!("INSERT INTO related(pword,cword,score,basescore) {} SELECT '自'||i,'己',0,1+i%2*500 FROM n", numbers(own + 1, own + 1000)));
+            sql(&path, &format!("INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','10000'),('ngram_data','{version}')"));
+            path
+        };
+        let phone = lime(&folder, "phone.db");
+        sql(&phone, &format!("INSERT INTO related(pword,cword,score,basescore) {} SELECT '自'||i,'己',0,{number} FROM n", numbers(1, size)));
+        let own = "SELECT count(*) FROM related WHERE pword LIKE '自%' AND CAST(substr(pword,2) AS INTEGER)<=";
+        let computer = model("computer.db", 1, 0);
+        for _ in 0..2 {
+            into_dime(&computer, &phone);
+            assert_eq!(all(&computer, &format!("{own}{size}")), [size.to_string()], "{number} {size}");
+        }
+        for (version, from) in [(2, 1000), (3, 6000), (4, 0), (5, 6000)] {
+            let seed = model(&format!("seed{version}.db"), version, from);
+            crate::renew::renew(&computer, &seed).unwrap().unwrap();
+            assert_eq!(all(&computer, &format!("{own}{size}")), [size.to_string()], "{number} {size} {version}");
+            assert_eq!(all(&computer, "SELECT count(*) FROM related WHERE pword LIKE '前%'"), ["9000"]);
+        }
+    }
+}
+
+/// LIME 7 writes a start before the list, and marks after it. The list tells which pairs are supplied.
+#[test]
+fn the_list_of_lime_7_is_known() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    sql(&phone, "INSERT INTO related(pword,cword,score,basescore) VALUES('舊','列',0,60),('學','習',0,50),('我','家',0,0)");
+    pairs::carry(&phone, &[("舊", "列", 60), ("學", "習", 50)]);
+    let data = all(&phone, "SELECT hex(data) FROM lime_related_base").remove(0);
+    sql(&phone, &format!("UPDATE lime_related_base SET data=x'4C524201{}{data}'", "00".repeat(32)));
+    sql(&phone, "INSERT INTO lime_related_base VALUES(1000000,x'4C524201')");
+    into_dime(&computer, &phone);
+    assert_eq!(all(&computer, "SELECT pword||cword FROM related WHERE pword IN ('舊','學','我') ORDER BY 1"), ["我們", "我家"]);
 }
 
 /// The two-key mode writes the number of shared uses of a replaced phrase into a row with `!`. This row is learning.
