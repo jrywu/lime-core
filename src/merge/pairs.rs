@@ -6,11 +6,13 @@
 //!
 //! The library has the list of the table that LIME released up to now. A database with other supplied rows carries
 //! its list in `lime_related_base`. scripts/build_related_base.py explains the format. A list has no text.
+use super::places::{Edit, place as new_places};
 use crate::common::{self, exists, run};
 use crate::sqlite::{Connection, Result};
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, DeflateEncoder};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::io::Read;
 
@@ -60,7 +62,7 @@ pub struct Base {
 fn place(rows: u64, first: &str, second: &str) -> u64 {
     let hash = Sha256::new().chain_update(first).chain_update([0]).chain_update(second).finalize();
     let hash = hash[..8].iter().fold(0, |value, byte| value << 8 | u64::from(*byte));
-    (u128::from(hash) * u128::from(rows * 256) >> 64) as u64
+    (u128::from(hash) * u128::from(rows << 16) >> 64) as u64
 }
 
 fn put(data: &mut Vec<u8>, mut value: u64) {
@@ -270,6 +272,124 @@ impl Base {
     }
 }
 
+/// One row of the old table
+struct Old {
+    id: i32,
+    second: String,
+    score: i32,
+    base: i64,
+    kind: Kind,
+}
+
+/// The old pairs of each first word. For duplicate rows, the merge uses the same row.
+fn old_pairs(db: &Connection, base: &Base) -> Result<HashMap<String, Vec<Old>>> {
+    let mut scores = HashMap::new();
+    let mut stmt = db.once(c"SELECT _id,score FROM pack.related WHERE typeof(score)='integer' AND score>0")?;
+    while stmt.next()? {
+        scores.insert(stmt.int(0), stmt.int(1));
+    }
+    let mut result: HashMap<String, Vec<Old>> = HashMap::new();
+    pairs(db, "pack", |id, first, second, number| {
+        let kind = base.kind(id, &first, &second, number);
+        let row = Old { id, second, score: scores.get(&id).copied().unwrap_or(0), base: number, kind };
+        result.entry(first).or_default().push(row);
+    })?;
+    for rows in result.values_mut() {
+        rows.sort_by_key(|row| (std::cmp::Reverse((row.kind as i32, row.score, row.base)), row.id));
+        let best: HashMap<_, _> = rows.iter().rev().map(|row| (row.second.clone(), row.score)).fold(HashMap::new(), |mut best, (second, score)| {
+            let value = best.entry(second).or_insert(0);
+            *value = score.max(*value);
+            best
+        });
+        let mut seen = HashSet::new();
+        rows.retain(|row| seen.insert(row.second.clone()));
+        rows.iter_mut().for_each(|row| row.score = best[&row.second]);
+    }
+    Ok(result)
+}
+
+/// What the user did to the old supplied pairs. `pack` has the old table, and `main` has the new supplied rows.
+#[derive(Debug, Default)]
+pub struct Changes {
+    /// The rows of `main` for pairs that the user deleted
+    pub deleted: Vec<i32>,
+    /// The new `basescore` of the edited pairs
+    pub placed: Vec<(String, String, i64)>,
+}
+
+impl Base {
+    /// Compare the old table with its supplied rows. `number` tells if the edits need a new number. This is false if
+    /// the old table has the scale of the new rows already.
+    pub fn changes(&self, db: &Connection, number: bool) -> Result<Changes> {
+        let old = old_pairs(db, self)?;
+        let mut new: HashMap<String, Vec<(i32, String, i64)>> = HashMap::new();
+        pairs(db, "main", |id, first, second, base| new.entry(first).or_default().push((id, second, base)))?;
+        let mut changes = Changes { deleted: self.deleted(&old, &new), placed: Vec::new() };
+        if !number {
+            return Ok(changes);
+        }
+        let deleted: HashSet<_> = changes.deleted.iter().copied().collect();
+        for (first, rows) in &old {
+            let group: Vec<_> = new.get(first).into_iter().flatten().filter(|row| !deleted.contains(&row.0)).collect();
+            let supplied = |second: &str| group.iter().find(|row| row.1 == second).map(|row| row.2);
+            let edited = |row: &&Old| row.base > 0 && (row.kind != Kind::Supplied || row.score > 0 && supplied(&row.second).is_none());
+            let edits: Vec<_> = rows.iter().filter(edited).collect();
+            if edits.is_empty() {
+                continue;
+            }
+            let lowered = |row: &Old| {
+                let known = self.list.as_ref().map_or(&[][..], |list| list.find(first, &row.second));
+                row.kind == Kind::Edited && known.iter().all(|entry| row.base < entry.1)
+            };
+            let values: Vec<_> = edits
+                .iter()
+                .map(|row| Edit { old: row.base, lowered: lowered(row), supplied: supplied(&row.second) })
+                .collect();
+            let names: HashSet<_> = edits.iter().map(|row| row.second.as_str()).collect();
+            let others: Vec<_> = group.iter().filter(|row| !names.contains(row.1.as_str())).map(|row| row.2).collect();
+            // A pair of the user with the value 0 keeps it, so it stays behind all others without a count.
+            let numbers: Vec<_> = rows.iter().filter(|row| row.base > 0 || row.kind == Kind::Supplied).map(|row| row.base).collect();
+            for (row, value) in edits.iter().zip(new_places(&values, &numbers, &others)) {
+                changes.placed.push((first.clone(), row.second.clone(), value));
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Find the new rows whose pair was in the old supplied table and is not in the old table now.
+    ///
+    /// A row comes if there is a doubt: two new pairs fit one missing entry, or the old table has so few of its
+    /// supplied rows that an import probably replaced it.
+    fn deleted(&self, old: &HashMap<String, Vec<Old>>, new: &HashMap<String, Vec<(i32, String, i64)>>) -> Vec<i32> {
+        let Some(list) = &self.list else { return Vec::new() };
+        let mut present: HashMap<u64, usize> = HashMap::new();
+        let mut known = HashSet::new();
+        for (first, rows) in old {
+            for row in rows {
+                *present.entry(place(list.rows, first, &row.second)).or_default() += 1;
+                known.insert((first.as_str(), row.second.as_str()));
+            }
+        }
+        let missing = |place: u64, entries: usize| entries.saturating_sub(present.get(&place).copied().unwrap_or(0));
+        let all: usize = list.entries.chunk_by(|a, b| a.0 == b.0).map(|same| missing(same[0].0, same.len())).sum();
+        if known.is_empty() || all > (list.entries.len() / 20).max(20) {
+            return Vec::new();
+        }
+        let mut found: HashMap<u64, Vec<i32>> = HashMap::new();
+        for (first, rows) in new {
+            for (id, second, _) in rows.iter().filter(|row| !known.contains(&(first.as_str(), row.1.as_str()))) {
+                let place = place(list.rows, first, second);
+                if missing(place, list.find(first, second).len()) > 0 {
+                    found.entry(place).or_default().push(*id);
+                }
+            }
+        }
+        let mut found: Vec<_> = found.into_values().filter(|rows| rows.len() == 1).flatten().collect();
+        found.sort_unstable();
+        found
+    }
+}
+
 /// Give a generated database the list of its supplied rows: two words and `basescore`.
 #[cfg(test)]
 pub fn carry(path: &str, rows: &[(&str, &str, i64)]) {
@@ -290,12 +410,30 @@ mod tests {
         assert_eq!(List::read(&packed), Some(list.clone()));
         assert!(rows.iter().all(|(a, b, base)| list.find(a, b).iter().any(|found| found.1 == *base)));
         let wrong = (0..3000).filter(|n| !list.find("別", &n.to_string()).is_empty()).count();
-        assert!(wrong < 40, "{wrong}");
+        assert_eq!(wrong, 0);
         // A package can have each content.
         for end in 0..packed.len().min(200) {
             assert_eq!(List::read(&packed[..end]), None);
         }
         assert_eq!(List::read(b"text"), None);
+    }
+
+    /// Two new pairs can have the place of one missing entry. Then the deleted pair is not known, so both come.
+    #[test]
+    fn a_doubt_about_a_deleted_pair_brings_both_rows() {
+        let row = |word: &str| ("前".to_string(), word.to_string(), 5);
+        let list = List::new(&[row("甲")]);
+        let wanted = place(1, "前", "甲");
+        let other = (0..).map(|n| n.to_string()).find(|word| place(1, "前", word) == wanted).unwrap();
+        let base = Base { list: Some(list), first: 0, others: Vec::new(), old: 0 };
+        let old = HashMap::from([("後".to_string(), vec![Old { id: 1, second: "乙".into(), score: 1, base: 0, kind: Kind::Added }])]);
+        let deleted = |words: &[&str]| {
+            let rows = words.iter().zip(1..).map(|(word, id)| (id, word.to_string(), 9)).collect();
+            base.deleted(&old, &HashMap::from([("前".to_string(), rows)]))
+        };
+        assert_eq!(deleted(&["乙", "甲"]), [2]);
+        assert_eq!(deleted(&["乙", "甲", &other]), Vec::<i32>::new());
+        assert_eq!(deleted(&["乙"]), Vec::<i32>::new());
     }
 
     /// DIME can have a learned row of an old supplied table. Its value is not a value of the user.

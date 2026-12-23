@@ -330,10 +330,10 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
 
     let mut seen = Seen::default();
     assert_eq!(f.update(&mut seen, "new.db"), OK);
-    let wanted = ["1|丙|0|9000", "2|己|4|8000", "3|乙|3|7000", "4|庚|0|6000", "5|癸|0|5000", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12"];
+    let wanted = ["1|丙|0|9000", "2|己|4|8000", "3|乙|3|7000", "4|庚|0|6000", "5|癸|0|5000", "6|丁|3|6001", "7|戊|0|9003", "8|新|2|0", "9|手|0|6002"];
     assert_eq!(pairs(), wanted);
     // Only 甲 stayed out: 丙 is in both files.
-    assert_eq!(seen.lines, ["5 0 related 2/3/0 replaced supplied-pairs=1"]);
+    assert_eq!(seen.lines, ["5 0 related 2/6/0 replaced supplied-pairs=1 placed-pairs=3"]);
     assert_eq!(others(), other);
 
     // A second call does not write.
@@ -348,7 +348,7 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
     // A pair without a score and without a value stays too. The database has a list, so the row number is not important.
     sql_run(&f.open("lime.db"), "INSERT INTO related(pword,cword) VALUES('前','空')").unwrap();
     assert_eq!(f.update(&mut Seen::default(), "next.db"), OK);
-    let wanted = ["1|庚|0|600", "2|乙|3|700", "3|子|0|100", "4|己|4|8000", "5|癸|0|1", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12", "10|空|0|0"];
+    let wanted = ["1|庚|0|600", "2|乙|3|700", "3|子|0|100", "4|己|4|604", "5|癸|0|99", "6|丁|3|102", "7|戊|0|705", "8|新|2|0", "9|手|0|103", "10|空|0|0"];
     assert_eq!(pairs(), wanted);
 
     // An old backup comes back, and LIME calls the function again.
@@ -369,6 +369,9 @@ fn the_real_supplied_pairs() {
     sql_run(&db, "UPDATE related SET score=_id WHERE _id%1000=7 AND cword<>''").unwrap();
     sql_run(&db, "UPDATE related SET basescore=5000 WHERE _id%1000=8 AND cword<>''").unwrap();
     sql_run(&db, "INSERT INTO related(pword,cword,score) VALUES('甲乙丙','丁戊己',5)").unwrap();
+    let names = |filter: &str| crate::fixture::rows(&db, &format!("SELECT pword||' '||cword FROM related WHERE {filter} AND cword<>''"));
+    let (edited, deleted) = (names("_id%1000=8"), names("_id%1000=9"));
+    sql_run(&db, "DELETE FROM related WHERE _id%1000=9").unwrap();
     drop(db);
     for _ in 0..2 {
         let start = std::time::Instant::now();
@@ -376,10 +379,142 @@ fn the_real_supplied_pairs() {
         assert_eq!(f.update(&mut seen, "new.db"), OK);
         println!("{:?} in {} ms", seen.lines, start.elapsed().as_millis());
         assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE score>0"), 66);
-        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE basescore=5000 AND score=0"), 65);
+        // The value 5000 was above all old values.
+        let first: std::collections::HashSet<_> = crate::fixture::rows(
+            &f.open("lime.db"),
+            "SELECT pword||' '||cword FROM (SELECT pword,cword,rank() OVER (PARTITION BY pword ORDER BY basescore DESC) AS place FROM related) WHERE place=1",
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(edited.iter().filter(|name| first.contains(*name)).count(), 65);
+        let all: std::collections::HashSet<_> = crate::fixture::rows(&f.open("lime.db"), "SELECT pword||' '||cword FROM related").into_iter().collect();
+        assert_eq!(deleted.iter().filter(|name| all.contains(*name)).count(), 0);
     }
     let size = f.count("lime.db", "SELECT total(length(data)) FROM lime_related_base");
     println!("{} rows, list {size} bytes", f.count("lime.db", "SELECT count(*) FROM related"));
+}
+
+/// A LIME database with the supplied pairs of `rows`, and the result of an update as one text
+struct Pairs(Fixture);
+
+impl Pairs {
+    fn new(rows: &[(&str, i32)]) -> Self {
+        let f = Fixture::new();
+        sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
+        for (word, base) in rows {
+            sql_run(&f.open("lime.db"), &format!("INSERT INTO related(pword,cword,basescore) VALUES('前','{word}',{base})")).unwrap();
+        }
+        merge::pairs::carry(&f.path("lime.db"), &rows.iter().map(|(word, base)| ("前", *word, i64::from(*base))).collect::<Vec<_>>());
+        Self(f)
+    }
+
+    fn sql(&self, sql: &str) {
+        sql_run(&self.0.open("lime.db"), sql).unwrap();
+    }
+
+    /// Two calls. The second one must not change the file. The result is in the order of LIME.
+    fn update(&self, rows: &[(&str, i32)]) -> String {
+        let name = format!("new-{}.db", fs::read_dir(self.0.path("")).unwrap().count());
+        self.0.supplied(&name, rows);
+        assert_eq!(self.0.update(&mut Seen::default(), &name), OK);
+        let file = fs::read(self.0.path("lime.db")).unwrap();
+        assert_eq!(self.0.update(&mut Seen::default(), &name), OK);
+        assert!(fs::read(self.0.path("lime.db")).unwrap() == file);
+        crate::fixture::rows(&self.0.open("lime.db"), "SELECT cword||basescore FROM related ORDER BY basescore DESC,_id").join(" ")
+    }
+}
+
+const FIVE: [(&str, i32); 5] = [("甲", 50), ("乙", 40), ("丙", 30), ("丁", 20), ("戊", 10)];
+const NEW: [(&str, i32); 6] = [("甲", 5000), ("己", 4500), ("乙", 4000), ("丙", 3000), ("丁", 2000), ("戊", 1000)];
+
+#[test]
+fn an_edited_pair_keeps_its_place_in_the_new_table() {
+    // Raised to the first place, and to the second place
+    for (value, wanted) in [(9999, "戊5001 甲5000 己4500 乙4000 丙3000 丁2000"), (45, "甲5000 戊4501 己4500 乙4000 丙3000 丁2000")] {
+        let p = Pairs::new(&FIVE);
+        p.sql(&format!("UPDATE related SET basescore={value} WHERE cword='戊'"));
+        assert_eq!(p.update(&NEW), wanted);
+    }
+    // Lowered: two pairs stay behind, no pair stays behind, and the number is not above the new supplied number.
+    for (value, wanted) in [
+        (25, "己4500 乙4000 丙3000 甲2001 丁2000 戊1000"),
+        (5, "己4500 乙4000 丙3000 丁2000 戊1000 甲999"),
+    ] {
+        let p = Pairs::new(&FIVE);
+        p.sql(&format!("UPDATE related SET basescore={value} WHERE cword='甲'"));
+        assert_eq!(p.update(&NEW), wanted);
+    }
+    let p = Pairs::new(&FIVE);
+    p.sql("UPDATE related SET basescore=25 WHERE cword='甲'");
+    assert_eq!(p.update(&[("己", 900), ("乙", 800), ("丙", 700), ("甲", 60), ("丁", 50), ("戊", 40)]), "己900 乙800 丙700 甲51 丁50 戊40");
+    let p = Pairs::new(&FIVE);
+    p.sql("UPDATE related SET basescore=25 WHERE cword='甲'");
+    assert_eq!(p.update(&[("己", 900), ("乙", 800), ("甲", 30), ("丁", 700), ("戊", 600)]), "己900 乙800 丁700 戊600 甲30");
+    // Several edits, a learned pair that is not in the new file, and a row with other words
+    let p = Pairs::new(&FIVE);
+    for sql in ["UPDATE related SET basescore=70 WHERE cword='丁'", "UPDATE related SET basescore=60 WHERE cword='戊'",
+        "UPDATE related SET score=3 WHERE cword='乙'", "UPDATE related SET cword='庚' WHERE cword='丙'"] {
+        p.sql(sql);
+    }
+    // 丙 stays out, because the user gave its row other words.
+    assert_eq!(p.update(&[("甲", 5000), ("己", 4500), ("丙", 3000), ("丁", 2000), ("戊", 1000)]), "丁5004 戊5003 甲5000 乙4502 庚4501 己4500");
+}
+
+#[test]
+fn an_edited_pair_without_new_pairs_keeps_its_number() {
+    let p = Pairs::new(&FIVE);
+    p.sql("UPDATE related SET basescore=77 WHERE cword='丁'");
+    p.0.supplied("other.db", &[("字", 9)]);
+    sql_run(&p.0.open("other.db"), "UPDATE related SET pword='別'").unwrap();
+    assert_eq!(p.0.update(&mut Seen::default(), "other.db"), OK);
+    assert_eq!(crate::fixture::rows(&p.0.open("lime.db"), "SELECT pword,cword,score,basescore FROM related"), ["別|字|0|9", "前|丁|0|77"]);
+}
+
+#[test]
+fn an_edit_after_the_update_gets_a_place_in_the_next_table() {
+    let p = Pairs::new(&FIVE);
+    p.update(&NEW);
+    p.sql("UPDATE related SET basescore=4200 WHERE cword='戊'");
+    assert_eq!(p.update(&NEW), "甲5000 己4500 戊4200 乙4000 丙3000 丁2000");
+    assert_eq!(p.update(&[("甲", 80), ("己", 70), ("乙", 60), ("丙", 50), ("戊", 40)]), "甲80 己70 戊61 乙60 丙50");
+}
+
+#[test]
+fn a_deleted_pair_stays_out() {
+    let p = Pairs::new(&FIVE);
+    p.sql("DELETE FROM related WHERE cword IN ('乙','戊')");
+    let mut seen = Seen::default();
+    p.0.supplied("new.db", &NEW);
+    assert_eq!(p.0.update(&mut seen, "new.db"), OK);
+    assert!(seen.lines[0].contains("deleted-pairs=2"), "{:?}", seen.lines);
+    assert_eq!(p.update(&NEW), "甲5000 己4500 丙3000 丁2000");
+    // The list of the update has both pairs, so they stay out again. 己 goes away after the update.
+    p.sql("DELETE FROM related WHERE cword='己'");
+    assert_eq!(p.update(&NEW), "甲5000 丙3000 丁2000");
+    assert_eq!(p.update(&[("甲", 6), ("乙", 5), ("己", 4), ("辛", 3), ("戊", 2)]), "甲6 辛3");
+    // A deleted pair has no effect on the place of an edit.
+    let q = Pairs::new(&FIVE);
+    q.sql("DELETE FROM related WHERE cword='甲'");
+    q.sql("UPDATE related SET basescore=45 WHERE cword='戊'");
+    assert_eq!(q.update(&NEW), "戊4501 己4500 乙4000 丙3000 丁2000");
+    // The user adds the pair again.
+    p.sql("INSERT INTO related(pword,cword,score) VALUES('前','乙',1)");
+    assert_eq!(p.update(&NEW), "甲5000 乙4000 丙3000 丁2000");
+}
+
+#[test]
+fn all_new_pairs_come_if_the_old_table_is_empty_or_replaced() {
+    let p = Pairs::new(&FIVE);
+    p.sql("DELETE FROM related");
+    assert_eq!(p.update(&NEW), "甲5000 己4500 乙4000 丙3000 丁2000 戊1000");
+    // An import replaced 21 of 100 supplied pairs.
+    for (gone, wanted) in [(20, 80), (21, 100)] {
+        let words: Vec<_> = (0..100).map(|n| format!("字{n}")).collect();
+        let rows: Vec<_> = words.iter().zip(1..).map(|(word, base)| (word.as_str(), base)).collect();
+        let p = Pairs::new(&rows);
+        p.sql(&format!("DELETE FROM related WHERE basescore<={gone}"));
+        assert_eq!(p.update(&rows.iter().map(|(word, base)| (*word, base * 9)).collect::<Vec<_>>()).split(' ').count(), wanted);
+    }
 }
 
 #[test]

@@ -96,10 +96,18 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  *
  * The new rows come first. Then the function merges the old table of the user into them:
  * - A pair with a score stays with its score. If the new file has the pair, it gets the new `basescore`.
- * - A pair of the user stays. A supplied pair with a `basescore` that the user edited keeps this value.
+ * - A pair of the user stays. If it has a `basescore` from the user, it keeps its place in the order of its first
+ *   word, and gets a new number for this place ("placed-pairs" in the report). The new table has another scale. A
+ *   pair that the user moved down never gets a number above the new supplied number.
  * - An old supplied pair without a score and without an edit stays out ("supplied-pairs" in the report).
- * - A supplied pair that the user deleted comes back if the new file has it.
+ * - A supplied pair that the user deleted or gave other words stays out ("deleted-pairs" in the report). All new rows
+ *   come if the old table is empty, or if more than 1 in 20 of its supplied rows is missing. An import probably
+ *   replaced such a table.
  * The change is one transaction. A stop leaves the old or the new table. A second call changes nothing.
+ *
+ * Only the edit page of Android writes `basescore` (0 to 9,999). The page of iOS writes `score`.
+ * Android: the rows get a new `_id`. Open the database again and clear the cache of the suggestions after the call.
+ * iOS: call it only when no learning waits in the keyboard. Raise the revision together with a table fence.
  *
  * Call it for a new installation too, and again after each restore of a backup. The function writes a list of the
  * supplied rows into the table lime_related_base of `lime`, without text. The next call and a restore in DIME find

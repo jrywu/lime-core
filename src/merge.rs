@@ -13,6 +13,7 @@ use scores::Known;
 use std::ffi::CString;
 
 pub(crate) mod pairs;
+mod places;
 mod scores;
 
 /// The product that owns the target.
@@ -785,15 +786,31 @@ fn replace_pairs(lime: &str, supplied: &str, locked: bool) -> Result<Option<Line
         run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
         let pack = Base::find(db, "live")?.and(&own);
+        // If the old table has the list of the new rows, its edits have the new scale. A second number would move them.
+        let current = own.is_in(db, "live")? || own.is_numbered(db, "live")?;
+        let changes = pack.changes(db, !current)?;
+        for id in &changes.deleted {
+            run(db, &format!("DELETE FROM main.related WHERE _id={id}"))?;
+        }
         let merged = merge_related(db, &pack, &own)?;
         (line.left, line.notes) = (merged.left, merged.notes);
+        line.note(changes.deleted.len() as i32, "deleted-pairs");
+        line.note(changes.placed.len() as i32, "placed-pairs");
+        for (first, second, value) in changes.placed {
+            let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+            db.query(
+                c"UPDATE main.related SET basescore=CAST(? AS INTEGER) WHERE pword=? AND cword=?",
+                &[&wide(&value.to_string()), &wide(&first), &wide(&second)],
+            )?
+            .finish()?;
+        }
         let pairs = |schema: &str| format!("SELECT pword,cword FROM {schema}.related");
         line.added = count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", pairs("main"), pairs("pack")))?;
         let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
         let other = |a: &str, b: &str| count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", rows(a), rows(b)));
         // Without a list, the number of supplied rows is sufficient while the user edited none of them.
         let equal = other("main", "pack")? + other("pack", "main")? == 0;
-        if equal && (own.is_in(db, "live")? || own.is_numbered(db, "live")?) {
+        if equal && current {
             line.outcome = Outcome::Merged;
             return Ok(false);
         }

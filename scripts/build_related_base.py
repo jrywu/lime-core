@@ -5,7 +5,7 @@
 # Format: raw deflate data. First the number of rows. Then the places of the rows, sorted, each as the difference
 #   to the place before. Then the base scores in the same order. Each number has 7 bits in a byte, the lowest bits
 #   first, and the bit 128 if more bytes follow.
-#   The place of a row is hash * rows * 256 >> 64. The hash is the first 8 bytes (big-endian) of the SHA-256 of the
+#   The place of a row is hash * rows * 65536 >> 64. The hash is the first 8 bytes (big-endian) of the SHA-256 of the
 #   first word, a zero, and the second word in UTF-8. src/merge/pairs.rs has the same rules.
 import hashlib
 import sqlite3
@@ -30,7 +30,7 @@ def build(source):
     places = []
     for first, second, base in rows:
         value = int.from_bytes(hashlib.sha256(f"{first}\0{second}".encode()).digest()[:8], "big")
-        places.append((value * len(rows) * 256 >> 64, max(base or 0, 0)))
+        places.append((value * len(rows) << 16 >> 64, max(base or 0, 0)))
     places.sort()
     data, last = number(len(rows)), 0
     for place, _ in places:
