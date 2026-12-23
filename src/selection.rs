@@ -137,6 +137,24 @@ pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     if bigram > fallback { bigram } else { fallback }
 }
 
+/// The added score of a word in the list of readings.
+const READING_BONUS: f64 = 0.75;
+/// A reading with a smaller share (1/3, as a logarithm) is rare.
+const RARE_READING: f64 = -0.478;
+
+/// The deduction for a rare reading counts two times.
+fn deduction(share: f64) -> f64 {
+    if share < RARE_READING { 2.0 * share } else { share }
+}
+
+/// Uses without keys can come from another reading of the word. If the word has a supplied score, they do
+/// not count for a rare reading. The row with the keys of the selection stays.
+fn ignore_other_readings(e: &mut Entry) {
+    if e.base > -100.0 && e.order == 0 {
+        e.uses = 0;
+    }
+}
+
 /// The effect of text that the user sent without a selection. A selection adds 1.49 or more.
 fn accepted_bonus(uses: i32) -> f64 {
     f64::from(1 + uses.clamp(0, 4)).log10()
@@ -159,6 +177,8 @@ struct Path {
     start: usize,
     prior: usize,
     linked: bool,
+    /// The user imported or learned this word.
+    personal: bool,
 }
 struct Partial {
     word: Word,
@@ -177,6 +197,8 @@ pub struct Layer {
     evidence: bool,
     /// The score, the path before, and if the user taught this pair.
     transitions: HashMap<Word, (f64, usize, bool)>,
+    /// The best pair that the user taught. An untaught pair can be better before its deduction.
+    taught: HashMap<Word, (f64, usize)>,
     /// The pairs without keys that the user learned, with their value before the learning.
     unlearned: HashMap<Word, f64>,
     /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
@@ -218,8 +240,12 @@ impl Layer {
                         }
                     } else {
                         let old = node.score + score(Entry { uses: 0, ..pair });
-                        let value = self.unlearned.entry(next.clone()).or_insert(old);
-                        *value = value.max(old);
+                        let before = self.unlearned.entry(next.clone()).or_insert(old);
+                        *before = before.max(old);
+                        let hit = self.taught.entry(next.clone()).or_insert((value, i));
+                        if value > hit.0 {
+                            *hit = (value, i);
+                        }
                     }
                 }
                 let hit = self.transitions.entry(next).or_insert((value, i, pair.uses != 0));
@@ -269,7 +295,8 @@ pub struct MenuItem {
     pub score: f64,
 }
 impl Graph {
-    /// `reading` is the deduction for a rare reading of the word. A pair that the user taught has no deduction.
+    /// `share` is the deduction of the word, and `reading` is the deduction of a pair. A pair that the user
+    /// taught has no deduction.
     fn add(
         &mut self,
         db: &mut impl Dictionary,
@@ -277,6 +304,7 @@ impl Graph {
         start: usize,
         word: &[u16],
         e: Entry,
+        share: f64,
         reading: f64,
     ) -> Result<()> {
         if start < out.barrier {
@@ -287,7 +315,7 @@ impl Graph {
         let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {
-            score(e) + reading
+            score(e) + share
         };
         let mut path = Path {
             word: word.to_vec(),
@@ -295,6 +323,7 @@ impl Graph {
             start,
             prior: 0,
             linked: false,
+            personal: e.order != 0 || e.uses != 0,
         };
         if start != 0 {
             self.layers[start - 1].prepare(db)?;
@@ -322,8 +351,15 @@ impl Graph {
                 query.extend(word);
                 hit = prev.transitions.get(&query).copied().or(hit);
             }
-            if let Some((value, index, learned)) = hit {
-                let value = if learned { value } else { value + reading };
+            if let Some((mut value, mut index, learned)) = hit {
+                if !learned && reading < 0.0 {
+                    value += reading;
+                    if let Some(&taught) = prev.taught.get(word)
+                        && taught.0 > value
+                    {
+                        (value, index) = taught;
+                    }
+                }
                 out.evidence = true;
                 let best = highest(path.score, value, 0.0);
                 if best > path.score {
@@ -371,14 +407,21 @@ impl Graph {
             singles.push((i, word));
         }
         for (i, word) in singles {
-            let e = db.lookup(word)?;
-            let known = e.base > -100.0 && e.uses == 0 && e.order == 0;
-            let reading = if known { out.readings.get(i).copied().unwrap_or(0.0) } else { 0.0 };
-            self.add(db, &mut out, end, word, e, reading)?;
+            let mut e = db.lookup(word)?;
+            let mut share = out.readings.get(i).copied().unwrap_or(0.0);
+            if share < RARE_READING {
+                ignore_other_readings(&mut e);
+            }
+            if e.base <= -100.0 || e.uses != 0 || e.order != 0 {
+                share = 0.0;
+            }
+            self.add(db, &mut out, end, word, e, share, deduction(share))?;
         }
         if out.paths.is_empty() {
             return Ok(false);
         }
+        // The words with uses that do not count, see `ignore_other_readings`.
+        let mut ignored: HashMap<(usize, Word), Entry> = HashMap::new();
         let replaced = if unit.two_key { self.replaced(db, unit.key)? } else { HashMap::new() };
         if let Some(prev) = self.layers.last() {
             // Keep unfinished words on their original layer for reuse by the graph.
@@ -419,15 +462,25 @@ impl Graph {
                 }
                 // The empty context has no reading. A phrase gets the deductions of its characters.
                 let mut reading = 0.0;
-                if e.uses == 0 && e.order == 0 {
+                let original = e;
+                if e.order == 0 {
                     let mut rest = word.as_slice();
                     for layer in self.layers[start..].iter().chain([&out]) {
                         let ch = character(rest);
                         rest = &rest[ch.len()..];
-                        reading += layer.readings.get(layer.choices[ch] as usize).unwrap_or(&0.0);
+                        let share = *layer.readings.get(layer.choices[ch] as usize).unwrap_or(&0.0);
+                        reading += deduction(share);
+                        if share < RARE_READING {
+                            ignore_other_readings(&mut e);
+                        }
                     }
                 }
-                self.add(db, &mut out, start, &word, e, reading)?;
+                if e.uses != 0 {
+                    reading = 0.0;
+                } else if original.uses != 0 {
+                    ignored.insert((start, word.clone()), original);
+                }
+                self.add(db, &mut out, start, &word, e, reading, reading)?;
             }
         }
         let mut query = Vec::new();
@@ -454,6 +507,10 @@ impl Graph {
                 if !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
+                // The word has this reading, so its uses without keys count here too.
+                if let Some(&original) = ignored.get(&(start, word.clone())) {
+                    self.add(db, &mut out, start, &word, original, 0.0, 0.0)?;
+                }
                 if e.uses != 0 {
                     e.base = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
                     e.uses = 0;
@@ -461,9 +518,11 @@ impl Graph {
                 } else if e.order != 0 {
                     e.base = -1.5;
                 } else {
-                    e.base += 0.75;
+                    e.base += READING_BONUS;
                 }
-                self.add(db, &mut out, start, &word, e, 0.0)?;
+                // This score already has the choice of the user.
+                e.order = 0;
+                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
             }
             if !unit.two_key {
                 continue;
@@ -478,7 +537,7 @@ impl Graph {
                 let mut e = db.lookup(&word)?;
                 let old = replaced.get(&(start, word.clone())).copied().unwrap_or(0);
                 e.uses = (e.uses - old).max(corrected.uses);
-                self.add(db, &mut out, start, &word, e, 0.0)?;
+                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
             }
             // Text that the user sent without a selection. A selection for the same keys has priority.
             // The shared uses have their own path, so they do not count here again.
@@ -494,7 +553,7 @@ impl Graph {
                 e.uses = 0;
                 e.base = score(e) + accepted_bonus(accepted.uses);
                 e.order = 0;
-                self.add(db, &mut out, start, &word, e, 0.0)?;
+                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
             }
         }
         self.layers.push(out);
@@ -564,6 +623,7 @@ impl Graph {
                     start: self.layers.len(),
                     prior: self.layers.last().map_or(0, |l| l.best),
                     linked: false,
+                    personal: false,
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
@@ -662,6 +722,9 @@ impl Graph {
         }
         let mut items: Vec<MenuItem> = Vec::new();
         let mut seen = HashSet::new();
+        // The words in the list of readings have a bonus. A word of the user gets the same bonus in the menu,
+        // so it keeps its place.
+        let list_score = |path: &Path| path.score + if graph.phonetic && path.personal { READING_BONUS } else { 0.0 };
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
@@ -675,7 +738,7 @@ impl Graph {
                         if (units[cursor].two_key || graph.phonetic)
                             && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
                         {
-                            item.score = item.score.max(path.score);
+                            item.score = item.score.max(list_score(path));
                         }
                         continue;
                     }
@@ -690,7 +753,7 @@ impl Graph {
                         word: path.word.clone(),
                         start: graph.skipped + path.start - graph.fixed,
                         indices,
-                        score: path.score,
+                        score: list_score(path),
                     });
                 }
             }
