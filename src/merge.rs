@@ -5,6 +5,7 @@
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
+use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use scores::Known;
 use std::ffi::CString;
@@ -54,6 +55,25 @@ pub type Lines = Vec<Line>;
 impl Line {
     pub fn new(table: &str, outcome: Outcome) -> Self {
         Self { table: table.to_string(), outcome, unused: false, added: 0, changed: 0, left: Vec::new() }
+    }
+
+    /// The result and the details for the report. The header explains the words.
+    pub fn words(&self) -> (&'static str, String) {
+        let word = match self.outcome {
+            Outcome::Failed => "other-columns",
+            Outcome::Ignored => "unknown-table",
+            Outcome::Kept => "not-in-package",
+            Outcome::Missing => "",
+            _ if !self.left.is_empty() => "partial",
+            Outcome::Added => "added",
+            Outcome::Merged => "merged",
+            Outcome::Replaced => "replaced",
+        };
+        let mut words: Vec<_> = self.left.iter().map(|(rows, reason)| format!("{reason}={rows}")).collect();
+        if self.unused {
+            words.insert(0, "unused".to_string());
+        }
+        (word, words.join(" "))
     }
 
     /// Add rows that the target did not take.
@@ -136,6 +156,7 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
 }
 
 /// The learning of a LIME package: the rows of its model file, or the converted rows of its tables.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Learned {
     pub rows: Option<Learning>,
     /// The model file of the package.
@@ -144,6 +165,7 @@ pub struct Learned {
     pub behind: i32,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 impl Learned {
     /// `lime` is the database of the package, and `model` is its learning file.
     pub fn read(lime: &Connection, model: Option<&str>) -> Result<Self> {
@@ -164,7 +186,9 @@ impl Learned {
 pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     let mut lines = Vec::new();
     let dime = target == Target::Dime;
-    for table in TABLES {
+    for (i, table) in TABLES.into_iter().enumerate() {
+        // The last unit is the work after this loop.
+        tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
         let kept = KEPT.iter().find(|k| k.0 == table).map(|k| k.1);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
@@ -197,6 +221,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             lines.push(Line::new(table, Outcome::Kept));
         }
     }
+    tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
     for (table, columns) in EXTRA {
         if let Some(mut line) = merge_extra(db, table, columns)? {
             line.unused = true;
@@ -265,7 +290,7 @@ fn source(db: &Connection, from: &str, to: &str) -> Result<Source> {
 
 /// The Windows table never goes to LIME, also not from a package that has it under a wrong name.
 fn windows(db: &Connection, from: &str) -> Result<bool> {
-    Ok(info(db, "pack", from, "version")?.starts_with(crate::dayi::VERSION_PREFIX))
+    Ok(info(db, "pack", from, "version")?.starts_with(common::WINDOWS_DAYI))
 }
 
 /// Merge a table. `keep` means that the target only keeps it for the other product, so it can take a new
@@ -698,13 +723,14 @@ fn merge_use(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
 
 /// Merge a DIME package into the two files of LIME. A stop between the files repeats the work, and the
 /// larger value makes that safe. `pack` is the checked database of the package.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn merge_into_lime(lime: &mut Connection, model: &mut Connection, pack: &str) -> Result<Lines> {
+    tell(Phase::Learning, 0, 1)?;
     let first = with_package(model, pack, |db| merge_model(db, "pack"))?;
     #[cfg(test)]
     tests::step("model");
     let mut lines = vec![first];
     lines.extend(with_package(lime, pack, |db| merge_tables(db, Target::Lime))?);
+    tell(Phase::Tables, TABLES.len() as u64 + 1, TABLES.len() as u64 + 1)?;
     Ok(lines)
 }
 

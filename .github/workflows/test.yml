@@ -78,18 +78,48 @@ jobs:
       - name: Test the builder of the common database
         run: python tests/test_common_seed.py
 
-  # This job only checks that the library compiles. It does not link the library or run tests.
+  # The tests without Windows parts. Linux uses the same SQLite source as Android, and macOS uses the system
+  # library, as iOS does.
+  unix:
+    name: Tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Run the Rust tests
+        run: cargo test --locked --all-features
+      - name: Compile the header as C and as C++
+        run: |
+          printf '#include "lime_files.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
+          cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
+          c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
+
+  # This job compiles and links the library. No device runs it.
   mobile:
-    name: Compile for ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    name: Build for ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Android
-            target: aarch64-linux-android
-          - name: iOS
-            target: aarch64-apple-ios
+          - { os: ubuntu-latest, target: aarch64-linux-android, clang: aarch64-linux-android25 }
+          - { os: ubuntu-latest, target: armv7-linux-androideabi, clang: armv7a-linux-androideabi25 }
+          - { os: ubuntu-latest, target: x86_64-linux-android, clang: x86_64-linux-android25 }
+          - { os: ubuntu-latest, target: i686-linux-android, clang: i686-linux-android25 }
+          - { os: macos-latest, target: aarch64-apple-ios }
+          - { os: macos-latest, target: aarch64-apple-ios-sim }
+          - { os: macos-latest, target: x86_64-apple-ios }
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,7 +129,28 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
           rustup default "$RUST_VERSION"
           rustc --version
-      - name: Compile the library
-        run: cargo check --locked --target ${{ matrix.target }}
-      - name: Compile the library with all features
-        run: cargo check --locked --all-features --target ${{ matrix.target }}
+      - name: Select the compiler of the Android NDK
+        if: matrix.clang
+        run: |
+          bin="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          name=$(echo ${{ matrix.target }} | tr - _)
+          {
+            echo "CC_$name=$bin/${{ matrix.clang }}-clang"
+            echo "AR_$name=$bin/llvm-ar"
+            echo "CARGO_TARGET_$(echo $name | tr a-z A-Z)_LINKER=$bin/${{ matrix.clang }}-clang"
+            echo "CARGO_TARGET_$(echo $name | tr a-z A-Z)_RUSTFLAGS=-Clink-arg=-Wl,-z,max-page-size=16384"
+            echo "NDK_BIN=$bin"
+          } >> "$GITHUB_ENV"
+      - name: Build the library
+        run: |
+          cargo check --locked --target ${{ matrix.target }}
+          cargo build --locked --release --all-features --target ${{ matrix.target }}
+      - name: Check the exported names and the page size
+        if: matrix.clang
+        run: |
+          file=target/${{ matrix.target }}/release/liblime_core.so
+          names=$("$NDK_BIN/llvm-nm" -D --defined-only --format=just-symbols "$file")
+          echo "$names" | grep -qx lime_merge_files
+          if echo "$names" | grep -v '^lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
+          "$NDK_BIN/llvm-readelf" -lW "$file" | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
+          ls -l "$file"

@@ -4,7 +4,7 @@
 //! encryption, links, repeated names, overlapping data, and data after the directory. It ignores
 //! bytes between two entries, because other ZIP programs write a data descriptor there.
 use crate::common::KEPT;
-use crate::dbserver::{Code, Failure, Result, fail};
+use crate::failure::{Code, Failure, Result, fail};
 use flate2::{Compression, Crc, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,6 +39,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 /// Copy at most `limit` bytes. Return the size and the SHA-256 value.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn copy(input: &mut dyn Read, output: &mut dyn Write, limit: u64) -> Result<(u64, String)> {
     let (size, _, sha) = transfer(input, output, limit, false)?;
     Ok((size, sha))
@@ -64,6 +65,7 @@ fn transfer(
             return Ok((size, crc.sum(), hex(&sha.finalize())));
         }
         size += count as u64;
+        crate::progress::bytes(count as u64)?;
         if size > limit {
             return fail(Code::TooLarge, "file");
         }

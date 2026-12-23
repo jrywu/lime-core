@@ -1,0 +1,285 @@
+﻿//! These tests use only the C functions and generated data, so they run on each system.
+use super::*;
+use crate::common::{count, create_tables, run as sql_run};
+
+struct Fixture {
+    folder: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// The callbacks write here.
+#[derive(Default)]
+struct Seen {
+    lines: Vec<String>,
+    progress: Vec<(i32, u64, u64)>,
+    stop_after: Option<usize>,
+}
+
+unsafe extern "C" fn on_progress(context: *mut c_void, phase: i32, done: u64, total: u64) -> i32 {
+    let seen = unsafe { &mut *context.cast::<Seen>() };
+    seen.progress.push((phase, done, total));
+    i32::from(seen.stop_after.is_some_and(|n| seen.progress.len() > n))
+}
+
+unsafe extern "C" fn on_report(
+    context: *mut c_void, part: i32, status: i32, name: Utf8, added: u64, changed: u64, skipped: u64, detail: Utf8,
+) {
+    let text = |t: &Utf8| String::from_utf8(unsafe { std::slice::from_raw_parts(t.data, t.size) }.to_vec()).unwrap();
+    let seen = unsafe { &mut *context.cast::<Seen>() };
+    seen.lines.push(format!("{part} {status} {} {added}/{changed}/{skipped} {}", text(&name), text(&detail)).trim_end().to_string());
+}
+
+const OK: FileResult = FileResult { code: 0, sqlite: 0 };
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("lime-檔案-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(folder.join("temp")).unwrap();
+        let result = Self { folder };
+        let db = Connection::create(&result.path("lime.db")).unwrap();
+        create_tables(&db).unwrap();
+        for text in [
+            "PRAGMA user_version=105",
+            "INSERT INTO ez(code,word,score) VALUES('a','字',5),('ab','詞語',3)",
+            "INSERT INTO related(pword,cword,score) VALUES('學','習',2)",
+        ] {
+            sql_run(&db, text).unwrap();
+        }
+        result
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.folder.join(name).to_str().unwrap().to_string()
+    }
+
+    fn open(&self, name: &str) -> Connection {
+        Connection::open(&self.path(name), false).unwrap()
+    }
+
+    fn count(&self, name: &str, sql: &str) -> i32 {
+        count(&self.open(name), sql).unwrap()
+    }
+
+    /// A DIME package with the learning of `lime_ez` and a kept `cj` table.
+    fn package(&self) {
+        let db = Connection::create(&self.path("dime.db")).unwrap();
+        create_tables(&db).unwrap();
+        for text in [
+            "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL, userscore INTEGER NOT NULL DEFAULT 0,
+            customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
+            "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
+            "INSERT INTO metadata VALUES('ngram_schema','3')",
+            "INSERT INTO ngram VALUES('','供應',-1,0,NULL),('','天氣',-2,7,NULL)",
+            "INSERT INTO ez(code,word,score) VALUES('a','字',9),('z','別',0)",
+            "CREATE TABLE lime_cj AS SELECT * FROM cj",
+            "INSERT INTO lime_cj(_id,code,word,score) VALUES(1,'a','日',4),(2,'b','月',0)",
+            "PRAGMA user_version=105",
+        ] {
+            sql_run(&db, text).unwrap();
+        }
+        drop(db);
+        self.write_package("dime.db", "DIME");
+    }
+
+    fn write_package(&self, database: &str, product: &str) {
+        let output = self.path("backup.limedb");
+        let _ = fs::remove_file(&output);
+        let file = OpenOptions::new().read(true).write(true).create_new(true).open(output).unwrap();
+        let mut writer = Writer::new(file);
+        let mut files = Vec::new();
+        for (path, role, data) in [
+            ("databases/dime.sqlite", "database", fs::read(self.path(database)).unwrap()),
+            ("preferences/windows/DayiConfig.ini", "dayi-settings", b"A = 1".to_vec()),
+        ] {
+            let (size, sha256) = writer.add(path, &mut &data[..], true).unwrap();
+            files.push(package::Item { path: path.into(), role: role.into(), size, sha256 });
+        }
+        let manifest = Manifest {
+            product: product.into(), platform: "windows".into(), version: "2".into(), created: check::now(),
+            database: "databases/dime.sqlite".into(), schema: SCHEMA.into(), schema_version: 105, ngram_schema: 3,
+            ngram_data: 1, model: true, converter: String::new(), tables: Vec::new(), files,
+        };
+        writer.add(package::MANIFEST, &mut &manifest.write()[..], true).unwrap();
+        writer.finish().unwrap();
+    }
+
+    fn call(&self, seen: &mut Seen, work: impl FnOnce(&dyn Fn(&'static str) -> Utf8, *mut c_void) -> FileResult) -> FileResult {
+        let texts = ["lime.db", "learning.db", "backup.limedb", "temp", "prefs.json", "out.limedb"].map(|n| (n, self.path(n)));
+        let find = |name: &str| Utf8::view(&texts.iter().find(|t| t.0 == name).unwrap().1);
+        let result = work(&find, (seen as *mut Seen).cast());
+        // SQLite left no file, and the temporary folder is empty.
+        for name in ["lime.db", "learning.db"] {
+            for side in ["-journal", "-wal", "-shm"] {
+                assert!(!Path::new(&self.path(&format!("{name}{side}"))).exists());
+            }
+        }
+        assert_eq!(fs::read_dir(self.path("temp")).unwrap().count(), 0);
+        result
+    }
+
+    fn convert(&self, seen: &mut Seen) -> FileResult {
+        self.call(seen, |p, c| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) })
+    }
+
+    fn merge(&self, seen: &mut Seen) -> FileResult {
+        self.call(seen, |p, c| unsafe {
+            lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
+        })
+    }
+}
+
+#[test]
+fn convert_makes_the_learning_file_one_time() {
+    let f = Fixture::new();
+    sql_run(&f.open("lime.db"), "PRAGMA journal_mode=WAL").ok();
+    let mut seen = Seen::default();
+    assert_eq!(f.convert(&mut seen), OK);
+    assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
+    assert_eq!(f.count("learning.db", "SELECT total(userscore) FROM ngram"), 5);
+    assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [1, 1], "the file is still in the mode WAL");
+    // Learning that is only in the tables stays there, and the report has the number.
+    sql_run(&f.open("lime.db"), "UPDATE ez SET score=8 WHERE code='ab'").unwrap();
+    let mut seen = Seen::default();
+    assert_eq!(f.convert(&mut seen), OK);
+    assert_eq!(seen.lines, ["5 2 ngram 0/0/1 not-in-package only-in-tables=1"]);
+    // The callbacks are not necessary.
+    let result = f.call(&mut seen, |p, _| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), None, None, std::ptr::null_mut()) });
+    assert_eq!(result, OK);
+}
+
+#[test]
+fn merge_a_backup_of_dime() {
+    let f = Fixture::new();
+    f.package();
+    let mut seen = Seen::default();
+    assert_eq!(f.merge(&mut seen), OK);
+    let wanted = [
+        "5 0 ngram 1/0/0 merged",
+        "5 0 cj 2/0/0 added",
+        "5 6 ez 0/1/1 partial other-table=1",
+        "5 0 related 0/0/0 merged",
+        "4 3 preferences/windows/DayiConfig.ini 0/0/0",
+    ];
+    assert_eq!(seen.lines, wanted);
+    assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
+    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 1);
+    for phase in 0..3 {
+        let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
+        assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
+    }
+    assert!(seen.progress.windows(2).all(|p| p[0].0 != p[1].0 || p[0].1 <= p[1].1));
+    // A second merge changes no row.
+    let before = fs::read(f.path("lime.db")).unwrap().len();
+    let mut seen = Seen::default();
+    assert_eq!(f.merge(&mut seen), OK);
+    assert!(seen.lines.iter().all(|l| !l.starts_with("5 ") || l.contains(" 0/0/")), "{:?}", seen.lines);
+    assert_eq!(fs::read(f.path("lime.db")).unwrap().len(), before);
+}
+
+#[test]
+fn the_host_can_stop_the_work_at_each_place() {
+    let f = Fixture::new();
+    f.package();
+    let mut all = Seen::default();
+    let copy = |from: &str, to: &str| fs::copy(f.path(from), f.path(to)).unwrap();
+    copy("lime.db", "first.db");
+    assert_eq!(f.merge(&mut all), OK);
+    for n in 0..all.progress.len() - 1 {
+        copy("first.db", "lime.db");
+        let _ = fs::remove_file(f.path("learning.db"));
+        let mut seen = Seen { stop_after: Some(n), ..Default::default() };
+        let result = f.merge(&mut seen);
+        assert_eq!(result.code, Code::Cancelled as i32, "{n}");
+        assert_eq!(seen.progress.len(), n + 1);
+        assert_eq!(seen.lines.len(), 1);
+    }
+    copy("first.db", "lime.db");
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+}
+
+#[test]
+fn a_long_statement_can_stop() {
+    let f = Fixture::new();
+    let db = f.open("lime.db");
+    db.watch();
+    let mut seen = Seen { stop_after: Some(1), ..Default::default() };
+    let _active = Active::new(Some(on_progress), (&mut seen as *mut Seen).cast());
+    let long = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<100000000) SELECT count(*) FROM c";
+    assert_eq!(count(&db, long).map_err(|e| e & 255), Err(9));
+}
+
+#[test]
+fn write_a_package_that_dime_can_read() {
+    let f = Fixture::new();
+    fs::write(f.path("prefs.json"), b"{}").unwrap();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
+        let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
+        lime_package_write(p("lime.db"), p("learning.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)
+    });
+    let mut seen = Seen::default();
+    assert_eq!(write(&mut seen, true), OK);
+    assert_eq!(seen.lines.len(), 3);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let manifest = Manifest::read(&reader).unwrap();
+    assert_eq!((manifest.product.as_str(), manifest.schema_version, manifest.model), ("LIME", 105, false));
+    assert_eq!(manifest.converter.len(), 34);
+    assert_eq!(manifest.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ez", "related"]);
+    let roles: Vec<_> = manifest.files.iter().map(|x| x.role.as_str()).collect();
+    assert_eq!(roles, ["database", "learning", "settings"]);
+    // An existing file stays.
+    let before = fs::read(f.path("out.limedb")).unwrap();
+    assert_eq!(write(&mut Seen::default(), false).code, Code::Io as i32);
+    assert_eq!(fs::read(f.path("out.limedb")).unwrap(), before);
+    // After a stop, no file stays.
+    fs::remove_file(f.path("out.limedb")).unwrap();
+    let mut seen = Seen { stop_after: Some(3), ..Default::default() };
+    assert_eq!(write(&mut seen, false).code, Code::Cancelled as i32);
+    assert!(!Path::new(&f.path("out.limedb")).exists());
+    // LIME does not merge its own package.
+    assert_eq!(write(&mut Seen::default(), false), OK);
+    fs::rename(f.path("out.limedb"), f.path("backup.limedb")).unwrap();
+    assert_eq!(f.merge(&mut Seen::default()).code, Code::SameProduct as i32);
+}
+
+#[test]
+fn errors_have_stable_codes() {
+    let f = Fixture::new();
+    f.package();
+    let bad = [Utf8 { data: b"\xff".as_ptr(), size: 1 }, Utf8 { data: std::ptr::null(), size: 0 }, Utf8::view("a\0b")];
+    for path in bad {
+        let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_convert_files(p("lime.db"), path, None, Some(on_report), c) });
+        assert_eq!(result.code, 18);
+    }
+    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_convert_files(p("lime.db"), p("lime.db"), None, Some(on_report), c) });
+    assert_eq!(result.code, 18);
+    let package = fs::read(f.path("backup.limedb")).unwrap();
+    fs::write(f.path("backup.limedb"), b"no package, but some text").unwrap();
+    assert_eq!(f.merge(&mut Seen::default()).code, 5);
+    fs::write(f.path("backup.limedb"), &package[..package.len() - 40]).unwrap();
+    assert_eq!(f.merge(&mut Seen::default()).code, 6);
+    for (change, code) in [
+        ("CREATE VIEW v AS SELECT 1", 10),
+        ("CREATE TRIGGER t AFTER INSERT ON ez BEGIN DELETE FROM ez; END", 10),
+        ("PRAGMA user_version=106", 7),
+    ] {
+        let _ = fs::copy(f.path("dime.db"), f.path("bad.db"));
+        sql_run(&f.open("bad.db"), change).unwrap();
+        f.write_package("bad.db", "DIME");
+        let mut seen = Seen::default();
+        assert_eq!(f.merge(&mut seen).code, code, "{change}");
+        assert!(seen.lines[0].starts_with("4 1 "), "{:?}", seen.lines);
+    }
+    sql_run(&f.open("lime.db"), "PRAGMA user_version=106").unwrap();
+    assert_eq!(f.convert(&mut Seen::default()).code, 7);
+    fs::write(f.path("lime.db"), vec![7; 5000]).unwrap();
+    assert_eq!(f.convert(&mut Seen::default()), FileResult { code: 6, sqlite: 26 });
+}

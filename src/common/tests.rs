@@ -15,41 +15,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-pub(crate) fn open(path: &str) -> Connection {
-    Connection::open(path, false).unwrap()
-}
-
-/// All rows of a query as text. NULL has the text `~`.
-pub(crate) fn rows(db: &Connection, sql: &str) -> Vec<String> {
-    let columns = count(db, &format!("SELECT count(*) FROM pragma_table_info('{sql}')")).unwrap_or(0);
-    let sql = if columns == 0 { sql.to_string() } else { format!("SELECT * FROM [{sql}]") };
-    let sql = CString::new(sql).unwrap();
-    let mut stmt = db.once(&sql).unwrap();
-    let mut result = Vec::new();
-    while stmt.next().unwrap() {
-        let row: Vec<_> = (0..stmt.columns())
-            .map(|i| stmt.text(i).map_or("~".to_string(), |t| String::from_utf16_lossy(&t)))
-            .collect();
-        result.push(row.join("|"));
-    }
-    result
-}
-
-/// Add the common tables and a few supplied rows to a database with a model.
-pub(crate) fn make_common(path: &str) {
-    let db = open(path);
-    create(&db, |_| Ok(())).unwrap();
-    for sql in [
-        "INSERT INTO related(pword,cword,basescore) VALUES('你','好',90),('我','們',80)",
-        "INSERT INTO keyboard(_id,code,name) VALUES(8,'dayisym','大易字根'),(10,'cj','倉頡')",
-        "INSERT INTO cj(code,word,score,basescore) VALUES('a','日',0,900),('ab','明',0,700),('ab','冐',0,0)",
-        "INSERT INTO im(code,title,desc,keyboard) VALUES('cj','version','cj-1',NULL),('cj','keyboard','倉頡','cj')",
-        "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','2'),('related_rows','2')",
-        "PRAGMA user_version=105",
-    ] {
-        run(&db, sql).unwrap();
-    }
-}
+pub(crate) use crate::fixture::{make_common, open, rows};
 
 struct Files {
     folder: Fixture,

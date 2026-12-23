@@ -1,0 +1,92 @@
+﻿#ifndef LIME_FILES_H
+#define LIME_FILES_H
+#include <stddef.h>
+#include <stdint.h>
+
+/* Conversion, merge, and backup for LIME on Android and iOS. The library contains these functions only with
+ * the Cargo feature "backup". This header is plain C.
+ *
+ * Rules for each function:
+ * - The host gives absolute paths of private copies. No other library can have these files open.
+ * - The function works in the calling thread. Do not call it in the thread of the user interface.
+ * - It closes each file before it returns. Both databases then have the journal mode DELETE, and no journal
+ *   or WAL file is next to them.
+ * - After an error, the copies have no defined content. Delete them. The function deletes its own files.
+ * - All text is UTF-8 with a length in bytes. No text ends with a zero. The library borrows the input until
+ *   the return. The text in a callback is valid until the callback returns.
+ * - A callback must not throw, and it must not use the files of the call. Each callback can be null. */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct { const char *data; size_t size; } LimeUtf8;
+
+/* The result. The numbers never get another meaning. `sqlite` is the result code of SQLite, or 0. */
+typedef struct { int32_t code; int32_t sqlite; } LimeResult;
+
+enum {
+    LIME_OK = 0,
+    LIME_IO = 3,
+    LIME_DISK_FULL = 4,
+    LIME_NOT_BACKUP = 5,       /* The file is not a backup package. */
+    LIME_DAMAGED = 6,
+    LIME_NEWER = 7,            /* A newer version made the package or the database. */
+    LIME_UNSAFE = 8,           /* The package has a name or a link that is not permitted. */
+    LIME_TOO_LARGE = 9,
+    LIME_OTHER_SCHEMA = 10,    /* The database does not have the necessary tables. */
+    LIME_DATABASE_BUSY = 11,   /* Another connection has a file open. */
+    LIME_SQLITE = 12,
+    LIME_READ_ONLY = 16,
+    LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
+    LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. */
+    LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
+    LIME_INTERNAL = 100
+};
+
+/* The position of the work. Return 0 to continue, or another value to stop. During a long statement, the
+ * function repeats the last position, so that the host can stop the work. `total` can be 0 at the start. */
+enum {
+    LIME_PHASE_PACKAGE = 0,    /* The unit is one byte. */
+    LIME_PHASE_LEARNING = 1,
+    LIME_PHASE_TABLES = 2      /* The unit is one table. */
+};
+typedef int32_t (*LimeProgress)(void *context, int32_t phase, uint64_t done, uint64_t total);
+
+/* One result. The parts and the status values are the same as in dbserver.h. */
+enum {
+    LIME_PART_PACKAGE = 4,     /* A file in the package. After an error: the technical text is in `detail`. */
+    LIME_PART_ROWS = 5         /* A table, or "ngram" for the learning. */
+};
+enum {
+    LIME_STATUS_DONE = 0,      /* No row stayed out. */
+    LIME_STATUS_FAILED = 1,
+    LIME_STATUS_KEPT = 2,      /* The package has no rows for this table. For "ngram": converted before. */
+    LIME_STATUS_IGNORED = 3,   /* This version does not use the file or the table. */
+    LIME_STATUS_ABSENT = 5,    /* The package has learning for a table that LIME does not have. */
+    LIME_STATUS_PARTIAL = 6    /* Some rows stayed out: `skipped` rows, with the reasons in `detail`. */
+};
+/* `added`, `changed`, and `skipped` are numbers of rows. `detail` has words with one space between them, and
+ * <reason>=<rows>. dbserver.h explains the words. The library sends the lines of a merge or a conversion
+ * after it closed the files. */
+typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8 name, uint64_t added,
+                           uint64_t changed, uint64_t skipped, LimeUtf8 detail);
+
+/* Convert the learning of old tables in lime.db into `learning`. If `learning` does not exist, the function
+ * makes it. The rows of the tables stay. A second call changes nothing. */
+LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
+
+/* Merge a backup of DIME. `temp` is an existing folder. The function makes its own folder there and deletes
+ * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it. */
+LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, LimeUtf8 temp,
+                            LimeProgress, LimeReport, void *context);
+
+/* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
+ * `output` must not exist. The package is not encrypted. */
+LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,
+                              LimeProgress, LimeReport, void *context);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,50 +1,6 @@
 ﻿use super::*;
-use std::path::PathBuf;
 
-pub(crate) struct Fixture(PathBuf);
-
-impl Fixture {
-    pub(crate) fn new() -> Self {
-        static ID: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "lime-測試-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
-    }
-
-    pub(crate) fn path(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_string()
-    }
-
-    pub(crate) fn database(&self, name: &str) -> String {
-        let path = self.path(name);
-        File::create_new(&path).unwrap();
-        let db = Connection::open(&path, false).unwrap();
-        db.execute(c"CREATE TABLE ngram(context TEXT,word TEXT,basescore REAL,userscore INTEGER DEFAULT 0,customorder INTEGER,PRIMARY KEY(context,word)) WITHOUT ROWID", &[]).unwrap();
-        db.execute(
-            c"CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)",
-            &[],
-        )
-        .unwrap();
-        db.execute(c"INSERT INTO metadata VALUES('model','3')", &[])
-            .unwrap();
-        db.execute(c"PRAGMA user_version=3", &[]).unwrap();
-        db.execute(c"INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)", &[]).unwrap();
-        path
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        for file in fs::read_dir(&self.0).unwrap() {
-            fs::remove_file(file.unwrap().path()).unwrap();
-        }
-        fs::remove_dir(&self.0).unwrap();
-    }
-}
+pub(crate) use crate::fixture::Fixture;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()

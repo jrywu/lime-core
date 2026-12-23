@@ -9,9 +9,11 @@ const INVALID_UTF16: i32 = 3;
 const BUFFER_TOO_SMALL: i32 = 4;
 const INTERNAL_ERROR: i32 = 5;
 
-#[cfg(windows)]
+#[cfg(feature = "backup")]
+mod check;
+#[cfg(any(windows, feature = "backup"))]
 mod common;
-#[cfg(all(windows, feature = "backup"))]
+#[cfg(feature = "backup")]
 mod converter;
 #[cfg(windows)]
 mod dayi;
@@ -21,25 +23,33 @@ mod dayi2;
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver_ffi;
+#[cfg(feature = "backup")]
+mod failure;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
+#[cfg(all(test, any(windows, feature = "backup")))]
+mod fixture;
+#[cfg(feature = "backup")]
+mod lime_files;
 #[cfg(windows)]
 mod maintenance;
-#[cfg(all(windows, feature = "backup"))]
+#[cfg(feature = "backup")]
 mod merge;
 #[cfg(windows)]
 mod model;
 #[cfg(windows)]
 mod model_ffi;
-#[cfg(all(windows, feature = "backup"))]
+#[cfg(feature = "backup")]
 mod package;
+#[cfg(feature = "backup")]
+mod progress;
 #[cfg(windows)]
 mod selection;
 #[cfg(windows)]
 mod selection_ffi;
 #[cfg(windows)]
 mod session;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "backup"))]
 mod sqlite;
 
 #[derive(Default)]

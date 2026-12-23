@@ -10,9 +10,13 @@ crate-type = ["cdylib", "staticlib"]
 [features]
 model-tests = []
 # Backup and restore. A build without this feature has no dependencies.
-backup = ["dep:flate2", "dep:serde_json", "dep:sha2"]
+backup = ["dep:flate2", "dep:serde_json", "dep:sha2", "dep:libsqlite3-sys"]
 
 [dependencies]
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
 serde_json = { version = "1.0", default-features = false, features = ["std"], optional = true }
 sha2 = { version = "0.11", default-features = false, optional = true }
+
+# Android and Linux get an own copy of SQLite. Windows and Apple systems use the library of the system.
+[target.'cfg(not(any(windows, target_vendor = "apple")))'.dependencies]
+libsqlite3-sys = { version = "0.35", features = ["bundled"], optional = true }

@@ -1,6 +1,6 @@
 ﻿use super::*;
-use crate::common::tests::{make_common, open, rows};
-use crate::model::tests::Fixture;
+use crate::fixture::{make_common, open, rows};
+use crate::fixture::Fixture;
 use std::cell::Cell;
 
 thread_local! {

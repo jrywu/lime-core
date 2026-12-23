@@ -2,12 +2,12 @@
 //!
 //! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
 //! version of the model tables. The number alone does not show that a database has a model.
-use crate::maintenance;
-use crate::model;
+#[cfg(windows)]
+use crate::{maintenance, model};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
-use std::path::Path;
-use std::time::Duration;
+#[cfg(windows)]
+use std::{path::Path, time::Duration};
 
 /// The number in `user_version` of a common database and of a LIME database.
 pub const VERSION: i32 = 105;
@@ -22,6 +22,9 @@ pub const TABLES: [&str; 24] = [
     "imtable9", "imtable10",
 ];
 
+/// The start of the version in the `im` rows of the Windows Dayi table
+pub const WINDOWS_DAYI: &str = "dime-dayi-";
+
 /// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
 #[cfg(feature = "backup")]
 pub const KEPT: [(&str, &str); 3] = [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi")];
@@ -33,18 +36,24 @@ pub const EXTRA: [(&str, &str); 2] = [
     ("array_special", "code text, word text"),
 ];
 
+#[cfg(any(windows, test))]
 const SCHEMA: &str = include_str!("common/schema.sql");
 
 /// The columns that two databases have in common are the columns of these lists.
+#[cfg(windows)]
 const ROWS: &str = "code,code3r,word,related,score,basescore";
+#[cfg(windows)]
 const INFO: &str = "code,title,desc,keyboard,disable,selkey,endkey,spacestyle";
+#[cfg(windows)]
 const PAIRS: &str = "pword,cword,score,basescore";
+#[cfg(windows)]
 const KEYBOARDS: &str = "_id,code,name,desc,type,image,imkb,imshiftkb,engkb,engshiftkb,symbolkb,symbolshiftkb,
     defaultkb,defaultshiftkb,extendedkb,extendedshiftkb,disable";
 
 /// The tests stop the process at each of these places.
+#[cfg(any(windows, test))]
 fn step(_name: &str) {
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     tests::step(_name);
 }
 
@@ -103,6 +112,7 @@ pub fn ngram_schema(db: &Connection) -> Result<i32> {
 /// The version of the supplied model rows, or 0 for a database without this value. A new model gets a
 /// larger number, and the other two versions stay.
 #[cfg(feature = "backup")]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn ngram_data(db: &Connection) -> Result<i32> {
     number(db, c"SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='ngram_data'")
 }
@@ -112,25 +122,28 @@ pub fn is_common(db: &Connection) -> Result<bool> {
 }
 
 /// The supplied database has the common tables.
-#[cfg(feature = "backup")]
+#[cfg(all(windows, feature = "backup"))]
 pub(crate) fn is_common_file(path: &str) -> bool {
     Connection::open(path, true).and_then(|db| is_common(&db)) == Ok(true)
 }
 
 /// The attached database `seed` is a common database.
+#[cfg(windows)]
 fn common_seed(db: &Connection) -> Result<bool> {
     let schema = c"SELECT CAST(value AS INTEGER) FROM seed.metadata WHERE key='ngram_schema'";
     Ok(db.number(c"PRAGMA seed.user_version")? == VERSION && number(db, schema)? == NGRAM_SCHEMA)
 }
 
 /// The attached database `seed` has the current model tables.
+#[cfg(windows)]
 pub(crate) fn model_seed(db: &Connection) -> bool {
     db.number(c"PRAGMA seed.user_version") == Ok(NGRAM_SCHEMA) || common_seed(db) == Ok(true)
 }
 
 /// Create the missing tables. `fill` then writes rows, before SQLite makes the indexes.
 /// The caller owns the transaction.
-fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
+#[cfg(any(windows, test))]
+pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
     let statements = || SCHEMA.trim_start_matches('\u{feff}').split(';').filter(|s| s.contains("EXISTS"));
     let last = |sql: &str| sql.contains(" INDEX ") || sql.contains(" VIRTUAL ");
     for sql in statements().filter(|s| !last(s)) {
@@ -172,6 +185,21 @@ pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[
     Ok(wanted.iter().copied().filter(|name| found.iter().any(|f| f == name)).collect())
 }
 
+/// Create the tables of a new learning file. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub(crate) fn create_learning(db: &mut Connection) -> Result<()> {
+    for sql in [
+        "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
+        userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
+        "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
+        "INSERT INTO metadata VALUES('model','3'),('ngram_schema','3')",
+        "PRAGMA user_version=3",
+    ] {
+        run(db, sql)?;
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "backup"))]
 pub(crate) fn create_tables(db: &Connection) -> Result<()> {
     create(db, |_| Ok(()))
@@ -182,6 +210,7 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// All changes are in one transaction, so a failure keeps the old database. The caller tries again
 /// later. Error 5 means that another maintenance task is active. Do not call this function from the
 /// thread that handles keys.
+#[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     let Ok(Some(_lock)) = maintenance::lock(folder, Duration::from_millis(30)) else {
@@ -191,6 +220,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 }
 
 /// The same upgrade for a file that no other process uses, or for a caller with the lock.
+#[cfg(windows)]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     let mut db = Connection::open(path, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
@@ -220,6 +250,7 @@ pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     Ok(changed)
 }
 
+#[cfg(windows)]
 fn change(db: &mut Connection) -> Result<()> {
     // The number 105 hides an old model. Thus the model gets its upgrade first.
     match db.number(c"PRAGMA main.user_version")? {
@@ -267,5 +298,5 @@ fn change(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) mod tests;

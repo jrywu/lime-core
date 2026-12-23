@@ -1,7 +1,7 @@
 ﻿use super::*;
-use crate::common::tests::{open, rows};
+use crate::fixture::{open, rows};
 use crate::common::{count, run};
-use crate::model::tests::Fixture;
+use crate::fixture::Fixture;
 use std::cell::Cell;
 
 thread_local! {
@@ -58,7 +58,9 @@ fn fixed_cases() {
     run(&learning, "INSERT INTO ngram VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
     let before = rows(&lime, "cj");
 
-    let counts = convert(&mut lime, &mut learning).unwrap().unwrap();
+    let (counts, added, changed) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    // One row of the model has a larger number already.
+    assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
     assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
     let wanted = [
         "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
@@ -87,7 +89,7 @@ fn a_stop_between_the_files_repeats_the_work() {
     assert!(stopped.is_err());
     assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
     assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
-    assert_eq!(convert(&mut lime, &mut learning).unwrap().unwrap().phrases, 1);
+    assert_eq!(convert(&mut lime, &mut learning).unwrap().unwrap().0.phrases, 1);
     assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
     assert_eq!(convert(&mut lime, &mut learning), Ok(None));
 }
@@ -135,7 +137,7 @@ fn tables_of_ios_and_old_versions() {
     run(&db, "CREATE TABLE phonetic(_id INTEGER PRIMARY KEY, word TEXT)").unwrap();
     run(&db, "INSERT INTO custom(code,word,score) VALUES('a','我的詞',3)").unwrap();
     let mut learning = open(&folder.database("learning.db"));
-    assert_eq!(convert(&mut db, &mut learning).unwrap().unwrap().phrases, 1);
+    assert_eq!(convert(&mut db, &mut learning).unwrap().unwrap().0.phrases, 1);
     assert_eq!(rows(&learning, LEARNED), ["|我的詞|3"]);
 }
 
@@ -151,7 +153,8 @@ fn generated_learning() {
     }
     run(&lime, &format!("INSERT INTO related(pword,cword,score) {numbers} SELECT char(20000+n),char(26000+n),n%40 FROM c")).unwrap();
     let start = std::time::Instant::now();
-    let counts = convert(&mut lime, &mut learning).unwrap().unwrap();
+    let (counts, added, changed) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs);
     let time = start.elapsed();
     assert_eq!((counts.phrases, counts.pairs), (6000, 5850));
     let wrong = format!("{numbers} SELECT count(*) FROM c LEFT JOIN ngram ON context='' AND word=({word})

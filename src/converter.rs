@@ -35,6 +35,14 @@ pub struct Counts {
     pub signs: usize,
 }
 
+impl Counts {
+    /// The numbers for the report
+    pub fn words(&self) -> String {
+        let Self { phrases, pairs, characters, long, signs } = self;
+        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}")
+    }
+}
+
 /// The context and the word.
 type Key = (Vec<u16>, Vec<u16>);
 
@@ -132,17 +140,24 @@ impl Learning {
     }
 
     /// Write the rows into `ngram`. The caller owns the transaction. `basescore` and `customorder` stay.
-    pub fn write(&self, db: &mut Connection) -> Result<()> {
+    /// Return the numbers of new and of changed rows.
+    pub fn write(&self, db: &mut Connection) -> Result<(i32, i32)> {
+        let numbers = |db: &Connection| -> Result<[i32; 2]> {
+            Ok([db.number(c"SELECT count(*) FROM main.ngram")?, db.number(c"SELECT total_changes()")?])
+        };
+        let before = numbers(db)?;
         for ((context, word), score) in &self.rows {
             let score: Vec<_> = score.to_string().encode_utf16().collect();
             db.query(
                 c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
-                ON CONFLICT(context,word) DO UPDATE SET userscore=max(userscore,excluded.userscore)",
+                ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore",
                 &[context, word, &score],
             )?
             .finish()?;
         }
-        Ok(())
+        let after = numbers(db)?;
+        let added = after[0] - before[0];
+        Ok((added, after[1] - before[1] - added))
     }
 
     /// The number of rows with a larger score than in `ngram`. Released LIME learned them after the
@@ -200,15 +215,15 @@ const LIME_TABLE: &str = "lime_core";
 /// Convert the learning of a LIME installation one time. LIME has two files, so one transaction for both
 /// is not possible. The identity in `lime.db` is the last step, and a stop before it repeats the work.
 /// Return None if both files have the same identity. DIME has one file and does not use this function.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Option<Counts>> {
+pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
     if converted(lime, learning)? {
         return Ok(None);
     }
     let rows = Learning::read(lime)?;
     let identity = new_identity();
+    let mut written = (0, 0);
     learning.write(|db| {
-        rows.write(db)?;
+        written = rows.write(db)?;
         db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])
     })?;
     #[cfg(test)]
@@ -217,7 +232,7 @@ pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Optio
         db.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
         db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
     })?;
-    Ok(Some(rows.counts()))
+    Ok(Some((rows.counts(), written.0, written.1)))
 }
 
 #[cfg(test)]

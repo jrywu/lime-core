@@ -85,7 +85,7 @@ impl Reporter {
     fn code(&self, result: dbserver::Result<()>) -> i32 {
         match result {
             Ok(()) => 0,
-            Err(Failure { code, detail }) => {
+            Err(Failure { code, detail, .. }) => {
                 self.send(Part::Package, Status::Failed, "", &detail);
                 code as i32
             }

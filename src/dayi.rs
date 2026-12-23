@@ -6,7 +6,7 @@ use crate::model::{self, Model};
 use crate::sqlite::{Connection, Result};
 
 /// Every version from the host starts with this text. Any other table belongs to the user.
-pub const VERSION_PREFIX: &str = "dime-dayi-";
+pub use crate::common::WINDOWS_DAYI as VERSION_PREFIX;
 /// The former table held only the shortcuts. The next import replaces it.
 const SHORTCUT_PREFIX: &str = "dime-shortcut-";
 

@@ -1,4 +1,6 @@
-﻿//! Windows SQLite provider. Each connection keeps the DLL loaded until its last statement closes.
+﻿//! The SQLite provider. On Windows, each connection keeps `winsqlite3.dll` loaded until its last statement
+//! closes. Apple systems link the system library. Android and Linux link an own copy, because the library
+//! of Android is not public and can be too old.
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::{null, null_mut};
@@ -7,9 +9,11 @@ type Ptr = *mut c_void;
 pub type Result<T> = std::result::Result<T, i32>;
 const ROW: i32 = 100;
 const DONE: i32 = 101;
+#[cfg(windows)]
 const SQL_NULL: i32 = 5;
 const TRANSIENT: isize = -1;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(name: *const u16, file: Ptr, flags: u32) -> Ptr;
@@ -17,8 +21,10 @@ unsafe extern "system" {
     fn FreeLibrary(module: Ptr) -> i32;
 }
 
+#[cfg(windows)]
 struct Module(Ptr);
 
+#[cfg(windows)]
 impl Drop for Module {
     fn drop(&mut self) {
         unsafe { FreeLibrary(self.0) };
@@ -26,6 +32,7 @@ impl Drop for Module {
 }
 
 // The Windows SDK declares SQLITE_APICALL as stdcall on 32-bit Windows.
+#[cfg(windows)]
 macro_rules! provider {
     ($($(#[$meta:meta])* $name:ident($($arg:ty),*) -> $ret:ty;)+) => {
         struct Api {
@@ -54,6 +61,69 @@ macro_rules! provider {
     };
 }
 
+/// The names of the linked functions. The macro cannot put the prefix in front of a name.
+#[cfg(not(windows))]
+mod native {
+    use super::{Ptr, c_char, c_void};
+    #[cfg(not(target_vendor = "apple"))]
+    use libsqlite3_sys as _;
+
+    pub type Progress = Option<unsafe extern "C" fn(Ptr) -> i32>;
+
+    #[cfg_attr(target_vendor = "apple", link(name = "sqlite3"))]
+    unsafe extern "C" {
+        pub fn sqlite3_open_v2(path: *const c_char, db: *mut Ptr, flags: i32, vfs: *const c_char) -> i32;
+        pub fn sqlite3_close(db: Ptr) -> i32;
+        pub fn sqlite3_prepare_v2(db: Ptr, sql: *const c_char, size: i32, stmt: *mut Ptr, tail: *mut *const c_char) -> i32;
+        pub fn sqlite3_step(stmt: Ptr) -> i32;
+        pub fn sqlite3_reset(stmt: Ptr) -> i32;
+        pub fn sqlite3_finalize(stmt: Ptr) -> i32;
+        pub fn sqlite3_bind_text16(stmt: Ptr, index: i32, text: *const c_void, size: i32, free: isize) -> i32;
+        pub fn sqlite3_column_text16(stmt: Ptr, column: i32) -> *const u16;
+        pub fn sqlite3_column_bytes16(stmt: Ptr, column: i32) -> i32;
+        pub fn sqlite3_column_int(stmt: Ptr, column: i32) -> i32;
+        pub fn sqlite3_progress_handler(db: Ptr, steps: i32, handler: Progress, context: Ptr);
+        #[cfg(test)]
+        pub fn sqlite3_column_count(stmt: Ptr) -> i32;
+    }
+}
+
+#[cfg(not(windows))]
+macro_rules! linked {
+    ($($(#[$meta:meta])* $name:ident = $symbol:ident($($arg:ty),*) -> $ret:ty;)+) => {
+        struct Api { $($(#[$meta])* $name: unsafe extern "C" fn($($arg),*) -> $ret,)+ }
+        impl Api {
+            fn load() -> Result<Self> {
+                Ok(Self { $($(#[$meta])* $name: native::$symbol,)+ })
+            }
+        }
+    };
+}
+
+#[cfg(not(windows))]
+linked! {
+    open_v2 = sqlite3_open_v2(*const c_char, *mut Ptr, i32, *const c_char) -> i32;
+    close = sqlite3_close(Ptr) -> i32;
+    prepare_v2 = sqlite3_prepare_v2(Ptr, *const c_char, i32, *mut Ptr, *mut *const c_char) -> i32;
+    step = sqlite3_step(Ptr) -> i32;
+    reset = sqlite3_reset(Ptr) -> i32;
+    finalize = sqlite3_finalize(Ptr) -> i32;
+    bind_text16 = sqlite3_bind_text16(Ptr, i32, *const c_void, i32, isize) -> i32;
+    column_text16 = sqlite3_column_text16(Ptr, i32) -> *const u16;
+    column_bytes16 = sqlite3_column_bytes16(Ptr, i32) -> i32;
+    column_int = sqlite3_column_int(Ptr, i32) -> i32;
+    progress_handler = sqlite3_progress_handler(Ptr, i32, Progress, Ptr) -> ();
+    #[cfg(test)]
+    column_count = sqlite3_column_count(Ptr) -> i32;
+}
+
+#[cfg(windows)]
+#[cfg(feature = "backup")]
+type Progress = Option<unsafe extern "system" fn(Ptr) -> i32>;
+#[cfg(not(windows))]
+use native::Progress;
+
+#[cfg(windows)]
 provider! {
     open_v2(*const c_char, *mut Ptr, i32, *const c_char) -> i32;
     close(Ptr) -> i32;
@@ -77,6 +147,8 @@ provider! {
     backup_finish(Ptr) -> i32;
     #[cfg(feature = "backup")]
     errcode(Ptr) -> i32;
+    #[cfg(feature = "backup")]
+    progress_handler(Ptr, i32, Progress, Ptr) -> ();
 }
 
 fn check(code: i32) -> Result<()> {
@@ -113,6 +185,32 @@ impl Connection {
         };
         check(rc)?;
         Ok(connection)
+    }
+
+    /// Ask the host during long statements if the work must continue.
+    #[cfg(feature = "backup")]
+    pub fn watch(&self) {
+        #[cfg(windows)]
+        unsafe extern "system" fn ask(_: Ptr) -> i32 {
+            i32::from(crate::progress::again().is_err())
+        }
+        #[cfg(not(windows))]
+        unsafe extern "C" fn ask(_: Ptr) -> i32 {
+            i32::from(crate::progress::again().is_err())
+        }
+        // The number of steps of the SQLite machine between two calls. It is some milliseconds.
+        const STEPS: i32 = 200_000;
+        unsafe { (self.api.progress_handler)(self.db, STEPS, Some(ask), null_mut()) };
+    }
+
+    /// Close the file and return the result. Drop ignores an error.
+    #[cfg(feature = "backup")]
+    pub fn close(mut self) -> Result<()> {
+        for (_, stmt) in self.prepared.drain() {
+            unsafe { (self.api.finalize)(stmt) };
+        }
+        let db = std::mem::replace(&mut self.db, null_mut());
+        check(unsafe { (self.api.close)(db) })
     }
 
     fn prepare(&self, sql: &CStr) -> Result<Ptr> {
@@ -187,13 +285,13 @@ impl Drop for Connection {
 }
 
 /// A copy of all pages of one database into another one, in one transaction of the target.
-#[cfg(feature = "backup")]
+#[cfg(all(windows, feature = "backup"))]
 pub struct DbCopy<'a> {
     api: &'a Api,
     raw: Ptr,
 }
 
-#[cfg(feature = "backup")]
+#[cfg(all(windows, feature = "backup"))]
 impl<'a> DbCopy<'a> {
     pub fn new(from: &'a Connection, to: &'a mut Connection) -> Result<Self> {
         let main = c"main".as_ptr();
@@ -218,7 +316,7 @@ impl<'a> DbCopy<'a> {
     }
 }
 
-#[cfg(feature = "backup")]
+#[cfg(all(windows, feature = "backup"))]
 impl Drop for DbCopy<'_> {
     fn drop(&mut self) {
         // Without a complete copy, SQLite restores the previous pages of the target.
@@ -282,6 +380,7 @@ impl Statement<'_> {
         unsafe { (self.api.column_int)(self.raw, column) }
     }
 
+    #[cfg(windows)]
     pub fn base(&self, column: i32) -> f64 {
         unsafe {
             if (self.api.column_type)(self.raw, column) == SQL_NULL {

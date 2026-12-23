@@ -1,7 +1,9 @@
 ﻿//! Backup and restore of a profile. A restore writes into the live database through SQLite and
 //! never replaces the file. The host supplies all paths, so a package cannot select a live file.
+use crate::check::*;
 use crate::common;
 use crate::converter;
+pub use crate::failure::{Code, Failure, Result, fail};
 use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock};
 use crate::merge::{self, Learned, Line, Outcome, Target};
@@ -15,76 +17,6 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-/// The values are a part of the C interface.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Code {
-    /// Another backup, restore, or import is active.
-    Busy = 1,
-    NoDatabase,
-    Io,
-    DiskFull,
-    NotBackup,
-    Damaged,
-    Newer,
-    Unsafe,
-    TooLarge,
-    /// The database belongs to a different product.
-    OtherSchema,
-    /// An application kept the database in use.
-    DatabaseBusy,
-    Sqlite,
-    /// The selected file is one of the live files.
-    LivePath,
-    /// The upgrade needs the supplied database.
-    Upgrade,
-    /// The live database is damaged, or a restore would refuse it.
-    LiveDatabase,
-    /// Windows does not permit a change of the live database.
-    ReadOnly,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Failure {
-    pub code: Code,
-    pub detail: String,
-}
-
-pub type Result<T> = std::result::Result<T, Failure>;
-
-pub fn fail<T>(code: Code, detail: &str) -> Result<T> {
-    Err(Failure {
-        code,
-        detail: detail.to_string(),
-    })
-}
-
-impl From<io::Error> for Failure {
-    fn from(error: io::Error) -> Self {
-        // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_DISK_QUOTA_EXCEEDED
-        let full = matches!(error.raw_os_error(), Some(39 | 112 | 1295));
-        Self {
-            code: if full { Code::DiskFull } else { Code::Io },
-            detail: error.to_string(),
-        }
-    }
-}
-
-impl From<i32> for Failure {
-    fn from(error: i32) -> Self {
-        let code = match error & 255 {
-            5 | 6 => Code::DatabaseBusy,
-            11 | 26 => Code::Damaged,
-            13 => Code::DiskFull,
-            8 => Code::ReadOnly,
-            _ => Code::Sqlite,
-        };
-        Self {
-            code,
-            detail: format!("SQLite {error}"),
-        }
-    }
-}
 
 /// The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,9 +75,6 @@ pub struct Profile {
     pub items: Vec<Item>,
 }
 
-/// The schema name of a database with the LIME tables, and the name of a database with a model only.
-const SCHEMA: &str = "common";
-const MODEL_SCHEMA: &str = "dime";
 /// Released LIME takes each entry that ends in `lime.db`, `.db`, or `.limedb`. This name prevents that.
 const DATABASE: &str = "databases/dime.sqlite";
 const DATABASE_ROLE: &str = "database";
@@ -159,13 +88,6 @@ const BUSY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 })
 fn step(_name: &str) {
     #[cfg(test)]
     tests::step(_name);
-}
-
-fn text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or(Failure {
-        code: Code::Io,
-        detail: "path".to_string(),
-    })
 }
 
 impl Profile {
@@ -361,18 +283,13 @@ impl Seized {
     }
 }
 
-fn intact(db: &mut Connection) -> Result<bool> {
-    let mut stmt = db.query(c"PRAGMA integrity_check(1)", &[])?;
-    Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "ok")
-}
-
 /// Copy the database of the profile. Return the schema version, or None if no database exists.
 /// `exact` refuses a database that a restore refuses. The safety backup keeps it, because it is the
 /// only copy. The code `LiveDatabase` means that SQLite cannot read the live database.
 fn snapshot(profile: &Profile, target: &Path, exact: bool) -> Result<Option<(i32, bool)>> {
     let live = profile.live();
     match copy_live(profile, live, target, exact) {
-        Err(Failure { code: Code::Damaged, detail }) if live.is_some() => fail(Code::LiveDatabase, &detail),
+        Err(Failure { code: Code::Damaged, detail, .. }) if live.is_some() => fail(Code::LiveDatabase, &detail),
         result => result,
     }
 }
@@ -406,25 +323,6 @@ fn copy_live(
         Err(e) if exact => fail(Code::Damaged, &e.detail),
         Err(_) => Ok(Some((copy.number(c"PRAGMA user_version").unwrap_or(0), false))),
     }
-}
-
-/// UTC in the form 2026-12-23T01:02:03Z.
-fn now() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let (days, rest) = ((seconds / 86400) as i64, seconds % 86400);
-    // The civil calendar from the number of days. A year starts in March here.
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z % 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    let (h, m, s) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
 /// A new file next to its target. Drop deletes it if it did not get its final name.
@@ -616,39 +514,6 @@ fn write_package(
     Ok(Package { pending, good, seized })
 }
 
-/// The filled LIME tables with their version and source, in the order of their names.
-fn describe_tables(path: &Path) -> Result<Vec<package::Table>> {
-    let mut db = Connection::open(text(path)?, true)?;
-    let mut result = Vec::new();
-    let kept = common::KEPT.into_iter().chain(common::EXTRA).map(|(a, b)| if b.starts_with("lime_") { b } else { a });
-    for name in common::TABLES.into_iter().chain(kept).chain(["related"]) {
-        let rows = if common::exists(&db, "main", name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
-        if rows == 0 {
-            continue;
-        }
-        let mut info = |title: &str| -> Result<String> {
-            let [name, title] = [name, title].map(|s| s.encode_utf16().collect::<Vec<_>>());
-            let mut stmt = db.query(c"SELECT coalesce(desc,'') FROM im WHERE code=? AND title=?", &[&name, &title])?;
-            Ok(if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() })
-        };
-        let (version, source) = (info("version")?, info("source")?);
-        result.push(package::Table { name: name.to_string(), rows, version, source });
-    }
-    result.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(result)
-}
-
-fn check(reader: &Reader, file: &package::Item, output: &mut dyn io::Write) -> Result<()> {
-    let entry = reader.entries.iter().find(|e| e.name == file.path);
-    let Some(entry) = entry else {
-        return fail(Code::Damaged, &file.path);
-    };
-    if reader.extract(entry, output)? != file.sha256 {
-        return fail(Code::Damaged, &file.path);
-    }
-    Ok(())
-}
-
 /// Write a package with the whole database, the settings, and the tables of the user.
 pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
     let _lock = profile.lock()?;
@@ -691,20 +556,6 @@ pub struct Prepared {
     pub manifest: Manifest,
 }
 
-/// Each database of a package gets its own new folder. SQLite uses files next to a database, and a rollback
-/// journal can contain the path of any file. Thus no other file of a package goes into these folders.
-const PREPARED: &str = "package/prepared.db";
-const LEARNING: &str = "learning/learning.db";
-/// The first bytes of a rollback journal with content
-const JOURNAL_START: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
-
-fn unpack(reader: &Reader, file: &package::Item, path: &Path) -> Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir(folder)?;
-    }
-    check(reader, file, &mut File::create_new(path)?)
-}
-
 /// Check a database from a package and upgrade an older version.
 fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()> {
     let mut db = Connection::open(text(path)?, false)?;
@@ -732,17 +583,14 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
     Ok(())
 }
 
+/// Each database of a package gets its own new folder. SQLite uses files next to a database, and a rollback
+/// journal can contain the path of any file. Thus no other file of a package goes into these folders.
+const PREPARED: &str = "package/prepared.db";
+const LEARNING: &str = "learning/learning.db";
 /// Check the files of a LIME package and read their learning.
 fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
     let mut db = Connection::open(text(&staging.file(PREPARED))?, false)?;
-    check_objects(&mut db, true)?;
-    // A merge does not use these search indexes, and a damaged index must not stop it. LIME makes its own.
-    let _ = db.execute(c"DROP TABLE IF EXISTS emoji_fts", &[]);
-    let search = c"SELECT count(*) FROM sqlite_master WHERE name='dictionary' AND sql LIKE 'CREATE VIRTUAL%'";
-    if db.number(search)? != 0 {
-        let _ = db.execute(c"DROP TABLE dictionary", &[]);
-    }
-    check_pages(&mut db)?;
+    check_for_merge(&mut db)?;
     db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
     let version = db.number(c"PRAGMA user_version")?;
     if version > common::VERSION {
@@ -771,64 +619,6 @@ fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
     Ok(Learned::read(&db, path)?)
 }
 
-fn check_file(db: &mut Connection) -> Result<()> {
-    check_pages(db)?;
-    check_objects(db, false)
-}
-
-fn check_pages(db: &mut Connection) -> Result<()> {
-    // SQL in the schema must not call functions with side effects.
-    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
-    if intact(db)? { Ok(()) } else { fail(Code::Damaged, "integrity") }
-}
-
-/// Check the encoding and the kinds of objects. SQL in a package must not run. LIME up to version 6.1.15
-/// has its English words in a search index with the name `dictionary`.
-fn check_objects(db: &mut Connection, lime: bool) -> Result<()> {
-    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
-    let other = db.number(
-        c"SELECT count(*) FROM sqlite_master WHERE type NOT IN ('table','index') OR (sql LIKE 'CREATE VIRTUAL%'
-            AND NOT (name='emoji_fts' AND (sql LIKE '% USING fts4%' OR sql LIKE '% USING fts5%'))
-            AND NOT (name='dictionary' AND sql LIKE '% USING fts3%'))",
-    )?;
-    let words = c"SELECT count(*) FROM sqlite_master WHERE name='dictionary' AND sql LIKE 'CREATE VIRTUAL%'";
-    let other = other + if lime { 0 } else { db.number(words)? };
-    let mut stmt = db.query(c"PRAGMA encoding", &[])?;
-    if other != 0 || !stmt.next()? || String::from_utf16_lossy(&stmt.text(0)?) != "UTF-8" {
-        return fail(Code::OtherSchema, "tables");
-    }
-    Ok(())
-}
-
-/// Check that a restore accepts this database. Return the schema version. This changes no data.
-fn inspect(db: &mut Connection) -> Result<i32> {
-    let objects = match check_file(db) {
-        // A newer version can have other objects. Its number has priority.
-        Err(e) if e.code == Code::OtherSchema => Err(e),
-        result => Ok(result?),
-    };
-    let tables = db.number(
-        c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('ngram','metadata')",
-    )?;
-    let version = db.number(c"PRAGMA user_version")?;
-    let common = version == common::VERSION;
-    if version > common::NGRAM_SCHEMA && !common || common && common::ngram_schema(db)? > common::NGRAM_SCHEMA {
-        return fail(Code::Newer, "database");
-    }
-    objects?;
-    if tables != 2 || version < 1 || common && !common::is_common(db)? {
-        return fail(Code::OtherSchema, "tables");
-    }
-    let columns = db
-        .query(c"SELECT context,word,basescore,userscore,customorder FROM ngram LIMIT 0", &[])
-        .and_then(|mut s| s.finish());
-    let keys = db.query(c"SELECT key,value FROM metadata LIMIT 0", &[]).and_then(|mut s| s.finish());
-    if columns.is_err() || keys.is_err() {
-        return fail(Code::OtherSchema, "columns");
-    }
-    Ok(version)
-}
-
 impl Prepared {
     /// Unpack and check a package. This function does not change the live data.
     pub fn open(profile: Profile, input: &Path) -> Result<Self> {
@@ -841,17 +631,7 @@ impl Prepared {
             None => Manifest::read(&reader)?,
         };
         let lime = manifest.product == package::LIME;
-        let last = match manifest.schema.as_str() {
-            SCHEMA => common::VERSION,
-            // The trial version writes this name for each database, also for a common database.
-            MODEL_SCHEMA if !lime && manifest.schema_version == common::VERSION => common::VERSION,
-            MODEL_SCHEMA if !lime => common::NGRAM_SCHEMA,
-            package::LIME_SCHEMA if lime => common::VERSION,
-            _ => return fail(Code::OtherSchema, "schema"),
-        };
-        if manifest.schema_version > last || manifest.ngram_schema > common::NGRAM_SCHEMA {
-            return fail(Code::Newer, "database");
-        }
+        check_version(&manifest)?;
         tidy(&profile, Some(input));
         let staging = Staging::new(profile.folder())?;
         let (mut items, mut ignored) = (Vec::new(), Vec::new());
@@ -1068,7 +848,9 @@ impl Prepared {
                 }
                 line.leave(learned.behind, "only-in-tables");
                 if let Some(rows) = &learned.rows {
-                    rows.write(db)?;
+                    let (added, changed) = rows.write(db)?;
+                    line.added += added;
+                    line.changed += changed;
                 }
                 step("learning-merged");
                 lines = vec![line];
@@ -1082,30 +864,20 @@ impl Prepared {
             }
         };
         let counts = learned.rows.as_ref().map(|rows| rows.counts()).unwrap_or_default();
-        let detail = format!(
-            "phrases={} pairs={} characters={} long={} signs={}",
-            counts.phrases, counts.pairs, counts.characters, counts.long, counts.signs
-        );
         for line in &lines {
-            let (status, word) = match line.outcome {
-                Outcome::Failed => (Status::Failed, "other-columns"),
-                Outcome::Ignored => (Status::Ignored, "unknown-table"),
-                Outcome::Kept => (Status::Kept, "not-in-package"),
-                Outcome::Missing => (Status::Absent, ""),
-                _ if !line.left.is_empty() => (Status::Partial, "partial"),
-                Outcome::Added => (Status::Done, "added"),
-                Outcome::Merged => (Status::Done, "merged"),
-                Outcome::Replaced => (Status::Done, "replaced"),
+            let status = match line.outcome {
+                Outcome::Failed => Status::Failed,
+                Outcome::Ignored => Status::Ignored,
+                Outcome::Kept => Status::Kept,
+                Outcome::Missing => Status::Absent,
+                _ if !line.left.is_empty() => Status::Partial,
+                _ => Status::Done,
             };
-            let mut text = vec![word.to_string()];
-            if line.unused {
-                text.push("unused".to_string());
-            }
-            text.extend(line.left.iter().map(|(rows, reason)| format!("{reason}={rows}")));
+            let (word, mut detail) = line.words();
             if line.table == "ngram" {
-                text.push(detail.clone());
+                detail = format!("{detail} {}", counts.words());
             }
-            report(Part::Rows, status, &line.table, text.join(" ").trim());
+            report(Part::Rows, status, &line.table, format!("{word} {}", detail.trim()).trim());
         }
         Ok(())
     }
