@@ -58,6 +58,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 // Write a new safety backup and restore. A DIME backup replaces the database. A LIME backup is merged into
 // it, and each table has a line with Part::Rows. The detail is a list of words with a space between them:
 //   added, merged, replaced, partial, not-in-package, converted-before, other-columns, unknown-table: the result
+//   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
+//   is Failed.
 //   unused: DIME only keeps the table for LIME.
 //   <reason>=<rows>, a warning: the rows that the table did not take. The status is Partial.
 //     other-table: the package has a different table for this input method.

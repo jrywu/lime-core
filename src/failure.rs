@@ -1,5 +1,6 @@
 ﻿//! The results of the maintenance functions. The numbers are a part of the C interface.
 use crate::common;
+use crate::merge::pairs::NEWER;
 use std::io;
 
 /// The values are a part of the C interface.
@@ -84,6 +85,7 @@ impl From<i32> for Failure {
             21 => Code::Argument,
             8 => Code::ReadOnly,
             9 => Code::Cancelled,
+            _ if error == NEWER => return Self { code: Code::Newer, sqlite: 0, detail: "lime_related_base".into() },
             _ if error == common::OUTDATED => return Self { code: Code::Outdated, sqlite: 0, detail: String::new() },
             _ => Code::Sqlite,
         };

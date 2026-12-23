@@ -88,7 +88,7 @@ impl Reporter {
     fn line(&self, line: &Line, more: &str) {
         let (word, detail) = line.words();
         let status = match line.outcome {
-            Outcome::Failed => FAILED,
+            Outcome::Failed | Outcome::Newer => FAILED,
             Outcome::Ignored => IGNORED,
             Outcome::Kept | Outcome::Converted => KEPT,
             Outcome::Missing => ABSENT,
@@ -299,6 +299,7 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
+    check_list(&db)?;
     db.close()?;
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
@@ -311,6 +312,11 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     Ok(())
 }
 
+/// A later version wrote the list of the supplied pairs, so this version changes nothing.
+fn check_list(db: &Connection) -> Result<()> {
+    if merge::pairs::is_newer(db, "main")? { fail(Code::Newer, merge::pairs::TABLE) } else { Ok(()) }
+}
+
 fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
     if database == supplied {
         return fail(Code::Argument, "The paths are equal.");
@@ -319,6 +325,7 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
+    check_list(&db)?;
     db.close()?;
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;

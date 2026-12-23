@@ -218,6 +218,46 @@ fn related_pairs() {
     assert_eq!(all(&computer, query), wanted);
 }
 
+/// A backup of LIME 6 has the new table without a list. DIME can have the same table, or a later one with other numbers.
+#[test]
+fn a_backup_with_a_known_table_and_no_list_brings_only_the_data_of_the_user() {
+    let table = |numbers: &dyn Fn(i64) -> i64, words: std::ops::Range<i64>| -> Vec<(String, String, i64)> {
+        words.map(|n| (format!("前{}", n / 4), format!("後{n}"), numbers(n))).collect()
+    };
+    let (known, later) = (table(&|n| 9000 - n, 0..1200), table(&|n| 300 + n * 7, 100..1400));
+    pairs::know(&[&known]);
+    let folder = Fixture::new();
+    let fill = |path: &str, rows: &[(String, String, i64)]| {
+        let values: Vec<_> = rows.iter().map(|(first, second, base)| format!("('{first}','{second}',0,{base})")).collect();
+        sql(path, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES {}", values.join(",")));
+    };
+    let phone = lime(&folder, "phone.db");
+    fill(&phone, &known);
+    sql(&phone, "UPDATE related SET score=5 WHERE cword='後300'");
+    sql(&phone, "UPDATE related SET basescore=9999 WHERE cword='後301'");
+    sql(&phone, "DELETE FROM related WHERE cword='後302'");
+    sql(&phone, "INSERT INTO related(pword,cword,score) VALUES('前','自訂',2)");
+    for (name, seed) in [("same.db", &known), ("later.db", &later)] {
+        let computer = dime(&folder, name);
+        sql(&computer, "DELETE FROM related");
+        fill(&computer, seed);
+        sql(&computer, "UPDATE related SET _id=_id-(SELECT min(_id)-1 FROM related)");
+        sql(&computer, &format!("INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','{}')", seed.len()));
+        let mut wanted: Vec<_> = seed.iter().map(|(first, second, base)| match &second[..] {
+            "後300" => format!("{first}|{second}|5|{base}"),
+            "後301" => format!("{first}|{second}|0|9999"),
+            _ => format!("{first}|{second}|0|{base}"),
+        }).chain(["前|自訂|2|0".to_string()]).collect();
+        wanted.sort_unstable();
+        for _ in 0..2 {
+            into_dime(&computer, &phone);
+            let mut found = all(&computer, "SELECT pword,cword,score,basescore FROM related");
+            found.sort_unstable();
+            assert!(found == wanted, "{name}");
+        }
+    }
+}
+
 /// The edit page of Android writes `basescore`. A comparison with the supplied rows finds this change.
 #[test]
 fn an_edited_supplied_pair_keeps_the_value_of_the_user() {

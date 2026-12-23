@@ -3,6 +3,8 @@ use super::*;
 use crate::common::{count, create_tables, run as sql_run};
 use std::collections::HashMap;
 
+mod known_tables;
+
 struct Fixture {
     folder: PathBuf,
 }

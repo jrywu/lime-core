@@ -924,7 +924,7 @@ impl Prepared {
         let counts = learned.rows.as_ref().map(|rows| rows.counts()).unwrap_or_default();
         for line in &lines {
             let status = match line.outcome {
-                Outcome::Failed => Status::Failed,
+                Outcome::Failed | Outcome::Newer => Status::Failed,
                 Outcome::Ignored => Status::Ignored,
                 Outcome::Kept | Outcome::Converted => Status::Kept,
                 Outcome::Missing => Status::Absent,

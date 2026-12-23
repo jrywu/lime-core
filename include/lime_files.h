@@ -115,9 +115,19 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * first call uses the file that `lime` started from. The function writes a list of the supplied rows into the table
  * lime_related_base of `lime`, without text, also if there is no other work. The next call and a restore in DIME find
  * the pairs of the user with this list, so the number of supplied rows can change. The table also has marks for the
- * edited and deleted pairs. The library knows the table of released LIME. Without the list, a call with a newer file
- * cannot see the edits and deletions in a database that started from a common supplied file.
+ * edited and deleted pairs.
  *
+ * The library knows the tables of LIME 6.1.38 and of d9466e7. If the list is missing, is damaged, or does not describe the
+ * rows, the function compares the rows with these tables and with `supplied`:
+ * - A pair with the number of one of them is a supplied pair. A pair with another number is an edit of the user.
+ * - A pair of the table that fits best was deleted by the user if it is missing. If an import added a second table, the
+ *   same is true for its pairs. A pair that is in both tables comes back only if an import brought it back.
+ * - Both tables can be in one database, with the old or the new number for the common pairs.
+ * An edit that has by chance the number of one of the tables is lost. For a table that the library does not know, the
+ * list is necessary.
+ *
+ * LIME_NEWER: `lime` is from a later version. The detail "lime_related_base" means that only the list is. Nothing
+ * changes. lime_merge_files then merges the other tables, and the line of "related" has "newer-list".
  * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
 LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 

@@ -212,6 +212,24 @@ fn a_later_build_replaces_the_pairs_that_stayed() {
     assert_eq!(left, if cfg!(feature = "backup") { vec![] } else { vec!["0".to_string()] });
 }
 
+/// A later version wrote the list of the pairs. DIME renews the model and leaves the pairs, and it does not try again at
+/// each start.
+#[cfg(feature = "backup")]
+#[test]
+fn pairs_with_a_list_of_a_later_version_stay() {
+    let files = Files::new();
+    let list: String = merge::pairs::seal(2, b"later").iter().map(|byte| format!("{byte:02x}")).collect();
+    run(&open(&files.old), "CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)").unwrap();
+    run(&open(&files.old), &format!("INSERT INTO lime_related_base VALUES(0,x'{list}')")).unwrap();
+    let pairs = || (rows(&open(&files.old), "related"), rows(&open(&files.old), "lime_related_base"));
+    let before = pairs();
+    let renewal = files.renew(2).unwrap().unwrap();
+    assert!(renewal.pairs.is_none() && renewal.merged.is_none());
+    files.check_ngram();
+    assert_eq!(pairs(), before);
+    assert_eq!(needed(&files.old, &files.new), Ok(false));
+}
+
 #[test]
 fn the_pause_follows_the_last_write() {
     let ms = Duration::from_millis;

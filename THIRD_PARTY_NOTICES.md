@@ -40,6 +40,14 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## The list of supplied pairs
+
+[src/merge/related_d9466e7.bin](src/merge/related_d9466e7.bin) is made from the table `related` of LIME. A build with the Cargo feature `backup` contains it. The rows of this table come from the language model 「DIME 智慧選字詞庫」, which has the license [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Changes: the file has a part of a hash and the base score of each pair, and no text.
+
+[src/merge/related_d9466e7_LICENSE.txt](src/merge/related_d9466e7_LICENSE.txt) has the sources of the model, their licenses, and the names of the contributors. A distribution that contains this file or a build with the feature `backup` must include this text.
+
 ## Crates for backup and restore
 
 A build with the Cargo feature `backup` contains the crates below. `DIMESettings.exe` of DIME is such a build. A build without this feature, for example `DIME.dll`, contains no crate. This project uses each crate under the MIT License. The crate `libsqlite3-sys` contains the source of SQLite, which is in the public domain.

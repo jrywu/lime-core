@@ -42,6 +42,8 @@ pub enum Outcome {
     Failed,
     /// This version does not know the table.
     Ignored,
+    /// A later version wrote the list of the supplied pairs. The target did not change.
+    Newer,
 }
 
 /// The result for one table
@@ -72,6 +74,7 @@ impl Line {
         let word = match self.outcome {
             Outcome::Failed => "other-columns",
             Outcome::Ignored => "unknown-table",
+            Outcome::Newer => "newer-list",
             Outcome::Kept => "not-in-package",
             Outcome::Converted => "converted-before",
             Outcome::Missing => "",
@@ -263,8 +266,13 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             lines.push(line);
         }
     }
-    if exists(db, "pack", "related")? {
-        let (pack, mut own) = (Base::find(db, "pack")?, Base::find(db, "main")?);
+    if !exists(db, "pack", "related")? {
+        // There are no pairs to merge.
+    } else if pairs::is_newer(db, "pack")? || pairs::is_newer(db, "main")? {
+        // This version cannot tell which pairs the user changed.
+        lines.push(Line::new("related", Outcome::Newer));
+    } else {
+        let (pack, mut own) = (Base::find(db, "pack", None)?, Base::find(db, "main", None)?);
         own.complete(db)?;
         lines.push(merge_related(db, &pack, &own)?);
     }
@@ -796,7 +804,7 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
     let mut prepare = |db: &mut Connection, own: &mut Base| -> Result<Work> {
         run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
-        let mut pack = Base::find(db, "live")?.and(own);
+        let mut pack = Base::find(db, "live", Some(own))?;
         pack.exact = lime;
         let listed = own.is_in(db, "live")?;
         // A database that started from this supplied file has only the number of the rows.
@@ -805,8 +813,8 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
             pack.use_list_of(own);
         }
         // Then its edits have the new scale. A second number would move them.
-        let current = listed || started;
-        let mut changes = pack.changes(db, !current)?;
+        let current = started || pack.is_from(own);
+        let mut changes = pack.changes(db, own, started)?;
         for id in &changes.deleted {
             run(db, &format!("DELETE FROM main.related WHERE _id={id}"))?;
         }

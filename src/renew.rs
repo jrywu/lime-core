@@ -118,6 +118,8 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
     // An earlier step without the feature `backup` can have left the pairs.
     let left = count(&db, "SELECT count(*) FROM main.metadata WHERE key='related_data'");
     let pairs = if left == Ok(1) { number(&db, "main", "related_data")? } else { old };
+    #[cfg(feature = "backup")]
+    let pairs = if merge::pairs::is_newer(&db, "main")? { new } else { pairs };
     let work = Work { new, old, ngram: new > old, pairs: new > old || cfg!(feature = "backup") && new > pairs };
     Ok((db, work))
 }
@@ -165,7 +167,7 @@ fn needs_list(path: &str, seed: &str) -> Result<bool> {
         && has_model(&db, "main")?
         && common::filled(&db, "seed", "related")?
         && common::filled(&db, "main", "related")?
-        && !common::exists(&db, "main", merge::pairs::TABLE)?)
+        && !merge::pairs::is_readable(&db, "main")?)
 }
 
 fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool) -> Result<Option<Renewal>> {
@@ -247,8 +249,12 @@ fn supplied_pairs(db: &Connection, schema: &str) -> Result<Option<i32>> {
     Ok((count(db, &other)? == 0).then_some(rows))
 }
 
-/// Replace the pairs. Return false if this build cannot do it.
+/// Replace the pairs. Return false if this build cannot do it, or if a later version wrote the list of the pairs.
 fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime: bool, result: &mut Renewal) -> Result<bool> {
+    #[cfg(feature = "backup")]
+    if merge::pairs::is_newer(db, "main")? {
+        return Ok(false);
+    }
     // A user of LIME can have changed a pair, and the rows alone do not show it.
     let old = if lime { None } else { supplied_pairs(db, "main")? };
     let new = supplied_pairs(db, "seed")?;
