@@ -109,9 +109,10 @@ class Packages(unittest.TestCase):
         with zipfile.ZipFile(cls.folder / 'present.zip', 'w') as archive:
             archive.write(source, 'cj.db')
         cls.present, packages = pack.read_present([source, cls.folder / 'present.zip'])
-        cls.packages = {**dict.fromkeys(('cjbig5', 'cj5'), packages['present']), 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好')]}
+        cls.packages = {**dict.fromkeys(('cjbig5', 'cj5'), packages['present']), 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好'), ('sz', '你好'), ('ub', '你好')]}
+        cls.wrong = {('sz', '你好'), ('ub', '你好')}
         pack.FILES = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phoneticcomplete': [('phonetic-test', 'big5')]}
-        cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present, cls.packages)]
+        cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present, cls.packages, cls.wrong)]
         rows, _ = related.read_model(model_file(cls.folder))
         cls.lines.append(pack.pack(cls.folder, 'related', 'related', rows, []))
         cls.databases = {}
@@ -164,7 +165,9 @@ class Packages(unittest.TestCase):
             for code, word, score, value in rows:
                 self.assertTrue(code and word and score == 0 and type(value) is int and 0 <= value <= pack.HIGHEST, (name, code, word))
                 self.assertTrue(table == 'phonetic' or len(code) <= 5)
-                if word in PRESENT and (len(word) == 1 or 'frequency' not in name):
+                if (code, word) in self.wrong:
+                    self.assertEqual(value, 0)
+                elif word in PRESENT and (len(word) == 1 or 'frequency' not in name):
                     # A reading that is not in the present package has the value 0.
                     new = table == 'phonetic' and len(word) == 1 and (code, word) not in self.packages['phoneticcompletebig5']
                     self.assertEqual(value, 0 if new else PRESENT[word], (name, word))
@@ -254,12 +257,33 @@ class Packages(unittest.TestCase):
         self.assertLess({('u0', '言', '開'), ('u06', '言', '開')}, set(pack.check_readings(plain, pairs, value, False)[1]))
         # The file with characters gets no phrases.
         self.assertEqual(pack.present_pairs('phonetic', 'small', {'phonetic': pairs}), [pairs[0], pairs[3]])
+        # A wrong pair stays, after all other candidates of its code, also when the other phrases have a value.
+        wrong = {('dd', '開口')}
+        rows = pack.keep_present_readings(new, pairs, lambda word: 7, wrong)
+        self.assertEqual(rows[-1], ('dd', 'dd', '開口', None, 0, 0))
+        self.assertEqual([row[2] for row in rows if row[0] == 'dd'], ['看看', '開口'])
+        rows = pack.keep_present_readings(new, pairs, value, wrong)
+        self.assertEqual(pack.check_readings(rows, pairs, value, False, wrong), ([], []))
+        self.assertEqual(pack.check_readings(rows[:-1], pairs, value, False, wrong), ([('dd', '開口')], []))
+
+    def test_no_missing_pairs(self):
+        # Each file has all present pairs. A wrong pair is after each other candidate, or it is the only one.
+        for name in ('phonetic-test.limedb', 'phonetic-test-frequency.limedb'):
+            rows = self.rows(name, 'SELECT code,word FROM phonetic ORDER BY _id')
+            self.assertEqual(set(self.packages['phoneticcompletebig5']) - set(rows), set())
+            self.assertEqual(set(rows[-2:]), self.wrong)
+            db = sqlite3.connect(self.databases[name])
+            for code in ('sz', 'ub'):
+                exact = [word for found, word in rows if found == code]
+                self.assertGreater(len(exact), 1)
+                self.assertEqual(compare.search(db, 'phonetic', code, 200)[len(exact) - 1], '你好')
+            db.close()
 
     def test_right_codes(self):
         # Invented contents of a dictionary: another reading of a phrase, and another reading of a character.
         found = [({'銀行': {('up', 'vu/')}}, {('車', 'tk'): {'rm'}, ('車', 'rm'): {'tk'}})]
         pairs = [('upc;', '銀行'), ('upvu/', '銀行'), ('uv', '銀行'), ('ucj', '銀行'), ('cjirm', '火車'), ('cr', '火車'), ('cjit', '火車'), ('zz', '沒有這個詞'), ('zz', '車')]
-        self.assertEqual(pack.right_pairs(pairs, found), [pairs[i] for i in (0, 1, 2, 4, 5, 7, 8)])
+        self.assertEqual(pack.wrong_pairs(pairs, found), {pairs[3], pairs[6]})
         # The common reading ㄕㄨㄛ of 說服 is not in the dictionaries.
         self.assertIn('gjizj', dictionaries.right_codes('說服', {('gjo', 'zj')}, []))
 
@@ -280,6 +304,14 @@ class Packages(unittest.TestCase):
             archive.writestr('columns.xlsx', b'')
         self.assertEqual(dictionaries.read(self.folder / 'dictionary.zip'), (
             {'火車': {('cji', 'tk'), ('cji', 'rm')}, '花兒': set()}, {('車', 'tk'): {'rm'}, ('車', 'rm'): {'tk'}}))
+
+    def test_file_list(self):
+        lines = [line.split('\t') for line in text('scripts/lime_package_files.tsv').splitlines()]
+        self.assertEqual(lines[0][7:], ['SHA-256 of the rows', 'missing present codes', 'changed first candidates', 'SQLite'])
+        self.assertEqual(len(lines), 18)
+        # The list has only names, counts, hashes, and the version of SQLite.
+        for name, table, *line in lines[1:]:
+            self.assertRegex('\t'.join((name, table, *line)), r'\A[a-z0-9-]+\.limedb\t[a-z0-9]+(\t\d+){4}(\t[0-9a-f]{64}){2}\t0\t0\t[\d.]+\Z')
 
     def test_rows_sha256(self):
         for name, table, *line in self.lines:

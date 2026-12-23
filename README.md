@@ -28,6 +28,7 @@ The folder [data](data/README.md) contains the sources of the 倉頡 and 注音 
 | [scripts/build_related_table.py](scripts/build_related_table.py) | The script that makes the rows of `related` from a language model |
 | [scripts/read_moe_dictionaries.py](scripts/read_moe_dictionaries.py) | The script that finds the correct readings of a phrase in two dictionaries |
 | [scripts/pack_lime_tables.py](scripts/pack_lime_tables.py) | The script that makes the download files of LIME |
+| [scripts/lime_package_files.tsv](scripts/lime_package_files.tsv) | The rows, sizes, and SHA-256 values of these files |
 | [scripts/compare_lime_packages.py](scripts/compare_lime_packages.py) | The script that compares these files with the present files of LIME |
 | [tests/test_lime_packages.py](tests/test_lime_packages.py) | The tests for the 注音 rows, `related`, and the download files |
 | [tests/test_cangjie_tables.py](tests/test_cangjie_tables.py) | The tests for these rows and for the license texts |

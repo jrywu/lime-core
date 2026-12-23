@@ -4,9 +4,10 @@
 # Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>... [--model <lime.db> --model-license <file>]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
 #   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
-#   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They select the correct present codes of phrases.
+#   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
+#   The files keep these codes too, after all other candidates.
 #   --model also makes related.limedb. These rows have the license of the model, so the license file is necessary.
-#   Do not commit the generated files or the present values.
+#   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
 # data/README.md explains the files, the sets, and the values.
 import argparse
 import hashlib
@@ -33,7 +34,7 @@ LIME_SCALE = 0.467
 CANGJIE_RULES = 4
 # cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
 HKSCS_RULES = 5
-PHONETIC_RULES = 2
+PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 3}
 HIGHEST = 1_000_000
 # The date in the ZIP files and in the table im. It is fixed, so the same input gives the same files.
 DATE = (2026, 12, 23, 0, 0, 0)
@@ -164,26 +165,29 @@ def keep_present_codes(rows, pairs, value):
     return result
 
 
-def right_pairs(pairs, found):
-    """The present pairs of 注音 without the wrong codes of phrases. found: the contents of the dictionaries.
+def wrong_pairs(pairs, found):
+    """The present pairs of 注音 with a wrong code of a phrase. found: the contents of the dictionaries.
 
     Many present phrases have a code for each combination of the readings of their characters. A phrase without a reading
-    in McBopomofo keeps all its codes."""
+    in McBopomofo has no wrong code."""
     readings, right = phonetic.phrase_readings(), {}
     for _, word in pairs:
         if len(word) > 1 and word in readings and word not in right:
             right[word] = dictionaries.right_codes(word, readings[word], found)
-    return [(code, word) for code, word in pairs if word not in right or code in right[word]]
+    return {(code, word) for code, word in pairs if word in right and code not in right[word]}
 
 
-def keep_present_readings(rows, pairs, value):
-    """Add the present pairs of 注音. They come first, in the present order. Then come the new rows.
+def keep_present_readings(rows, pairs, value, wrong=frozenset()):
+    """Add the present pairs of 注音. They come first, in the present order. Then come the new rows, then the wrong pairs.
 
-    A new reading of a character gets the value 0, so it comes after the present readings of the same code."""
+    A new reading of a character gets the value 0, so it comes after the present readings of the same code.
+    A wrong pair always has the value 0, so it comes after all other candidates of the same code."""
     places = dict.fromkeys(pairs)
-    present = [(code, phonetic.TONES.sub('', code), word, None, 0, value(word)) for code, word in places]
+    present = [(code, phonetic.TONES.sub('', code), word, None, 0, value(word)) for code, word in places if (code, word) not in wrong]
     new = [row if len(row[2]) > 1 or (row[0], row[2]) in RIGHT_READINGS else (*row[:5], 0) for row in rows if (row[0], row[2]) not in places]
-    return present + new
+    last = [(code, code, word, None, 0, 0) for code, word in places if (code, word) in wrong]
+    # For an order of the phrases by count, sort the phrases of present + new here. The wrong pairs must stay last.
+    return present + new + last
 
 
 def first_words(rows):
@@ -203,11 +207,13 @@ def check_present(rows, pairs, value):
     return missing, sorted((code, word, after.get(code)) for code, word in before.items() if after.get(code) != word)
 
 
-def check_readings(rows, pairs, value, phrase_values):
+def check_readings(rows, pairs, value, phrase_values, wrong=frozenset()):
     """The same check for 注音, also for the search without tones. A clearly right new reading can be the first candidate.
 
+    A wrong pair must be in the file, but another word can replace it as the first candidate.
     With phrase values, the order of the phrases is new, so the check of the first candidates contains only characters."""
     missing, _ = check_present(rows, pairs, value)
+    pairs = [pair for pair in pairs if pair not in wrong]
     if phrase_values:
         rows, pairs = [row for row in rows if len(row[2]) == 1], [pair for pair in pairs if len(pair[1]) == 1]
     _, changed = check_present(rows, pairs, value)
@@ -226,8 +232,10 @@ def present_pairs(table, characters, packages):
     return [pair for pair in pairs if all(map(cangjie.SETS[characters], pair[1]))]
 
 
-def table_rows(table, characters, present, packages, phrase_values=False):
-    """packages: the present pairs of each package, in the present order. The file keeps these codes."""
+def table_rows(table, characters, present, packages, phrase_values=False, wrong=frozenset()):
+    """packages: the present pairs of each package, in the present order. The file keeps these codes.
+
+    wrong: the present pairs of phrases with a wrong code."""
     value = value_function(present, phrase_values)
     if table in cangjie.TABLES:
         rows, _ = cangjie.build(table, characters, value, symbols=True)
@@ -235,7 +243,7 @@ def table_rows(table, characters, present, packages, phrase_values=False):
         return keep_present_codes(rows, present_pairs(table, characters, packages), value)
     # A phrase that LIME already has does not need the minimum count.
     rows = phonetic.build(table, cangjie.SETS[characters], value, present)
-    return keep_present_readings(rows, present_pairs(table, characters, packages), value)
+    return keep_present_readings(rows, present_pairs(table, characters, packages), value, wrong)
 
 
 def im_rows(table, characters, amount, phrase_values=False):
@@ -248,7 +256,7 @@ def im_rows(table, characters, amount, phrase_values=False):
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
-        version, source = f'{phonetic.version(table, PHONETIC_RULES)}-{characters}{"-frequency" if phrase_values else ""}-lime', phonetic.SOURCE
+        version, source = f'{phonetic.version(table, PHONETIC_RULES[table])}-{characters}{"-frequency" if phrase_values else ""}-lime', phonetic.SOURCE
         rows = [('selkey', '123456789', None), ('endkey', '3467' + SHIFTED, None), ('imkeys', PHONETIC_KEYS + SHIFTED, None),
                 ('imkeynames', '|'.join(PHONETIC_LABELS + SHIFTED_LABELS), None)]
         keyboard = PHONETIC_KEYBOARD
@@ -305,16 +313,17 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
-def table_files(folder, table, present, packages):
+def table_files(folder, table, present, packages, wrong=frozenset()):
     """Write the files of one table. Return their lines for the list of files."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            rows = table_rows(table, characters, present, packages, phrase_values)
+            rows = table_rows(table, characters, present, packages, phrase_values, wrong)
             im = im_rows(table, characters, len(rows), phrase_values)
             line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
             pairs, value = present_pairs(table, characters, packages), value_function(present, False)
-            missing, changed = check_present(rows, pairs, value) if table in cangjie.TABLES else check_readings(rows, pairs, value, phrase_values)
+            missing, changed = check_present(rows, pairs, value) if table in cangjie.TABLES else check_readings(
+                rows, pairs, value, phrase_values, wrong)
             if missing or changed:
                 raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
             result.append((*line, len(missing), len(changed), sqlite3.sqlite_version))
@@ -345,10 +354,9 @@ def main():
     present, packages = read_present(args.present)
     with ProcessPoolExecutor(len(FILES)) as pool:
         found = list(pool.map(dictionaries.read, args.dictionary))
-        for name in ('phoneticcomplete', 'phoneticcompletebig5'):
-            before, packages[name] = packages[name], right_pairs(packages[name], found)
-            print(f'{name}: {len(before) - len(packages[name])} present pairs with a wrong code of a phrase are not in the files')
-        tasks = [pool.submit(table_files, args.folder, table, present, packages) for table in FILES]
+        wrong = set().union(*(wrong_pairs(packages[name], found) for name in ('phoneticcomplete', 'phoneticcompletebig5')))
+        print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
+        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
     if args.model:
@@ -360,7 +368,7 @@ def main():
     # Another version of SQLite can write another database file for the same rows.
     columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
                'changed first candidates', 'SQLite')
-    (args.folder / 'files.tsv').write_bytes(cangjie.tsv(columns, files))
+    (args.folder / 'files.tsv').write_bytes(b'\xef\xbb\xbf' + cangjie.tsv(columns, files))
     for line in files:
         print(*line)
 
