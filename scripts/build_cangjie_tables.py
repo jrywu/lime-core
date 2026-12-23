@@ -1,11 +1,13 @@
 # Purpose: make the rows of the LIME tables cj (version 3) and cj5 (version 5) from the files in data/.
 #   DIME and LIME use these rows. The same input gives the same output, byte for byte.
-# Use: python scripts/build_cangjie_tables.py <output folder> [--set small] [--database <file>]
+# Use: python scripts/build_cangjie_tables.py <output folder> [--set small|big5|hkscs] [--database <file>]
 #   The folder gets cj.tsv, cj5.tsv, and im.tsv. An empty field is NULL.
-#   --set small keeps the first Unicode plane and the characters of HKSCS. The default is the full set.
+#   --set small keeps the first Unicode plane and the characters of HKSCS. big5 and hkscs keep the characters of these
+#   standards. The default is the full set.
 #   --database also writes the rows into a SQLite file. It creates missing tables and refuses filled ones.
 # data/README.md explains the sources, the rules, and the scale of basescore.
 import argparse
+import functools
 import hashlib
 import re
 import sqlite3
@@ -65,17 +67,27 @@ def private(word):
     return 0xE000 <= ord(word) <= 0xF8FF or ord(word) >= 0xF0000
 
 
-def in_small_set(word):
-    """The first Unicode plane and the characters of HKSCS-2004. The codec of Python supplies this list."""
-    if ord(word) < 0x10000:
+def in_standard(name):
+    def test(word):
+        try:
+            word.encode(name)
+        except UnicodeEncodeError:
+            return False
         return True
-    try:
-        word.encode('big5hkscs')
-    except UnicodeEncodeError:
-        return False
-    return True
+    return test
 
 
+# The codecs of Python supply the lists of Big5 and HKSCS-2004. The codec of HKSCS also contains Big5.
+in_big5, in_hkscs = in_standard('big5'), in_standard('big5hkscs')
+SETS = {
+    'full': lambda word: True,
+    'small': lambda word: ord(word) < 0x10000 or in_hkscs(word),
+    'big5': in_big5,
+    'hkscs': in_hkscs,
+}
+
+
+@functools.cache
 def big5_level(word):
     """1: common Big5 characters. 2: less common Big5 characters. 3: all other characters."""
     try:
@@ -85,6 +97,7 @@ def big5_level(word):
     return 3 if code < 0xA440 else 1 if code <= 0xC67E else 2
 
 
+@functools.cache
 def counts():
     """The counts of characters and phrases in phrase.occ."""
     result = {}
@@ -128,8 +141,10 @@ def old_codes(table):
             yield code, word
 
 
-def build(table, small=False):
-    """Return the sorted rows and a report with the number of rows for each rule."""
+def build(table, characters='full', value=None, symbols=False):
+    """Return the sorted rows and a report with the number of rows for each rule.
+
+    value(word) gives basescore. symbols=True keeps the symbols that have a code with z first."""
     source = list(source_pairs(table))
     pairs = set(source)
     report = {'source rows': len(source), 'duplicate rows': len(source) - len(pairs)}
@@ -140,10 +155,10 @@ def build(table, small=False):
         report[name] = before - len(pairs)
 
     remove('private-use characters', lambda code, word: private(word))
-    remove('codes that start with z', lambda code, word: code[0] == 'z')
+    remove('codes that start with z', lambda code, word: code[0] == 'z' and not (symbols and block(word) == len(BLOCKS)))
     # A few rare characters have only a code with a z inside. Keep such a code only for them.
     without_z = {word for code, word in pairs if 'z' not in code}
-    remove('second codes with a z inside', lambda code, word: 'z' in code and word in without_z)
+    remove('second codes with a z inside', lambda code, word: 'z' in code[1:] and code[0] != 'z' and word in without_z)
     if table == 'cj5':
         # An x code repeats a plain code for a character that shares it with another character.
         # It has at most five letters, so it can contain only the start of the plain code.
@@ -157,25 +172,26 @@ def build(table, small=False):
     old = set(old_codes(table)) - pairs
     pairs.update(old)
     report['additional codes'] = len(pairs) - before
-    if small:
-        remove('characters outside the small set', lambda code, word: not in_small_set(word))
+    if characters != 'full':
+        remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word))
     report['rows'] = len(pairs)
     count = counts()
+    value = value or (lambda word: basescore(word, count.get(word, 0)))
 
     def order(pair):
         code, word = pair
         # For equal values and the same Big5 level, an additional code comes after the codes of the source.
-        return code, -basescore(word, count.get(word, 0)), big5_level(word), pair in old, block(word), ord(word)
+        return code, -value(word), big5_level(word), pair in old, block(word), ord(word)
 
-    rows = [(code, None, word, None, 0, basescore(word, count.get(word, 0))) for code, word in sorted(pairs, key=order)]
+    rows = [(code, None, word, None, 0, value(word)) for code, word in sorted(pairs, key=order)]
     return rows, report
 
 
-def metadata(table, amount, small=False):
+def metadata(table, amount, characters='full'):
     """The rows for the LIME table im: code, title, desc."""
     info = TABLES[table]
     values = {
-        'version': f'lime-core-{table}{"-small" if small else ""}-{RULES}-{info["commit"][:10]}',
+        'version': f'lime-core-{table}{"" if characters == "full" else "-" + characters}-{RULES}-{info["commit"][:10]}',
         'source': info['source'],
         'name': info['name'],
         'amount': str(amount),
@@ -209,16 +225,15 @@ def store(path, tables):
 def main():
     parser = argparse.ArgumentParser(description='Make the rows of the tables cj and cj5.')
     parser.add_argument('folder', type=Path)
-    parser.add_argument('--set', choices=('full', 'small'), default='full')
+    parser.add_argument('--set', choices=tuple(SETS), default='full')
     parser.add_argument('--database', type=Path)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     args.folder.mkdir(parents=True, exist_ok=True)
     tables = {}
-    small = args.set == 'small'
     for table in TABLES:
-        rows, report = build(table, small)
-        tables[table] = rows, metadata(table, len(rows), small)
+        rows, report = build(table, args.set)
+        tables[table] = rows, metadata(table, len(rows), args.set)
         content = tsv(COLUMNS, rows)
         (args.folder / f'{table}.tsv').write_bytes(content)
         print(table, hashlib.sha256(content).hexdigest(), ', '.join(f'{k}: {v}' for k, v in report.items()))

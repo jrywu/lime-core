@@ -86,12 +86,12 @@ class CangjieTables(unittest.TestCase):
 
     def test_small_set(self):
         for table, amount in (('cj', 35219), ('cj5', 33244)):
-            rows, _ = cangjie.build(table, small=True)
+            rows, _ = cangjie.build(table, 'small')
             self.assertEqual(len(rows), amount)
             self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows)).hexdigest(), SMALL_OUTPUT[table])
-            self.assertEqual(rows, [row for row in self.tables[table][0] if cangjie.in_small_set(row[2])])
-        self.assertEqual([cangjie.in_small_set(word) for word in '我资㔾𠝹𠄏'], [True, True, True, True, False])
-        self.assertEqual(cangjie.metadata('cj', 1, True)[0][2], 'lime-core-cj-small-3-41ff4f3dcd')
+            self.assertEqual(rows, [row for row in self.tables[table][0] if cangjie.SETS['small'](row[2])])
+        self.assertEqual([cangjie.SETS['small'](word) for word in '我资㔾𠝹𠄏'], [True, True, True, True, False])
+        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-3-41ff4f3dcd')
 
     def test_known_codes(self):
         for table, (rows, _) in self.tables.items():
