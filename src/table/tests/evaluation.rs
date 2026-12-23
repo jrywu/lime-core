@@ -2,7 +2,7 @@
 use super::*;
 use crate::continuous::{CHARACTERS_FIRST, PHRASES_FIRST};
 use crate::selection::{Graph, Unit};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -406,6 +406,221 @@ fn selection() {
     };
     std::thread::scope(|scope| {
         let tasks: Vec<_> = modes.into_iter().map(|mode| scope.spawn(move || run(mode))).collect();
+        tasks.into_iter().flat_map(|task| task.join().unwrap()).for_each(|line| println!("{line}"));
+    });
+}
+
+/// A text for the part `learned`: the use, the group, the text, and its codes for each input method.
+struct Text {
+    learn: bool,
+    group: String,
+    text: Vec<Vec<u16>>,
+    codes: [Vec<String>; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Mode {
+    name: &'static str,
+    im: &'static str,
+    /// The place in `Text::codes`.
+    place: usize,
+    two_key: bool,
+}
+
+/// The rows of a model that does not change. Many threads read the same rows again.
+#[derive(Default)]
+struct Known {
+    entries: HashMap<Vec<u16>, Entry>,
+    rows: HashMap<(Vec<u16>, Vec<u16>), Rows>,
+}
+struct Cached<'a>(&'a mut Model, &'a mut Known);
+impl Dictionary for Cached<'_> {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        if let Some(found) = self.1.entries.get(word) {
+            return Ok(*found);
+        }
+        let found = self.0.lookup(&[], word)?;
+        self.1.entries.insert(word.to_vec(), found);
+        Ok(found)
+    }
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        let key = (context.to_vec(), head.to_vec());
+        if let Some(found) = self.1.rows.get(&key) {
+            return Ok(found.clone());
+        }
+        let found = self.0.scan(context, head)?;
+        self.1.rows.insert(key, found.clone());
+        Ok(found)
+    }
+}
+
+/// The candidates and the keys of each unit of a text.
+struct Typed {
+    words: Vec<Vec<Vec<u16>>>,
+    keys: Vec<Vec<u16>>,
+}
+impl Typed {
+    fn new(model: &mut Model, info: &Info, mode: Mode, text: &Text) -> Self {
+        let shared = RefCell::new(model);
+        let mut table = Mapping { model: &shared, info };
+        let (mut words, mut keys) = (Vec::new(), Vec::new());
+        for code in &text.codes[mode.place] {
+            let code = if mode.two_key { crate::dayi::short_code(&wide(code), &[1]) } else { wide(code) };
+            let mut list: Vec<Vec<u16>> = Vec::new();
+            for row in table.rows(if mode.two_key { Column::Code3r } else { Column::Code }, &code).unwrap() {
+                if !list.contains(&row.word) {
+                    list.push(row.word);
+                }
+            }
+            words.push(list);
+            keys.push(if mode.two_key { [wide("#e/"), code].concat() } else if mode.im == "phonetic" { code } else { vec![] });
+        }
+        Self { words, keys }
+    }
+    fn units<'a>(&'a self, mode: Mode, text: Option<&'a Text>) -> Vec<Unit<'a>> {
+        let unit = |i: usize| {
+            let words = &self.words[i];
+            let mut unit = Unit { words: words.iter().map(|w| &w[..]).collect(), key: &self.keys[i], value: &words[0], two_key: mode.two_key, end: true, ..Default::default() };
+            if let Some(text) = text {
+                unit.selected = words.iter().position(|w| *w == text.text[i]).unwrap() as u32;
+                unit.value = &text.text[i];
+                unit.locked = true;
+                unit.span = if i == 0 { self.words.len() } else { 0 };
+            }
+            unit
+        };
+        (0..self.words.len()).map(unit).collect()
+    }
+    fn graph(&self, db: &mut impl Dictionary, mode: Mode) -> Graph {
+        let mut graph = Graph::default();
+        graph.build(db, &[], &self.units(mode, None), mode.im == "phonetic").unwrap();
+        graph
+    }
+    /// The number of right characters.
+    fn right(&self, db: &mut impl Dictionary, mode: Mode, text: &Text) -> usize {
+        let mut found: Vec<_> = self.words.iter().map(|w| &w[0]).collect();
+        for choice in self.graph(db, mode).choices() {
+            found[choice.position] = &self.words[choice.position][choice.selected as usize];
+        }
+        found.iter().zip(&text.text).filter(|(a, b)| **a == *b).count()
+    }
+}
+
+/// The user selects the full phrase one time, with the functions that a host calls.
+fn select(model: &mut Model, mode: Mode, typed: &Typed, text: &Text) {
+    use crate::selection::{context_choices, corrections, selection_choices};
+    let learn = |model: &mut Model, words: Vec<Vec<u16>>, rows: Vec<(Vec<u16>, Vec<u16>)>| {
+        let count = words.len();
+        let rows: Vec<_> = words.into_iter().map(|w| (vec![], w)).chain(rows).collect();
+        let rows: Vec<(&[u16], &[u16])> = rows.iter().map(|(a, b)| (&a[..], &b[..])).collect();
+        if !rows.is_empty() {
+            model.learn(&rows, count, crate::model::ANY_GENERATION).unwrap();
+        }
+    };
+    let units = typed.units(mode, Some(text));
+    if mode.two_key {
+        let before = typed.graph(&mut Shared(&RefCell::new(&mut *model)), mode);
+        learn(model, vec![], selection_choices(&units, 0, Some(&before)));
+    }
+    let phonetic = mode.im == "phonetic";
+    learn(model, corrections(&units, phonetic), context_choices(&units, phonetic, None));
+}
+
+/// A lower limit for the base score of a learned phrase. LIME_LD_USES is the number of selections, and
+/// LIME_LD_LIMITS has the limits with a comma between them.
+#[test]
+#[ignore = "needs the data of scripts/evaluate_ld_core.py"]
+fn learned() {
+    let limits = std::env::var("LIME_LD_LIMITS").unwrap_or("-7,-6.5,-6,-5.5,-5,-4.5".into());
+    let limits: Vec<Option<f64>> = [None].into_iter().chain(limits.split(',').map(|n| Some(n.parse().unwrap()))).collect();
+    let all_limits = &limits;
+    const PARTS: usize = 3;
+    let uses: usize = std::env::var("LIME_LD_USES").map_or(1, |n| n.parse().unwrap());
+    let [phonetic, dayi, two_key, array] = [
+        Mode { name: "智慧選字, phonetic", im: "phonetic", place: 0, two_key: false },
+        Mode { name: "智慧選字, dayi", im: "dayi", place: 1, two_key: false },
+        Mode { name: "二碼模式, dayi", im: "dayi", place: 1, two_key: true },
+        Mode { name: "智慧選字, array", im: "array", place: 2, two_key: false },
+    ];
+    let file = std::fs::read_to_string(folder().join("learned.tsv")).unwrap();
+    let texts: Vec<Text> = file.lines().map(|line| {
+        let parts: Vec<_> = line.split('\t').collect();
+        let codes = |i: usize| parts[i].split('|').map(String::from).collect();
+        Text { learn: parts[0] == "learn", group: parts[1].into(), text: parts[2].chars().map(|c| wide(&c.to_string())).collect(), codes: [codes(3), codes(4), codes(5)] }
+    }).collect();
+    let texts = &texts;
+    // In 智慧選字 for Dayi and Array, the source has no effect. These units have no keys, so only the
+    // shared count of the phrase exists.
+    let pairs = [(phonetic, phonetic), (phonetic, dayi), (dayi, phonetic), (two_key, two_key), (two_key, phonetic), (array, phonetic)];
+    let open = |path: &std::path::Path, read_only| Model::open(path.to_str().unwrap(), "", read_only, false).unwrap();
+    // Each cell: right full texts, right characters, texts that lose a character, texts that get one.
+    let run = move |(target, source): (Mode, Mode), number: usize| -> Vec<String> {
+        let copies: Vec<_> = ["before.db", "lime.db"].into_iter().map(|file| {
+            let copy = folder().join(format!("learned-{number}-{file}"));
+            std::fs::copy(folder().join(file), &copy).unwrap();
+            let mut model = open(&copy, false);
+            model.db.query(c"PRAGMA synchronous=OFF", &[]).unwrap().finish().unwrap();
+            let info = Info::open(&model, source.im).unwrap();
+            for text in texts.iter().filter(|t| t.learn) {
+                let typed = Typed::new(&mut model, &info, source, text);
+                (0..uses).for_each(|_| select(&mut model, source, &typed, text));
+            }
+            copy
+        }).collect();
+        let info = Info::open(&open(&copies[1], true), target.im).unwrap();
+        let mut model = open(&copies[1], true);
+        let typed: Vec<_> = texts.iter().map(|t| Typed::new(&mut model, &info, target, t)).collect();
+        // All limits for one text and one model, so that the cache serves all of them.
+        let measure = |path: &std::path::Path, limits: &[Option<f64>]| -> Vec<Vec<usize>> {
+            let part = |first: usize| -> Vec<Vec<usize>> {
+                let (mut model, mut known) = (open(path, true), Known::default());
+                (first..texts.len()).step_by(PARTS).map(|i| {
+                    limits.iter().map(|&limit| {
+                        crate::selection::PHRASE_LIMIT.set(limit);
+                        typed[i].right(&mut Cached(&mut model, &mut known), target, &texts[i])
+                    }).collect()
+                }).collect()
+            };
+            let part = &part;
+            let parts: Vec<_> = std::thread::scope(|scope| {
+                let tasks: Vec<_> = (0..PARTS).map(|first| scope.spawn(move || part(first))).collect();
+                tasks.into_iter().map(|task| task.join().unwrap()).collect()
+            });
+            (0..limits.len()).map(|limit| (0..texts.len()).map(|i| parts[i % PARTS][i / PARTS][limit]).collect()).collect()
+        };
+        let plain = ["before.db", "lime.db"].map(|file| measure(&folder().join(file), &[None]).remove(0));
+        let mut results = vec![("old model", 0, measure(&copies[0], &[None]).remove(0))];
+        results.extend(measure(&copies[1], all_limits).into_iter().map(|found| ("new model", 1, found)));
+        let mut lines = Vec::new();
+        let mut groups: Vec<(bool, &str)> = Vec::new();
+        for text in texts {
+            if !groups.contains(&(text.learn, &text.group)) {
+                groups.push((text.learn, &text.group));
+            }
+        }
+        for (learn, group) in groups {
+            let list: Vec<_> = (0..texts.len()).filter(|&i| texts[i].learn == learn && texts[i].group == group).collect();
+            let full = |found: &[usize]| list.iter().filter(|&&i| found[i] == texts[i].text.len()).count();
+            let sum = |found: &[usize]| list.iter().map(|&i| found[i]).sum::<usize>();
+            let ud = group.starts_with("UD");
+            let value = |found: &[usize]| if ud { sum(found) } else { full(found) };
+            let total: usize = if ud { list.iter().map(|&i| texts[i].text.len()).sum() } else { list.len() };
+            let cells: Vec<_> = results.iter().map(|(_, model, found)| {
+                let worse = list.iter().filter(|&&i| found[i] < plain[*model][i]).count();
+                if learn { format!("{}", value(found)) } else { format!("{} ({worse})", value(found)) }
+            }).collect();
+            lines.push(format!("| {} | {} | {} {group} | {total} | {} / {} | {} |", target.name, source.name, if learn { "learned," } else { "other," },
+                value(&plain[0]), value(&plain[1]), cells.join(" | ")));
+        }
+        drop(model);
+        copies.iter().for_each(|copy| std::fs::remove_file(copy).unwrap());
+        lines
+    };
+    let names: Vec<String> = limits.iter().map(|l| l.map_or("no limit".into(), |l| l.to_string())).collect();
+    println!("| Mode | Learned in ({uses} times) | Group | All | Before learning: old / new model | Old model | {} |", names.join(" | "));
+    println!("|---|---|---|---|---|---|{}", "---|".repeat(names.len()));
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = pairs.into_iter().enumerate().map(|(i, pair)| scope.spawn(move || run(pair, i))).collect();
         tasks.into_iter().flat_map(|task| task.join().unwrap()).for_each(|line| println!("{line}"));
     });
 }

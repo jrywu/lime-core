@@ -115,6 +115,23 @@ pub(crate) fn score(e: Entry) -> f64 {
     };
     base + (1.0 + 30.0 * f64::from(e.uses.max(0))).log10()
 }
+
+#[cfg(test)]
+thread_local! {
+    /// A lower limit for the base score of a learned phrase. Only the measurement `learned` sets it.
+    pub(crate) static PHRASE_LIMIT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+fn limited(word: &[u16], e: Entry) -> Entry {
+    match PHRASE_LIMIT.get() {
+        Some(limit) if (e.uses != 0 || e.order != 0) && character(word) != word => {
+            let base = if e.base < -10.0 { -6.0 } else { e.base };
+            Entry { base: base.max(limit), ..e }
+        }
+        _ => e,
+    }
+}
+
 pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     let fallback = unigram + backoff;
     if bigram > fallback { bigram } else { fallback }
@@ -260,6 +277,8 @@ impl Graph {
         if start < out.barrier {
             return Ok(());
         }
+        #[cfg(test)]
+        let e = limited(word, e);
         let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {

@@ -124,7 +124,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 2 | A pick uses the keys of the picked text. The rest stays. The core stores this key range with each result. | Fixed in LIME first (bugs 3, 4) |
 | 3 | A pick that uses all keys ends the phrase. | Same as LIME |
 | 4 | Phonetic: a missing tone matches each tone. A typed tone must match, and it ends the syllable. | Fixed in LIME first (bug 22) |
-| 5 | Phonetic: Space after a syllable means the first tone. The core removes one leading Space from the rest. | Same as LIME. Section 4.4 discusses its use as a boundary. |
+| 5 | Phonetic: Space between two syllables is the first tone of the syllable before it. At the end of the input, Space is the first tone only if each earlier syllable has a typed tone or a Space. This includes an input of one syllable. Otherwise it changes nothing in the list. The core removes one leading Space from the rest. | Decided (rule of LIME, pull request 276, 2026-12-23). Section 13.10 has the examples. |
 | 6 | Tone processing is for phonetic only. `3`, `4`, `6`, and `7` are normal keys in other tables. These tables use `code`. Dayi 二碼模式 uses `code3r`. | Decided |
 | 7 | Standard and ETEN keyboards support LD. | Android today. Fixed in LIME first for iOS. |
 | 8 | Hsu and ETEN26 have no LD, because one key has two meanings. | Android rule, intended. Open decision for the core. |
@@ -150,11 +150,13 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
 | 29 | A learning batch belongs to one input and to its table. A change of the table ends the open phrase. | Same as the LIME fix of 2026-12-23 |
 | 30 | Input with tones: a phrase row matches if each of its characters has the typed syllable and tone in the table. The row itself has no tones, so the core checks the characters. | Decided (rules of LIME, 2026-12-23) |
-| 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the score decides. | Decided (rules of LIME, 2026-12-23). The engine has one exception, which the owner must confirm: open question 13. |
+| 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the rows of the table are first, then the phrases that the model knows as a whole, and then the phrases from parts. In each of these groups, the order of the table or the score decides. If the full input is one code, at most 5 characters are before the phrases. | Decided (rules of LIME, 2026-12-23) |
 | 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
 | 33 | A pick uses exactly the typed keys of its characters, with the tones. | Decided (rules of LIME, 2026-12-23) |
 | 34 | A neutral tone (`7`) after the first syllable of a phrase fits each tone. For example, `a8a87` gives 媽媽. | Decided (rules of LIME, 2026-12-23) |
 | 35 | An idle tone key belongs to the character before it and changes no result. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
+| 36 | The first entry of the list is the highlighted result. A Space that changes nothing in the list also keeps the highlight. | Decided (rule of LIME, 2026-12-23) |
+| 37 | Session of LIME: the first Space at the end never picks. A second Space commits the highlighted result. | Decided for LIME (2026-12-23). Open for DIME: open question 14. |
 
 ## 4. How each input method saves keys
 
@@ -909,8 +911,8 @@ Decisions 1 to 13 are from 2026-12-22. Decisions 14 and 15 are from 2026-12-23.
 | 10 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
 | 11 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
 | 12 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
-| 13 | If the full input is one code, are its characters before the phrases? For `vu0`, five characters are first, and 西安 is sixth. Rule 31 and decision 15 do not contain this exception. | Yes. A user who types one character then finds it in its usual place. Without it, 西安 is first. |
-| 14 | What does Space do after a syllable without a tone, for example `sucl` and Space? By rule 5, it is the first tone, so 你好 is only in the last group or absent (section 13.9). | Space takes the first result (accepted, section 8.1). The host then does not send this Space to the search. |
+| 13 | **Closed (2026-12-23).** If the full input is one code, at most five characters are before the phrases. For `vu0`, 西安 is sixth. LIME agrees. | Rule 31 |
+| 14 | **Closed for the search and for LIME (2026-12-23):** rules 5, 36, and 37. **Open for DIME:** does the first Space at the end pick the first result, or does DIME also need a second Space? | None. Accepted proposal 5 says that Space takes the first result in DIME. If this stays, the user types the first tone of one syllable in another way, or the first Space after one syllable stays a tone. |
 
 ### Open questions for later: Windows touch keyboard
 
@@ -965,7 +967,7 @@ For LD without tones, the prototype has these first places with the old and the 
 
 **Effect on learned phrases.** A learned phrase without a base score starts at −6. With one use, it has −4.51. The patch gives such a phrase a base score, and −7.5 then gives −6.01 with one use. The review measured this effect. In the same mode, it is small. If only the shared count of a phrase exists, for example from another input method, phonetic 智慧選字 gives 1,100 of 1,122 phrases before the patch and 1,001 after it.
 
-**Proposal, not tested:** a learned phrase has a base score of −6 or more. This changes the function `score`, which 智慧選字 also uses. So it needs a measurement and a decision before the release of the model.
+**Proposal: a learned phrase has a base score of −6.5 or more.** Section 13.11 has the measurement. The scoring did not change.
 
 **Existing profiles do not get the new rows.** The patch keeps the version 3, and the present upgrade reads only the versions 1 and 2. Section 14 proposes a step for this.
 
@@ -998,20 +1000,20 @@ These are the first five results. A number of keys follows each text.
 |---|---|---|---|
 | `56j4` | 植物 職務 植 職 直 | 植物4 職務4 拓務4 直2 值2 | The same as `phoneticcomplete` |
 | `su3cl3` | 你好 妳好 你 妳 擬 | 你好6 妳好6 擬好6 你3 妳3 | 你好6 擬好6 妳好6 你3 妳3 |
-| `sucl` | 你好 妳好 你 妳 呢 | 你好4 妳好4 擬好4 你2 呢2 | 你好4 擬好4 呢好4 你2 呢2 |
+| `sucl` | 你好 妳好 你 妳 呢 | 你好4 妳好4 擬好4 你2 呢2 | 你好4 擬好4 妳好4 你2 呢2 |
 
 - The correct phrase is first in each case. The model always fills three places, and LIME has only two matching rows. For these examples, the list of LIME is better, because 擬好 and 拓務 are rare. For phrases that the table does not contain, the third place of the engine is useful.
 - LIME puts the front characters of the phrases first (植 職, 你 妳). The engine keeps the order of the table, so a character keeps its place. A test with the front characters first changed the taps by 0.01 or less for each character.
 - The LIME tables contain simplified characters with the same score as the traditional ones. So `56` shows 執 and 执. The engine does not filter them.
 - After `56j4w`, 植物 leaves `w`. After `56j4`, 植 leaves `j4`.
 
-**Cost of the order 3 and 5.** The comparison uses a second list that starts with ten phrases. The taps for each character differ by 0.03 or less. But a wanted phrase in place 4 to 10 moves down by five places:
+**Cost of the order 3 and 5.** The table has the values after the change of section 13.10. The comparison uses a second list that starts with ten phrases. The taps for each character differ by 0.03 or less. But a wanted phrase in place 4 to 10 moves down by five places:
 
 | Phonetic, no tones | Order 3 and 5: first / 5 / 10 | Order 10 and 5: first / 5 / 10 |
 |---|---|---|
-| Model phrases | 88.9% / 98.9% / 99.9% | 88.9% / 99.7% / 100% |
-| Table phrases | 80.2% / 95.3% / 98.2% | 80.2% / 98.0% / 99.3% |
-| Unknown phrases | 19.6% / 31.0% / 36.4% | 19.6% / 36.2% / 44.4% |
+| Model phrases | 89.3% / 98.9% / 99.9% | 89.3% / 99.7% / 100% |
+| Table phrases | 82.2% / 96.2% / 98.4% | 82.2% / 98.2% / 99.8% |
+| Unknown phrases | 17.4% / 29.0% / 34.8% | 17.4% / 34.6% / 43.8% |
 
 Rule 31 agrees with rule 28. The order uses only the keys, the table, and the model.
 
@@ -1042,7 +1044,7 @@ Release build, one desktop PC, all data in SQLite, one snapshot for each key. Th
 | Completion (open question 7) | Not in this part. An unfinished code gives the results for the complete codes before it. | Yes |
 | Hsu and ETEN26 (open question 10) | No LD | Yes |
 | Physical keyboards of old phones (open question 12) | The maps stay in the host | Yes |
-| The full input is one code | Its characters are before the phrases, so a single character keeps its place. For `vu0`, 西安 is sixth. | Yes |
+| The full input is one code | Its characters are before the phrases, so a single character keeps its place. For `vu0`, 西安 is sixth. LIME agrees. | Yes |
 | Neutral tone | It fits only inside a phrase of the model or of the table. A character alone needs its exact tone. | Yes |
 | End of a result | A result never ends before a tone key. For `su3cl3`, 呢 (`su6`) is only in the last group. | Yes |
 | Idle tone key | It belongs to the character before it (rule 35) | Yes |
@@ -1075,9 +1077,9 @@ The review of commit 0632239 had three medium and six low findings.
 | 4 | Exponential time for a long row of a table | Corrected. The comparison keeps the parts without a result. |
 | 5 | No limit for the length of the input | Corrected. The limit is 200 keys. |
 | 6 | The tests do not name the omitted cases | See the table below |
-| 7 | The order differs from decision 15 for one code | No change. The owner must decide: open question 13. |
+| 7 | The order differs from decision 15 for one code | No change. LIME agrees, and rule 31 contains it. |
 | 8 | 〇 and three forms of 龜 cannot be in a phrase | Corrected. A row with two or more keys is a syllable. |
-| 9 | Numbers of the patch, the option `--before`, and a negative count | Corrected. The lower limit for learned phrases stays a proposal (section 13.2). |
+| 9 | Numbers of the patch, the option `--before`, and a negative count | Corrected. The lower limit for learned phrases is a proposal (section 13.11). |
 
 **One more tone key.** A test adds each of the keys `3`, `4`, `6`, `7`, and Space to each input of the reference cases, at the end and after each tone. In 335 inputs, the key is idle and the list is the same. In 30 inputs, a character has the typed tone, and each phrase with this tone stays. Some inputs occur in several cases.
 
@@ -1086,9 +1088,7 @@ With the complete model and one quarter of the phonetic inputs of section 13.3, 
 | The input ends with | Inputs | Result of one more tone key |
 |---|---|---|
 | A tone or Space | 1,423, with five keys each | The list is the same in all 7,115 tests. |
-| No tone (form without tones) | 635 | The key is a typed tone. Rule 4 then removes the phrases with another tone. |
-
-The second row has a cost. Space means the first tone there. The wanted phrase is first in 73.2% without the Space and in 18.9% with it. For the neutral tone `7`, the share stays at 73.2%. A user who types no tones and then presses Space to take the first result must not get this list. See open question 14.
+| No tone (form without tones) | 635 | `3`, `4`, `6`, and `7` are typed tones. Rule 4 then removes the phrases with another tone. Section 13.10 has the result for Space. |
 
 **Reference cases in the tests:**
 
@@ -1108,6 +1108,71 @@ The tests compare only the relative order of the results of LIME. Two difference
 
 - `runtime-two-paths` (`abc`): LIME starts with 甲丙. The engine starts with 乙丁, which LIME does not show.
 - `runtime-pick-with-tones`: LIME also shows ㄋ. The engine does not show it, because a single symbol starts no longer input (rule 24).
+
+### 13.10 Space, and known phrases first
+
+LIME answered the open questions 13 and 14 on 2026-12-23. The engine follows the rule for Space of pull request 276. The final commit of that pull request is not known yet.
+
+| Keys | First results | Reason |
+|---|---|---|
+| `vu0` | 現 现 見 见 先 西安 | One syllable, no tone |
+| `vu0` and Space | 先 仙 鮮 鲜 纖 西安 | One syllable: the first tone |
+| `sucl` and Space | 你好 擬好 妳好, as without Space | Several syllables without tones: no change |
+| `su3cl` and Space | 你蒿 妳蒿 擬蒿 | The earlier syllable has a tone: the first tone |
+| `5 ul4` | 只要 祇要 之樂 | Space between two syllables: the first tone of the first one |
+
+- If no character has the first tone, the list stays as it is (rule 35).
+- The result uses the Space, so a pick leaves no Space.
+- If another key follows, the same Space is between two syllables. It is then a first tone. So `sucl a8` does not contain 你好 with the second syllable 好.
+- The part for phonetic decides about the Space. The common search only gets the number of keys without an effect.
+
+**First place with one more Space.** The test used one quarter of the inputs. Each cell gives first / first 5 / first 10.
+
+| Input | Inputs | Without Space | With Space, before | With Space, now |
+|---|---:|---|---|---|
+| No tones | 635 | 73.5% / 83.6% / 86.5% | 18.9% / 21.9% / 22.4% | 73.7% / 83.6% / 86.3% |
+| Random tones, no tone at the end | 367 | 74.1% / 82.8% / 84.7% | 28.3% / 32.4% / 33.2% | 65.1% / 72.2% / 73.6% |
+| All tones, the last syllable has the first tone without a key | 115 | 73.9% / 81.7% / 83.5% | 76.5% / 86.1% / 89.6% | 74.8% / 83.5% / 86.1% |
+| A tone or Space at the end | 1,423 | | The same list | The same list |
+
+The second row keeps a cost. If the user types each earlier tone and omits only the last one, Space is a first tone and can remove the wanted phrase.
+
+**Two faults of LIME.** Tests check both:
+
+1. *A phrase from parts comes before a phrase that the model knows as a whole, for example 工開賽 before 公開賽.* The full model gives 公開賽 first for `ej/d9n94`. But the engine had this fault for other phrases: without tones, in 19 of 1,000 table phrases and 4 of 1,000 model phrases. Now all known phrases with the same keys come first. Without tones, the first place changes like this: table phrases 80.2% to 82.2%, model phrases 88.9% to 89.3%, and unknown phrases 19.6% to 17.4%. The unknown phrases lose, because a rare known phrase can now be before them.
+2. *The highlight leaves the phrase after a Space.* The first entry stays the same if the Space changes nothing.
+
+The function `results` still gives the order of the scores. A session must take the first entry of `candidates`.
+
+### 13.11 Measurement: a lower limit for learned phrases
+
+**Proposal: the base score of a learned phrase is −6.5 or more. This is not in the code.** A test build has a switch for the measurement. The part `learned` of the script runs it.
+
+The rule: if a phrase of two or more characters has uses or is a phrase of the user, its base score is the larger one of the supplied score and the limit. A learned phrase without a supplied score keeps −6. Without learning, the rule has no effect.
+
+**Data.** The user selects each of 1,800 phrases one time: 300 new phrases with −7.5, 300 new phrases with a score, 300 old phrases below −6, 300 old phrases with −6 or more, 300 phrases with a better phrase of the same sound, and 300 with a better phrase of the same two-key code. These texts are not learned: 1,800 other phrases, which include the 600 better phrases, and the UD texts (11,268 characters). All tests use the real learning functions.
+
+Learned in **another** input method (Dayi for phonetic, and phonetic for Dayi and Array). UD gives right characters of the development part and the test part.
+
+| Mode | Text | Old model | Patch, no limit | −7 | **−6.5** | −6 | −5.5 | −5 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 智慧選字, phonetic | Learned, 1,800 | 1,668 | 1,566 | 1,606 | **1,657** | 1,713 | 1,755 | 1,780 |
+| | Better phrase of the same sound, 300 | 97 | 159 | 142 | **107** | 67 | 36 | 15 |
+| | Other phrases, 1,500 | 1,335 | 1,365 | 1,365 | **1,365** | 1,364 | 1,364 | 1,363 |
+| | UD | 4,761 + 4,448 | 4,776 + 4,449 | 4,776 + 4,449 | **4,776 + 4,449** | 4,774 + 4,448 | 4,773 + 4,449 | 4,758 + 4,443 |
+| 二碼模式, Dayi | Learned, 1,800 | 1,748 | 1,691 | 1,727 | **1,751** | 1,776 | 1,789 | 1,794 |
+| | Better phrase of the same code, 300 | 32 | 65 | 44 | **28** | 13 | 5 | 2 |
+| | Other phrases, 1,500 | 1,150 | 1,357 | 1,357 | **1,357** | 1,357 | 1,357 | 1,357 |
+| | UD | 4,974 + 4,766 | 4,991 + 4,774 | 4,991 + 4,774 | **4,991 + 4,774** | 4,985 + 4,774 | 4,980 + 4,769 | 4,978 + 4,768 |
+| 智慧選字, Dayi | Learned, 1,800 | 1,798 | 1,797 | 1,799 | **1,799** | 1,800 | 1,800 | 1,800 |
+| 智慧選字, Array | Learned, 1,800 | 1,798 | 1,799 | 1,799 | **1,799** | 1,800 | 1,800 | 1,800 |
+
+- For 智慧選字 with Dayi and Array, the UD texts do not change with any limit. One other phrase of 1,800 changes at −6.3.
+- Learned in the **same** input method, the limit has almost no effect. Phonetic has 1,799 of 1,800 and 二碼模式 has 1,789 of 1,800 with each limit. The rows with the keys decide there.
+- With −6.5, 智慧選字 for phonetic has 11 of 1,800 learned phrases less than today, and 二碼模式 has 3 more. The group with a better phrase of the same sound has 14 less, and the other groups together have 3 more.
+- −6.4 gives 1,669 learned phrases for phonetic, but one other phrase becomes wrong. The first UD character becomes wrong at −6.3.
+- **Three selections of each phrase:** the old model has 1,725 (phonetic) and 1,779 (二碼模式), and −6.5 has 1,727 and 1,780. Compared with no limit, −6.5 then costs 2 of 11,268 characters of UD in phonetic and 3 in 二碼模式. The result stays better than the old model.
+- 連打 uses the same function `score`. The effect of a limit on it is not measured.
 
 ## 14. Proposal: one step for new supplied rows
 
