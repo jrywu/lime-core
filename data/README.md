@@ -17,7 +17,7 @@ The files and the license files are unchanged. Each license file comes from the 
 
 All three projects use the MIT license. A product that contains the tables must include [NOTICE.txt](NOTICE.txt).
 
-[old_cangjie_codes.tsv](old_cangjie_codes.tsv) contains the additional codes. Their source is `data/table.txt` of [libcangjie 1.4.0](https://gitlab.freedesktop.org/cangjie/libcangjie), which is in the public domain. The file came from the [Debian copy](https://deb.debian.org/debian/pool/main/libc/libcangjie/libcangjie_1.4.0.really.1.4.0.orig.tar.bz2). The SHA-256 value of `table.txt` is `a8921c7ece9e1445b4f19aa514b0b0c7545a8d53201d17ad4ab6e1e416f133f7`.
+[old_cangjie_codes.tsv](old_cangjie_codes.tsv) contains the additional codes. Their source is `data/table.txt` of [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie), version 1.4.0, commit `98241ed512cc10e33b4b023b3022780efc49182c`. Its file `data/README.table.md` says: "The data in the ``table.txt`` file is hereby placed under the Public Domain, in the hope that is is useful." The program code of libcangjie has the LGPL, but the tables here contain no program code. The [Debian copy](https://deb.debian.org/debian/pool/main/libc/libcangjie/libcangjie_1.4.0.really.1.4.0.orig.tar.bz2) has the same `table.txt`. The SHA-256 value of `table.txt` is `a8921c7ece9e1445b4f19aa514b0b0c7545a8d53201d17ad4ab6e1e416f133f7`.
 
 ## Rules for `cj` and `cj5`
 
@@ -29,25 +29,25 @@ All three projects use the MIT license. A product that contains the tables must 
 | Rows with a code that starts with z (symbols), removed | 497 | 1,496 |
 | Second codes with a z inside, removed | 2 | 1 |
 | Rows with an x code, removed | Kept | 18,716 |
-| Additional codes | 27 | 14 |
-| **Rows in the table** | **115,983** | **112,242** |
+| Additional codes | 166 | 14 |
+| **Rows in the table** | **116,122** | **112,242** |
 | Characters | 102,150 | 102,151 |
 
 - **x codes of `cj5`:** an x code repeats a plain code for a character that shares it. 已 has `su` and `xsu`. The table omits the x code, because the plain code gives the character too. An x code has five letters at most, so 劇 `yoln` has `xyoln`, but 誤 `yrrvk` can only have `xyrrv`.
 - **Only an x code:** this is true for one character, 〇 with `xxxxx`. The table keeps this code.
 - **x codes of `cj`:** the table keeps them.
 - **z inside a code:** 25 codes of each table keep a z, for example 𠄏 `nnz` and 𢨋 `imirz`. The sources do not explain this z. It probably replaces a part that has no letter. Each of these characters has no other code in the table, so the table keeps the code. The table omits 𢇖 `viyuz` and, in `cj`, 𣥒 `yzylm`, because these characters have a code without z. In `cj5`, ↑ `yyyaz` is part of the series of symbols from `yyyaa`.
-- **Additional codes:** the old LIME tables had codes that the new sources do not have. The table gets such a code only if the character is one of the 10,576 common characters and libcangjie has the code. [find_old_cangjie_codes.py](../scripts/find_old_cangjie_codes.py) makes the list.
+- **Additional codes:** the old LIME tables had codes that the new sources do not have. The table gets such a code only if libcangjie has it in the same version and the character has one of these properties. It is one of the 10,576 common characters (27 codes in `cj`, 14 in `cj5`), or it has a frequency in the present LIME table (139 more codes in `cj`). An example is 钱 `cij`. [find_old_cangjie_codes.py](../scripts/find_old_cangjie_codes.py) makes the list.
 
 ### Small set
 
-`--set small` keeps the first Unicode plane and the characters of HKSCS. It gives 35,080 rows for `cj` and 33,244 rows for `cj5`. It loses no character of the present LIME tables that the full table has.
+`--set small` keeps the first Unicode plane and the characters of HKSCS. It gives 35,219 rows for `cj` and 33,244 rows for `cj5`. It loses no character of the present LIME tables that the full table has.
 
 The list of HKSCS is the codec `big5hkscs` of Python. This codec contains HKSCS-2004. The repository and the tables contain no copy of the list, so the Python license adds no text to a product. The characters that HKSCS got after 2004 and that are outside the first plane are only in the full set.
 
 ### Common characters
 
-The 10,576 common characters come from the file `CNS_source.txt` in `Properties.zip` of [全字庫 (CNS11643)](https://data.gov.tw/dataset/5961). They are 4,808 common characters and 5,768 less common characters. The script uses them only as a filter. The repository does not contain this list. The 41 additional codes come from libcangjie. The characters of these 41 rows passed the filter, so this file gives the attribution of 全字庫 as a precaution:
+The 10,576 common characters come from the file `CNS_source.txt` in `Properties.zip` of [全字庫 (CNS11643)](https://data.gov.tw/dataset/5961). They are 4,808 common characters and 5,768 less common characters. The script uses them only as a filter. The repository does not contain this list. The additional codes come from libcangjie. The filter selected 41 of them, so this file gives the attribution of 全字庫 as a precaution:
 
 > 數位發展部 2026 CNS11643中文標準交換碼全字庫
 > 此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。
@@ -55,19 +55,19 @@ The 10,576 common characters come from the file `CNS_source.txt` in `Properties.
 
 ## Codes that the present LIME tables have and the new tables lack
 
-The first number counts all pairs of code and character after the 41 additions. A frequency is a present `basescore` above 0.
+The first number counts all pairs of code and character after the additions. A frequency is a present `basescore` above 0.
 
 | Lost codes | `cj` | `cj5` |
 |---|---:|---:|
-| **All characters** | **1,602** | **2,221** |
-| Characters with a frequency | 557 | 381 |
+| **All characters** | **1,463** | **2,221** |
+| Characters with a frequency | 418 | 381 |
 | The 10,576 common characters only | 280 | 491 |
-| Characters that have only new codes | 916 | 27 |
-| Of these, with a frequency | 336 | 0 |
+| Characters that have only new codes | 779 | 27 |
+| Of these, with a frequency | 199 | 0 |
 
 In `cj5`, 1,602 of the 2,221 lost codes start with x. The plain code gives nearly all of these characters.
 
-**Characters with only new codes.** All 336 characters in `cj` are outside Big5. 21 of them are in the 1,000 characters with the highest present `basescore`, and all 21 are simplified forms:
+**Characters with only new codes.** Before the 139 additions, 336 characters with a frequency had only new codes in `cj`. All are outside Big5. 21 of them are in the 1,000 characters with the highest present `basescore`, and all 21 are simplified forms:
 
 | Character | Present LIME `cj` | New `cj` and `cj5` | libcangjie, version 3 |
 |---|---|---|---|
@@ -94,7 +94,7 @@ In `cj5`, 1,602 of the 2,221 lost codes start with x. The plain code gives nearl
 | 呜 | `rhsm` | `rpvm` | `rpvm` |
 
 - **Use the new form as the standard form.** Cangjie3-Plus, Cangjie5, and version 5 of libcangjie agree on it for all 21 characters. For the 336 characters, Cangjie5 agrees for 335, and version 5 of libcangjie agrees for 335. The present LIME table `cj5` also has the new form for 335.
-- **Version 3 has a second form for some characters.** Version 3 of libcangjie has the old form for 137 of the 336 characters. The four in the table are 们, 错, 门, and 钱.
+- **Version 3 has a second form for some characters.** Version 3 of libcangjie has the old form for 137 of the 336 characters. The four in the table are 们, 错, 门, and 钱. `cj` contains both forms for these 137 characters.
 - **No source here confirms the other old forms,** for example 资 `mobo` and 车 `pq`.
 - **Limit:** the sources mark no code of these 21 characters as official. The statement above uses the agreement of the sources.
 
@@ -124,8 +124,9 @@ These keys give the order of the characters with one code:
 
 1. The count, higher first
 2. Big5: common characters (A440 to C67E), then less common characters, then all others
-3. The Unicode block: basic, A to J, compatibility, symbols
-4. The code point
+3. The source: codes of the source table, then additional codes
+4. The Unicode block: basic, A to J, compatibility, symbols
+5. The code point
 
 **LIME keeps its own values.** LIME replaces `basescore` with its present value for each character that it has. The counts of `phrase.occ` are only for the DIME seed.
 
@@ -175,4 +176,4 @@ The second rule changes 99 codes. It helps with rare characters and does not cha
 
 ## Version
 
-The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-2-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.
+The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-3-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.

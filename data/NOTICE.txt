@@ -4,8 +4,12 @@ This product contains data from the three projects below. We changed the data:
 - The format is a database table.
 - The candidates have a new order. It comes from the counts of McBopomofo.
 - Codes for symbols and repeated codes that start with x are not included.
-- Some codes from older tables are added. They come from libcangjie 1.4.0
-  (public domain).
+- Some codes from older tables are added. They come from the file
+  data/table.txt of libcangjie 1.4.0, commit
+  98241ed512cc10e33b4b023b3022780efc49182c,
+  https://gitlab.freedesktop.org/cangjie/libcangjie
+  Its authors say: "The data in the table.txt file is hereby placed under the
+  Public Domain".
 
 The authors of these projects did not make, examine, or approve this product.
 
