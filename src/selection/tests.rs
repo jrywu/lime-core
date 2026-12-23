@@ -674,6 +674,18 @@ impl Readings {
     fn best(&mut self, keys: &str) -> String {
         self.read(keys, true, None, "").0
     }
+    fn menu(&mut self, keys: &str) -> Vec<String> {
+        let rows: Vec<_> = keys.split(' ').map(|key| Self::TABLE.iter().find(|row| row.0 == key).unwrap()).collect();
+        let keys: Vec<_> = rows.iter().map(|row| wide(row.0)).collect();
+        let words: Vec<Vec<Word>> = rows.iter().map(|row| row.1.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let mut units: Vec<_> = (0..rows.len())
+            .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), scores: rows[i].2, key: &keys[i], value: &words[i][0], ..Default::default() })
+            .collect();
+        self.model.begin().unwrap();
+        let menu = Graph::menu(Some(&mut self.model), &mut units, 0, &[], true).unwrap();
+        self.model.end().unwrap();
+        menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
+    }
 }
 
 #[test]
@@ -699,6 +711,10 @@ fn a_reading_row_gives_a_phrase_with_a_second_reading() {
     assert_eq!(text, "重慶");
     // The path of the row has no deduction.
     assert!(scores.iter().any(|&s| (f64::from_bits(s) - (-4.86 + 0.75)).abs() < 1e-9));
+    // The menu uses the best path of a phrase. 蟲慶 has no row, and its score is between the two paths of 重慶.
+    db.insert("", "蟲慶", "-5.2", 0, "NULL");
+    assert_eq!(db.read("tj/6 fu/4", true, None, "").0, "重慶");
+    assert_eq!(db.menu("tj/6 fu/4")[..2], ["重慶", "蟲慶"]);
     // The word list has the phrase only for the other keys.
     assert_eq!(db.best("5j/4 fu/4"), "重慶");
 }

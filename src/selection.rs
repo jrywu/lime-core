@@ -652,9 +652,9 @@ impl Graph {
                         continue;
                     }
                     if !seen.insert(&path.word) {
-                        // A learned row of the two-key mode gives the same phrase a higher score.
+                        // A learned row of the two-key mode or a reading row gives the same phrase a higher score.
                         let start = graph.skipped + path.start - graph.fixed;
-                        if units[cursor].two_key
+                        if (units[cursor].two_key || graph.phonetic)
                             && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
                         {
                             item.score = item.score.max(path.score);
