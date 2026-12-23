@@ -8,7 +8,8 @@
 #   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
 #   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
 #   The files keep these codes too, after all other candidates.
-#   --model is the language model of DIME. It gives the order of the phrases in the files of phoneticcomplete without -frequency.
+#   The phrases of phoneticcomplete without -frequency have the order of data/phrase_counts.tsv and the counts of McBopomofo.
+#   --model is the language model of DIME. It has a small share in this order.
 #   data/phrase_corrections.tsv corrects this order for single phrases. It does not change the model.
 #   NOTICE-phoneticcomplete-mcb.txt belongs to these files. NOTICE.txt belongs to all other files.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
@@ -16,6 +17,7 @@
 import argparse
 import hashlib
 import io
+import math
 import re
 import sqlite3
 import sys
@@ -37,10 +39,14 @@ LIME_SCALE = 0.467
 CANGJIE_RULES = 4
 # cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
 HKSCS_RULES = 5
-PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 4}
-# The files with phrase values have their own number, because the language model does not change them.
+PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 5}
+# The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 3
 HIGHEST = 1_000_000
+# The share of the language model in the order of the phrases, next to our three kinds of text with the share 1/3 each.
+MODEL_SHARE = 0.1
+# The model has no row for a rare character. This is the score of the engine for it.
+UNKNOWN = -10.0
 # The date in the ZIP files and in the table im. It is fixed, so the same input gives the same files.
 DATE = (2026, 12, 23, 0, 0, 0)
 FILES = {
@@ -68,19 +74,22 @@ present 倉頡 tables is CNS11643.
 COMMON_TABLES_ONLY = ('''- The candidates have a new order. It comes from the counts of McBopomofo.
 ''', '''- Codes for symbols and repeated codes that start with x are not included.
 ''')
-# The notice of the files with the order of the language model has these statements in place of those above.
-MODEL_TITLE = 'DIME 智慧選字詞庫 (order of the phrases of the table 注音)'
+# The notice of the files with the new order of the phrases has these statements in place of those above.
+MODEL_TITLE = 'DIME 智慧選字詞庫, and our phrase counts (order of the phrases of 注音)'
 MODEL_STATEMENTS = (
     ('- the order of the candidates that these packages contain\n', '- the order of the characters that these packages contain\n'),
     ('The counts of McBopomofo give the value and the order of the other words.\n', '''The counts of McBopomofo give the value and the order of the other characters.
-The language model of DIME gives the order of the phrases. The phrases of the
-present packages come first. We read the score of each phrase and sorted the
-phrases. The files do not contain the scores. Section 4 has the license and
-the sources of the model. Phrases without a score, or with the same score, have
-the order of the present packages. If they are new, the counts of McBopomofo
-give their order.
+The order of the phrases comes from two sources with the same share:
+- our own counts of the phrases in public texts, with a small share of the
+  language model of DIME. Section 4 has the sources and the licenses. The texts
+  are news and answers of government agencies, MozTW, and Tatoeba. The word
+  list of 國家教育研究院 split them.
+- the counts of McBopomofo. Section 3 has the license.
+The phrases of the present packages come first. The files do not contain the
+counts or the scores. Phrases with the same value have the order of the present
+packages. If they are new, the counts of McBopomofo give their order.
 '''),
-    ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (phrases, readings, and counts for the order of characters and of\nnew phrases without a different score)'),
+    ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (phrases, readings, and counts for the order of characters and\nphrases)'),
 )
 # The present package of a character set. The other sets use the package with the name of the table.
 PRESENT_PACKAGES = {('cj', 'big5'): 'cjbig5', ('cj', 'hkscs'): 'cjhk', ('phonetic', 'big5'): 'phoneticbig5',
@@ -189,18 +198,65 @@ def wrong_pairs(pairs, found):
     return {(code, word) for code, word in pairs if word in right and code not in right[word]}
 
 
-def read_scores(path):
-    """The score of each word in the language model, and the SHA-256 value of the model. The model does not change."""
+def read_model(path):
+    """The word scores and the pair scores of the language model, and its SHA-256 value. The model does not change."""
     with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro&immutable=1', uri=True)) as db:
         scores = dict(db.execute("SELECT word,basescore FROM ngram WHERE context='' AND basescore IS NOT NULL"))
+        pairs = {(context, word): score for context, word, score in db.execute(
+            "SELECT context,word,basescore FROM ngram WHERE context<>'' AND context NOT LIKE '@%' AND basescore IS NOT NULL")}
     if not scores:
         raise ValueError(f'{path} has no words')
-    return scores, hashlib.sha256(path.read_bytes()).hexdigest()
+    return scores, pairs, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def common_first(scores):
-    """The sort key of a phrase: the highest score first. A phrase without a score comes last."""
-    return lambda word: -scores.get(word, float('-inf'))
+def path_scores(phrases, scores, pairs):
+    """The score of the best path to each phrase: the phrase as one word, or its parts with the pair scores.
+
+    The rules are those of src/selection.rs. The context "~" and a character is a pair of characters."""
+    used = {}
+    for (context, _), score in pairs.items():
+        if not context.startswith('~'):
+            used[context] = used.get(context, 0) + 10 ** score
+    rest = {word: math.log10(max(1 - amount, 0.001)) for word, amount in used.items()}
+    result = {}
+    for phrase in phrases:
+        paths = [[] for _ in range(len(phrase) + 1)]
+        for end in range(1, len(phrase) + 1):
+            for start in range(end):
+                word = phrase[start:end]
+                score = scores.get(word, UNKNOWN if len(word) == 1 else None)
+                if score is None or start and not paths[start]:
+                    continue
+                if start:
+                    before = paths[start]
+                    links = [total + pairs[context, word] for total, last in before
+                             for context in ((last, '~' + last) if len(last) == 1 else (last,)) if (context, word) in pairs]
+                    score = max([score + max(total + rest.get(last, 0) for total, last in before), *links])
+                paths[end].append((score, word))
+        result[phrase] = max(score for score, _ in paths[-1])
+    return result
+
+
+def read_phrase_counts(path):
+    """The number of words in each kind of text, and {phrase: counts in each kind of text}."""
+    lines = [line for line in path.read_text('utf-8-sig').splitlines() if not line.startswith('#')]
+    counts = {word: tuple(map(int, amounts)) for word, *amounts in (line.split('\t') for line in lines[1:])}
+    return counts.pop('words'), counts
+
+
+def phrase_values(phrases, scores, pairs, words, counts):
+    """The value of each phrase for the order: one half from our texts and the model, one half from the counts of McBopomofo.
+
+    Each kind of text has the same share, so the many news texts do not decide the order alone."""
+    common = cangjie.counts()
+    total, paths, none = sum(common.values()), path_scores(phrases, scores, pairs), (0,) * len(words)
+    return {phrase: (sum(amount / number for amount, number in zip(counts.get(phrase, none), words)) / len(words)
+                     + MODEL_SHARE * 10 ** paths[phrase] + common.get(phrase, 0) / total) / 2 for phrase in phrases}
+
+
+def common_first(values):
+    """The sort key of a phrase: the highest value first. A phrase without a value comes last."""
+    return lambda word: -values.get(word, float('-inf'))
 
 
 def read_corrections(path):
@@ -308,7 +364,7 @@ def table_rows(table, characters, present, packages, phrase_values=False, wrong=
 
 
 def im_rows(table, characters, amount, phrase_values=False, model=''):
-    """The rows of the table im: title, desc, keyboard. model: the SHA-256 value of the model that gives the order."""
+    """The rows of the table im: title, desc, keyboard. model: the SHA-256 value of the model that has a share in the order."""
     code = 'phonetic' if table == 'phoneticcomplete' else table
     if table in cangjie.TABLES:
         rules = HKSCS_RULES if (table, characters) == ('cj', 'hkscs') else CANGJIE_RULES
@@ -374,15 +430,15 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
-def table_files(folder, table, present, packages, wrong=frozenset(), scores=None, model='', corrections=None):
+def table_files(folder, table, present, packages, wrong=frozenset(), values=None, model='', corrections=None):
     """Write the files of one table. Return their lines for the list of files.
 
-    scores and model: the results of read_scores(). corrections: the result of read_corrections()."""
+    values: the result of phrase_values(). model: the SHA-256 value of the model. corrections: the result of read_corrections()."""
     result = []
     for name, characters in FILES[table]:
         for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            sort = bool(scores) and table == 'phoneticcomplete' and not phrase_values
-            key = corrected(common_first(scores), corrections) if sort else None
+            sort = bool(values) and table == 'phoneticcomplete' and not phrase_values
+            key = corrected(common_first(values), corrections) if sort else None
             rows = table_rows(table, characters, present, packages, phrase_values, wrong, key)
             if sort and corrections and characters != 'big5':    # Big5 has fewer phrases.
                 unknown = {word for word, (_, other) in corrections.items() for word in (word, other)} - {row[2] for row in rows}
@@ -410,7 +466,7 @@ def notice():
 
 
 def model_notice(license_paths):
-    """The notice of the files with the order of the language model: notice() with other statements, and the license of the model."""
+    """The notice of the files with the new order of the phrases: notice() with other statements, and the license of the model."""
     text = notice()
     for old, new in MODEL_STATEMENTS:
         if text.count(old) != 1:
@@ -431,13 +487,16 @@ def main():
     args = parser.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
-    scores, model = read_scores(args.model)
+    scores, pairs, model = read_model(args.model)
+    phrases = {word for word in {*phonetic.phrase_readings(), *(word for name in ('phoneticcomplete', 'phoneticcompletebig5')
+                                                                for _, word in packages[name])} if len(word) > 1}
+    values = phrase_values(sorted(phrases), scores, pairs, *read_phrase_counts(cangjie.DATA / 'phrase_counts.tsv'))
     corrections = read_corrections(cangjie.DATA / 'phrase_corrections.tsv')
     with ProcessPoolExecutor(len(FILES)) as pool:
         found = list(pool.map(dictionaries.read, args.dictionary))
         wrong = set().union(*(wrong_pairs(packages[name], found) for name in ('phoneticcomplete', 'phoneticcompletebig5')))
         print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
-        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, scores, model, corrections) for table in FILES]
+        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, values, model, corrections) for table in FILES]
         files = [line for task in tasks for line in task.result()]
     (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
     (args.folder / 'NOTICE-phoneticcomplete-mcb.txt').write_text(model_notice(args.model_license), 'utf-8-sig', newline='\n')

@@ -305,7 +305,7 @@ class Packages(unittest.TestCase):
         license_file.write_text('invented license\n', 'utf-8-sig')
         authors.write_text('invented authors\n', 'utf-8-sig')
         notice = pack.model_notice([license_file, authors])
-        self.assertIn('The language model of DIME gives the order of the phrases.', notice)
+        self.assertIn('The order of the phrases comes from two sources with the same share:', notice)
         self.assertNotIn('the order of the other words', notice)
         self.assertIn('The phrases and more readings of the table 注音 come from McBopomofo.', notice)
         self.assertIn(f'4. {pack.MODEL_TITLE}\n\ninvented license\n', notice)
@@ -313,18 +313,42 @@ class Packages(unittest.TestCase):
         self.assertEqual(notice.count('\ufeff'), 0)
 
     def test_model_order(self):
-        # The score of the model changes only the file without phrase values. The model stays the same.
+        # The new order of the phrases changes only the file without phrase values. The model stays the same.
         folder = self.folder / 'model'
         folder.mkdir()
         path = model_file(folder)
         before = path.read_bytes()
-        scores, sha256 = pack.read_scores(path)
-        self.assertEqual((scores['電影'], sha256), (-3, hashlib.sha256(before).hexdigest()))
+        scores, pairs, sha256 = pack.read_model(path)
+        self.assertEqual((scores['電影'], pairs['~電', '話'], len(pairs), sha256), (-3, -0.8, 3, hashlib.sha256(before).hexdigest()))
         self.assertEqual(path.read_bytes(), before)
-        lines = pack.table_files(folder, 'phoneticcomplete', self.present, self.packages, self.wrong, scores, sha256)
+        lines = pack.table_files(folder, 'phoneticcomplete', self.present, self.packages, self.wrong, {'你好': 0.5, '更深一層': 0.4, '電影': 0.3}, sha256)
         self.assertNotEqual(lines[0][6:8], self.lines[2][6:8])
         self.assertEqual(lines[1], self.lines[3])
         self.assertTrue(pack.im_rows('phoneticcomplete', 'big5', 1, False, sha256)[1][2].endswith(f'-big5-model-{sha256[:8]}-lime'))
+
+    def test_phrase_values(self):
+        # 看電影 as one word has -5. The word 看 and its pair with 電影 have -3 and -1. 電話 has a pair of characters.
+        folder = self.folder / 'values'
+        folder.mkdir()
+        scores, pairs, _ = pack.read_model(model_file(folder))
+        paths = pack.path_scores(['看電影', '電影', '電話', '電看', '龘龘'], scores, pairs)
+        self.assertEqual({word: round(score, 6) for word, score in paths.items()},
+                         {'看電影': -4, '電影': -3, '電話': -4.8, '電看': -7, '龘龘': -20})
+        # Each kind of text has the share 1/3, and our part has the same share as the counts of McBopomofo.
+        common = cangjie.counts()
+        values = pack.phrase_values(['電影', '電話'], scores, pairs, (1000, 100, 10), {'電影': (3, 0, 1)})
+        total = sum(common.values())
+        self.assertAlmostEqual(values['電影'], (0.103 / 3 + 0.1 * 10 ** -3 + common['電影'] / total) / 2)
+        self.assertAlmostEqual(values['電話'], (0.1 * 10 ** -4.8 + common['電話'] / total) / 2)
+
+    def test_phrase_counts(self):
+        # The file has only phrases of McBopomofo, each one time and with a count.
+        words, counts = pack.read_phrase_counts(pack.cangjie.DATA / 'phrase_counts.tsv')
+        self.assertEqual((len(words), {len(amounts) for amounts in counts.values()}), (3, {3}))
+        self.assertLessEqual(set(counts), set(phonetic.phrase_readings()))
+        self.assertTrue(all(len(word) > 1 and any(amounts) for word, amounts in counts.items()))
+        self.assertEqual(len(counts), sum(not line.startswith('#') for line in text('data/phrase_counts.tsv').splitlines()) - 2)
+        self.assertIn('Tatoeba', text('data/phrase_counts_NOTICE.txt'))
 
     def test_damaged_symbols(self):
         # The package has the clean symbol of a damaged row, and it is the first candidate.

@@ -1,4 +1,4 @@
 ﻿# Corrections by hand for the order of the phrases in phoneticcomplete-mcb, -full, and -big5.
 # Each line has one phrase, a tab, and one correction: "before" or "after", a space, and another phrase.
-# The phrase gets the place directly before or after the other phrase. The language model does not change.
+# The phrase gets the place directly before or after the other phrase. The counts and the language model do not change.
 # data/README.md explains the rules.
