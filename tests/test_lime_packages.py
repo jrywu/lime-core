@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
@@ -93,6 +94,22 @@ class Rows(unittest.TestCase):
         self.assertIn(('電', '話'), values)
         self.assertEqual([row[1] for row in rows if row[0] == '看'], ['書', '電影'])
         self.assertFalse(any('@' in first or '~' in first for first, _ in values))
+
+    def test_related_rules(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE ngram(context TEXT, word TEXT, basescore REAL)')
+        db.executemany('INSERT INTO ngram VALUES(?,?,?)', [
+            ('', '今天', -3), ('', '公開賽', -5), ('', '産業', -6), ('今天', '在', -1), ('今天', '上午', -1), ('没', '有', -1), ('', '没', -5)])
+        values = {row[:2]: row[3] for row in related.build(db)}
+        # After a word: 0.3 x 10^-3 x 10^-1 x 10^8, and the length to the power 0.5.
+        self.assertEqual((values['今天', '在'], values['今天', '上午']), (3000, round(3000 * 2 ** 0.5)))
+        # Simplified and Japanese forms get the traditional form.
+        self.assertEqual((values['產', '業'], values['沒', '有']), (100, 10))
+        self.assertFalse(any(first + second != (first + second).translate(related.FORMS) for first, second in values))
+        # A common phrase has its row without a place in the limits. A phrase that is not in the model has no row.
+        with mock.patch.multiple(related, CHARACTER_ROWS=0, WORD_ROWS=0):
+            self.assertEqual({row[:2]: row[3] for row in related.build(db)}, {('今', '天'): 100000, ('公', '開賽'): 1000, ('產', '業'): 100})
+        db.close()
 
 
 class Related(unittest.TestCase):

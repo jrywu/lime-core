@@ -225,9 +225,12 @@ The second rule changes 99 codes. It helps with rare characters and does not cha
 
 The rows come from the word probabilities of the model file. Give the model to the script. The script prints the SHA-256 value of the model.
 
-- **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. The last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
-- **Amount:** 64,326 rows, the same number as the present LIME table. [File of related](#file-of-related) compares other sizes. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions.
-- **`basescore`:** the probability of the pair multiplied by 100,000,000, as an integer of 1 or more. `score` is 0.
+- **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. After a single character, the last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
+- **Amount:** 54,000 rows after a single character, and 25,000 rows after a word of two or more characters. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions. [File of related](#file-of-related) has the measurements.
+- **Common phrases:** LIME knows a phrase as a whole only from the row "first character + rest", for example 公 + 開賽. Each phrase of the model with two to four characters and a count of 10 or more in `phrase.occ` has this row. These rows are not part of the limits above. The value comes from the model. The model has a filter for names of persons, so 105 phrases have no row. A few of them are not names, for example 謝謝你.
+- **Words after a word:** two words that follow each other have the weight 0.3 after a word of two or more characters, and the value is multiplied by the square root of the length of the suggestion. Thus 今天 gives 上午 before 在.
+- **Forms:** the model has some simplified and Japanese forms from its texts, for example 没有. The rows get the traditional form. The list is `FORMS`.
+- **`basescore`:** the value of the pair multiplied by 100,000,000, as an integer of 1 or more. The value is the probability with the weights above. `score` is 0.
 - **License:** the rows are adapted from the model, so they have its license. Older models with UD Chinese-GSD have the license CC BY-SA 4.0. Keep the rows in their own file. Do not add them to a file with the other tables. Do not commit them here.
 
 ## Download files of LIME
@@ -279,14 +282,13 @@ python scripts/pack_related_table.py <output folder> --model <model lime.db> --m
 - **Values:** [lime_related_files.tsv](../scripts/lime_related_files.tsv) has the present numbers and SHA-256 values. The hash of the rows is explained above.
 - `related-comparison.md` shows the first five suggestions of 30 common characters. Do not commit it, because it contains rows of the model.
 
-**Size:** the table shows how often the next text is in the first 1, 5, or 15 suggestions, in percent. It is the mean of five texts with 60,000 places each: news of 中央研究院, 外交部, 行政院, and 大陸委員會, and sentences of Tatoeba.
+**Hit rate:** the table shows how often the next text is in the first 1, 5, or 15 suggestions, in percent. It is the mean of five texts with 60,000 characters each: news of 中央研究院, 外交部, 行政院, and 大陸委員會, and sentences of Tatoeba. The rules and the sizes were chosen with other texts: news of 國際貿易署, 國家通訊傳播委員會, and 國史館.
 
-| Rows | First 1 | First 5 | First 15 | Bytes of the file | Bytes of the database |
-|---:|---:|---:|---:|---:|---:|
-| Present LIME: 64,326 | 15.2 | 29.8 | 36.4 | | 2,125,824 |
-| 40,000 | 16.8 | 34.5 | 44.1 | 557,848 | 1,302,528 |
-| **64,326** | 16.8 | 34.5 | 45.6 | 916,652 | 2,146,304 |
-| 100,000 | 16.8 | 34.5 | 46.2 | 1,425,331 | 3,383,296 |
+| Table | Rows | After a character: 1 / 5 / 15 | After a word of two or more characters: 1 / 5 / 15 | Bytes of the file |
+|---|---:|---:|---:|---:|
+| Present LIME | 64,326 | 15.2 / 29.8 / 36.5 | 0.2 / 0.8 / 1.7 | |
+| Rules 1 | 64,326 | 16.8 / 34.5 / 45.6 | 1.9 / 5.8 / 10.8 | 916,652 |
+| **Rules 2** | 93,456 | 16.8 / 34.5 / 45.7 | 3.3 / 9.1 / 15.7 | 1,375,884 |
 
 **Users of released LIME:** these are the results of the code of LIME at 1ec43469.
 
@@ -296,7 +298,7 @@ python scripts/pack_related_table.py <output folder> --model <model lime.db> --m
 | Import of `related` | Deleted | Deleted | Arrive |
 | Restore of an old backup | Return | Return from the backup | Deleted |
 
-Thus LIME must not use its import for an update of the supplied rows. It can start with the new table and then merge the old rows with `score` > 0 and the old rows with `_id` > 64326. The merge of lime-core on the branch `jrywu/common-db` uses this rule.
+Thus LIME must not use its import for an update of the supplied rows. It can start with the new table and then merge the old rows with `score` > 0 and the old rows with `_id` > 64326. The merge of lime-core on the branch `jrywu/common-db` uses this rule. The new table has another number of rows, so LIME must write this number as `related_rows` into its table `lime_core`.
 
 **Columns of `related`:** the order is `_id`, `pword`, `cword`, `score`, `basescore`. Android 6.1.38 copies the rows by position, so a file with another order exchanges the two values.
 
