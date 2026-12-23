@@ -32,7 +32,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
-use crate::model::{Entry, FORGET_ANY, Rows};
+use crate::model::{Entry, FORGET_ANY, Rows, TWO_KEY};
 use crate::sqlite::Result;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -160,8 +160,8 @@ pub struct Layer {
     transitions: HashMap<Word, (f64, usize)>,
     /// The pairs without keys that the user learned, with their value before the learning.
     unlearned: HashMap<Word, f64>,
-    /// The path and the keys `@xx:` of each learned pair with keys.
-    decided: HashSet<(usize, Word)>,
+    /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
+    decided: HashMap<(usize, Word), Vec<Word>>,
     ready: bool,
     key: Word,
     /// A word that ends here must not start before this layer.
@@ -190,8 +190,12 @@ impl Layer {
                     };
                 if pair.uses != 0 {
                     if next.starts_with(&[b'@' as u16]) {
-                        if let Some(end) = next.iter().rposition(|&ch| ch == b':' as u16) {
-                            self.decided.insert((i, next[..=end].to_vec()));
+                        // Only the two-key mode has these keys. The other modes compare the uses.
+                        if next[1..].starts_with(&TWO_KEY)
+                            && let Some(end) = next.iter().rposition(|&ch| ch == b':' as u16)
+                        {
+                            let words = self.decided.entry((i, next[..=end].to_vec())).or_default();
+                            words.push(next[end + 1..].to_vec());
                         }
                     } else {
                         let old = node.score + score(Entry { uses: 0, ..pair });
@@ -283,10 +287,12 @@ impl Graph {
                 }
                 query.extend(&out.key);
                 query.push(b':' as u16);
-                // A learned choice for these keys has priority over a pair that all modes share.
+                // In the two-key mode, a learned choice for these keys has priority over a pair that
+                // all modes share. The choice must be possible now.
                 if let Some((value, index)) = &mut hit
                     && let Some(&old) = prev.unlearned.get(word)
-                    && prev.decided.contains(&(*index, query.clone()))
+                    && let Some(words) = prev.decided.get(&(*index, query.clone()))
+                    && words.iter().any(|w| fits(&self.layers[start..], out, w))
                 {
                     *value = old;
                 }
@@ -327,6 +333,8 @@ impl Graph {
             // The table order of a two-key code has no meaning for the user.
             out.evidence = true;
         }
+        // `add` needs all choices of the unit.
+        let mut singles = Vec::new();
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize)
                 || !single(word)
@@ -335,6 +343,9 @@ impl Graph {
                 continue;
             }
             out.choices.insert(word.to_vec(), i as u32);
+            singles.push((i, word));
+        }
+        for (i, word) in singles {
             let mut e = db.lookup(word)?;
             if !unit.locked
                 && e.base > -100.0

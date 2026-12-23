@@ -194,25 +194,33 @@ impl Learning {
         self.graph(two_key).0
     }
     fn graph(&mut self, two_key: bool) -> (String, Graph) {
-        // 智慧選字 has the full codes as its keys.
-        let keys = if two_key { KEYS } else { ["f1", "f2"] };
-        self.graph_of(two_key, keys)
+        self.read(two_key, &CHOICES, &[])
     }
-    fn graph_of(&mut self, two_key: bool, keys: [&str; 2]) -> (String, Graph) {
+    /// 智慧選字 has the full codes as its keys.
+    fn keys(two_key: bool, count: usize) -> Vec<String> {
+        (1..=count).map(|i| if two_key { format!("#e/k{i}") } else { format!("f{i}") }).collect()
+    }
+    fn read(&mut self, two_key: bool, choices: &[&str], locks: &[(usize, char)]) -> (String, Graph) {
         self.model.begin().unwrap();
-        let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
-        let keys = keys.map(wide);
-        let units: Vec<_> = (0..2)
-            .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][0], key: &keys[i], two_key, ..Default::default() })
+        let words: Vec<Vec<Word>> = choices.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let keys: Vec<_> = Self::keys(two_key, choices.len()).iter().map(|k| wide(k)).collect();
+        let mut result = vec![0; choices.len()];
+        for &(i, wanted) in locks {
+            result[i] = choices[i].chars().position(|c| c == wanted).unwrap();
+        }
+        let units: Vec<_> = (0..choices.len())
+            .map(|i| Unit {
+                words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][result[i]], key: &keys[i], two_key,
+                selected: result[i] as u32, locked: locks.iter().any(|l| l.0 == i), ..Default::default()
+            })
             .collect();
         let mut graph = Graph::default();
         graph.build(&mut self.model, &[], &units, false).unwrap();
         self.model.end().unwrap();
-        let mut result = vec![0; 2];
         for choice in graph.choices() {
             result[choice.position] = choice.selected as usize;
         }
-        ((0..2).map(|i| CHOICES[i].chars().nth(result[i]).unwrap()).collect(), graph)
+        ((0..choices.len()).map(|i| choices[i].chars().nth(result[i]).unwrap()).collect(), graph)
     }
     /// The user selects a part of the text. `sent` is false if the text ends without Enter.
     fn pick(&mut self, text: &str, start: usize, span: usize, two_key: bool, sent: bool) {
@@ -408,17 +416,62 @@ fn a_correction_in_the_two_key_mode_replaces_a_shared_phrase() {
 #[test]
 fn a_choice_for_the_keys_has_priority_over_a_shared_pair() {
     let row = |c: &str, w: &str| (wide(c), wide(w));
-    for (two_key, keys) in [(true, KEYS), (false, ["f1", "f2"])] {
+    // The order of the candidates has no effect.
+    for choices in [["甲乙", "丙丁"], ["甲乙", "丁丙"]] {
         let mut db = Learning::new();
-        let own = |word: &str| row("甲", &format!("@{}:{word}", keys[1]));
+        let own = |word: &str| row("甲", &format!("@#e/k2:{word}"));
         db.learn("甲丁", &[], |_| vec![row("甲", "丁"); 3]);
-        assert_eq!(db.best(two_key), "甲丁");
-        // A later correction in this mode
+        assert_eq!(db.read(true, &choices, &[]).0, "甲丁");
+        // A later correction in the two-key mode
         db.learn("甲丙", &[], |_| vec![own("丙")]);
-        assert_eq!(db.best(two_key), "甲丙");
+        assert_eq!(db.read(true, &choices, &[]).0, "甲丙");
         db.learn("甲丁", &[], |_| vec![own("丁")]);
-        assert_eq!(db.best(two_key), "甲丁");
+        assert_eq!(db.read(true, &choices, &[]).0, "甲丁");
     }
+}
+
+#[test]
+fn an_impossible_choice_does_not_lower_a_shared_pair() {
+    // The learned pair is 乙 and 丁. 甲 and 丙 are more frequent alone.
+    for (first, last) in [(0, 0), (1, 0), (0, 1), (2, 2)] {
+        for two_key in [true, false] {
+            let mut db = Learning::new();
+            let keys = Learning::keys(two_key, first + 2);
+            db.learn("乙丁", &[], |_| vec![(wide("乙"), wide("丁")); 3]);
+            db.learn("乙丙", &[], |_| vec![(wide("乙"), wide(&format!("@{}:丙", keys[first + 1])))]);
+            let mut read = |second: &str, locks: &[(usize, char)]| {
+                let choices = [vec!["己"; first], vec!["甲乙", second], vec!["戊"; last]].concat();
+                let text = db.read(two_key, &choices, locks).0;
+                text.chars().skip(first).take(2).collect::<String>()
+            };
+            // The selection of the second character does not change the first one.
+            assert_eq!(read("丙丁", &[(first + 1, '丁')]), "乙丁", "{first} {last} {two_key}");
+            assert_eq!(read("丁丙", &[(first + 1, '丁')]), "乙丁", "{first} {last} {two_key}");
+            // The code does not give 丙 now.
+            assert_eq!(read("庚丁", &[]), "乙丁", "{first} {last} {two_key}");
+            if two_key {
+                assert_eq!(read("丙丁", &[]), "乙丙");
+            }
+        }
+    }
+}
+
+/// 行列 writes a pair without keys for a selection with a 簡碼. The uses decide, as before 二碼模式.
+#[test]
+fn a_shared_pair_does_not_change_the_order_in_other_modes() {
+    let mut db = Learning::new();
+    db.learn("甲丙", &[], |_| vec![(wide("甲"), wide("@f2:丙"))]);
+    assert_eq!(db.best(false), "甲丙");
+    db.learn("甲丁", &[], |_| vec![(wide("甲"), wide("丁")); 10]);
+    assert_eq!(db.best(false), "甲丁");
+    // More selections with the full code win again.
+    db.learn("甲丙", &[], |_| vec![(wide("甲"), wide("@f2:丙")); 10]);
+    assert_eq!(db.best(false), "甲丙");
+    // With the same number of uses, the first candidate wins.
+    let mut db = Learning::new();
+    db.learn("甲丁", &[], |_| vec![(wide("甲"), wide("丁")), (wide("甲"), wide("@f2:丙"))]);
+    assert_eq!(db.read(false, &["甲", "丙丁"], &[]).0, "甲丙");
+    assert_eq!(db.read(false, &["甲", "丁丙"], &[]).0, "甲丁");
 }
 
 #[test]

@@ -88,6 +88,8 @@ const EXACT: &std::ffi::CStr =
 const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context=?";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+/// The keys of the two-key mode start with this text.
+pub(crate) const TWO_KEY: [u16; 3] = [b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 pub(crate) const FORGET_ANY: u16 = b'?' as u16;
