@@ -11,6 +11,8 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(feature = "backup")]
 mod check;
+#[cfg(windows)]
+mod cj;
 #[cfg(any(windows, feature = "backup"))]
 mod common;
 #[cfg(feature = "backup")]
