@@ -408,6 +408,89 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
     assert!(fs::read(f.path("lime.db")).unwrap() == file);
 }
 
+/// Tables have no order, so the caller must not give an older one. The rows of the user stay in both directions.
+#[test]
+fn an_older_supplied_table_replaces_a_newer_one() {
+    let f = Fixture::new();
+    f.supplied("old.db", &[("甲", 500), ("乙", 400), ("丙", 300), ("丁", 200)]);
+    f.supplied("new.db", &[("乙", 9000), ("甲", 8000), ("丙", 7000), ("戊", 6000), ("己", 5000)]);
+    sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
+    let pairs = || crate::fixture::rows(&f.open("lime.db"), "SELECT cword||' '||score||' '||basescore FROM related ORDER BY basescore DESC,cword");
+    let update = |name: &str| {
+        let mut seen = Seen::default();
+        assert_eq!(f.update(&mut seen, name), OK);
+        seen.lines.join("; ")
+    };
+    update("new.db");
+    for text in [
+        "UPDATE related SET score=3 WHERE cword IN ('丙','己')",
+        "UPDATE related SET basescore=9999 WHERE cword='丙'",
+        "DELETE FROM related WHERE cword='甲'",
+        "INSERT INTO related(pword,cword,score) VALUES('前','新',2)",
+    ] {
+        sql_run(&f.open("lime.db"), text).unwrap();
+    }
+    let newest = ["丙 3 9999", "乙 0 9000", "戊 0 6000", "己 3 5000", "新 2 0"];
+    assert_eq!(pairs(), newest);
+    // The same table changes no pair. The first of these calls writes the mark of the deletion.
+    assert_eq!(update("new.db"), "5 0 related 0/0/0 merged deleted-pairs=1");
+    assert_eq!(pairs(), newest);
+    let file = fs::read(f.path("lime.db")).unwrap();
+    assert_eq!(update("new.db"), "5 0 related 0/0/0 merged deleted-pairs=1");
+    assert!(fs::read(f.path("lime.db")).unwrap() == file);
+    assert_eq!(update("old.db"), "5 0 related 1/3/0 replaced supplied-pairs=1 deleted-pairs=1 placed-pairs=2");
+    assert_eq!(pairs(), ["丙 3 402", "乙 0 400", "丁 0 200", "己 3 199", "新 2 0"]);
+    update("new.db");
+    assert_eq!(pairs(), ["丙 3 9001", "乙 0 9000", "戊 0 6000", "己 3 5000", "新 2 0"]);
+}
+
+/// Each function with a file gives LIME_OLD_SQLITE before its first change.
+#[cfg(feature = "continuous")]
+#[test]
+fn an_old_sqlite_stops_each_function() {
+    use crate::ld_ffi::{lime_sqlite_version, tests::{Desk, open_session}};
+    use crate::phrases_ffi::*;
+    let f = Fixture::new();
+    f.package();
+    f.supplied("new.db", &[("甲", 1)]);
+    let supplied = crate::fixture::Fixture::new();
+    let model = supplied.database("model.db");
+    fs::copy(&model, f.path("phrases.db")).unwrap();
+    let phrases = f.path("phrases.db");
+    let names = ["lime.db", "new.db", "phrases.db", "backup.limedb"];
+    let before = names.map(|name| fs::read(f.path(name)).unwrap());
+    let old = FileResult { code: 23, sqlite: 0 };
+    let units = [Unit { key: Utf8::view("a"), character: Utf8::view("天") }, Unit { key: Utf8::view("b"), character: Utf8::view("氣") }];
+    let (file, table) = (Utf8::view(&phrases), Utf8::view("dayi"));
+    unsafe extern "C" fn on_phrase(_: *mut c_void, _: Utf8, _: i32, _: *const Unit, _: usize) {}
+
+    crate::sqlite::PRETENDED.set(Some(3_033_000));
+    let seen = &mut Seen::default();
+    assert_eq!(f.convert(seen), old);
+    assert_eq!(f.merge(seen), old);
+    assert_eq!(f.update(seen, "new.db"), old);
+    let none = || Utf8 { data: std::ptr::null(), size: 0 };
+    unsafe {
+        assert_eq!(f.call(seen, |p, c| lime_model_renew(p("lime.db"), Utf8::view(&model), Some(on_progress), Some(on_report), c)), old);
+        assert_eq!(f.call(seen, |p, c| lime_package_write(p("lime.db"), Utf8::view(&phrases), none(), p("out.limedb"), Some(on_progress), Some(on_report), c)), old);
+        assert_eq!(lime_phrase_add(file, table, units.as_ptr(), 2, 0, -1, std::ptr::null_mut()), old);
+        assert_eq!(lime_phrase_remove(file, table, units.as_ptr(), 2, 0, -1, std::ptr::null_mut()), old);
+        assert_eq!(lime_phrase_state(file, table, units.as_ptr(), 2, std::ptr::null_mut()), old);
+        assert_eq!(lime_phrase_list(file, Some(on_phrase), std::ptr::null_mut()), old);
+        assert_eq!(lime_phrase_generation(file, std::ptr::null_mut()), old);
+        assert_eq!(lime_sqlite_version(std::ptr::null_mut()), old);
+    }
+    let mut desk = Desk::new(&[]);
+    let error = open_session(&desk.options(&model, &phrases, true)).err().unwrap();
+    assert_eq!((error.code as i32, error.sqlite), (23, 0));
+    crate::sqlite::PRETENDED.set(None);
+
+    for (name, before) in names.iter().zip(before) {
+        assert!(fs::read(f.path(name)).unwrap() == before, "{name}");
+    }
+    assert!(!Path::new(&f.path("learning.db")).exists() && !Path::new(&f.path("out.limedb")).exists());
+}
+
 /// $env:LIME_TEST_LIME = '<lime.db of released LIME>'; $env:LIME_TEST_RELATED = '<database of related.limedb>'
 #[test]
 #[ignore = "needs LIME_TEST_LIME and LIME_TEST_RELATED"]

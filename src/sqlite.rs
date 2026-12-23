@@ -178,8 +178,16 @@ fn check(code: i32) -> Result<()> {
     if code == 0 { Ok(()) } else { Err(code) }
 }
 
+#[cfg(all(test, feature = "backup", feature = "continuous"))]
+thread_local! {
+    /// The version of SQLite for the tests of the check
+    pub(crate) static PRETENDED: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
 #[cfg(any(not(windows), all(feature = "backup", feature = "continuous")))]
 fn new_enough(version: i32) -> Result<()> {
+    #[cfg(all(test, feature = "backup", feature = "continuous"))]
+    let version = PRETENDED.get().unwrap_or(version);
     if version >= OLDEST { Ok(()) } else { Err(OLD) }
 }
 
@@ -219,7 +227,7 @@ impl Connection {
     fn with_flags(path: &str, flags: i32) -> Result<Self> {
         let api = Api::load()?;
         // DIME has its own requirement for the version of Windows.
-        #[cfg(not(windows))]
+        #[cfg(any(not(windows), all(test, feature = "backup", feature = "continuous")))]
         new_enough(unsafe { (api.libversion_number)() })?;
         let path = CString::new(path).map_err(|_| 14)?;
         let mut db = null_mut();

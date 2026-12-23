@@ -158,7 +158,7 @@ fn longest(phonetic: bool, code: i32, code3r: i32) -> Result<u64> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_sqlite_version(version: *mut i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_sqlite_version(version: *mut i32) -> FileResult {
     run(|| {
         let found = sqlite::version()?;
         if !version.is_null() {

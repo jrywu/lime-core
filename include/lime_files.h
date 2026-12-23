@@ -47,7 +47,7 @@ enum {
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
     LIME_OUTDATED = 20,        /* A restore or an import changed the generation, or the table changed. Not in this header. */
     LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
-    LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. */
+    LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. No file changed. */
     LIME_INTERNAL = 100
 };
 
@@ -152,6 +152,10 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * - the table of LIME 6.1.38 or of d9466e7, without a list.
  * For another file, the result is LIME_ARGUMENT with the detail "no-list", and nothing changes. A changed row, a new row, or
  * a missing row makes the list wrong, so an exported table with changes of the user is refused.
+ *
+ * Supplied tables have no order here, so an older `supplied` replaces a newer table. The data of the user stays, but the
+ * newer supplied pairs without a score go away. Do not call the function with an older table. A second call with the same
+ * table changes no pair. lime_model_renew has the number `ngram_data` for this.
  *
  * To import a table of a user, do these steps in one transaction:
  * 1. Replace the rows of `related` in `lime` with the rows of the file. A pair without a number gets the basescore 0.

@@ -12,8 +12,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[repr(C)]
 pub struct Unit {
-    key: Utf8,
-    character: Utf8,
+    pub(crate) key: Utf8,
+    pub(crate) character: Utf8,
 }
 
 type Visit = unsafe extern "C" fn(*mut c_void, Utf8, i32, *const Unit, usize);
@@ -75,21 +75,21 @@ unsafe fn change(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_add(
+pub(crate) unsafe extern "C" fn lime_phrase_add(
     learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
     unsafe { change(learning, table, units, count, options, generation, before, Change::Add) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_remove(
+pub(crate) unsafe extern "C" fn lime_phrase_remove(
     learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
     unsafe { change(learning, table, units, count, options, generation, before, Change::Remove) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_state(
+pub(crate) unsafe extern "C" fn lime_phrase_state(
     learning: Utf8, table: Utf8, units: *const Unit, count: usize, state: *mut i32,
 ) -> FileResult {
     run(|| {
@@ -101,7 +101,7 @@ unsafe extern "C" fn lime_phrase_state(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
     run(|| {
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         // The file is closed before the first call, so the host can use the other functions there.
@@ -117,7 +117,7 @@ unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<Visit>, cont
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_phrase_generation(learning: Utf8, generation: *mut i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_phrase_generation(learning: Utf8, generation: *mut i32) -> FileResult {
     run(|| {
         let found = common::generation(&mut open(learning, true)?)?;
         unsafe { write(generation, found) };
