@@ -115,10 +115,6 @@ fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
 
 const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
-/// The last number of a supplied row in `related` of released LIME. Before 2015, LIME had other rows, all without a
-/// score. A pair without a score and without a `basescore` belongs to the user only after this number.
-const OLD_PAIRS: i32 = 64_326;
-
 /// Attach the database of the package. A transaction cannot do this.
 pub fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
     let path: Vec<_> = path.encode_utf16().collect();
@@ -725,7 +721,8 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
         db,
         &format!(
             "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base
-            FROM temp.pairs AS p WHERE score>0 OR {WRITTEN} OR row>{OLD_PAIRS} AND kind>0 ORDER BY row"
+            FROM temp.pairs AS p WHERE score>0 OR {WRITTEN} OR row>{} AND kind>0 ORDER BY row",
+            pack.old
         ),
     )?;
     line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");

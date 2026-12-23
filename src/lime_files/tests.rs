@@ -345,8 +345,10 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
 
     // The user edits a new supplied pair. A later file has a different number of rows and lower values.
     sql_run(&f.open("lime.db"), "UPDATE related SET basescore=1 WHERE cword='癸'").unwrap();
+    // A pair without a score and without a value stays too. The database has a list, so the row number is not important.
+    sql_run(&f.open("lime.db"), "INSERT INTO related(pword,cword) VALUES('前','空')").unwrap();
     assert_eq!(f.update(&mut Seen::default(), "next.db"), OK);
-    let wanted = ["1|庚|0|600", "2|乙|3|700", "3|子|0|100", "4|己|4|8000", "5|癸|0|1", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12"];
+    let wanted = ["1|庚|0|600", "2|乙|3|700", "3|子|0|100", "4|己|4|8000", "5|癸|0|1", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12", "10|空|0|0"];
     assert_eq!(pairs(), wanted);
 
     // An old backup comes back, and LIME calls the function again.
