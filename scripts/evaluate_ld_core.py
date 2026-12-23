@@ -9,7 +9,7 @@ Use:
 --lime    the LIME repository
 --model   a DIME model database with the change of txt/ld_qp/build_phrase_db_scores.patch
 --before  the model before the change. The script then also compares 智慧選字 and 二碼模式 with both models.
---part    run only one part: compare, places, extra (one more tone key), time, or selection
+--part    run only one part: compare, places, extra (one more tone key), between (Space between syllables), time, or selection
           learned (only with --part and --before): a lower limit for the base score of a learned phrase. It downloads UD Chinese-GSD.
 --data    keep the data in this folder, and use it again in the next run. Delete the folder afterwards.
 """
@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PARTS = ["compare", "places", "extra", "time", "selection"]
+PARTS = ["compare", "places", "extra", "between", "time", "selection"]
 UD = "https://raw.githubusercontent.com/UniversalDependencies/UD_Chinese-GSD/r2.17/zh_gsd-ud-{}.conllu"
 UD_FILES = {"dev": "09374c8361400861a536ae94a1d7710e1cdd72285c32b9764d94d2d956b4ae02",
             "test": "ff01a3d01d62b623756396085e78bdaeefb7c2b7935a890dde5b18e92712d54f"}

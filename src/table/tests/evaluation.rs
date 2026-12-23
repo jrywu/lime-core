@@ -283,6 +283,44 @@ fn extra() {
     }
 }
 
+/// Space between two syllables.
+#[test]
+#[ignore = "needs the data of scripts/evaluate_ld_core.py"]
+fn between() {
+    println!("| Input | Space after | Inputs | The same list | Place without and with the Space: first / 5 / 10 |");
+    println!("|---|---|---|---|---|");
+    for (name, rows) in each_form("lime.db", "phonetic", |engine, list| {
+        let mut rows: BTreeMap<&str, (usize, Ranks, Ranks)> = BTreeMap::new();
+        let toned = |code: &String| code.ends_with(['3', '4', '6', '7', ' ']);
+        for sample in list.into_iter().step_by(4) {
+            let texts = |list: Vec<crate::continuous::Candidate>| -> Vec<String> { list.iter().map(|c| String::from_utf16(&c.text).unwrap()).collect() };
+            let before = texts(engine.run(&sample.codes.concat()).candidates());
+            for at in 1..sample.codes.len() {
+                let earlier = &sample.codes[..at];
+                let place_of_space = if toned(&earlier[at - 1]) {
+                    "a tone"
+                } else if at == 1 {
+                    "the first syllable, no tone"
+                } else if earlier[..at - 1].iter().all(toned) {
+                    "a later syllable, all earlier tones"
+                } else {
+                    "a later syllable, an earlier tone is missing"
+                };
+                let after = texts(engine.run(&format!("{} {}", earlier.concat(), sample.codes[at..].concat())).candidates());
+                let row = rows.entry(place_of_space).or_default();
+                row.0 += usize::from(before == after);
+                row.1.0.push(place(before.iter().map(String::as_str), &sample.text));
+                row.2.0.push(place(after.iter().map(String::as_str), &sample.text));
+            }
+        }
+        rows
+    }) {
+        for (group, (same, old, new)) in rows {
+            println!("| {name} | {group} | {} | {same} | {}; {} |", old.0.len(), old.text(), new.text());
+        }
+    }
+}
+
 /// The private memory of this process in bytes.
 fn process_memory() -> usize {
     #[link(name = "kernel32")]

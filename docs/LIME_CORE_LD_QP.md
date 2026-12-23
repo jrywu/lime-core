@@ -124,7 +124,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 2 | A pick uses the keys of the picked text. The rest stays. The core stores this key range with each result. | Fixed in LIME first (bugs 3, 4) |
 | 3 | A pick that uses all keys ends the phrase. | Same as LIME |
 | 4 | Phonetic: a missing tone matches each tone. A typed tone must match, and it ends the syllable. | Fixed in LIME first (bug 22) |
-| 5 | Phonetic: Space between two syllables is the first tone of the syllable before it. At the end of the input, Space is the first tone only if each earlier syllable has a typed tone or a Space. This includes an input of one syllable. Otherwise it changes nothing in the list. The core removes one leading Space from the rest. | Decided (rule of LIME, pull request 276, 2026-12-23). Section 13.10 has the examples. |
+| 5 | Phonetic: Space is the first tone of the syllable before it only if each earlier syllable has a typed tone or a Space, and the table has a character with this tone. This includes an input of one syllable. The rule is the same at the end of the input and before more keys. Otherwise Space changes nothing in the list, also when more keys follow. One exception: if the syllables before and after the Space would join to one syllable, the Space stays as a boundary between them. The core removes one leading Space from the rest. | Decided (rule of LIME, pull request 276, 2026-12-23). Section 13.10 has the examples. |
 | 6 | Tone processing is for phonetic only. `3`, `4`, `6`, and `7` are normal keys in other tables. These tables use `code`. Dayi 二碼模式 uses `code3r`. | Decided |
 | 7 | Standard and ETEN keyboards support LD. | Android today. Fixed in LIME first for iOS. |
 | 8 | Hsu and ETEN26 have no LD, because one key has two meanings. | Android rule, intended. Open decision for the core. |
@@ -154,7 +154,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
 | 33 | A pick uses exactly the typed keys of its characters, with the tones. | Decided (rules of LIME, 2026-12-23) |
 | 34 | A neutral tone (`7`) after the first syllable of a phrase fits each tone. For example, `a8a87` gives 媽媽. | Decided (rules of LIME, 2026-12-23) |
-| 35 | An idle tone key belongs to the character before it and changes no result. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
+| 35 | An idle tone key belongs to the character before it and changes no result, also when more keys follow. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
 | 36 | The first entry of the list is the highlighted result. A Space that changes nothing in the list also keeps the highlight. | Decided (rule of LIME, 2026-12-23) |
 | 37 | Session of LIME: the first Space at the end never picks. A second Space commits the highlighted result. | Decided for LIME (2026-12-23). Open for DIME: open question 14. |
 
@@ -1056,7 +1056,7 @@ Release build, one desktop PC, all data in SQLite, one snapshot for each key. Th
 
 1. **The table for DIME.** DIME has no `phonetic` table in `lime.db`. An import from the CIN file must fill `code` and `code3r`. This part only reads such a table.
 2. **The table `dayi` of DIME.** It has generated shortcut rows after the native rows. LD must exclude them before Dayi uses it.
-3. **Session.** Each result has its number of keys and the keys of each character. The session can calculate the rest from them. It must remove one leading Space from the rest (rule 5). A tone key before the first syllable stops the search, because no character is before it.
+3. **Session.** Each result has its number of keys and the keys of each character. The session can calculate the rest from them. It must remove one leading Space from the rest (rule 5). A tone key before the first syllable has no effect. The keys of the first character then include it.
 4. **Learning.** The score of a phrase grows without a limit: 100 uses add 3.5. A score above 0 then favors more and shorter words. LD needs an upper limit, because it also selects the boundaries. A repeated pair needs the same limit.
 5. **QP.** The new scores do not solve two-character QP. So the recommendation of open question 5 stays: learned phrases first, and then phrases of three or more characters.
 6. **Mobile.** `table.rs` needs the SQLite provider of step 13. The search does not.
@@ -1119,12 +1119,20 @@ LIME answered the open questions 13 and 14 on 2026-12-23. The engine follows the
 | `vu0` and Space | 先 仙 鮮 鲜 纖 西安 | One syllable: the first tone |
 | `sucl` and Space | 你好 擬好 妳好, as without Space | Several syllables without tones: no change |
 | `su3cl` and Space | 你蒿 妳蒿 擬蒿 | The earlier syllable has a tone: the first tone |
-| `5 ul4` | 只要 祇要 之樂 | Space between two syllables: the first tone of the first one |
+| `5 ul4` | 只要 祇要 之樂 | No syllable is before `5`: the first tone |
+| `sucl a8` | The list of `sucla8`, with 你好 at the start | `su` has no tone: no change |
+| `su3cl a8` | Phrases with 你蒿 at the start | `su` has a tone: the first tone |
+| `suvu 0` | 你西安, and no phrase with 先 for `vu0` | `su` has no tone, but `vu` and `0` would join to `vu0`: a boundary |
 
 - If no character has the first tone, the list stays as it is (rule 35).
 - The result uses the Space, so a pick leaves no Space.
-- If another key follows, the same Space is between two syllables. It is then a first tone. So `sucl a8` does not contain 你好 with the second syllable 好.
-- The part for phonetic decides about the Space. The common search only gets the number of keys without an effect.
+- The next key does not change the function of the Space. If the Space changed nothing when the user typed it, the list after the next key is the list without the Space. The only exception is a boundary.
+- A Space directly after a typed tone never changes the list.
+- For a phrase from parts, one character with the first tone in the last syllable is enough.
+- A boundary is no tone. The syllable before it can have any tone.
+- The part for phonetic decides about the Space from the keys up to the Space. The common search drops the idle key for all later keys and finds the boundaries.
+- The keys `3`, `4`, `6`, and `7` follow the same rule if they are idle. A later tone key then goes to the same syllable.
+- LIME compared its frozen code with commit c94aea0 on 2026-12-23. The rule for the end was the same. The rule before more keys was different, and the engine now follows LIME there.
 
 **First place with one more Space.** The test used one quarter of the inputs. Each cell gives first / first 5 / first 10.
 
@@ -1136,6 +1144,23 @@ LIME answered the open questions 13 and 14 on 2026-12-23. The engine follows the
 | A tone or Space at the end | 1,423 | | The same list | The same list |
 
 The second row keeps a cost. If the user types each earlier tone and omits only the last one, Space is a first tone and can remove the wanted phrase.
+
+**First place with one Space between two syllables.** Commit c94aea0 always used this Space as a first tone. The test puts one Space at each border between two syllables, in one quarter of the inputs. It uses the test `between` of the evaluation.
+
+| Input | Before the Space | Tests | Without Space | With Space, before | With Space, now | The same list, before and now |
+|---|---|---:|---|---|---|---:|
+| No tones | A later syllable, an earlier tone is missing | 514 | 85.6% / 88.9% / 92.0% | 28.8% / 30.4% / 30.7% | 85.6% / 88.9% / 92.0% | 44 and 511 |
+| Random tones | A later syllable, an earlier tone is missing | 249 | 82.7% / 88.0% / 89.2% | 38.2% / 41.0% / 41.8% | 82.7% / 88.0% / 89.2% | 24 and 248 |
+| All tones | A later syllable, an earlier tone is missing | 47 | 80.9% / 85.1% / 87.2% | 83.0% / 91.5% / 93.6% | 80.9% / 85.1% / 87.2% | 8 and 47 |
+| No tones | The first syllable, no tone | 635 | 73.5% / 83.6% / 86.5% | 25.8% / 28.2% / 28.7% | No change | 18 and 18 |
+| Random tones | The first syllable, no tone | 409 | 74.1% / 83.4% / 85.3% | 37.2% / 40.6% / 41.8% | No change | 9 and 9 |
+| Random tones | A later syllable, all earlier tones | 85 | 90.6% / 94.1% / 95.3% | 44.7% / 45.9% / 45.9% | No change | 9 and 9 |
+| All forms | A tone or Space | 2,400 | | The same list | The same list | 2,400 and 2,400 |
+
+- In 806 of 810 tests with a missing earlier tone, the list is now the same as without the Space. Before, it was the same in 76 tests. The other four have a boundary, for example between `2u` and `0`. In each of them, the first two results stay.
+- The third row loses. There the user typed all tones, and the wanted syllable has the first tone without a key. The engine cannot know this, because an earlier syllable also has no key for its first tone.
+- A Space after the first syllable without a tone keeps its cost. It is a first tone there in the rule of LIME.
+- The results without such a Space, the results of section 13.3, and the SQLite calls for each key do not change.
 
 **Two faults of LIME.** Tests check both:
 
