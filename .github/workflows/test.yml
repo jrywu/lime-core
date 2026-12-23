@@ -154,7 +154,7 @@ jobs:
         run: |
           file=target/${{ matrix.target }}/release/liblime_core.so
           names=$("$NDK_BIN/llvm-nm" -D --defined-only --format=just-symbols "$file")
-          for name in lime_merge_files lime_ld_search lime_ld_rows; do echo "$names" | grep -qx "$name"; done
+          for name in lime_merge_files lime_ld_search lime_ld_rows lime_ld_key lime_ld_confirm; do echo "$names" | grep -qx "$name"; done
           if echo "$names" | grep -v '^lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
           "$NDK_BIN/llvm-readelf" -lW "$file" | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
           ls -l "$file"

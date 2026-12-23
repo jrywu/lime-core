@@ -134,6 +134,47 @@ typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t c
  *   LIME_DATABASE_BUSY  A write to the learning file needed more than 0.1 seconds. Search again. */
 LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, void *context);
 
+/* The typing session. lime-core keeps the typed keys, the picks of the open phrase, and the list. LIME calls these functions
+ * for each key and each pick, or it uses only lime_ld_search and keeps the keys itself. It must not mix the two ways in one
+ * input. These functions write nothing.
+ *
+ * - The functions for a key and a pick never wait for a search, so the thread of the keyboard can call them. Call
+ *   lime_ld_results in another thread if a search must not stop the keyboard. Call the functions for the keys and the picks
+ *   in the order of the user.
+ * - Each change of the keys or the picks gives a new revision. A pick is only possible in the list of the present revision.
+ *   A pick in an older list gets LIME_OUTDATED and has no effect. This is also so after lime_ld_table_changed: get the list
+ *   again. The keys and the open phrase stay then.
+ * - The open phrase ends if a pick takes the last key. It also ends at lime_ld_end_input, and if Backspace removes the last
+ *   key. If two or more picks are complete then, they are one phrase. One single pick is dropped, because the user did not
+ *   finish the phrase.
+ * - Another table needs another session. Call lime_ld_end_input for the old one first.
+ * `revision` can be null, but not for lime_ld_results. */
+
+/* Add one or more typed keys. They are printable ASCII, before the map of the keyboard. LIME_ARGUMENT: another character, or
+ * a pick waits for lime_ld_confirm. */
+LimeResult lime_ld_key(LimeLd *session, LimeUtf8 keys, uint64_t *revision);
+
+/* Remove the last key. Without a key, it has no effect on the keys. LIME_ARGUMENT: a pick waits for lime_ld_confirm. */
+LimeResult lime_ld_backspace(LimeLd *session, uint64_t *revision);
+
+/* Search for the keys that have no pick yet. The list, the callback, and the errors are the same as for lime_ld_search.
+ * `revision` belongs to this list. LIME_OUTDATED: the user typed or picked during the search. `visit` does not run then. */
+LimeResult lime_ld_results(LimeLd *session, LimeLdVisit visit, void *context, uint64_t *revision);
+
+/* The effect of a pick: `keys` typed keys leave the start of the input, and `rest` keys stay. For the phonetic table, `keys`
+ * also has one Space directly after the pick. */
+typedef struct { uint64_t action; int32_t keys, rest; } LimeLdEdit;
+
+/* Pick the result with this place in the list of this revision. The first place is 0. Nothing changes before
+ * lime_ld_confirm. LIME commits the text of the result, and then it calls lime_ld_confirm.
+ * LIME_OUTDATED: the list is not the present list. LIME_ARGUMENT: no such place, or another pick waits. */
+LimeResult lime_ld_pick(LimeLd *session, uint64_t revision, size_t index, LimeLdEdit *edit);
+
+/* Finish a pick. `applied` 1: the text is in the application, so its keys leave the input. 0: the text could not be
+ * committed, and the keys, the list, and the revision stay. LIME_ARGUMENT: no pick with this action waits, for example
+ * after lime_ld_end_input. */
+LimeResult lime_ld_confirm(LimeLd *session, uint64_t action, int32_t applied, uint64_t *revision);
+
 /* Stop each search that started before this call, also a search that waits for another one. A later search is normal, so
  * nothing must be set back. The rows that lime-core has already stay. */
 LimeResult lime_ld_cancel(LimeLd *session);
@@ -147,8 +188,8 @@ LimeResult lime_ld_cancel(LimeLd *session);
  * The learning file and the model do not need this call. */
 LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t longest_code3r);
 
-/* The input ended: a commit, a cancel, or the last Backspace. It frees the memory of the search. The rows of the table stay
- * for the next input. Call it also when the system needs memory. */
+/* The input ended: a commit, a cancel, or the last Backspace. It removes the keys and ends the open phrase of the typing
+ * session at once, and then it frees the memory of the search. The rows of the table stay for the next input. */
 LimeResult lime_ld_end_input(LimeLd *session);
 
 /* Close the session and its files. After the return, another function can use the learning file. Null has no effect. */

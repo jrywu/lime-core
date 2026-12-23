@@ -6,9 +6,10 @@ use crate::check::text;
 use crate::codes::{Column, Row, Word};
 use crate::failure::{Code, Failure, Result, fail};
 use crate::keys::Keyboard;
-use crate::ld::{HOST, HOST_BUSY, Host, HostRow, Options as Settings, Session, Stop};
+use crate::ld::{Found, HOST, HOST_BUSY, Host, HostRow, Options as Settings, Session, Stop};
 use crate::lime_files::{FileResult, INTERNAL, Utf8};
 use crate::sqlite;
+use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -95,6 +96,8 @@ pub struct Ld {
     table: AtomicU64,
     phonetic: bool,
     stop: Stop,
+    /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
+    typing: Mutex<Typing>,
     inner: Mutex<(Session, Caller)>,
 }
 
@@ -109,13 +112,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<'a> Use<'a> {
+impl Ld {
     /// A call from the callback of the same session would wait for itself, so it is an error.
+    fn outside(&self) -> Result<()> {
+        if *lock(&self.owner) == Some(thread::current().id()) { fail(Code::Argument, "callback") } else { Ok(()) }
+    }
+}
+
+impl<'a> Use<'a> {
     fn new(ld: &'a Ld) -> Result<Self> {
-        let here = thread::current().id();
-        if *lock(&ld.owner) == Some(here) {
-            return fail(Code::Argument, "callback");
-        }
+        ld.outside()?;
         let inner = ld.inner.lock().unwrap_or_else(|error| {
             // A panic can leave the search incomplete. Start it again.
             let mut inner = error.into_inner();
@@ -123,7 +129,7 @@ impl<'a> Use<'a> {
             ld.inner.clear_poison();
             inner
         });
-        *lock(&ld.owner) = Some(here);
+        *lock(&ld.owner) = Some(thread::current().id());
         Ok(Self { owner: &ld.owner, inner: Some(inner) })
     }
 
@@ -196,6 +202,7 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
             table: AtomicU64::new(longest),
             phonetic,
             stop: Stop::default(),
+            typing: Mutex::new(Typing::new(phonetic)),
             inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),
         };
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
@@ -231,6 +238,44 @@ unsafe extern "C" fn lime_ld_rows(answer: *mut Answer, rows: *const HostRowView,
     })
 }
 
+/// Search for these keys. The number is the state of the table that the list belongs to.
+fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, Vec<Found>)> {
+    let mut busy = Use::new(ld)?;
+    // Read the number before the rows. A change during the search thus starts the next search again.
+    let table = ld.table.load(Ordering::Acquire);
+    let (session, caller) = busy.inner();
+    let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
+        match error {
+            HOST => Err(Failure { code: Code::Host, sqlite: caller.error, detail: "callback".into() }),
+            HOST_BUSY => fail(Code::Busy, "callback"),
+            _ => Err(error.into()),
+        }
+    })?;
+    if ld.table.load(Ordering::Acquire) != table {
+        return fail(Code::Outdated, "table");
+    }
+    Ok((table, found))
+}
+
+/// Give the list to the host. No lock is active, so the host can call each function here.
+unsafe fn give(found: &[Found], visit: Visit, context: *mut c_void) {
+    let texts: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.text)).collect();
+    let cuts: Vec<Vec<i32>> = found.iter().map(|one| one.cuts.iter().map(|&n| n as i32).collect()).collect();
+    let list: Vec<View> = found
+        .iter()
+        .zip(texts.iter().zip(&cuts))
+        .map(|(one, (text, cuts))| View {
+            text: Utf8::view(text),
+            cuts: cuts.as_ptr(),
+            cut_count: cuts.len(),
+            keys: one.keys as i32,
+            source: one.source,
+            flags: one.flags,
+        })
+        .collect();
+    unsafe { visit(context, list.as_ptr(), list.len()) };
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
     run(|| {
@@ -238,40 +283,92 @@ unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Vis
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         let keys = if keys.is_empty() { "" } else { keys.text("keys")? };
         // A stop that comes while this call waits for another search is also valid.
-        let stop = ld.stop.now();
-        let mut busy = Use::new(ld)?;
-        // Read the number before the rows. A change during the search thus starts the next search again.
-        let table = ld.table.load(Ordering::Acquire);
-        let (session, caller) = busy.inner();
-        let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
-            match error {
-                HOST => Err(Failure { code: Code::Host, sqlite: caller.error, detail: "callback".into() }),
-                HOST_BUSY => fail(Code::Busy, "callback"),
-                _ => Err(error.into()),
-            }
-        })?;
-        if ld.table.load(Ordering::Acquire) != table {
-            return fail(Code::Outdated, "table");
-        }
-        // Another search can start before the host copied the list.
-        drop(busy);
-        let texts: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.text)).collect();
-        let cuts: Vec<Vec<i32>> = found.iter().map(|one| one.cuts.iter().map(|&n| n as i32).collect()).collect();
-        let list: Vec<View> = found
-            .iter()
-            .zip(texts.iter().zip(&cuts))
-            .map(|(one, (text, cuts))| View {
-                text: Utf8::view(text),
-                cuts: cuts.as_ptr(),
-                cut_count: cuts.len(),
-                keys: one.keys as i32,
-                source: one.source,
-                flags: one.flags,
-            })
-            .collect();
-        unsafe { visit(context, list.as_ptr(), list.len()) };
+        let (_, found) = search(ld, ld.stop.now(), keys)?;
+        unsafe { give(&found, visit, context) };
         Ok(())
     })
+}
+
+impl From<Refusal> for Failure {
+    fn from(refusal: Refusal) -> Self {
+        let (code, detail) = match refusal {
+            Refusal::Outdated => (Code::Outdated, "revision"),
+            Refusal::Unknown => (Code::Argument, "pick"),
+            Refusal::Waiting => (Code::Argument, "confirm"),
+        };
+        Self { code, sqlite: 0, detail: detail.into() }
+    }
+}
+
+/// Change the keys or the picks, and give the new revision.
+unsafe fn typed(ld: *const Ld, revision: *mut u64, work: impl FnOnce(&mut Typing) -> std::result::Result<u64, Refusal>) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        let new = work(&mut lock(&ld.typing))?;
+        if !revision.is_null() {
+            unsafe { revision.write(new) };
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_key(ld: *const Ld, keys: Utf8, revision: *mut u64) -> FileResult {
+    let keys = match keys.text("keys") {
+        Ok(keys) if !keys.is_empty() && keys.bytes().all(|key| (b' '..=b'~').contains(&key)) => keys,
+        _ => return run(|| fail(Code::Argument, "keys")),
+    };
+    unsafe { typed(ld, revision, |typing| typing.key(keys)) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_backspace(ld: *const Ld, revision: *mut u64) -> FileResult {
+    unsafe { typed(ld, revision, Typing::backspace) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, context: *mut c_void, revision: *mut u64) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        let (Some(visit), false) = (visit, revision.is_null()) else { return fail(Code::Argument, "visit") };
+        let stop = ld.stop.now();
+        let (now, keys) = {
+            let typing = lock(&ld.typing);
+            (typing.revision(), typing.keys().to_string())
+        };
+        let (table, found) = search(ld, stop, &keys)?;
+        lock(&ld.typing).show(now, table, found.clone())?;
+        unsafe { revision.write(now) };
+        unsafe { give(&found, visit, context) };
+        Ok(())
+    })
+}
+
+/// The effect of a pick
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edit {
+    action: u64,
+    keys: i32,
+    rest: i32,
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_pick(ld: *const Ld, revision: u64, index: usize, edit: *mut Edit) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        if edit.is_null() {
+            return fail(Code::Argument, "edit");
+        }
+        let typing::Edit { action, keys, rest } = lock(&ld.typing).pick(revision, ld.table.load(Ordering::Acquire), index)?;
+        unsafe { edit.write(Edit { action, keys: keys as i32, rest: rest as i32 }) };
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_confirm(ld: *const Ld, action: u64, applied: i32, revision: *mut u64) -> FileResult {
+    unsafe { typed(ld, revision, |typing| typing.confirm(action, applied != 0)) }
 }
 
 /// Stop the searches that started before this call. It never waits.
@@ -304,7 +401,11 @@ unsafe extern "C" fn lime_ld_table_changed(ld: *const Ld, longest_code: i32, lon
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_ld_end_input(ld: *const Ld) -> FileResult {
     run(|| {
-        Use::new(unsafe { session(ld) }?)?.inner().0.end_input();
+        let ld = unsafe { session(ld) }?;
+        ld.outside()?;
+        // The keys end at once. The memory of a search waits for its end.
+        lock(&ld.typing).end();
+        Use::new(ld)?.inner().0.end_input();
         Ok(())
     })
 }

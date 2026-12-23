@@ -99,4 +99,4 @@ The oldest version that works is 3.34. `lime_sqlite_version` and `lime_ld_open` 
 - The examples did not run in LIME itself. The expected values are the rules in its file.
 - The memory of a keyboard extension of iOS
 - The search during a real write of another process. The tests write from another connection of the same process.
-- Hsu, ETEN26, 快拼, learning, and the typing session
+- Hsu, ETEN26, 快拼 and learning

@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 #[cfg(windows)]
 mod examples;
+mod session;
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
 

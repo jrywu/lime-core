@@ -130,8 +130,8 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 8 | Hsu and ETEN26 have no LD, because one key has two meanings. | Android rule, intended. Open decision for the core. |
 | 9 | Hsu and ETEN26: a tone key after the first position gives the tone. | Fixed in LIME first (bug 14) |
 | 10 | Backspace removes one typed key and searches again. | Same as LIME |
-| 11 | If Backspace removes the last key of the rest, the open phrase ends. | Fixed in LIME first (bug 11) |
-| 12 | The end of the input discards an open phrase. | Android rule. iOS keeps the phrase today. Open decision. |
+| 11 | If Backspace removes the last key of the rest, the open phrase ends. Rule 12 applies. | Fixed in LIME first (bug 11) |
+| 12 | If the input ends early, two or more picks are one phrase for learning. A single pick is dropped. | Decided for both systems (LIME, 2026-12-24) |
 | 13 | A phrase that the core builds at runtime depends on the current keys only. A cache holds no session state. | Fixed in LIME first (bugs 10, 13, 18, 19) |
 | 14 | A learned phrase can start a longer phrase. | Fixed in LIME first (bug 23) |
 | 15 | Learning uses the code of the picked row. It looks up a code by text only if the pick has none. | Fixed in LIME first (bug 2) |
@@ -148,7 +148,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 26 | Dayi 二碼模式: two keys need no end key. A character with a one-key code uses this key and then Space. With no open code, Space adds a blank. | Decided ([LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md), section 2) |
 | 27 | Array has no first-and-last-key rule and no QP. LD treats a short code as one more code of the character. | First part decided. Second part proposal (section 4.7). |
 | 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
-| 29 | A learning batch belongs to one input and to its table. A change of the table ends the open phrase. | Same as the LIME fix of 2026-12-23 |
+| 29 | A learning batch belongs to one input and to its table. A change to another table ends the open phrase. A changed row in the same table does not end it, because LIME writes the scores of characters during the input. | The first part is the same as the LIME fix of 2026-12-23. The last sentence is from the session (2026-12-24). |
 | 30 | Input with tones: a phrase row matches if each of its characters has the typed syllable and tone in the table. The row itself has no tones, so the core checks the characters. | Decided (rules of LIME, 2026-12-23) |
 | 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the rows of the table are first, then the phrases that the model knows as a whole, and then the phrases from parts. In each of these groups, the order of the table or the score decides. If the full input is one code, at most 5 characters are before the phrases. | Decided (rules of LIME, 2026-12-23) |
 | 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
@@ -1305,3 +1305,112 @@ After each run, all supplied rows were equal to the seed, and no old supplied ro
 3. The C++ model of DIME opens the same file. It must not run its own upgrade at the same time, or it must call the function of the core.
 
 Necessary tests: profiles with the versions 1, 2, 3, and 105, each with learning; a stop at each step; two processes at the same time; a second run; a seed with a lower number; a row that is supplied and learned and that the new seed does not have; and a merge of `related` after the step.
+
+## 14. The parts for LIME: session, learning, and 快拼
+
+Section 7 has the first proposal. This section replaces it for LIME. Part 1 is built. Parts 2 and 3 are a design.
+
+### 14.1 Part 1: the typing session
+
+`src/typing.rs` has the state, and [lime_ld.h](../include/lime_ld.h) describes the functions.
+
+| Function | Effect |
+|---|---|
+| `lime_ld_key`, `lime_ld_backspace` | They change the keys and give a new revision. They never wait for a search. |
+| `lime_ld_results` | It searches for the keys that have no pick, and gives the list and its revision. |
+| `lime_ld_pick`, `lime_ld_confirm` | A pick has an effect only after LIME committed the text. |
+| `lime_ld_end_input` | It ends the input and the open phrase. |
+
+- An old list gets `LIME_OUTDATED`. A new key, another pick, and `lime_ld_table_changed` make a list old.
+- `LONGEST_LEARNED` is the limit of four characters. `EARLY_PICKS` is the number of picks that an early end keeps (rule 12).
+- The session keeps the last 64 ended phrases in memory for part 2. It writes nothing.
+- 12 of the 15 session cases of LIME run in the tests. Hsu has no 連打. One case tests only learning. One case needs the loss of keys that Android had.
+
+### 14.2 Part 2: learning
+
+**What lime-core learns.** lime-core writes only `learning.db`. LIME writes the scores of characters and the related pairs in `lime.db`.
+
+| Event | Write to `learning.db` |
+|---|---|
+| Two or more picks in one input, at most four characters | The phrase: uses + 1 |
+| One pick of a phrase that takes all keys | The phrase: uses + 1 |
+| Two separate inputs, and the score of the related pair in LIME is more than 20 | The joined text as a phrase: uses + 1. LIME calls `lime_learn_phrase` where it saves a phrase today. |
+
+- The third row keeps the automatic learning of LIME as it is today. LIME has the list of all commits, also from other lists, and it has the score of the pair. So LIME decides, and lime-core saves.
+- A phrase has no code. The search and 快拼 get the codes from the characters. So the phrase is found with one input, with and without tones, and with its short code, also if the model does not know the pair.
+- A learned pair alone is not enough. Its score after one use is about -4.5, and a common second word has a better score without the pair. Then the pair has no effect.
+- A blocked phrase (-2) stays blocked. Learning adds no use to it.
+- The present model puts 陳醫師, 我們公司, and 王小明 first without learning, for keys without tones. The tests will use these three and 板橋高中 with a model that does not have the pairs.
+
+**Functions**
+
+```c
+/* Take the ended phrases of the session. It never waits, and it can run in the thread of the keyboard. */
+LimeResult lime_ld_finish(LimeLd *session, LimeLearnBatch **batch);
+/* Add a phrase from separate inputs. */
+LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 text);
+/* Write the batch in one transaction. Call it in a worker. `waiting` 1: also keep the entries for the other file. */
+LimeResult lime_learn_apply(LimeUtf8 learning, const LimeLearnBatch *batch, int32_t waiting);
+void       lime_learn_free(LimeLearnBatch *batch);
+/* iOS: bring the waiting entries of the keyboard to the file of the app. */
+LimeResult lime_learn_transfer(LimeUtf8 from, LimeUtf8 to);
+```
+
+- After an error, nothing of the batch is in the file. LIME can call `lime_learn_apply` again with the same batch.
+- A batch has the generation of the file. After a restore or a reset, the result is `LIME_OUTDATED`, and the old learning is dropped.
+
+**iOS: each entry counts one time.** The keyboard writes to its own `learning.db`. The app has another one.
+
+1. `lime_learn_apply` writes the uses and the waiting entries in one transaction. Each entry has a number that only grows, and the file has a random name.
+2. `lime_learn_transfer` opens the file of the app and starts a write transaction. It reads the last number that this file has for the random name. It adds only the entries with a larger number, and then it saves the new last number in the same transaction.
+3. After the commit, it removes these entries from the file of the keyboard.
+
+If the process stops before the commit, nothing is in the file of the app. If it stops after the commit and before step 3, the next transfer sees the last number and only removes the entries. So the two files need no common transaction. The write lock of SQLite in the file of the app is the lock.
+
+- The waiting entries need a new table in `learning.db`. An older version of lime-core and `DIME.dll` ignore it. `lime_learning_update` must keep it. A backup of the app has no waiting entries.
+- Without Full Access, the entries wait. Their number is limited to 10,000. After that, entries with the same text become one entry with a sum.
+- Open: the keyboard also needs the learning of the app. The proposal: with Full Access, the keyboard copies the file of the app after a transfer, and it keeps its random name.
+
+### 14.3 Part 3: 快拼 for the phonetic table
+
+**Rule.** Each key is the first key of one character. The input has two to four keys. The order of the list is:
+
+1. The characters of this code.
+2. The learned phrases, in the order of their score.
+3. The rows of the table with exactly the typed code, in the order of the table.
+4. The phrases of the model, in the order of their score. They include phrases with two characters.
+
+If the keys also have results of 連打, for example `5j`, these results come before number 2.
+
+**Data.** The table that DIME and LIME share has only characters. So the model comes with an index: for each short code, the phrases in the order of their score, and for each character, its first keys. The phone builds nothing. The index takes about 4.4 MB on disk (section 5.8). The learned phrases use the first keys of their characters, so a new phrase is available at once.
+
+- An index with the wrong model is not used. It has the same version number as the model.
+- Hsu and ETEN26 have no 快拼 in lime-core at first. LIME keeps its present search for them.
+
+**Measurement of the short codes with two characters.** `phoneticcomplete` has 22,714 different rows of this kind for 811 codes, so one code has 28 phrases on average. The model `36a4ebf5` finds 22,081 of them (97.2%). The place is the place in number 4 only, without the results before it.
+
+| Place | Rows | Share of all rows |
+|---|---:|---:|
+| 1 | 671 | 3.0% |
+| 1 to 3 | 1,793 | 7.9% |
+| 1 to 5 | 2,830 | 12.5% |
+| 1 to 10 | 5,052 | 22.2% |
+| 1 to 20 | 8,608 | 37.9% |
+| 1 to 50 | 14,812 | 65.2% |
+| 1 to 100 | 18,816 | 82.8% |
+| Not found | 633 | 2.8% |
+
+- The low share in the first places comes from the code. With 811 codes, at most 811 rows can be first, and at most 4,055 can be in the first five.
+- 天氣 is first for `wf`. 提前 and 提起 follow.
+- The model has more phrases for each code than the table: 90 for the median code and 913 for the largest one. So the median place is 30. A user finds a rare phrase faster with 連打.
+- The rows that are not found are mostly joined words, for example 該區, 還想, and 聽我.
+- One learned use moves a phrase to number 2 of the list. This corrects the place for the phrases of the user.
+
+### 14.4 Open questions
+
+| No. | Question | Owner |
+|---|---|---|
+| 1 | Is the call of `lime_learn_phrase` by LIME at the score of 20 correct for both systems? | LIME |
+| 2 | How does the keyboard of iOS get the learning of the app? | LIME |
+| 3 | Several tone keys in a row: does the last one count? LIME plans it, and the owner has not confirmed it. | Owner |
+| 4 | How many phrases of number 4 does the list show? The proposal is 100. | LIME |

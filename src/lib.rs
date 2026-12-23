@@ -37,6 +37,9 @@ mod keys;
 mod ld;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod ld_ffi;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+#[cfg_attr(not(test), allow(dead_code))] // The learning will read the ended phrases.
+mod typing;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]

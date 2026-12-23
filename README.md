@@ -28,7 +28,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
 | [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`) |
-| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search for LIME: the model, the learning file, and the table rows of the host, and its C interface (features `backup` and `continuous`) |
+| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [src/typing.rs](src/typing.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search for LIME: the model, the learning file, and the table rows of the host, the typing session, and the C interface (features `backup` and `continuous`) |
 | [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |

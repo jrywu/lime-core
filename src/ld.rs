@@ -254,7 +254,7 @@ pub const USED: u32 = 1;
 pub const OTHER_TONE: u32 = 2;
 pub const UNFINISHED: u32 = 4;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub text: Word,
     pub keys: usize,

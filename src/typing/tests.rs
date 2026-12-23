@@ -1,0 +1,150 @@
+﻿use super::*;
+
+fn found(text: &str, keys: usize) -> Found {
+    Found { text: text.encode_utf16().collect(), keys, cuts: vec![keys], source: 1, flags: 0 }
+}
+
+/// Pick a text that takes these keys, and confirm it.
+fn pick(typing: &mut Typing, text: &str, keys: usize) -> usize {
+    let revision = typing.revision();
+    typing.show(revision, 7, vec![found(text, keys)]).unwrap();
+    let edit = typing.pick(revision, 7, 0).unwrap();
+    typing.confirm(edit.action, true).unwrap();
+    edit.keys
+}
+
+fn ended(typing: &Typing) -> Vec<Vec<(String, String)>> {
+    let part = |part: &Part| (String::from_utf16(&part.text).unwrap(), part.keys.clone());
+    typing.ended().map(|phrase| phrase.0.iter().map(part).collect()).collect()
+}
+
+fn learned(typing: &Typing) -> Vec<Option<String>> {
+    typing.ended().map(|phrase| phrase.learned().map(|text| String::from_utf16(&text).unwrap())).collect()
+}
+
+#[test]
+fn a_pick_takes_its_keys_and_the_last_pick_ends_the_phrase() {
+    let mut typing = Typing::new(true);
+    for key in ["s", "u", "c", "l"] {
+        typing.key(key).unwrap();
+    }
+    assert_eq!((pick(&mut typing, "你", 2), typing.keys()), (2, "cl"));
+    assert_eq!(typing.ended().count(), 0);
+    pick(&mut typing, "好", 2);
+    assert_eq!(ended(&typing), [[("你".into(), "su".into()), ("好".into(), "cl".into())]]);
+    assert_eq!(learned(&typing), [Some("你好".into())]);
+    // The next word is a new phrase. One pick for all keys is no new phrase.
+    typing.key("wu0").unwrap();
+    pick(&mut typing, "天", 3);
+    assert_eq!(learned(&typing), [Some("你好".into()), None]);
+}
+
+/// The input ends before the last pick.
+#[test]
+fn an_early_end_keeps_two_picks_and_drops_one() {
+    for with_backspace in [false, true] {
+        for (texts, expected) in [(&["天"][..], vec![]), (&["天", "氣"], vec![Some("天氣".to_string())])] {
+            let mut typing = Typing::new(true);
+            typing.key("wu0fu4c").unwrap();
+            for text in texts {
+                pick(&mut typing, text, 3);
+            }
+            if with_backspace {
+                while !typing.keys().is_empty() {
+                    typing.backspace().unwrap();
+                }
+            } else {
+                typing.end();
+            }
+            assert_eq!((typing.keys(), learned(&typing)), ("", expected));
+            // The next word does not join the old phrase.
+            typing.key("su3").unwrap();
+            pick(&mut typing, "你", 3);
+            assert_eq!(ended(&typing).last().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn an_old_list_gives_no_pick() {
+    let mut typing = Typing::new(true);
+    let first = typing.key("su").unwrap();
+    typing.show(first, 7, vec![found("你", 2)]).unwrap();
+    // Another table, a place without a result, and a list of an earlier key
+    assert_eq!(typing.pick(first, 8, 0), Err(Refusal::Outdated));
+    assert_eq!(typing.pick(first, 7, 1), Err(Refusal::Unknown));
+    let second = typing.key("3").unwrap();
+    assert_eq!(typing.pick(first, 7, 0), Err(Refusal::Outdated));
+    assert_eq!(typing.pick(second, 7, 0), Err(Refusal::Outdated));
+    // The user typed during this search.
+    assert_eq!(typing.show(first, 7, vec![]), Err(Refusal::Outdated));
+    // The same keys again are also another revision.
+    assert_ne!(typing.backspace().unwrap(), first);
+    assert_eq!(typing.keys(), "su");
+}
+
+#[test]
+fn a_pick_changes_nothing_before_the_confirmation() {
+    let mut typing = Typing::new(true);
+    let revision = typing.key("sucl").unwrap();
+    typing.show(revision, 7, vec![found("你", 2)]).unwrap();
+    let edit = typing.pick(revision, 7, 0).unwrap();
+    assert_eq!((edit.keys, edit.rest, typing.keys()), (2, 2, "sucl"));
+    // Another call must wait.
+    assert_eq!(typing.pick(revision, 7, 0), Err(Refusal::Waiting));
+    assert_eq!(typing.key("3"), Err(Refusal::Waiting));
+    assert_eq!(typing.backspace(), Err(Refusal::Waiting));
+    assert_eq!(typing.confirm(edit.action + 1, true), Err(Refusal::Unknown));
+    // The host could not commit the text. The list is still correct.
+    assert_eq!(typing.confirm(edit.action, false), Ok(revision));
+    assert_eq!(typing.confirm(edit.action, false), Err(Refusal::Unknown));
+    let edit = typing.pick(revision, 7, 0).unwrap();
+    assert!(typing.confirm(edit.action, true).unwrap() > revision);
+    assert_eq!(typing.keys(), "cl");
+    // The end of the input also drops a pick that waits.
+    let revision = typing.revision();
+    typing.show(revision, 7, vec![found("好", 2)]).unwrap();
+    let edit = typing.pick(revision, 7, 0).unwrap();
+    typing.end();
+    assert_eq!(typing.confirm(edit.action, true), Err(Refusal::Unknown));
+    assert_eq!(typing.ended().count(), 0);
+}
+
+#[test]
+fn a_space_after_a_pick_goes_with_it() {
+    for (phonetic, rest) in [(true, "cl"), (false, " cl")] {
+        let mut typing = Typing::new(phonetic);
+        typing.key("su cl").unwrap();
+        assert_eq!(pick(&mut typing, "你", 2), 5 - rest.len());
+        assert_eq!(typing.keys(), rest);
+    }
+    // The Space can be the last key.
+    let mut typing = Typing::new(true);
+    typing.key("su3 ").unwrap();
+    pick(&mut typing, "你", 3);
+    assert_eq!((typing.keys(), typing.ended().count()), ("", 1));
+}
+
+#[test]
+fn learning_has_a_limit_for_the_characters() {
+    for (texts, expected) in [(&["天氣", "很好"][..], true), (&["天氣", "很", "好嗎"], false), (&["𠮷", "野", "家", "好"], true)] {
+        let mut typing = Typing::new(false);
+        typing.key(&"a".repeat(texts.len())).unwrap();
+        for text in texts {
+            pick(&mut typing, text, 1);
+        }
+        assert_eq!(learned(&typing)[0].is_some(), expected, "{texts:?}");
+        assert_eq!(ended(&typing)[0].len(), texts.len());
+    }
+}
+
+#[test]
+fn the_ended_phrases_have_a_limit() {
+    let mut typing = Typing::new(false);
+    for i in 0..WAITING + 3 {
+        typing.key(&"a".repeat(i + 1)).unwrap();
+        pick(&mut typing, "天", i + 1);
+    }
+    assert_eq!(typing.ended().count(), WAITING);
+    assert_eq!(typing.ended().next().unwrap().0[0].keys.len(), 4);
+}

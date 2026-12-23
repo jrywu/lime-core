@@ -54,6 +54,13 @@ impl Case {
         self.0["steps"].as_array().unwrap()
     }
 
+    /// The words of the table rows that learning writes, in their order. A proposed result has priority over Android.
+    pub fn saved(&self) -> Vec<String> {
+        let places = [&self.0["proposed"]["writes"]["table"], &self.0["expect"]["android"]["writes"]["table"]];
+        let rows = places.into_iter().find_map(|rows| rows.as_array());
+        rows.into_iter().flatten().map(|row| text(&row[2])).collect()
+    }
+
     /// The expected result of a step. A proposed result of the case has priority over Android.
     pub fn expected(&self, step: usize, field: &str) -> Value {
         let proposed = &self.0["proposed"];
