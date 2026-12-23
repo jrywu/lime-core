@@ -77,6 +77,8 @@ jobs:
           persist-credentials: false
       - name: Test the builder of the common database
         run: python tests/test_common_seed.py
+      - name: Check the artificial model
+        run: python tests/test_artificial_model.py
 
   # The tests without Windows parts. Linux uses the same SQLite source as Android, and macOS uses the system
   # library, as iOS does.
