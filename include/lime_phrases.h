@@ -52,10 +52,26 @@ typedef struct { LimeUtf8 key, character; } LimeUnit;
  * LIME_PHRASE_NONE, and give it the same options. An add replaces a RESERVED mark, and no function brings it
  * back. Thus ask the user before an add to such a phrase. */
 enum { LIME_PHRASE_COUNT_USE = 1 };
+
+/* iOS has two learning files (lime_learn.h). Add one of these numbers to the options of lime_phrase_add and
+ * lime_phrase_block, so that the change comes to the other file. Android has one file and uses none of them. The two
+ * together give LIME_ARGUMENT. */
+enum {
+    LIME_PHRASE_KEYBOARD = 2,  /* The file of the keyboard: the change waits for lime_learn_transfer. */
+    LIME_PHRASE_APP = 4        /* The file of the app: the change is newer than an older change of the keyboard. */
+};
 LimeResult lime_phrase_add(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                            int32_t options, int32_t generation, int32_t *before);
 
-/* Take back what lime_phrase_add wrote. This function and lime_phrase_state accept each phrase of the list. Such
+/* Remove a phrase for the user: the search and the smart selection do not give it, and the automatic learning does not
+ * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add. The state is
+ * then LIME_PHRASE_RESERVED. On iOS, use this function for each removal, because a phrase that is only missing in one
+ * file comes back from the other file. LIME_PHRASE_COUNT_USE gives LIME_ARGUMENT. */
+LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+                             int32_t options, int32_t generation, int32_t *before);
+
+/* Take back what lime_phrase_add wrote in the only learning file of Android. LIME_PHRASE_KEYBOARD and LIME_PHRASE_APP give
+ * LIME_ARGUMENT. This function and lime_phrase_state accept each phrase of the list. Such
  * a phrase can have one unit, a punctuation mark, or an empty key, because earlier versions had no check. They
  * accept 1 to 64 units. The scores of the row stay. The function deletes the row only if it has
  * no score. The removal of a phrase that is not added changes nothing. LIME_PHRASE_COUNT_USE also takes back
@@ -76,7 +92,7 @@ LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
 typedef void (*LimePhraseVisit)(void *context, LimeUtf8 table, int32_t state, const LimeUnit *units, size_t count);
 LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
 
-/* The generation of the file. A restore changes it. The import of a table and the functions of lime_files.h that change
+/* The generation of the file. A restore (lime_learning_restored) and a reset change it. The import of a table and the functions of lime_files.h that change
  * the learning file keep it. */
 LimeResult lime_phrase_generation(LimeUtf8 learning, int32_t *generation);
 

@@ -2,10 +2,10 @@
 use super::*;
 use crate::typing::Typing;
 
-type Outcome<T> = std::result::Result<T, FileResult>;
+pub(crate) type Outcome<T> = std::result::Result<T, FileResult>;
 
 /// The list, and its revision
-type Listed = (Vec<One>, u64);
+pub(crate) type Listed = (Vec<One>, u64);
 
 impl Handle {
     fn change(self, work: impl FnOnce(*const Ld, *mut u64) -> FileResult) -> Outcome<u64> {
@@ -13,7 +13,7 @@ impl Handle {
         let result = work(self.0, &mut revision);
         if result == OK { Ok(revision) } else { Err(result) }
     }
-    fn key(self, keys: &str) -> Outcome<u64> {
+    pub fn key(self, keys: &str) -> Outcome<u64> {
         self.change(|ld, revision| unsafe { lime_ld_key(ld, Utf8::view(keys), revision) })
     }
     fn backspace(self) -> Outcome<u64> {
@@ -22,7 +22,7 @@ impl Handle {
     fn confirm(self, action: u64, applied: i32) -> Outcome<u64> {
         self.change(|ld, revision| unsafe { lime_ld_confirm(ld, action, applied, revision) })
     }
-    fn results(self) -> Outcome<Listed> {
+    pub fn results(self) -> Outcome<Listed> {
         let mut found: Option<Vec<One>> = None;
         let revision = self.change(|ld, revision| unsafe { lime_ld_results(ld, Some(visit), (&raw mut found).cast(), revision) });
         assert_eq!(revision.is_ok(), found.is_some());
@@ -33,11 +33,11 @@ impl Handle {
         let result = unsafe { lime_ld_pick(self.0, revision, index, &mut edit) };
         if result == OK { Ok(edit) } else { Err(result) }
     }
-    fn end(self) {
+    pub fn end(self) {
         assert_eq!(unsafe { lime_ld_end_input(self.0) }, OK);
     }
     /// Pick this text in a new list, and commit it.
-    fn choose(self, text: &str) -> Edit {
+    pub fn choose(self, text: &str) -> Edit {
         let (list, revision) = self.results().unwrap();
         let index = list.iter().position(|one| one.text == text).unwrap_or_else(|| panic!("{text} in {list:?}"));
         let edit = self.pick(revision, index).unwrap();

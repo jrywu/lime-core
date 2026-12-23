@@ -74,7 +74,7 @@ fn the_functions_of_the_c_interface() {
         assert_eq!(lime_phrase_remove(file, Utf8::view("dayi"), two.as_ptr(), 2, 0, 0, &mut state), OK);
         assert_eq!(state, 1);
         assert_eq!(rows(&live, "ngram"), before);
-        assert_eq!(lime_phrase_add(file, Utf8::view("dayi"), two.as_ptr(), 2, 2, -1, &mut state).code, 18);
+        assert_eq!(lime_phrase_add(file, Utf8::view("dayi"), two.as_ptr(), 2, 8, -1, &mut state).code, 18);
         let missing = folder.path("missing.db");
         assert_eq!(lime_phrase_add(Utf8::view(&missing), Utf8::view("dayi"), two.as_ptr(), 2, 0, -1, &mut state), FileResult { code: 12, sqlite: 14 });
         assert!(!std::path::Path::new(&missing).exists());
@@ -168,4 +168,42 @@ fn a_file_without_write_access_refuses_a_change() {
     std::fs::set_permissions(&path, old).unwrap();
     assert_eq!(results.map(|r| r.code), [16, 16, 0]);
     assert_eq!(state, 0);
+}
+
+/// The options for the two files of iOS, and a removal that stays
+#[test]
+fn a_removed_phrase_and_the_two_files() {
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    let db = open_file(&path);
+    let file = Utf8::view(&path);
+    let table = Utf8::view("phonetic");
+    let two = units(&[("wu0", "天"), ("fu4", "空")]);
+    let call = |block: bool, options: i32| {
+        let mut before = 9;
+        let work = if block { lime_phrase_block } else { lime_phrase_add };
+        (unsafe { work(file, table, two.as_ptr(), 2, options, -1, &mut before) }.code, before)
+    };
+    // Android: no new table
+    assert_eq!((call(true, 0), call(true, 0)), ((0, 0), (0, 2)));
+    assert_eq!(rows(&db, "SELECT customorder FROM ngram WHERE word='天空'"), ["-2"]);
+    assert_eq!((call(false, 1), call(false, 1)), ((0, 2), (0, 1)));
+    assert_eq!(rows(&db, "SELECT context='',userscore,customorder FROM ngram WHERE word='天空' ORDER BY context"), ["1|1|~", "0|0|-1"]);
+    assert_eq!(rows(&db, "SELECT count(*) FROM sqlite_master WHERE name LIKE 'learn%'"), ["0"]);
+    // The keyboard
+    assert_eq!((call(true, 2), call(false, 3)), ((0, 1), (0, 2)));
+    assert_eq!(rows(&db, "SELECT number,kind,word,uses,generation FROM learn_waiting ORDER BY number"),
+        ["1|3|天空|0|-1", "2|2|天空|0|-1", "3|1|天空|1|-1"]);
+    // The app
+    assert_eq!((call(true, 4), call(false, 4)), ((0, 1), (0, 2)));
+    assert_eq!(rows(&db, "SELECT word,revision FROM learn_changed"), ["天空|2"]);
+    // Wrong options change nothing.
+    let before = rows(&db, "ngram");
+    for (block, options) in [(true, 1), (true, 3), (true, 6), (false, 6), (false, 8), (true, 8), (false, -1)] {
+        assert_eq!(call(block, options), (18, 9), "{block} {options}");
+    }
+    for options in [2, 4] {
+        assert_eq!(unsafe { lime_phrase_remove(file, table, two.as_ptr(), 2, options, -1, std::ptr::null_mut()) }.code, 18);
+    }
+    assert_eq!(rows(&db, "ngram"), before);
 }

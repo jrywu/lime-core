@@ -7,7 +7,7 @@ fn found(text: &str, keys: usize) -> Found {
 /// Pick a text that takes these keys, and confirm it.
 fn pick(typing: &mut Typing, text: &str, keys: usize) -> usize {
     let revision = typing.revision();
-    typing.show(revision, 7, vec![found(text, keys)]).unwrap();
+    typing.show(revision, 7, 0, vec![found(text, keys)]).unwrap();
     let edit = typing.pick(revision, 7, 0).unwrap();
     typing.confirm(edit.action, true).unwrap();
     edit.keys
@@ -24,7 +24,7 @@ fn learned(typing: &Typing) -> Vec<Option<String>> {
 
 #[test]
 fn a_pick_takes_its_keys_and_the_last_pick_ends_the_phrase() {
-    let mut typing = Typing::new(true);
+    let mut typing = Typing::new(true, 0);
     for key in ["s", "u", "c", "l"] {
         typing.key(key).unwrap();
     }
@@ -44,7 +44,7 @@ fn a_pick_takes_its_keys_and_the_last_pick_ends_the_phrase() {
 fn an_early_end_keeps_two_picks_and_drops_one() {
     for with_backspace in [false, true] {
         for (texts, expected) in [(&["天"][..], vec![]), (&["天", "氣"], vec![Some("天氣".to_string())])] {
-            let mut typing = Typing::new(true);
+            let mut typing = Typing::new(true, 0);
             typing.key("wu0fu4c").unwrap();
             for text in texts {
                 pick(&mut typing, text, 3);
@@ -67,9 +67,9 @@ fn an_early_end_keeps_two_picks_and_drops_one() {
 
 #[test]
 fn an_old_list_gives_no_pick() {
-    let mut typing = Typing::new(true);
+    let mut typing = Typing::new(true, 0);
     let first = typing.key("su").unwrap();
-    typing.show(first, 7, vec![found("你", 2)]).unwrap();
+    typing.show(first, 7, 0, vec![found("你", 2)]).unwrap();
     // Another table, a place without a result, and a list of an earlier key
     assert_eq!(typing.pick(first, 8, 0), Err(Refusal::Outdated));
     assert_eq!(typing.pick(first, 7, 1), Err(Refusal::Unknown));
@@ -77,7 +77,7 @@ fn an_old_list_gives_no_pick() {
     assert_eq!(typing.pick(first, 7, 0), Err(Refusal::Outdated));
     assert_eq!(typing.pick(second, 7, 0), Err(Refusal::Outdated));
     // The user typed during this search.
-    assert_eq!(typing.show(first, 7, vec![]), Err(Refusal::Outdated));
+    assert_eq!(typing.show(first, 7, 0, vec![]), Err(Refusal::Outdated));
     // The same keys again are also another revision.
     assert_ne!(typing.backspace().unwrap(), first);
     assert_eq!(typing.keys(), "su");
@@ -85,9 +85,9 @@ fn an_old_list_gives_no_pick() {
 
 #[test]
 fn a_pick_changes_nothing_before_the_confirmation() {
-    let mut typing = Typing::new(true);
+    let mut typing = Typing::new(true, 0);
     let revision = typing.key("sucl").unwrap();
-    typing.show(revision, 7, vec![found("你", 2)]).unwrap();
+    typing.show(revision, 7, 0, vec![found("你", 2)]).unwrap();
     let edit = typing.pick(revision, 7, 0).unwrap();
     assert_eq!((edit.keys, edit.rest, typing.keys()), (2, 2, "sucl"));
     // Another call must wait.
@@ -103,7 +103,7 @@ fn a_pick_changes_nothing_before_the_confirmation() {
     assert_eq!(typing.keys(), "cl");
     // The end of the input also drops a pick that waits.
     let revision = typing.revision();
-    typing.show(revision, 7, vec![found("好", 2)]).unwrap();
+    typing.show(revision, 7, 0, vec![found("好", 2)]).unwrap();
     let edit = typing.pick(revision, 7, 0).unwrap();
     typing.end();
     assert_eq!(typing.confirm(edit.action, true), Err(Refusal::Unknown));
@@ -113,13 +113,13 @@ fn a_pick_changes_nothing_before_the_confirmation() {
 #[test]
 fn a_space_after_a_pick_goes_with_it() {
     for (phonetic, rest) in [(true, "cl"), (false, " cl")] {
-        let mut typing = Typing::new(phonetic);
+        let mut typing = Typing::new(phonetic, 0);
         typing.key("su cl").unwrap();
         assert_eq!(pick(&mut typing, "你", 2), 5 - rest.len());
         assert_eq!(typing.keys(), rest);
     }
     // The Space can be the last key.
-    let mut typing = Typing::new(true);
+    let mut typing = Typing::new(true, 0);
     typing.key("su3 ").unwrap();
     pick(&mut typing, "你", 3);
     assert_eq!((typing.keys(), typing.ended().count()), ("", 1));
@@ -128,7 +128,7 @@ fn a_space_after_a_pick_goes_with_it() {
 #[test]
 fn learning_has_a_limit_for_the_characters() {
     for (texts, expected) in [(&["天氣", "很好"][..], true), (&["天氣", "很", "好嗎"], false), (&["𠮷", "野", "家", "好"], true)] {
-        let mut typing = Typing::new(false);
+        let mut typing = Typing::new(false, 0);
         typing.key(&"a".repeat(texts.len())).unwrap();
         for text in texts {
             pick(&mut typing, text, 1);
@@ -140,7 +140,7 @@ fn learning_has_a_limit_for_the_characters() {
 
 #[test]
 fn the_ended_phrases_have_a_limit() {
-    let mut typing = Typing::new(false);
+    let mut typing = Typing::new(false, 0);
     for i in 0..WAITING + 3 {
         typing.key(&"a".repeat(i + 1)).unwrap();
         pick(&mut typing, "天", i + 1);

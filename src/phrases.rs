@@ -154,13 +154,15 @@ fn start(key: &str) -> Option<&str> {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Change {
+    /// Only DIME uses it. LIME adds a phrase with `learn::Change`.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Add,
     Remove,
 }
 
 /// The option of a change: also count one use of the phrase, or take this use back. The value is a part of the
 /// C interface.
-const COUNT_USE: i32 = 1;
+pub(crate) const COUNT_USE: i32 = 1;
 
 #[derive(Debug, PartialEq)]
 pub struct Phrase {
@@ -178,7 +180,7 @@ pub struct Listed {
 }
 
 /// The same characters as in the graph.
-fn ideograph(ch: char) -> bool {
+pub(crate) fn ideograph(ch: char) -> bool {
     matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
 }
 
@@ -261,6 +263,12 @@ impl Phrase {
         (!word.is_empty() && !contexts.is_empty()).then_some(Self { contexts, word })
     }
 
+    /// The context and the text of a new phrase
+    #[cfg(feature = "backup")]
+    pub fn row(&self) -> (&[u16], &[u16]) {
+        (&self.contexts[0], &self.word)
+    }
+
     pub fn state(&self, db: &mut Connection) -> Result<State> {
         Ok(self.find(db)?.1)
     }
@@ -334,7 +342,7 @@ impl Phrase {
     }
 }
 
-fn state(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> {
+pub(crate) fn state(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> {
     let mut stmt = db.query(
         c"SELECT customorder>0 OR customorder IN (-1,-3) FROM ngram WHERE context=? AND word=? AND customorder<>0",
         &[context, word],

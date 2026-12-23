@@ -38,7 +38,8 @@ mod ld;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod ld_ffi;
 #[cfg(all(feature = "backup", feature = "continuous"))]
-#[cfg_attr(not(test), allow(dead_code))] // The learning will read the ended phrases.
+mod learn_ffi;
+#[cfg(all(feature = "backup", feature = "continuous"))]
 mod typing;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
@@ -50,6 +51,9 @@ mod failure;
 mod files;
 #[cfg(all(test, any(windows, feature = "backup")))]
 mod fixture;
+#[cfg(feature = "backup")]
+#[cfg_attr(not(feature = "continuous"), allow(dead_code))] // The functions of learn_ffi.rs need the session.
+mod learn;
 #[cfg(feature = "backup")]
 mod lime_files;
 #[cfg(windows)]

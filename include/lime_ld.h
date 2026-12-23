@@ -4,7 +4,8 @@
 
 /* The 連打 search for LIME on Android and iOS: the user types the codes of several characters without an end key, and the
  * language model ranks the results. The library contains these functions only with the Cargo features "backup" and
- * "continuous". This header is plain C. The search reads only. It learns nothing.
+ * "continuous". This header is plain C. These functions write no file.
+ * lime_learn.h has the learning.
  *
  * Three sources:
  * - The language model. lime-core opens this file. It can be in a folder without write access. SQLite opens it with
@@ -138,7 +139,7 @@ LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, voi
 
 /* The typing session. lime-core keeps the typed keys, the picks of the open phrase, and the list. LIME calls these functions
  * for each key and each pick, or it uses only lime_ld_search and keeps the keys itself. It must not mix the two ways in one
- * input. These functions write nothing.
+ * input. These functions write nothing. The session keeps the last 64 phrases that ended for lime_ld_finish of lime_learn.h.
  *
  * - The functions for a key and a pick never wait for a search, so the thread of the keyboard can call them. Call
  *   lime_ld_results in another thread if a search must not stop the keyboard. Call the functions for the keys and the picks
@@ -196,8 +197,9 @@ LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t 
  * stays. */
 LimeResult lime_ld_end_input(LimeLd *session);
 
-/* Close the session and its files. After the return, another function can use the learning file. Null has no effect. */
-LimeResult lime_ld_close(LimeLd *session);
+/* Close the session and its files. After the return, another function can use the learning file. Null has no effect.
+ * Call lime_ld_finish of lime_learn.h before it. `dropped` gets the number of phrases that nobody took. It can be null. */
+LimeResult lime_ld_close(LimeLd *session, size_t *dropped);
 
 #ifdef __cplusplus
 }

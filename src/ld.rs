@@ -53,6 +53,11 @@ fn scan(db: &mut Connection, context: &[u16], head: &[u16]) -> Result<Rows> {
     Ok(rows)
 }
 
+/// The model has this phrase.
+pub fn in_model(model: &mut Connection, word: &[u16]) -> Result<bool> {
+    Ok(exact(model, word)?.is_some_and(|entry| entry.base > -100.0))
+}
+
 /// One row from the two files. The model has the score, and the larger number of uses counts.
 fn combined(model: Entry, learned: Entry) -> Entry {
     Entry {
@@ -134,6 +139,10 @@ impl Files {
         drop(stmt);
         (self.version, self.added, self.blocked) = (version, added, blocked);
         Ok(())
+    }
+
+    fn read_generation(&mut self) -> Result<i32> {
+        self.learning.as_mut().map_or(Ok(-1), common::generation)
     }
 
     fn end(&mut self) {
@@ -297,6 +306,16 @@ impl Session {
             options,
             table: 0,
         })
+    }
+
+    /// The generation in the last search
+    pub fn searched_generation(&self) -> i32 {
+        self.files.version[1]
+    }
+
+    /// The generation of the learning file, or -1 without a file
+    pub fn generation(&mut self) -> Result<i32> {
+        self.files.read_generation()
     }
 
     /// `table` is another number after each change of the table.

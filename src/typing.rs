@@ -2,8 +2,8 @@
 //! docs/LIME_CORE_LD_QP.md, section 3, has the rules. This module writes nothing and does not search.
 //! ld_ffi.rs gives it a lock of its own, so a key never waits for a search.
 use crate::codes::Word;
-use crate::ld::Found;
-use std::collections::VecDeque;
+use crate::ld::{Found, LEARNED, MODEL, TABLE};
+use std::collections::{HashSet, VecDeque};
 
 /// Learning keeps a phrase with this number of characters at most.
 pub const LONGEST_LEARNED: usize = 4;
@@ -30,10 +30,27 @@ pub struct Phrase(pub Vec<Part>);
 
 impl Phrase {
     /// The text that learning can save as a new phrase
+    #[cfg(test)]
     pub fn learned(&self) -> Option<Word> {
         let text: Word = self.0.iter().flat_map(|part| part.text.iter().copied()).collect();
         let count = char::decode_utf16(text.iter().copied()).count();
         (self.0.len() > 1 && count <= LONGEST_LEARNED).then_some(text)
+    }
+}
+
+/// A phrase that ended, for the learning
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ended {
+    pub phrase: Phrase,
+    /// The generation of the learning file at this time
+    pub generation: i32,
+    /// A list of this input had the complete text from the table, the model, or the learning file.
+    pub known: bool,
+}
+
+impl Ended {
+    pub fn text(&self) -> Word {
+        self.phrase.0.iter().flat_map(|part| part.text.iter().copied()).collect()
     }
 }
 
@@ -73,13 +90,18 @@ pub struct Typing {
     revision: u64,
     list: Option<List>,
     waiting: Option<(Edit, Part)>,
-    ended: VecDeque<Phrase>,
+    ended: VecDeque<Ended>,
+    /// The number of ended phrases that had no place in `ended`
+    lost: usize,
+    /// The known phrases in the lists of this input
+    seen: HashSet<Word>,
+    generation: i32,
 }
 
 impl Typing {
-    pub fn new(phonetic: bool) -> Self {
+    pub fn new(phonetic: bool, generation: i32) -> Self {
         let (keys, open, ended) = (String::new(), Phrase::default(), VecDeque::new());
-        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended }
+        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), generation }
     }
 
     pub fn keys(&self) -> &str {
@@ -91,8 +113,18 @@ impl Typing {
     }
 
     /// The phrases that ended, the oldest one first
+    #[cfg(test)]
     pub fn ended(&self) -> impl Iterator<Item = &Phrase> {
-        self.ended.iter()
+        self.ended.iter().map(|one| &one.phrase)
+    }
+
+    /// Take the ended phrases and the number of lost ones.
+    pub fn take_ended(&mut self) -> (VecDeque<Ended>, usize) {
+        (std::mem::take(&mut self.ended), std::mem::take(&mut self.lost))
+    }
+
+    pub fn generation(&self) -> i32 {
+        self.generation
     }
 
     fn change(&mut self) -> u64 {
@@ -122,10 +154,14 @@ impl Typing {
     }
 
     /// Keep the list of a search. It is outdated if the user typed during the search.
-    pub fn show(&mut self, revision: u64, table: u64, results: Vec<Found>) -> Result<(), Refusal> {
+    /// `generation` belongs to the state of the learning file that the search used.
+    pub fn show(&mut self, revision: u64, table: u64, generation: i32, results: Vec<Found>) -> Result<(), Refusal> {
         if revision != self.revision {
             return Err(Refusal::Outdated);
         }
+        self.generation = generation;
+        let known = results.iter().filter(|one| one.source & (TABLE | MODEL | LEARNED) != 0);
+        self.seen.extend(known.map(|one| &one.text).filter(|text| (2..=2 * LONGEST_LEARNED).contains(&text.len())).cloned());
         self.list = Some(List { revision, table, results });
         Ok(())
     }
@@ -171,8 +207,14 @@ impl Typing {
         if phrase.0.len() >= if early { EARLY_PICKS } else { 1 } {
             if self.ended.len() == WAITING {
                 self.ended.pop_front();
+                self.lost += 1;
             }
-            self.ended.push_back(phrase);
+            let mut one = Ended { phrase, generation: self.generation, known: false };
+            one.known = self.seen.contains(&one.text());
+            self.ended.push_back(one);
+        }
+        if self.keys.is_empty() {
+            self.seen.clear();
         }
     }
 }

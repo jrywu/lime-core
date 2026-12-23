@@ -61,6 +61,16 @@ impl Case {
         rows.into_iter().flatten().map(|row| text(&row[2])).collect()
     }
 
+    /// The related pairs that LIME writes, with their scores
+    pub fn related(&self) -> Vec<(String, String, i64)> {
+        let rows = self.0["expect"]["android"]["writes"]["related"].as_array().unwrap();
+        rows.iter().map(|r| (text(&r[0]), text(&r[1]), r[2].as_i64().unwrap())).collect()
+    }
+
+    pub fn setting(&self, name: &str) -> Option<bool> {
+        self.0["settings"][name].as_bool()
+    }
+
     /// The expected result of a step. A proposed result of the case has priority over Android.
     pub fn expected(&self, step: usize, field: &str) -> Value {
         let proposed = &self.0["proposed"];

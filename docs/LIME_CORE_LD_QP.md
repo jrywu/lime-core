@@ -1309,7 +1309,7 @@ Necessary tests: profiles with the versions 1, 2, 3, and 105, each with learning
 
 ## 15. The parts for LIME: session, learning, and 快拼
 
-Section 7 has the first proposal. This section replaces it for LIME. Part 1 is built. Parts 2 and 3 are a design.
+Section 7 has the first proposal. This section replaces it for LIME. Parts 1 and 2 are built. Part 3 is a design.
 
 ### 15.1 Part 1: the typing session
 
@@ -1329,7 +1329,7 @@ Section 7 has the first proposal. This section replaces it for LIME. Part 1 is b
 
 ### 15.2 Part 2: learning
 
-LIME reviewed this design on 2026-12-24. The text has its answers.
+`src/learn.rs` has the learning, and [lime_learn.h](../include/lime_learn.h) describes the functions. LIME reviewed this design on 2026-12-24. The text has its answers.
 
 **What lime-core learns.** lime-core writes only `learning.db`. LIME writes the scores of characters and the related pairs in `lime.db`.
 
@@ -1366,12 +1366,20 @@ void       lime_learn_free(LimeLearnBatch *batch);
 LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
 /* iOS: merge a snapshot of the file of the app into the file of the keyboard. It has the same limit. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
+/* Remove all learning from the live file. */
+LimeResult lime_learning_reset(LimeUtf8 learning);
+/* Restore: prepare the copy before it replaces the live file. */
+LimeResult lime_learning_restored(LimeUtf8 copy, LimeUtf8 live);
+/* In lime_phrases.h: a removal by the user that stays. The options LIME_PHRASE_KEYBOARD and LIME_PHRASE_APP of this function
+ * and of lime_phrase_add tell which file of iOS it is. */
+LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+                             int32_t options, int32_t generation, int32_t *before);
 ```
 
 - `lime_ld_close` returns the number of phrases that nobody took. LIME calls `lime_ld_finish` before it.
 - After an error, nothing of the batch is in the file. A batch that is in the file has no effect in a second call.
 
-**When a batch is old.** Only a restore and a reset change the generation. Then the batch and the waiting entries from before are dropped. The import of a table, `lime_convert_files`, and `lime_learning_update` keep the generation, the waiting entries, the name, and the counter. No function of lime-core for LIME changes the generation today. Part 2 must add this: a function for the reset, and an option of the restore.
+**When a batch is old.** Only a restore and a reset change the generation. Then the batch and the waiting entries from before are dropped. The import of a table, `lime_convert_files`, and `lime_learning_update` keep the generation, the waiting entries, the name, and the counter. `lime_learning_reset` and `lime_learning_restored` make the new generation. It is larger than the generation of both files.
 
 ### 15.3 iOS: two learning files
 
@@ -1383,14 +1391,23 @@ The keyboard writes to its own `learning.db`. The app has another one. The keybo
 |---|---|
 | `lime_core`, key `learning_name` | The random name of this file. A new file, and a copy of another file, get a new name. |
 | `lime_core`, key `learning_counter` | The number of the last entry. It grows in the same transaction as the entry, so it does not start again if all entries are gone. |
+| `lime_core`, key `learning_revision` | App only: the last revision |
+| `lime_core`, key `learning_sent` | Keyboard only, during a transfer: the last number that it sends |
+| `lime_core`, key `learning_joined` | Keyboard only: the number of entries after the last join |
+| `lime_core`, keys `learning_taking*`, `learning_taken` | Keyboard only: the place in the present merge, and the hash of the last complete copy |
 | `lime_core`, key `learning_app` | Keyboard only: the generation and the revision of the app that the keyboard saw last |
-| `learn_waiting` | Keyboard only: number, run, kind, phrase, uses, revision of the app |
-| `learn_taken` | App only: for each run, the last number that the app has |
+| `learn_waiting` | Keyboard only: number, run, kind, phrase, uses, and the generation and the revision of the app |
+| `learn_taken` | App only: for each run, the last number that the app has, and the order of the runs |
 | `learn_changed` | App only: each phrase that the user added or removed in the app, with its revision. The revision is a counter that grows with each such change. |
+| `learn_files` | App only: for each keyboard, the place of the first transfer, or that it is complete |
 
 These are new tables. An older version of lime-core and `DIME.dll` ignore them. They are made only in the files of LIME on iOS, at the first use. So the files and the behavior of DIME do not change.
 
-**A run.** Each process of the keyboard makes a random number at its start. Each entry has this number, and the app stores the last number for each run. This replaces the rule that compares the counter with the number of the app (question 4a of LIME). That rule has a gap. Example: the app knows 120, and a phone is restored to 100. The keyboard then learns 25 new phrases before the first transfer. Its counter is 125, so the comparison sees no problem, and the app skips the new entries 101 to 120. With runs, the new entries are from another run, and the app takes all of them. The old entries up to 100 are from a known run, and the app skips the ones that it has. The app keeps the newest 2,000 runs.
+**A run.** Each process of the keyboard makes a random number at its start. Each entry has this number, and the app stores the last number for each run. This replaces the rule that compares the counter with the number of the app (question 4a of LIME). That rule has a gap. Example: the app knows 120, and a phone is restored to 100. The keyboard then learns 25 new phrases before the first transfer. Its counter is 125, so the comparison sees no problem, and the app skips the new entries 101 to 120. With runs, the new entries are from another run, and the app takes all of them. The old entries up to 100 are from a known run, and the app skips the ones that it has.
+
+**The limit of the runs.** The app keeps the 2,000 runs that sent entries last. If it does not know the run of an entry, it counts the entry. So an entry that waited for a long time is never lost. The cost is a double count in one rare case: the app has an entry, the keyboard still has it too, and 2,000 other runs sent entries between. This needs an old copy of the file of the keyboard, for example a restored phone. In normal use, the keyboard removes its entries in the same call.
+
+A second rare case is also a restored phone. The restored file has more than 10,000 entries that the app has already, and the user types before the first transfer. The join gives these old uses the present run, so the app counts them again.
 
 **Kinds of entries**
 
@@ -1398,7 +1415,7 @@ These are new tables. An older version of lime-core and `DIME.dll` ignore them. 
 |---|---|
 | Use | Uses + the number of the entry. A blocked phrase stays blocked, and nothing is added. |
 | Add | The phrase gets the mark of the user, and it is not blocked. |
-| Remove | The phrase is blocked. |
+| Remove | The phrase is blocked. Its number of uses stays in the row. |
 
 - "Add" and "remove" have the revision of the app that the keyboard saw last. If `learn_changed` has a later revision for this phrase, the change in the app is newer, and the entry has no effect.
 - "Use" needs no revision. Thus a phrase that the user removed in the app stays blocked when an older use arrives.
@@ -1429,7 +1446,7 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 - If the snapshot has another generation, a restore or a reset came first. The keyboard then removes its learned rows and all waiting entries of the old generation, and takes the snapshot. A stop between two transactions starts this work again, because the new generation is saved in the last transaction. An entry that the user learns during this work has the new generation and stays.
 - Both functions work beside an open session. The next search sees the change.
 
-**10,000 waiting entries.** Without Full Access, the entries wait. If there are more than 10,000, `lime_learn_apply` joins the uses of each phrase in one transaction.
+**10,000 waiting entries.** Without Full Access, the entries wait. If there are more than 10,000, `lime_learn_apply` joins the uses of each phrase in one transaction. With many different phrases, the list stays long. The next join then comes only when the list is two times as long as after the last join.
 
 - The joined entry gets a new, higher number and the present run. Its sum has only entries of one generation.
 - Uses from before a removal or an addition of the same phrase are not joined with uses after it. The order of these entries stays.
@@ -1438,7 +1455,7 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 
 **Memory.** Each function reads the rows one by one. The limit for the test is 10,000 rows without a list of all rows in memory.
 
-**Two processes.** The counter and the entry are in one write transaction, so two keyboards on an iPad never use the same number. If iOS stops one process during a write, the other one gets `LIME_DATABASE_BUSY` after 0.1 seconds and keeps its batch.
+**Two processes.** Two keyboards on an iPad have different runs. The counter and the entry are in one write transaction, so two keyboards on an iPad never use the same number. If iOS stops one process during a write, the other one gets `LIME_DATABASE_BUSY` after 0.1 seconds and keeps its batch.
 
 ### 15.4 Tests for part 2
 
@@ -1453,6 +1470,12 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 - A busy file: the result comes soon, and the second try counts one time
 - The memory with 10,000 rows
 - The 25 learning cases of LIME, and the four examples of separate inputs
+- An entry of a run that the app forgot
+- The file functions, which must keep the entries, the name, the counter, and the generation
+
+All of these are in `src/learn/tests.rs`, `src/learn_ffi/tests.rs`, and `src/lime_files/tests.rs`. The library of version 0.3.0 also ran one time with a file that has the new tables. It kept them.
+
+In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs a code for each character, and the table of these cases does not have it. The learning file needs no code. The cases are `learn-second-word-lookup-fails`, `learn-second-word-empty-code`, `learn-first-word-lookup-fails`, `learn-first-word-empty-code`, `learn-single-second-empty-code`, `learn-single-first-empty-code`, and `learn-unknown-first-character-skips-rest`.
 
 ### 15.5 Part 3: 快拼 for the phonetic table
 

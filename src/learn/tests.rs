@@ -1,0 +1,621 @@
+﻿//! The learning file, and the exchange between the keyboard and the app. A stop is an error at each step: before a commit it
+//! rolls back, and after a commit it leaves the later work undone, as a stopped process does.
+use super::*;
+use crate::fixture::{Fixture, rows as read};
+use std::cell::RefCell;
+use std::process::Command;
+use std::time::Instant;
+
+type Hook = Box<dyn FnMut(&str) -> Result<()>>;
+
+thread_local! {
+    static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    static RUN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+const STOP: i32 = 9999;
+
+pub fn step(name: &str) -> Result<()> {
+    let Some(mut hook) = HOOK.take() else { return Ok(()) };
+    let result = hook(name);
+    HOOK.replace(Some(hook));
+    result
+}
+
+pub fn pretended_run() -> Option<String> {
+    RUN.with_borrow(Clone::clone)
+}
+
+/// The next work is from another process.
+fn process(name: &str) {
+    RUN.replace(Some(name.into()));
+}
+
+fn hooked<T>(hook: impl FnMut(&str) -> Result<()> + 'static, work: impl FnOnce() -> T) -> T {
+    HOOK.replace(Some(Box::new(hook)));
+    let result = work();
+    HOOK.take();
+    result
+}
+
+fn file(folder: &Fixture, name: &str) -> String {
+    let path = folder.path(name);
+    let mut db = Connection::create(&path).unwrap();
+    db.write(common::create_learning).unwrap();
+    path
+}
+
+fn open_file(path: &str) -> Connection {
+    Connection::open(path, false).unwrap()
+}
+
+fn sql(path: &str, text: &str) {
+    run(&open_file(path), text).unwrap();
+}
+
+fn number(path: &str, text: &str) -> i32 {
+    count(&open_file(path), text).unwrap()
+}
+
+/// The learned rows: context, word, uses, and mark
+fn state(path: &str) -> Vec<String> {
+    read(&open_file(path), "SELECT context,word,userscore,customorder FROM ngram ORDER BY context,word")
+}
+
+fn uses(path: &str, word: &str) -> i32 {
+    number(path, &format!("SELECT coalesce((SELECT userscore FROM ngram WHERE context='' AND word='{word}'),0)"))
+}
+
+fn blocks(path: &str, word: &str) -> bool {
+    blocked(&mut open_file(path), &wide(word)).unwrap()
+}
+
+fn try_learn(path: &str, words: &[&str]) -> Result<bool> {
+    let generation = common::generation(&mut open_file(path))?;
+    let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true }).collect();
+    apply(path, &uses, true, |_| Ok(false))
+}
+
+fn learn(path: &str, words: &[&str]) {
+    assert_eq!(try_learn(path, words), Ok(true));
+}
+
+fn change(path: &str, word: &str, block: bool, side: Side) {
+    let context = wide(format!("@{word}"));
+    let change = Change { context: &context, word: &wide(word), block, count_use: false, side, generation: -1 };
+    change.write(&mut open_file(path)).unwrap();
+}
+
+fn all(mut work: impl FnMut() -> Result<bool>) -> Result<()> {
+    while work()? {}
+    Ok(())
+}
+
+fn send(keyboard: &str, app: &str) {
+    all(|| transfer(keyboard, app)).unwrap();
+}
+
+/// The app writes a copy, and the keyboard merges it.
+fn bring(folder: &Fixture, app: &str, keyboard: &str) {
+    let copy = folder.path("copy.db");
+    std::fs::copy(app, &copy).unwrap();
+    all(|| take(&copy, keyboard)).unwrap();
+}
+
+/// Different phrases for the tests with many rows
+fn word(i: usize) -> String {
+    let digit = |i: usize| char::from_u32(0x4e00 + i as u32).unwrap();
+    [digit(i / 100), digit(500 + i % 100)].iter().collect()
+}
+
+/// Stop the work at each step one time. After the stop, `work` runs again to its end. The result must be the same as
+/// without a stop.
+fn stop_everywhere(prepare: impl Fn(&Fixture) -> Vec<String>, work: impl Fn(&Fixture, &[String]) -> Result<()>) -> Vec<String> {
+    let mut wanted = None;
+    let mut names = Vec::new();
+    for at in 0.. {
+        let folder = Fixture::new();
+        let files = prepare(&folder);
+        let mut left = at;
+        let (sender, stopped) = std::sync::mpsc::channel();
+        let first = hooked(
+            move |name| {
+                left -= 1;
+                if left == 0 {
+                    sender.send(name.to_string()).unwrap();
+                    return Err(STOP);
+                }
+                Ok(())
+            },
+            || if at == 0 { Ok(()) } else { work(&folder, &files) },
+        );
+        if at > 0 {
+            match stopped.try_recv() {
+                Ok(name) => names.push(name),
+                // The work has no more steps.
+                Err(_) => break,
+            }
+            assert_eq!(first, Err(STOP));
+        }
+        // The next process continues.
+        process("next");
+        assert_eq!(work(&folder, &files), Ok(()));
+        let result: Vec<_> = files.iter().map(|path| state(path)).collect();
+        assert_eq!(&result, wanted.get_or_insert(result.clone()), "stop {at}: {:?}", names.last());
+    }
+    names
+}
+
+#[test]
+fn a_batch_counts_each_use_one_time() {
+    let folder = Fixture::new();
+    let path = file(&folder, "learning.db");
+    sql(&path, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1),('','匯入',7)");
+    let one = |word: &str, known| Use { word: wide(word), generation: 0, known };
+    // The option "only known": the learning file or the model has the phrase.
+    let list = ["新的", "加入", "匯入", "模型", "移除"].map(|word| one(word, false));
+    assert_eq!(apply(&path, &list, false, |word| Ok(word == wide("模型"))), Ok(true));
+    assert_eq!(["新的", "加入", "匯入", "模型", "移除"].map(|word| uses(&path, word)), [0, 1, 1, 1, 0]);
+    // A blocked phrase stays blocked.
+    assert_eq!(apply(&path, &[one("新的", true), one("新的", true), one("移除", true)], false, |_| Ok(false)), Ok(true));
+    assert_eq!((uses(&path, "新的"), uses(&path, "移除"), blocks(&path, "移除")), (2, 0, true));
+    // Without the other file, the learning file has no new table.
+    assert_eq!(number(&path, "SELECT count(*) FROM sqlite_master WHERE type='table'"), 2);
+    // A restore came between the input and the write.
+    let old = Use { generation: 4, ..one("新的", true) };
+    assert_eq!(apply(&path, &[old.clone()], false, |_| Ok(false)), Ok(false));
+    assert_eq!(apply(&path, &[old, one("新的", true)], false, |_| Ok(false)), Ok(true));
+    assert_eq!((uses(&path, "新的"), apply(&path, &[], false, |_| Ok(false))), (3, Ok(true)));
+}
+
+#[test]
+fn only_two_to_four_chinese_characters_are_learned() {
+    for (text, good) in [
+        ("天氣", true), ("天氣你好", true), ("𠮷好", true), ("天", false), ("天氣你好嗎", false), ("天a", false), ("天，", false),
+        ("天😀", false), ("", false), ("天 氣", false), ("ㄋㄧ", false),
+    ] {
+        assert_eq!(learnable(&wide(text)), good, "{text}");
+    }
+    assert!(!learnable(&[0x5929, 0xd842]));
+}
+
+#[test]
+fn a_busy_file_gives_an_error_soon_and_the_second_try_counts_one_time() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["天氣"]);
+    let expect = |busy: &str, work: &dyn Fn() -> Result<bool>, wanted: Result<bool>| {
+        let other = open_file(busy);
+        other.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
+        let start = Instant::now();
+        assert_eq!(work().map_err(|error| error & 255), Err(5), "{busy}");
+        assert!(start.elapsed().as_secs() < 2);
+        other.execute(c"ROLLBACK", &[]).unwrap();
+        assert_eq!(work(), wanted);
+    };
+    expect(&keyboard, &|| try_learn(&keyboard, &["天氣"]), Ok(true));
+    assert_eq!(uses(&keyboard, "天氣"), 2);
+    // The first part sends the rows, and the second one the entries.
+    expect(&app, &|| transfer(&keyboard, &app), Ok(false));
+    learn(&keyboard, &["天氣"]);
+    expect(&app, &|| transfer(&keyboard, &app), Ok(false));
+    learn(&keyboard, &["天氣"]);
+    expect(&keyboard, &|| transfer(&keyboard, &app), Ok(false));
+    assert_eq!((uses(&app, "天氣"), number(&keyboard, "SELECT count(*) FROM learn_waiting")), (4, 0));
+    let copy = folder.path("copy.db");
+    std::fs::copy(&app, &copy).unwrap();
+    expect(&keyboard, &|| take(&copy, &keyboard), Ok(false));
+}
+
+/// More than one part of rows and of entries, all kinds, and two runs
+fn busy_keyboard(folder: &Fixture) -> Vec<String> {
+    let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+    let many = (0..PART + 20).map(|i| format!("('','{}',3)", word(i))).collect::<Vec<_>>().join(",");
+    sql(&keyboard, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many},('天','氣好',5)"));
+    process("one");
+    let words: Vec<_> = (0..PART - 10).map(word).collect();
+    learn(&keyboard, &words.iter().map(String::as_str).collect::<Vec<_>>());
+    change(&keyboard, "加入", false, Side::Keyboard);
+    process("two");
+    learn(&keyboard, &["加入", "天氣"]);
+    change(&keyboard, "天氣", true, Side::Keyboard);
+    learn(&keyboard, &words[..30].iter().map(String::as_str).collect::<Vec<_>>());
+    vec![keyboard, app]
+}
+
+#[test]
+fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
+    let names = stop_everywhere(busy_keyboard, |_, files| all(|| transfer(&files[0], &files[1])));
+    for name in ["named", "rows", "rows sent", "mark", "marked", "receive", "received", "remove", "removed"] {
+        assert!(names.iter().filter(|found| *found == name).count() > 1, "{name}: {names:?}");
+    }
+    let folder = Fixture::new();
+    let files = busy_keyboard(&folder);
+    let own = state(&files[0]);
+    send(&files[0], &files[1]);
+    // Both files have the same learning now.
+    assert_eq!((state(&files[0]), state(&files[1])), (own.clone(), own));
+    assert_eq!((uses(&files[1], &word(0)), uses(&files[1], &word(PART - 11)), uses(&files[1], &word(PART))), (5, 4, 3));
+    assert!(blocks(&files[1], "天氣") && !blocks(&files[1], "加入"));
+}
+
+/// The app has other learning, and the keyboard has entries that the copy does not have.
+fn two_sides(folder: &Fixture, generation: i32) -> Vec<String> {
+    let files = busy_keyboard(folder);
+    let (keyboard, app) = (&files[0], &files[1]);
+    send(keyboard, app);
+    if generation > 0 {
+        reset(app).unwrap();
+        assert_eq!(number(app, "SELECT value FROM metadata WHERE key='generation'"), generation);
+    }
+    let many = (300..PART + 400).map(|i| format!("('','{}',9)", word(i))).collect::<Vec<_>>().join(",");
+    sql(app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many} ON CONFLICT DO UPDATE SET userscore=9"));
+    change(app, "天氣", false, Side::App);
+    change(app, "移除", true, Side::App);
+    std::fs::copy(app, folder.path("copy.db")).unwrap();
+    process("three");
+    if generation == 0 {
+        learn(keyboard, &[&word(300), &word(0), "新詞"]);
+        change(keyboard, "移除", false, Side::Keyboard);
+    }
+    files
+}
+
+#[test]
+fn a_stop_while_the_keyboard_takes_a_copy_changes_nothing_in_the_result() {
+    for generation in [0, 1] {
+        let work = |folder: &Fixture, files: &[String]| all(|| take(&folder.path("copy.db"), &files[0]));
+        let names = stop_everywhere(|folder| two_sides(folder, generation), work);
+        assert!(names.iter().filter(|name| *name == "taken").count() > 1, "{names:?}");
+        let folder = Fixture::new();
+        let files = two_sides(&folder, generation);
+        let (keyboard, app) = (&files[0], &files[1]);
+        work(&folder, &files).unwrap();
+        if generation == 0 {
+            // The larger number, or the number of the app and the new use
+            assert_eq!((uses(keyboard, &word(300)), uses(keyboard, &word(0)), uses(keyboard, "新詞")), (10, 6, 1));
+            // The app added 天氣 again. The keyboard added 移除, but it did not see the removal in the app.
+            assert!(!blocks(keyboard, "天氣") && blocks(keyboard, "移除"));
+            send(keyboard, app);
+            assert_eq!((uses(app, &word(300)), uses(app, &word(0)), blocks(app, "移除")), (10, 6, true));
+        } else {
+            // The keyboard has exactly the learning of the app after its reset.
+            assert_eq!(state(keyboard), state(app));
+        }
+        // The same copy again is no work.
+        let before = std::fs::read(keyboard).unwrap();
+        assert_eq!(take(&folder.path("copy.db"), keyboard), Ok(false));
+        assert!(generation == 0 || std::fs::read(keyboard).unwrap() == before);
+    }
+}
+
+/// The user types between two parts of the merge.
+#[test]
+fn a_phrase_that_the_user_learns_during_a_merge_stays() {
+    for generation in [0, 1] {
+        let folder = Fixture::new();
+        let files = two_sides(&folder, generation);
+        let (keyboard, path) = (files[0].clone(), folder.path("copy.db"));
+        // These words are in the part of the merge that is done, in the next part, and in no part.
+        let words = [word(300), word(PART + 399), "剛學".to_string()];
+        let before = words.clone().map(|word| if generation == 0 { uses(&keyboard, &word).max(uses(&path, &word)) } else { uses(&path, &word) });
+        let own = i32::from(generation == 0);
+        let typed = words.clone();
+        let live = keyboard.clone();
+        let mut done = false;
+        hooked(
+            move |name| {
+                if name == "taken" && !std::mem::replace(&mut done, true) {
+                    HOOK.take();
+                    learn(&live, &typed.iter().map(String::as_str).collect::<Vec<_>>());
+                }
+                Ok(())
+            },
+            || all(|| take(&path, &keyboard)).unwrap(),
+        );
+        // word(300) has one more use that waited before.
+        assert_eq!(words.clone().map(|word| uses(&keyboard, &word)), [before[0] + 1 + if own == 1 && before[0] == 9 { 1 } else { 0 }, before[1] + 1, 1]);
+        send(&keyboard, &files[1]);
+        assert_eq!(words.map(|word| uses(&files[1], &word)), [before[0] + 1 + if own == 1 && before[0] == 9 { 1 } else { 0 }, before[1] + 1, 1]);
+    }
+}
+
+#[test]
+fn a_removal_and_a_use_in_each_order() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    // An older use of the keyboard arrives after the removal in the app.
+    learn(&keyboard, &["甲乙"]);
+    change(&app, "甲乙", true, Side::App);
+    send(&keyboard, &app);
+    assert!(blocks(&app, "甲乙") && uses(&app, "甲乙") == 0);
+    bring(&folder, &app, &keyboard);
+    assert!(blocks(&keyboard, "甲乙"));
+    // A newer use does not unblock it.
+    learn(&keyboard, &["甲乙"]);
+    send(&keyboard, &app);
+    assert!(blocks(&app, "甲乙") && uses(&app, "甲乙") == 0);
+    // The keyboard saw the removal, so its addition is newer.
+    change(&keyboard, "甲乙", false, Side::Keyboard);
+    bring(&folder, &app, &keyboard);
+    assert!(!blocks(&keyboard, "甲乙"), "the copy is older than the addition");
+    learn(&keyboard, &["甲乙"]);
+    send(&keyboard, &app);
+    assert_eq!((blocks(&app, "甲乙"), uses(&app, "甲乙")), (false, 1));
+
+    // A removal in the keyboard, with a use before it. Then the user adds the phrase in the app.
+    learn(&keyboard, &["丙丁"]);
+    change(&keyboard, "丙丁", true, Side::Keyboard);
+    change(&app, "丙丁", false, Side::App);
+    send(&keyboard, &app);
+    assert_eq!((blocks(&app, "丙丁"), uses(&app, "丙丁")), (false, 1));
+    bring(&folder, &app, &keyboard);
+    assert!(!blocks(&keyboard, "丙丁"));
+    // Without a later change in the app, the removal of the keyboard counts.
+    change(&keyboard, "丙丁", true, Side::Keyboard);
+    send(&keyboard, &app);
+    assert!(blocks(&app, "丙丁"));
+    // A phrase that the app does not have is no removal. The mark keeps the count, so the keyboard has the older use too.
+    sql(&app, "DELETE FROM ngram WHERE word='甲乙'");
+    bring(&folder, &app, &keyboard);
+    assert_eq!((blocks(&keyboard, "甲乙"), uses(&keyboard, "甲乙")), (false, 2));
+}
+
+/// The app has the entries up to 120, and a restored phone has the file of the keyboard with 100.
+#[test]
+fn a_restored_phone_sends_its_new_entries_and_no_old_one() {
+    for new in [0, 5, 25] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        send(&keyboard, &app);
+        process("before");
+        for _ in 0..100 {
+            learn(&keyboard, &["天氣"]);
+        }
+        let backup = folder.path("backup.db");
+        std::fs::copy(&keyboard, &backup).unwrap();
+        for _ in 0..20 {
+            learn(&keyboard, &["天氣"]);
+        }
+        send(&keyboard, &app);
+        assert_eq!(uses(&app, "天氣"), 120);
+        std::fs::copy(&backup, &keyboard).unwrap();
+        process("after");
+        for _ in 0..new {
+            learn(&keyboard, &["天氣"]);
+        }
+        send(&keyboard, &app);
+        assert_eq!(uses(&app, "天氣"), 120 + new);
+        bring(&folder, &app, &keyboard);
+        assert_eq!(uses(&keyboard, "天氣"), 120 + new);
+    }
+}
+
+/// The app forgets the oldest runs. Their entries count, so nothing is lost.
+#[test]
+fn an_entry_of_a_forgotten_run_counts() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    process("old");
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    let runs = (1..RUNS).map(|i| format!("('r{i}',1,{})", i + 1)).collect::<Vec<_>>().join(",");
+    sql(&app, &format!("INSERT INTO learn_taken VALUES{runs}"));
+    // This process did not end, and the app still knows it.
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    let known = |run: &str| number(&app, &format!("SELECT count(*) FROM learn_taken WHERE run='{run}'"));
+    assert_eq!((uses(&app, "天氣"), known("old"), known("r1")), (2, 1, 1));
+    process("new");
+    learn(&keyboard, &["天氣"]);
+    // The entry waits while many other runs come.
+    process("r1");
+    sql(&app, "DELETE FROM learn_taken WHERE run='r1'");
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    assert_eq!((uses(&app, "天氣"), number(&app, "SELECT count(*) FROM learn_taken")), (4, RUNS));
+}
+
+/// 10,000 entries are the limit. The sums stay, and the order of a removal stays.
+fn long_list(folder: &Fixture) -> Vec<String> {
+    let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+    send(&keyboard, &app);
+    process("one");
+    learn(&keyboard, &["甲乙", "天氣"]);
+    change(&keyboard, "甲乙", true, Side::Keyboard);
+    change(&keyboard, "甲乙", false, Side::Keyboard);
+    learn(&keyboard, &["甲乙", "甲乙"]);
+    let left = LONGEST_LIST - number(&keyboard, "SELECT count(*) FROM learn_waiting");
+    let words: Vec<_> = (0..left as usize).map(|i| word(i % 700)).collect();
+    learn(&keyboard, &words.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(number(&keyboard, "SELECT count(*) FROM learn_waiting"), LONGEST_LIST);
+    vec![keyboard, app]
+}
+
+#[test]
+fn a_list_of_ten_thousand_entries_is_joined() {
+    let names = stop_everywhere(long_list, |_, files| {
+        // The user types one more phrase if the first try did not write it.
+        process("two");
+        if number(&files[0], "SELECT count(*) FROM learn_waiting") == LONGEST_LIST && uses(&files[0], "天氣") == 1 {
+            learn_or_stop(&files[0], &["天氣"])?;
+        }
+        all(|| transfer(&files[0], &files[1]))
+    });
+    assert!(names.contains(&"apply".to_string()) && names.contains(&"received".to_string()), "{names:?}");
+    let folder = Fixture::new();
+    let files = long_list(&folder);
+    let (keyboard, app) = (&files[0], &files[1]);
+    let last = number(keyboard, "SELECT max(number) FROM learn_waiting");
+    process("two");
+    learn(keyboard, &["天氣"]);
+    // One entry for each phrase, and 甲乙 has a use, a removal, an addition, and two uses.
+    let db = open_file(keyboard);
+    assert_eq!(read(&db, "SELECT kind,uses FROM learn_waiting WHERE word='甲乙' ORDER BY number"), ["1|1", "3|0", "2|0", "1|2"]);
+    assert_eq!(read(&db, "SELECT count(*),count(DISTINCT run),max(run) FROM learn_waiting"), ["705|1|two"]);
+    assert_eq!(read(&db, &format!("SELECT min(number)>{last},total(uses) FROM learn_waiting")), [format!("1|{}.0", LONGEST_LIST - 1)]);
+    drop(db);
+    let own = state(keyboard);
+    send(keyboard, app);
+    // A removal is a mark. It keeps the count of the use before it, in both files.
+    assert_eq!((uses(app, "甲乙"), uses(app, "天氣")), (3, 2));
+    assert_eq!(state(app), own);
+}
+
+fn learn_or_stop(path: &str, words: &[&str]) -> Result<()> {
+    try_learn(path, words).map(|_| ())
+}
+
+/// The app has a part of the list, but the keyboard stopped before it removed this part. A join must not count it again.
+#[test]
+fn a_join_leaves_the_entries_that_the_app_can_have() {
+    let folder = Fixture::new();
+    let files = long_list(&folder);
+    let (keyboard, app) = (&files[0], &files[1]);
+    let stopped = hooked(|name| if name == "received" { Err(STOP) } else { Ok(()) }, || transfer(keyboard, app));
+    assert_eq!(stopped, Err(STOP));
+    assert_eq!((uses(app, "天氣"), number(keyboard, "SELECT count(*) FROM learn_waiting")), (1, LONGEST_LIST));
+    process("two");
+    learn(keyboard, &["天氣"]);
+    let waiting = number(keyboard, "SELECT count(*) FROM learn_waiting");
+    assert!(waiting > PART as i32 && waiting < 2_000, "{waiting}");
+    send(keyboard, app);
+    assert_eq!(uses(app, "天氣"), 2);
+    for i in [0, 1, 490, 699] {
+        assert_eq!(uses(app, &word(i)), uses(keyboard, &word(i)), "{i}");
+    }
+}
+
+/// With many different phrases, a join does not make the list short. It must not run again for each word.
+#[test]
+fn a_long_list_of_different_phrases_is_not_joined_each_time() {
+    let folder = Fixture::new();
+    let keyboard = file(&folder, "keyboard.db");
+    let words: Vec<_> = (0..LONGEST_LIST as usize + 1).map(|i| word(i)).collect();
+    learn(&keyboard, &words.iter().map(String::as_str).collect::<Vec<_>>());
+    let first = number(&keyboard, "SELECT min(number) FROM learn_waiting");
+    assert_eq!(number(&keyboard, "SELECT value FROM lime_core WHERE key='learning_joined'"), LONGEST_LIST + 1);
+    learn(&keyboard, &["天氣"]);
+    assert_eq!(number(&keyboard, "SELECT min(number) FROM learn_waiting"), first);
+}
+
+const CHILD: &str = "LIME_LEARN_CHILD";
+
+/// Two keyboards on an iPad write at the same time.
+#[test]
+fn two_processes_use_different_numbers_and_different_runs() {
+    const TIMES: i32 = 60;
+    if let Ok(path) = std::env::var(CHILD) {
+        for _ in 0..TIMES {
+            while let Err(error) = try_learn(&path, &["天氣"]) {
+                assert_eq!(error & 255, 5);
+            }
+        }
+        return;
+    }
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let start = || {
+        let name = "learn::tests::two_processes_use_different_numbers_and_different_runs";
+        Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(CHILD, &keyboard).spawn().unwrap()
+    };
+    let children = [start(), start()];
+    // The app takes the entries during this time.
+    let mut tries = 0;
+    while number_or_busy(&keyboard) < TIMES && tries < 10_000 {
+        let _ = transfer(&keyboard, &app);
+        tries += 1;
+    }
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    send(&keyboard, &app);
+    assert_eq!((uses(&keyboard, "天氣"), uses(&app, "天氣")), (2 * TIMES, 2 * TIMES));
+    assert_eq!(number(&keyboard, "SELECT value FROM lime_core WHERE key='learning_counter'"), 2 * TIMES);
+    assert_eq!(number(&app, "SELECT count(*) FROM learn_taken"), 2);
+}
+
+fn number_or_busy(path: &str) -> i32 {
+    Connection::open(path, true).and_then(|db| count(&db, "SELECT total(userscore) FROM ngram")).unwrap_or(0)
+}
+
+/// Another SQLite code and an older lime-core do not know the new tables.
+#[test]
+fn a_function_without_the_new_tables_keeps_them() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["天氣"]);
+    // These are the statements of version 0.3.0.
+    sql(&keyboard, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1) ON CONFLICT DO UPDATE SET userscore=userscore+1");
+    sql(&keyboard, "INSERT INTO ngram(context,word,userscore) VALUES('','舊版',1)");
+    send(&keyboard, &app);
+    assert_eq!((uses(&app, "天氣"), uses(&app, "舊版")), (2, 1));
+}
+
+#[test]
+fn a_reset_and_a_restore_make_the_old_entries_invalid() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    sql(&app, "INSERT INTO metadata VALUES('lime_learning','1-a')");
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    let backup = folder.path("backup.db");
+    std::fs::copy(&app, &backup).unwrap();
+    learn(&keyboard, &["天氣", "舊的"]);
+    change(&app, "刪掉", true, Side::App);
+    reset(&app).unwrap();
+    // No word of the user is in the file, also not in its free pages.
+    let bytes = std::fs::read(&app).unwrap();
+    for word in ["天氣", "刪掉"] {
+        assert!(!bytes.windows(6).any(|part| part == word.as_bytes()), "{word}");
+    }
+    assert_eq!((state(&app).len(), number(&app, "SELECT count(*) FROM metadata WHERE key='lime_learning'")), (0, 1));
+    send(&keyboard, &app);
+    assert_eq!((state(&app).len(), number(&keyboard, "SELECT count(*) FROM learn_waiting")), (0, 0));
+    // The keyboard learns before it gets the new state. It still knows only the old generation.
+    learn(&keyboard, &["舊的"]);
+    bring(&folder, &app, &keyboard);
+    assert_eq!(state(&keyboard).len(), 0);
+    learn(&keyboard, &["新的"]);
+    send(&keyboard, &app);
+    assert_eq!((uses(&app, "新的"), uses(&app, "舊的")), (1, 0));
+    // The restore of the backup has a generation that neither file had.
+    restored(&backup, &app).unwrap();
+    assert_eq!(number(&backup, "SELECT value FROM metadata WHERE key='generation'"), 2);
+    std::fs::copy(&backup, &app).unwrap();
+    bring(&folder, &app, &keyboard);
+    assert_eq!((uses(&keyboard, "天氣"), uses(&keyboard, "新的")), (1, 0));
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    assert_eq!(uses(&app, "天氣"), 2);
+    // The live file is missing.
+    restored(&backup, &folder.path("missing.db")).unwrap();
+    assert!(number(&backup, "SELECT value FROM metadata WHERE key='generation'") > 1000);
+    assert!(!Path::new(&folder.path("missing.db")).exists());
+}
+
+/// 10,000 rows of the app. The parts are small, so each write is short.
+#[test]
+fn ten_thousand_rows_come_in_small_parts() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let many = (0..10_000).map(|i| format!("('','{}',{})", word(i), i % 7 + 1)).collect::<Vec<_>>().join(",");
+    sql(&app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many}"));
+    learn(&keyboard, &["天氣"]);
+    let copy = folder.path("copy.db");
+    std::fs::copy(&app, &copy).unwrap();
+    let (mut parts, mut longest) = (0, 0.0_f64);
+    loop {
+        let start = Instant::now();
+        let more = take(&copy, &keyboard).unwrap();
+        longest = longest.max(start.elapsed().as_secs_f64());
+        parts += 1;
+        if !more {
+            break;
+        }
+    }
+    assert_eq!((parts, number(&keyboard, "SELECT count(*) FROM ngram")), (10_000 / PART + 1, 10_001));
+    println!("{parts} parts, the longest one {:.1} ms", longest * 1000.0);
+}

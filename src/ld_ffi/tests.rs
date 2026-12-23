@@ -6,7 +6,7 @@ use std::sync::mpsc;
 
 #[cfg(windows)]
 mod examples;
-mod session;
+pub(crate) mod session;
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
 
@@ -68,7 +68,7 @@ unsafe extern "C" fn visit(context: *mut c_void, list: *const View, count: usize
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Handle(*mut Ld);
+pub(crate) struct Handle(pub *mut Ld);
 unsafe impl Send for Handle {}
 
 impl Handle {
@@ -85,7 +85,7 @@ impl Handle {
         unsafe { lime_ld_table_changed(self.0, 4, 3) }
     }
     pub fn close(self) {
-        assert_eq!(unsafe { lime_ld_close(self.0) }, OK);
+        assert_eq!(unsafe { lime_ld_close(self.0, std::ptr::null_mut()) }, OK);
     }
 }
 
@@ -122,13 +122,13 @@ pub(crate) fn open_session(options: &Options) -> std::result::Result<Handle, Fil
 }
 
 /// The rows of a small phonetic table
-const ROWS: &[(&str, &str)] = &[
+pub(crate) const ROWS: &[(&str, &str)] = &[
     ("su3", "你"), ("su3", "妳"), ("su6", "尼"), ("cl3", "好"), ("cl4", "號"), ("wu0", "天"), ("fu4", "氣"), ("fu4", "器"),
     ("5j", "豬"), ("5j4", "住"), ("56", "植"), ("56", "職"), ("j4", "物"), ("j4", "務"), ("5j", "植物"),
 ];
 
 /// A model without uses, and an empty learning file
-fn files() -> (Fixture, String, String) {
+pub(crate) fn files() -> (Fixture, String, String) {
     let folder = Fixture::new();
     let model = folder.database("model.db");
     let db = open_file(&model);
@@ -423,7 +423,7 @@ fn the_callback_cannot_use_the_same_session() {
     desk.hook = Some(Box::new(move |_| {
         assert_eq!(ld.search("su").unwrap_err().code, 18);
         assert_eq!(unsafe { lime_ld_end_input(ld.0) }.code, 18);
-        assert_eq!(unsafe { lime_ld_close(ld.0) }.code, 18);
+        assert_eq!(unsafe { lime_ld_close(ld.0, std::ptr::null_mut()) }.code, 18);
     }));
     assert_eq!(ld.texts("su3cl3")[0], "你好");
     ld.close();
@@ -543,7 +543,7 @@ fn wrong_options_have_stable_codes() {
         assert_eq!(lime_ld_open(std::ptr::null(), std::ptr::null_mut()).code, 18);
         assert_eq!(lime_ld_search(std::ptr::null(), Utf8::view("a"), Some(visit), std::ptr::null_mut()).code, 18);
         assert_eq!(lime_ld_rows(std::ptr::null_mut(), std::ptr::null(), 0).code, 18);
-        assert_eq!(lime_ld_close(std::ptr::null_mut()), OK);
+        assert_eq!(lime_ld_close(std::ptr::null_mut(), std::ptr::null_mut()), OK);
     }
 }
 

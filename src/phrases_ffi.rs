@@ -3,9 +3,10 @@
 //! Safety: the host keeps each input alive until the call returns. The callback must not throw.
 use crate::check::text;
 use crate::common;
+use crate::learn::{self, Side};
 use crate::failure::{Code, Failure, Result, fail};
 use crate::lime_files::{FileResult, INTERNAL, Utf8};
-use crate::phrases::{self, Change, Phrase, State, Table};
+use crate::phrases::{self, COUNT_USE, Change, Phrase, State, Table};
 use crate::sqlite::Connection;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -60,12 +61,40 @@ unsafe fn write(output: *mut i32, value: i32) {
     }
 }
 
+/// The options for iOS. The values are a part of the C interface.
+const KEYBOARD: i32 = 2;
+const APP: i32 = 4;
+
+/// Add or block a phrase, also for the other file on iOS.
+unsafe fn mark(
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, block: bool,
+) -> FileResult {
+    run(|| {
+        let side = match options & !COUNT_USE {
+            0 => Side::One,
+            KEYBOARD => Side::Keyboard,
+            APP => Side::App,
+            _ => return fail(Code::Argument, "options"),
+        };
+        let count_use = options & COUNT_USE != 0;
+        if block && count_use {
+            return fail(Code::Argument, "options");
+        }
+        let phrase = unsafe { phrase(|table, units| Phrase::new_in(table?, units), table, units, count) }?;
+        let mut db = open(learning, false)?;
+        let (context, word) = phrase.row();
+        let state = learn::Change { context, word, block, count_use, side, generation }.write(&mut db)?;
+        db.close()?;
+        unsafe { write(before, state as i32) };
+        Ok(())
+    })
+}
+
 unsafe fn change(
     learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
 ) -> FileResult {
     run(|| {
-        let make: Make = if change == Change::Add { |table, units| Phrase::new_in(table?, units) } else { Phrase::stored_in };
-        let phrase = unsafe { phrase(make, table, units, count) }?;
+        let phrase = unsafe { phrase(Phrase::stored_in, table, units, count) }?;
         let mut db = open(learning, false)?;
         let state = phrase.change(&mut db, change, options, generation)?;
         db.close()?;
@@ -78,7 +107,14 @@ unsafe fn change(
 pub(crate) unsafe extern "C" fn lime_phrase_add(
     learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { change(learning, table, units, count, options, generation, before, Change::Add) }
+    unsafe { mark(learning, table, units, count, options, generation, before, false) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_phrase_block(
+    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+) -> FileResult {
+    unsafe { mark(learning, table, units, count, options, generation, before, true) }
 }
 
 #[unsafe(no_mangle)]

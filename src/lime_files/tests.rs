@@ -455,6 +455,40 @@ fn learned_words_of_the_tables_after_the_conversion() {
     assert_eq!(update(&f, &mut seen).code, Code::Cancelled as i32);
 }
 
+/// The functions for the files keep the generation, the waiting entries, the name, and the counter of the learning.
+#[test]
+fn the_file_functions_keep_the_state_of_the_learning() {
+    use crate::learn::{self, Use};
+    let f = Fixture::new();
+    f.package();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let app = crate::fixture::Fixture::new();
+    let copy = app.path("app.db");
+    fs::copy(f.path("learning.db"), &copy).unwrap();
+    let path = f.path("learning.db");
+    let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    learn::transfer(&path, &copy).unwrap();
+    learn::apply(&path, &[use_one(), use_one()], true, |_| Ok(false)).unwrap();
+    let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
+        .map(|sql| crate::fixture::rows(&f.open("learning.db"), sql));
+    let before = state();
+    assert_eq!((before[0].len(), before[1].len()), (3, 2));
+    let calls: [&dyn Fn() -> FileResult; 4] = [
+        &|| f.convert(&mut Seen::default()),
+        &|| f.merge(&mut Seen::default()),
+        &|| f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) }),
+        &|| unsafe { lime_learning_settle(Utf8::view(&path)) },
+    ];
+    for (i, call) in calls.into_iter().enumerate() {
+        assert_eq!(call(), OK, "{i}");
+        let after = state();
+        assert_eq!((&after[0], &after[1]), (&before[0], &before[1]), "{i}");
+        assert!(before[2].iter().all(|row| after[2].contains(row)), "{i}: {before:?} {after:?}");
+    }
+    learn::transfer(&path, &copy).unwrap();
+    assert_eq!(crate::fixture::rows(&crate::fixture::open(&copy), "SELECT userscore FROM ngram WHERE word='天氣'"), ["2"]);
+}
+
 /// The callback of the first call starts a second call with other files.
 #[test]
 fn a_nested_call_keeps_the_callback_of_the_first_call() {

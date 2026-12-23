@@ -1,0 +1,78 @@
+﻿#ifndef LIME_LEARN_H
+#define LIME_LEARN_H
+#include "lime_ld.h"
+
+/* The learning for LIME on Android and iOS. lime-core writes the phrases of the user in the learning file (learning.db).
+ * LIME writes the scores of the characters and the related pairs in lime.db. The library contains these functions only with
+ * the Cargo features "backup" and "continuous". This header is plain C.
+ *
+ * Rules for each function that has a path:
+ * - Only lime-core can have the learning file open. An open session of lime_ld.h is permitted, and its next search sees
+ *   the change.
+ * - Call it in a worker. Each transaction is short. LIME_DATABASE_BUSY comes after about 0.1 seconds, and up to 0.5
+ *   seconds on Windows, if another connection writes. Nothing changed then, and a second call is safe.
+ * - A stop of the process at any time is safe. The next call continues.
+ * - LIME_NO_DATABASE: a file does not exist. The function does not make it. */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct LimeLearnBatch LimeLearnBatch; /* The phrases of some inputs. It needs no session. */
+
+/* Take the phrases that ended in the typing session: two or more picks of one input, or one pick for all keys. Only a text of
+ * 2 to 4 Chinese characters counts. The function never waits for a search, so the thread of the keyboard can call it. Call
+ * it after each input, and before lime_ld_close.
+ * - `known_only` 1 is for the setting 自動學習新詞 = off: a phrase counts only if the table, the model, or the learning file
+ *   has it.
+ * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
+ * - Free each batch with lime_learn_free. `batch` is null after an error. */
+LimeResult lime_ld_finish(LimeLd *session, int32_t known_only, LimeLearnBatch **batch, size_t *dropped);
+
+/* Add one use of a phrase from separate inputs. LIME calls it when the score of its related pair is more than 20, where it
+ * saves a phrase today. LIME_ARGUMENT: the text is not 2 to 4 Chinese characters, or the batch is in the file already. */
+LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
+
+/* Write the batch in one transaction. A phrase that the user removed stays removed.
+ * - `waiting` 1 is for the keyboard of iOS: each use also waits for the file of the app. Android and the app use 0.
+ * - After an error, nothing of the batch is in the file. The batch stays valid for another try, except after LIME_OUTDATED.
+ * - A second call after LIME_OK has no effect, so no use counts two times.
+ * - LIME_OUTDATED: a restore or a reset came after these inputs. The batch has no effect. Free it. */
+LimeResult lime_learn_apply(LimeUtf8 learning, LimeLearnBatch *batch, int32_t waiting);
+
+/* Null has no effect. */
+void lime_learn_free(LimeLearnBatch *batch);
+
+/* iOS has two learning files. The keyboard writes only its own file. It never replaces this file with the file of the app.
+ *
+ * Bring at most 500 waiting changes of the keyboard to the file of the app. `more` gets 1 if more wait: call it again.
+ * - LIME holds its lock for the two files (keyboard.flush.lock) during the call, because the app can replace its file.
+ * - Each change counts one time, also after a stop and after a restore of the phone.
+ * - The first calls for an unknown app bring all learned phrases, 500 in each call.
+ * - After a restore or a reset of the app, the older changes of the keyboard are dropped. Call lime_learn_take then.
+ * - The paths must be different. */
+LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
+
+/* Merge at most 500 rows of a copy of the file of the app into the file of the keyboard. `more` gets 1 if more are left:
+ * call it again with the same copy.
+ * - The app calls lime_learning_settle, writes a complete copy under a new name, and renames it. The keyboard needs only the
+ *   right to read it. lime-core opens the copy with immutable=1, so nobody can change it during the calls.
+ * - A phrase that the user learns or changes between two calls stays.
+ * - A phrase that the copy does not have stays. Only a removal by the user removes a phrase. But after a restore or a reset
+ *   of the app, the keyboard gets exactly the phrases of the app and its own new changes.
+ * - The function calculates a hash of the copy in each call. If the keyboard has this copy already, it changes nothing. */
+LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
+
+/* Remove all learning from the live learning file. On iOS, call it for the file of the app. The keyboard follows with
+ * lime_learn_take. Older batches and waiting changes have no effect after it. */
+LimeResult lime_learning_reset(LimeUtf8 learning);
+
+/* Restore: call it for the restored copy of the learning file, before the copy replaces the live file. Older batches and
+ * waiting changes have no effect then. `live` is the present file. It can be missing. Without this call, changes from
+ * before the restore come back. The import of a table, a conversion, and a merge do not need it. */
+LimeResult lime_learning_restored(LimeUtf8 copy, LimeUtf8 live);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

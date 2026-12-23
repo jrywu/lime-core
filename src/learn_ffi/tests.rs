@@ -1,0 +1,329 @@
+﻿//! The learning through the C functions, as LIME uses them.
+use super::*;
+use crate::fixture::{Fixture, open, rows};
+use crate::ld_ffi::tests::{Desk, Handle, ROWS, files};
+use crate::ld_ffi::lime_ld_close;
+use std::ptr::null_mut;
+
+const OK: FileResult = FileResult { code: 0, sqlite: 0 };
+
+struct Held(*mut Batch);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        unsafe { lime_learn_free(self.0) }
+    }
+}
+
+fn finish(ld: Handle, known_only: bool) -> (Held, usize) {
+    let (mut batch, mut dropped) = (null_mut(), 0);
+    assert_eq!(unsafe { lime_ld_finish(ld.0, known_only.into(), &mut batch, &mut dropped) }, OK);
+    (Held(batch), dropped)
+}
+
+impl Held {
+    fn phrase(&self, text: &str) -> i32 {
+        unsafe { lime_learn_phrase(self.0, Utf8::view(text)) }.code
+    }
+    fn apply(&self, learning: &str, waiting: bool) -> FileResult {
+        unsafe { lime_learn_apply(Utf8::view(learning), self.0, waiting.into()) }
+    }
+}
+
+fn learned(path: &str) -> Vec<String> {
+    rows(&open(path), "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word")
+}
+
+/// Type the keys and pick these texts.
+fn input(ld: Handle, keys: &str, texts: &[&str]) {
+    ld.key(keys).unwrap();
+    for text in texts {
+        ld.choose(text);
+    }
+}
+
+#[test]
+fn the_phrases_of_an_input_are_learned_and_found() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    assert_ne!(ld.texts("sucl")[0], "妳號");
+    input(ld, "sucl", &["妳", "號"]);
+    // One pick for all keys is a use of a known phrase. One character is no phrase.
+    input(ld, "su3cl3", &["你好"]);
+    input(ld, "wu0", &["天"]);
+    let (batch, dropped) = finish(ld, false);
+    assert_eq!((dropped, batch.apply(&learning, false), learned(&learning)), (0, OK, vec!["你好|1".into(), "妳號|1".into()]));
+    // The second call has no effect, and the batch accepts no other phrase.
+    assert_eq!((batch.apply(&learning, false), batch.phrase("天氣")), (OK, Code::Argument as i32));
+    assert_eq!(learned(&learning), ["你好|1", "妳號|1"]);
+    // Two sources know the text now, and the open session finds it.
+    let list = ld.search("sucl").unwrap();
+    assert_eq!(list.iter().find(|one| one.text == "妳號").unwrap().source, 4);
+    // Nothing is left for the next batch.
+    assert_eq!((finish(ld, false).0.apply(&learning, false), learned(&learning).len()), (OK, 2));
+    ld.close();
+}
+
+/// 自動學習新詞 = off: only a phrase that a source has
+#[test]
+fn a_batch_can_have_only_known_phrases() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    desk.rows.push(("sucl".into(), "sucl".into(), "妳號".into(), 0));
+    let ld = desk.open(&model, &learning, true);
+    // 妳號 is only in the table, and 植物 is in the model. The user picks them in two parts.
+    input(ld, "sucl", &["妳", "號"]);
+    input(ld, "56j4", &["植", "物"]);
+    input(ld, "su3wu0", &["你", "天"]);
+    input(ld, "suwu0", &["妳", "天"]);
+    let (batch, _) = finish(ld, true);
+    assert_eq!((batch.phrase("職務"), batch.phrase("王小明")), (0, 0));
+    assert_eq!((batch.apply(&learning, false), learned(&learning)), (OK, ["妳號|1", "植物|1", "職務|1"].map(String::from).to_vec()));
+    ld.close();
+}
+
+/// These phrases are not in the model. LIME gives them after its related pair has the score 21.
+#[test]
+fn phrases_from_separate_inputs() {
+    let words = [
+        ("陳", "tp6"), ("醫", "u"), ("師", "g"), ("我", "ji3"), ("們", "ap6"), ("公", "ej/"), ("司", "n"), ("王", "j;6"), ("小", "vul3"),
+        ("明", "au/6"), ("板", "103"), ("橋", "ful6"), ("高", "el"), ("中", "5j/"),
+        // Other characters with the same keys, which the model prefers
+        ("成", "tp6"), ("一", "u"), ("詩", "g"), ("斯", "n"), ("名", "au/6"), ("巧", "ful6"), ("鐘", "5j/"),
+    ];
+    let folder = Fixture::new();
+    let (model, learning) = (folder.database("model.db"), folder.path("learning.db"));
+    for (word, _) in words {
+        let score = if "成一詩斯名巧鐘".contains(word) { -2.0 } else { -4.0 };
+        crate::common::run(&open(&model), &format!("INSERT INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
+    }
+    crate::sqlite::Connection::create(&learning).unwrap().write(crate::common::create_learning).unwrap();
+    let mut desk = Desk::new(&words.map(|(word, code)| (code, word)));
+    let ld = desk.open(&model, &learning, true);
+    let phrases = [("陳醫師", "tpug"), ("我們公司", "jiapej/n"), ("王小明", "j;vulau/"), ("板橋高中", "10fulel5j/")];
+    for (phrase, keys) in phrases {
+        assert_ne!(ld.texts(keys)[0], phrase);
+        let (batch, _) = finish(ld, false);
+        assert_eq!((batch.phrase(phrase), batch.apply(&learning, false)), (0, OK));
+        assert_eq!(ld.texts(keys)[0], phrase);
+    }
+    // A removed phrase stays away.
+    crate::common::run(&open(&learning), "INSERT INTO ngram(context,word,customorder) VALUES('@x','王小明',-2)").unwrap();
+    let (batch, _) = finish(ld, false);
+    assert_eq!((batch.phrase("王小明"), batch.apply(&learning, false)), (0, OK));
+    assert!(!ld.texts("j;vulau/").contains(&"王小明".to_string()));
+    for text in ["我", "我們公司的", "我a", "我，", ""] {
+        assert_eq!(batch.phrase(text), Code::Argument as i32, "{text}");
+        assert_eq!(finish(ld, false).0.phrase(text), Code::Argument as i32, "{text}");
+    }
+    ld.close();
+}
+
+/// Learned phrases can have eight characters. A removed text is not built from its parts.
+#[test]
+fn a_long_added_phrase_is_found_and_a_removed_one_is_not_built() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    let (text, keys) = ("你好天氣你好天氣", "su3cl3wu0fu4su3cl3wu0fu4");
+    let sql = |text: &str| crate::common::run(&open(&learning), text).unwrap();
+    sql(&format!("INSERT INTO ngram(context,word,customorder) VALUES('@x','{text}',-1)"));
+    assert_eq!(ld.search(keys).unwrap()[0].text, text);
+    assert_eq!(ld.search(keys).unwrap()[0].source & 4, 4);
+    sql(&format!("UPDATE ngram SET customorder=-2 WHERE word='{text}'"));
+    let texts = ld.texts(keys);
+    assert!(!texts.contains(&text.to_string()) && texts.len() > 3, "{texts:?}");
+    ld.close();
+}
+
+#[test]
+fn the_session_reports_the_phrases_that_it_lost() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    for _ in 0..70 {
+        input(ld, "sucl", &["妳", "號"]);
+    }
+    let (batch, dropped) = finish(ld, false);
+    assert_eq!((dropped, batch.apply(&learning, true), learned(&learning)), (6, OK, vec!["妳號|64".into()]));
+    assert_eq!(finish(ld, false).1, 0);
+    // Nobody takes the next phrase, and an open phrase with two picks ends with the session.
+    input(ld, "sucl", &["妳", "號"]);
+    input(ld, "suclwu0", &["妳", "號"]);
+    let mut lost = 9;
+    assert_eq!((unsafe { lime_ld_close(ld.0, &mut lost) }, lost), (OK, 2));
+    lost = 9;
+    assert_eq!((unsafe { lime_ld_close(null_mut(), &mut lost) }, lost), (OK, 0));
+}
+
+/// The keyboard finishes a phrase, and the user resets the learning before the write.
+#[test]
+fn a_reset_makes_a_batch_old() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    input(ld, "sucl", &["妳", "號"]);
+    let (batch, _) = finish(ld, false);
+    assert_eq!(unsafe { lime_learning_reset(Utf8::view(&learning)) }, OK);
+    assert_eq!((batch.apply(&learning, false).code, learned(&learning).len()), (Code::Outdated as i32, 0));
+    // The session continues. Its next list has the new number.
+    input(ld, "sucl", &["妳", "號"]);
+    assert_eq!((finish(ld, false).0.apply(&learning, false), learned(&learning).len()), (OK, 1));
+    ld.close();
+}
+
+#[test]
+fn a_busy_file_keeps_the_batch() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    input(ld, "sucl", &["妳", "號"]);
+    let (batch, _) = finish(ld, false);
+    let other = open(&learning);
+    crate::common::run(&other, "BEGIN IMMEDIATE").unwrap();
+    assert_eq!(batch.apply(&learning, true).code, Code::DatabaseBusy as i32);
+    crate::common::run(&other, "ROLLBACK").unwrap();
+    assert_eq!((batch.apply(&learning, true), learned(&learning)), (OK, vec!["妳號|1".into()]));
+    ld.close();
+}
+
+/// The two files of iOS with an open session of the keyboard
+#[test]
+fn the_exchange_works_beside_an_open_session() {
+    let (folder, model, keyboard) = files();
+    let (app, copy) = (folder.path("app.db"), folder.path("copy.db"));
+    crate::sqlite::Connection::create(&app).unwrap().write(crate::common::create_learning).unwrap();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &keyboard, true);
+    input(ld, "sucl", &["妳", "號"]);
+    assert_eq!(finish(ld, false).0.apply(&keyboard, true), OK);
+    let mut more = 9;
+    assert_eq!(unsafe { lime_learn_transfer(Utf8::view(&keyboard), Utf8::view(&app), &mut more) }, OK);
+    assert_eq!((more, learned(&app)), (0, vec!["妳號|1".into()]));
+    // The app adds a phrase. The keyboard finds it after the merge.
+    crate::common::run(&open(&app), "INSERT INTO ngram(context,word,userscore) VALUES('','尼好',3)").unwrap();
+    std::fs::copy(&app, &copy).unwrap();
+    assert!(ld.search("su6cl3").unwrap().iter().all(|one| one.text != "尼好" || one.source != 4));
+    assert_eq!((unsafe { lime_learn_take(Utf8::view(&copy), Utf8::view(&keyboard), &mut more) }, more), (OK, 0));
+    assert_eq!(ld.search("su6cl3").unwrap()[0].source, 4);
+    ld.close();
+}
+
+#[test]
+fn wrong_inputs_have_stable_codes() {
+    let (folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    let missing = folder.path("missing.db");
+    let (path, none) = (Utf8::view(&learning), Utf8::view(&missing));
+    let (batch, _) = finish(ld, false);
+    let mut more = 0;
+    let argument = Code::Argument as i32;
+    unsafe {
+        assert_eq!(lime_ld_finish(ld.0, 0, null_mut(), null_mut()).code, argument);
+        let mut output = std::ptr::dangling_mut();
+        assert_eq!((lime_ld_finish(std::ptr::null(), 0, &mut output, null_mut()).code, output.is_null()), (argument, true));
+        assert_eq!(lime_learn_phrase(null_mut(), Utf8::view("天氣")).code, argument);
+        assert_eq!(lime_learn_apply(path, null_mut(), 0).code, argument);
+        lime_learn_free(null_mut());
+        assert_eq!(lime_learn_transfer(path, path, &mut more).code, argument);
+        assert_eq!(lime_learn_take(path, path, &mut more).code, argument);
+        assert_eq!(lime_learning_restored(path, path).code, argument);
+        assert_eq!(lime_learn_transfer(path, path, null_mut()).code, argument);
+        let wanted = Code::NoDatabase as i32;
+        assert_eq!(batch.apply(&missing, false).code, wanted);
+        for result in [
+            lime_learn_transfer(path, none, &mut more), lime_learn_transfer(none, path, &mut more),
+            lime_learn_take(none, path, &mut more), lime_learn_take(path, none, &mut more),
+            lime_learning_reset(none), lime_learning_restored(none, path),
+        ] {
+            assert_eq!(result.code, wanted);
+        }
+        // The live file can be missing.
+        let copy = folder.path("copy.db");
+        std::fs::copy(&learning, &copy).unwrap();
+        assert_eq!(lime_learning_restored(Utf8::view(&copy), none), OK);
+        assert!(!std::path::Path::new(&missing).exists());
+    }
+    assert_eq!(batch.apply(&learning, false), OK);
+    ld.close();
+}
+
+/// The learning cases of LIME. LIME saves a phrase with a code from its table. The learning file needs no code, so it also
+/// learns a phrase whose code LIME does not know.
+#[cfg(feature = "continuous-cases")]
+#[test]
+fn area_learning() {
+    use crate::cases::area;
+    use crate::ld::Found;
+    use crate::typing::Typing;
+
+    fn pick(typing: &mut Typing, text: &str, keys: usize, source: u32) {
+        let revision = typing.revision();
+        let one = Found { text: text.encode_utf16().collect(), keys, cuts: vec![], source, flags: 0 };
+        typing.show(revision, 1, 0, vec![one]).unwrap();
+        let edit = typing.pick(revision, 1, 0).unwrap();
+        typing.confirm(edit.action, true).unwrap();
+    }
+
+    let (mut used, mut more) = (0, Vec::new());
+    for case in area(&["learning"]) {
+        let (id, folder) = (case.id(), Fixture::new());
+        let path = folder.path("learning.db");
+        crate::sqlite::Connection::create(&path).unwrap().write(crate::common::create_learning).unwrap();
+        let mut typing = Typing::new(false, 0);
+        for (i, step) in case.steps().iter().enumerate() {
+            if let Some(units) = step["phrase"].as_array() {
+                // A character of the related list has no typed key. It gets one here.
+                let keys = |unit: &serde_json::Value| Some(unit["code"].as_str().unwrap()).filter(|code| !code.is_empty()).unwrap_or("q").to_string();
+                typing.key(&units.iter().map(keys).collect::<String>()).unwrap();
+                for unit in units {
+                    // English text and the typed code are no picks. LIME ends the input.
+                    if ["english", "composing"].contains(&unit["kind"].as_str().unwrap()) {
+                        typing.end();
+                    } else {
+                        pick(&mut typing, unit["word"].as_str().unwrap(), keys(unit).len(), 1);
+                    }
+                }
+            } else if let Some(keys) = step["type"].as_str() {
+                typing.key(keys).unwrap();
+            } else if let Some(word) = step["pick"].as_str() {
+                let keys = case.expected(i, "consumed").as_u64().unwrap();
+                pick(&mut typing, word, keys as usize, 1);
+            }
+        }
+        let known_only = case.setting("learn_phrase") == Some(false);
+        let mut uses: Vec<Use> = typing.take_ended().0.iter()
+            .map(|one| Use { word: one.text(), generation: 0, known: one.known || !known_only })
+            .filter(|one| learn::learnable(&one.word)).collect();
+        // LIME saves the related pair, and it gives the phrase if the score is more than 20.
+        for (first, second, score) in case.related() {
+            if score > 20 {
+                uses.push(Use { word: format!("{first}{second}").encode_utf16().collect(), generation: 0, known: true });
+            }
+        }
+        learn::apply(&path, &uses, false, |_| Ok(false)).unwrap();
+        let mut expected: Vec<String> = case.saved().into_iter().filter(|word| word.chars().count() > 1).collect();
+        expected.sort();
+        expected.dedup();
+        let found: Vec<String> = rows(&open(&path), "SELECT word FROM ngram ORDER BY word");
+        let extra: Vec<_> = found.iter().filter(|word| !expected.contains(word)).cloned().collect();
+        assert!(expected.iter().all(|word| found.contains(word)), "{id}: {expected:?} {found:?}");
+        assert!(crate::common::count(&open(&path), "SELECT max(0,coalesce(max(userscore),0)) FROM ngram").unwrap() < 2, "{id}");
+        if !extra.is_empty() {
+            more.push((id, extra.join(" ")));
+        }
+        used += 1;
+    }
+    let wanted = [
+        ("learn-second-word-lookup-fails", "你好天"),
+        ("learn-second-word-empty-code", "你好天"),
+        ("learn-first-word-lookup-fails", "你好天氣"),
+        ("learn-first-word-empty-code", "好天你"),
+        ("learn-single-second-empty-code", "你天"),
+        ("learn-single-first-empty-code", "天好"),
+        ("learn-unknown-first-character-skips-rest", "孩好"),
+    ];
+    assert_eq!((used, more), (25, wanted.map(|(id, text)| (id.to_string(), text.to_string())).to_vec()));
+}

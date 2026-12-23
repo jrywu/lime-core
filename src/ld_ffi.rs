@@ -95,9 +95,11 @@ pub struct Ld {
     /// The number of the last change in the upper half, and the longest code in the lower half
     table: AtomicU64,
     phonetic: bool,
+    /// The path of the model, for the learning of known phrases
+    pub(crate) model: String,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
-    typing: Mutex<Typing>,
+    pub(crate) typing: Mutex<Typing>,
     inner: Mutex<(Session, Caller)>,
 }
 
@@ -108,7 +110,7 @@ struct Use<'a> {
 }
 
 /// The parts that a panic cannot leave incomplete
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -145,7 +147,7 @@ impl Drop for Use<'_> {
     }
 }
 
-fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
+pub(crate) fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(Ok(())) => FileResult { code: 0, sqlite: 0 },
         Ok(Err(Failure { code, sqlite, .. })) => FileResult { code: code as i32, sqlite },
@@ -153,7 +155,7 @@ fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
     }
 }
 
-unsafe fn session<'a>(ld: *const Ld) -> Result<&'a Ld> {
+pub(crate) unsafe fn session<'a>(ld: *const Ld) -> Result<&'a Ld> {
     unsafe { ld.as_ref() }.map_or_else(|| fail(Code::Argument, "session"), Ok)
 }
 
@@ -196,13 +198,15 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         let learning = learning.as_deref().map(text).transpose()?;
         let session = Session::open(text(&model)?, learning, Settings { phonetic, keyboard, build: options.build != 0 }, longest as usize);
         // SQLite has the general error 1 for a file without the table.
-        let session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
+        let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
+        let generation = session.generation()?;
         let ld = Ld {
             owner: Mutex::new(None),
             table: AtomicU64::new(longest),
             phonetic,
+            model: text(&model)?.to_string(),
             stop: Stop::default(),
-            typing: Mutex::new(Typing::new(phonetic)),
+            typing: Mutex::new(Typing::new(phonetic, generation)),
             inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),
         };
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
@@ -238,8 +242,8 @@ unsafe extern "C" fn lime_ld_rows(answer: *mut Answer, rows: *const HostRowView,
     })
 }
 
-/// Search for these keys. The number is the state of the table that the list belongs to.
-fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, Vec<Found>)> {
+/// Search for these keys. The numbers are the state of the table and the generation that the list belongs to.
+fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
     let mut busy = Use::new(ld)?;
     // Read the number before the rows. A change during the search thus starts the next search again.
     let table = ld.table.load(Ordering::Acquire);
@@ -254,7 +258,7 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, Vec<Found>)> {
     if ld.table.load(Ordering::Acquire) != table {
         return fail(Code::Outdated, "table");
     }
-    Ok((table, found))
+    Ok((table, session.searched_generation(), found))
 }
 
 /// Give the list to the host. No lock is active, so the host can call each function here.
@@ -283,7 +287,7 @@ unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Vis
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         let keys = if keys.is_empty() { "" } else { keys.text("keys")? };
         // A stop that comes while this call waits for another search is also valid.
-        let (_, found) = search(ld, ld.stop.now(), keys)?;
+        let (.., found) = search(ld, ld.stop.now(), keys)?;
         unsafe { give(&found, visit, context) };
         Ok(())
     })
@@ -336,8 +340,8 @@ unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, contex
             let typing = lock(&ld.typing);
             (typing.revision(), typing.keys().to_string())
         };
-        let (table, found) = search(ld, stop, &keys)?;
-        lock(&ld.typing).show(now, table, found.clone())?;
+        let (table, generation, found) = search(ld, stop, &keys)?;
+        lock(&ld.typing).show(now, table, generation, found.clone())?;
         unsafe { revision.write(now) };
         unsafe { give(&found, visit, context) };
         Ok(())
@@ -411,13 +415,23 @@ unsafe extern "C" fn lime_ld_end_input(ld: *const Ld) -> FileResult {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_ld_close(ld: *mut Ld) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_ld_close(ld: *mut Ld, dropped: *mut usize) -> FileResult {
     run(|| {
+        let mut lost = 0;
+        if !ld.is_null() {
+            // A callback cannot free the session that calls it.
+            drop(Use::new(unsafe { session(ld) }?)?);
+            let mut typing = lock(unsafe { &(*ld).typing });
+            typing.end();
+            let (ended, earlier) = typing.take_ended();
+            lost = ended.len() + earlier;
+        }
+        if !dropped.is_null() {
+            unsafe { dropped.write(lost) };
+        }
         if ld.is_null() {
             return Ok(());
         }
-        // A callback cannot free the session that calls it.
-        drop(Use::new(unsafe { session(ld) }?)?);
         drop(unsafe { Box::from_raw(ld) });
         Ok(())
     })
