@@ -726,12 +726,12 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
     )?;
     // The user wrote this `basescore`. LIME writes 0 for a pair that it learned, so 0 counts only for a supplied pair
     // that the user edited and never used. A value of the user in the target stays if it is larger.
-    const WRITTEN: &str = "(p.kind>0 AND p.base>0 OR p.kind=2 AND p.score=0 OR p.kind=3)";
+    const WRITTEN: &str = "(p.kind>1 AND p.base>0 OR p.kind=3 AND p.score=0 OR p.kind=4)";
     line.changed += changed(
         db,
         &format!(
             "UPDATE main.related AS t SET basescore=(SELECT p.base FROM temp.pairs AS p WHERE {PAIR})
-            WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND {WRITTEN} AND CASE WHEN t._id IN (SELECT row FROM temp.own_kinds)
+            WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND {WRITTEN} AND CASE WHEN t._id IN (SELECT row FROM temp.own_kinds WHERE kind>1)
                 THEN p.base>coalesce(t.basescore,0) ELSE p.base IS NOT coalesce(t.basescore,0) END)"
         ),
     )?;
@@ -739,13 +739,10 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         c"DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.related AS t WHERE t.pword=pairs.pword AND t.cword=pairs.cword)",
         &[],
     )?;
+    // Each pair that is not certainly a supplied one stays.
     line.added = changed(
         db,
-        &format!(
-            "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base
-            FROM temp.pairs AS p WHERE score>0 OR {WRITTEN} OR row>{} AND kind>0 ORDER BY row",
-            pack.old
-        ),
+        "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base FROM temp.pairs WHERE score>0 OR kind>0 ORDER BY row",
     )?;
     line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
     for name in ["pairs", "pack_kinds", "own_kinds"] {

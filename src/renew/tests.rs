@@ -171,6 +171,21 @@ fn supplied_pairs_without_data_of_the_user_need_no_list() {
     }
 }
 
+/// An import replaced the first rows with pairs of the user, and the number of the supplied rows stayed.
+#[test]
+fn imported_pairs_do_not_look_like_supplied_pairs() {
+    for sql in ["UPDATE related SET basescore=0", "UPDATE related SET basescore=NULL WHERE _id=1", "DELETE FROM related WHERE _id=1"] {
+        let files = Files::new();
+        only_supplied_pairs(&files);
+        run(&open(&files.old), "UPDATE related SET pword='自' || pword").unwrap();
+        run(&open(&files.old), sql).unwrap();
+        let pairs = || rows(&open(&files.old), "SELECT pword||cword FROM related WHERE pword LIKE '自%' ORDER BY 1");
+        let before = pairs();
+        files.renew(2).unwrap().unwrap();
+        assert_eq!(pairs(), before, "{sql}");
+    }
+}
+
 /// In each case, a row can belong to the user.
 #[cfg(not(feature = "backup"))]
 #[test]

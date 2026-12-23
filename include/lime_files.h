@@ -104,7 +104,7 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * - A pair of the user stays. If it has a `basescore` from the user, it keeps its place in the order of its first
  *   word, and gets a new number for this place ("placed-pairs" in the report). The new table has another scale. A
  *   pair that the user moved down never gets a number above the new supplied number.
- * - An old supplied pair without a score and without an edit stays out ("supplied-pairs" in the report).
+ * - A pair that is certainly an old supplied pair, without a score and without an edit, stays out ("supplied-pairs" in the report).
  * - A supplied pair that the user deleted or gave other words stays out ("deleted-pairs" in the report), also if one
  *   table does not have it and a later one has it again. All new rows come if the old table is empty, or if more than
  *   1 in 20 of its supplied rows is missing since the last call. An import probably replaced such a table.
@@ -126,7 +126,9 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  *
  * The library knows the tables of LIME 6.1.38 and of d9466e7. If the list is missing, is damaged, or does not describe the
  * rows, the function compares the rows with these tables and with `supplied`:
- * - A pair with the number of one of them is a supplied pair. A pair with another number is an edit of the user.
+ * - If the rows are nearly a complete table, a pair with its number is a supplied pair, and a pair with another number is
+ *   an edit of the user. Otherwise it is not certain who made a pair, so each pair stays.
+ * - LIME before 2015 had other supplied pairs, all without a number. They stay too, because nothing shows who made them.
  * - A pair of the table that fits best was deleted by the user if it is missing. If an import added a second table, the
  *   same is true for its pairs. A pair that is in both tables comes back only if an import brought it back.
  * - Both tables can be in one database, with the old or the new number for the common pairs.
@@ -146,11 +148,21 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * For another file, the result is LIME_ARGUMENT with the detail "no-list", and nothing changes. A changed row, a new row, or
  * a missing row makes the list wrong, so an exported table with changes of the user is refused.
  *
- * To import a table of a user, also from a text file: put its rows into `related` of `lime`. In the same transaction,
- * replace the content of lime_related_base with the rows of the same table in the file. If the file does not have this
- * table, delete lime_related_base. Then call this function with the newest table from us. It compares the imported rows
- * with the list or with the known tables, and keeps the pairs of the user. The supplied pairs that the import did not
- * have come too, except the deleted pairs.
+ * To import a table of a user, do these steps in one transaction:
+ * 1. Replace the rows of `related` in `lime` with the rows of the file. A pair without a number gets the basescore 0.
+ * 2. If the file is a database with lime_related_base, replace the content of this table in `lime` with its content.
+ * 3. For each other file, also for a text file: empty this table with "DELETE FROM lime_related_base". Do not delete the
+ *    table itself, because the empty table shows that `related_rows` in `metadata` does not count the imported rows.
+ * Then call this function, or lime_model_renew, with the newest table from us. The supplied pairs that the import did not
+ * have come too, except the deleted pairs. No imported pair goes away, if one of these rules does not show that it is from us:
+ * - The file has a list that describes its rows, and the pair has the number of the list.
+ * - The rows are nearly a complete known table: at least half of its pairs are there, and 9 of 10 of them have its number.
+ *   Then a pair with the same number is from us. An example is a text file that LIME exported with the numbers.
+ * Each other pair stays, for each number of pairs, also without a number and a score, and also if later tables do not have
+ * it. A pair without a number that is also in our table gets our number. A mark in lime_related_base keeps this knowledge
+ * for the next updates and for a merge.
+ * If an import adds its rows to the present ones, do not change lime_related_base. A pair of the file that is present
+ * already is a supplied pair, and a later table can remove it. Give it a score of at least 1 if it must stay.
  *
  * LIME_NEWER: `lime` is from a later version. The detail "lime_related_base" means that only the list is. Nothing
  * changes. lime_merge_files then merges the other tables, and the line of "related" has "newer-list".

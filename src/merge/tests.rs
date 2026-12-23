@@ -455,22 +455,101 @@ fn an_unknown_table_takes_the_supplied_numbers() {
     assert_eq!((line.outcome, line.left), (Outcome::Merged, vec![]));
 }
 
-/// A user can import a text file without numbers. LIME before 2015 also has supplied pairs without a number.
+/// The user imports 5,000 own pairs from a text file. Some are also in our tables, and some have by chance the same number.
+/// No update and no merge can know that they are supplied pairs, so all of them stay, also if a later table does not have
+/// them. LIME before 2015 has supplied pairs without a number. They stay too, because nothing shows who made them.
 #[test]
-fn only_a_table_with_many_pairs_without_a_number_is_an_old_one() {
-    let known = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
-    pairs::know(&[&known]);
+fn all_pairs_of_a_text_file_stay() {
+    let words = |names: [&'static str; 5], bases: [i64; 5]| table(&names.into_iter().zip(bases).collect::<Vec<_>>());
+    let old = words(["甲", "乙", "丙", "丁", "戊"], [40, 30, 20, 1, 5]);
+    let new = words(["乙", "甲", "丙", "丁", "己"], [9000, 7000, 5000, 1, 2000]);
+    let next = words(["乙", "庚", "辛", "壬", "癸"], [700, 600, 500, 400, 300]);
+    let pairs_of = |path: &str| all(path, "SELECT DISTINCT pword||'/'||cword FROM related").into_iter().collect::<std::collections::HashSet<_>>();
+    // The number of each pair, how many of them are in our tables, and what the import left in the database
+    let cases = [(0, 0, "none"), (0, 1200, "none"), (0, 1200, "empty"), (0, 1200, "number"), (0, 300, "empty"), (1, 1200, "none"), (1, 1200, "empty"), (1, 1200, "stale")];
+    let run = |n: usize| {
+        let (number, common, start) = cases[n];
+        pairs::know(&[&old, &new]);
+        let folder = Fixture::new();
+        let text = format!("{number} {common} {start}");
+        let supplied = Taker::Listed.make(&folder, "new.db", &new);
+        let later = Taker::Listed.make(&folder, "next.db", &next);
+        let phone = lime(&folder, "phone.db");
+        sql(&phone, "DELETE FROM related");
+        // 300 first words with 甲, 乙, 丁, and 戊
+        let shared = old.iter().filter(|row| row.1 != "丙").take(common).map(|row| (row.0.clone(), row.1.clone(), number));
+        let rows: Table = shared.chain((common..5000).map(|n| (format!("自{n}"), "己".to_string(), number))).collect();
+        fill(&phone, &rows);
+        match start {
+            "empty" => sql(&phone, "CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)"),
+            "number" => sql(&phone, "CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value); INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','4000')"),
+            "stale" => pairs::carry(&phone, &old.iter().map(|row| (row.0.as_str(), row.1.as_str(), row.2)).collect::<Vec<_>>()),
+            _ => {}
+        }
+        let own = pairs_of(&phone);
+        assert_eq!(own.len(), 5000);
+        let check = |path: &str, step: &str| assert_eq!(own.difference(&pairs_of(path)).count(), 0, "{text}: {step}");
+        // A restore into each kind of database, and then two later tables
+        for taker in if n % 2 == 0 { [Taker::Dime, Taker::Listed] } else { [Taker::Dime, Taker::Known] } {
+            let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
+            taker.take(&path, &phone);
+            check(&path, "merge");
+            update_related(&path, &later, taker != Taker::Dime).unwrap().unwrap();
+            check(&path, "table after the merge");
+        }
+        for (step, table) in [("update", &supplied), ("next table", &later), ("first table again", &supplied)] {
+            update_related(&phone, table, true).unwrap().unwrap();
+            check(&phone, step);
+            let before = state(&phone);
+            update_related(&phone, table, true).unwrap().unwrap();
+            assert!(state(&phone) == before, "{text}: {step}");
+            // The number 0 or 1 of the file does not replace a supplied number.
+            if number == 0 {
+                let wanted = if step == "next table" { ["乙700", "庚600", "辛500", "壬400", "癸300"] } else { ["乙9000", "甲7000", "丙5000", "己2000", "丁1"] };
+                let present = group(&phone, 0);
+                assert!(wanted.iter().all(|pair| present.split(' ').any(|other| other == *pair)), "{text} {step}: {present}");
+            }
+        }
+        // A backup of the updated phone
+        let path = Taker::Dime.make(&folder, "backup.db", &next);
+        Taker::Dime.take(&path, &phone);
+        check(&path, "merge after the updates");
+    };
+    std::thread::scope(|scope| (0..cases.len()).for_each(|n| _ = scope.spawn(move || run(n))));
+}
+
+/// The pairs of a text file are in the table of the database that takes them, and it is the only known table. The merge
+/// changes no row, but the next table must not remove a pair of the user.
+#[test]
+fn a_merge_marks_imported_pairs_that_are_present_already() {
+    let new = table(&[("甲", 50), ("乙", 40), ("丙", 30), ("丁", 20), ("戊", 10)]);
+    pairs::know(&[&new]);
     let folder = Fixture::new();
-    let supplied = Taker::Listed.make(&folder, "supplied.db", &known);
-    for (count, stay) in [(999, 999), (1000, 0)] {
-        let phone = lime(&folder, &format!("{count}.db"));
-        let rows: Vec<_> = (0..count).map(|n| format!("('舊{n}','字')")).collect();
-        sql(&phone, &format!("INSERT INTO related(pword,cword) VALUES {}", rows.join(",")));
-        sql(&phone, "INSERT INTO related(_id,pword,cword) VALUES(64327,'後來','的')");
-        update_related(&phone, &supplied, true).unwrap().unwrap();
-        assert_eq!(all(&phone, "SELECT count(*) FROM related WHERE pword LIKE '舊%'"), [stay.to_string()]);
-        assert_eq!(all(&phone, "SELECT count(*) FROM related WHERE pword='後來'"), ["1"]);
+    let phone = lime(&folder, "phone.db");
+    fill(&phone, &new.iter().filter(|row| row.1 == "甲").map(|row| (row.0.clone(), row.1.clone(), 0)).collect());
+    let later = Taker::Listed.make(&folder, "later.db", &table(&[("乙", 400), ("丙", 300)]));
+    for taker in [Taker::Dime, Taker::Listed, Taker::Known] {
+        let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
+        taker.take(&path, &phone);
+        assert_eq!(group(&path, 7), "甲50 乙40 丙30 丁20 戊10", "{taker:?}");
+        update_related(&path, &later, taker != Taker::Dime).unwrap().unwrap();
+        assert_eq!(group(&path, 7), "甲401 乙400 丙300", "{taker:?}");
     }
+}
+
+/// An import added all pairs of a second table and did not look for the present ones. Both tables are certain, so the old
+/// supplied pairs go away with the next table.
+#[test]
+fn a_second_table_with_duplicate_pairs_is_certain() {
+    let old = table(&[("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)]);
+    let new = table(&[("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000), ("己", 2000)]);
+    pairs::know(&[&old, &new]);
+    let folder = Fixture::new();
+    let phone = lime(&folder, "phone.db");
+    fill(&phone, &old.iter().chain(&new).cloned().collect());
+    let later = Taker::Listed.make(&folder, "later.db", &table(&[("乙", 700), ("庚", 600)]));
+    update_related(&phone, &later, true).unwrap().unwrap();
+    assert_eq!(group(&phone, 7), "乙700 庚600");
 }
 
 /// An import of LIME 6 can add the pairs of the new table beside the old numbers. The largest number of the edit page is then

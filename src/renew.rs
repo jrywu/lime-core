@@ -240,16 +240,17 @@ fn erase_free_pages(db: &mut Connection) -> Result<()> {
     })
 }
 
-/// The supplied pairs are the first rows of `related`. Return their number if the table has only these rows and no
-/// user changed or used one of them.
+/// The supplied pairs are the first rows of `related`. Return their number if the table has exactly these rows and no
+/// user changed or used one of them. Each supplied row has a number, and rows of an import can be without one.
 fn supplied_pairs(db: &Connection, schema: &str) -> Result<Option<i32>> {
     // A merge writes this table before it changes the first row.
     if common::exists(db, schema, "lime_related_base")? {
         return Ok(None);
     }
     let Some(rows) = common::related_rows(db, schema)? else { return Ok(None) };
-    let other = format!("SELECT EXISTS(SELECT 1 FROM {schema}.related WHERE _id<1 OR _id>{rows} OR score IS NOT 0)");
-    Ok((count(db, &other)? == 0).then_some(rows))
+    let other = format!("SELECT EXISTS(SELECT 1 FROM {schema}.related WHERE _id<1 OR _id>{rows} OR score IS NOT 0 OR coalesce(basescore,0)<=0)");
+    let all = format!("SELECT count(*) FROM {schema}.related");
+    Ok((count(db, &other)? == 0 && count(db, &all)? == rows).then_some(rows))
 }
 
 /// Replace the pairs. Return false if this build cannot do it, or if a later version wrote the list of the pairs.

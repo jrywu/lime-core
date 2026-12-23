@@ -774,6 +774,53 @@ fn the_first_call_writes_the_list() {
     }
 }
 
+/// A text file has 5,000 pairs of the user without a number. The host empties the list after the import, as the header
+/// says. The first supplied file has the same number as the model of the database, and the second one is newer.
+#[test]
+fn imported_pairs_of_the_user_stay() {
+    for model in [false, true] {
+        for list in ["DELETE FROM lime_related_base", "DROP TABLE lime_related_base"] {
+            let f = Fixture::new();
+            f.package();
+            let table = |name: &str, number: i32, words: &[&str]| {
+                fs::copy(f.path("dime.db"), f.path(name)).unwrap();
+                let db = f.open(name);
+                sql_run(&db, "DELETE FROM related").unwrap();
+                for (word, base) in words.iter().zip([500, 400, 300]) {
+                    sql_run(&db, &format!("WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<1999)
+                        INSERT INTO related(pword,cword,score,basescore) SELECT '前'||i,'{word}',0,{base}+i FROM n")).unwrap();
+                }
+                sql_run(&db, &format!("INSERT OR REPLACE INTO metadata VALUES('ngram_data','{number}'),('related_rows','6000')")).unwrap();
+                drop(db);
+                f.publish(name);
+            };
+            table("seed1.db", 1, &["甲", "乙", "丙"]);
+            table("seed2.db", 2, &["乙", "丁", "戊"]);
+            table("seed3.db", 3, &["己", "庚", "辛"]);
+            fs::copy(f.path("seed1.db"), f.path("lime.db")).unwrap();
+            let db = f.open("lime.db");
+            sql_run(&db, "DELETE FROM related").unwrap();
+            // 1,500 of these pairs are also in the first table.
+            sql_run(&db, "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+                INSERT INTO related(_id,pword,cword,score,basescore) SELECT i,CASE WHEN i<=1500 THEN '前' ELSE '自' END||i,'甲',0,0 FROM n").unwrap();
+            sql_run(&db, list).unwrap();
+            drop(db);
+            for supplied in ["seed1.db", "seed2.db", "seed3.db"] {
+                let (path, mut seen) = (f.path(supplied), Seen::default());
+                let result = f.call(&mut seen, |p, c| unsafe {
+                    let work = if model { lime_model_renew } else { lime_related_update };
+                    work(p("lime.db"), Utf8::view(&path), Some(on_progress), Some(on_report), c)
+                });
+                assert_eq!(result, OK);
+                let own = "SELECT count(*) FROM related WHERE cword='甲' AND (pword LIKE '自%' OR CAST(substr(pword,2) AS INTEGER) BETWEEN 1 AND 1500)";
+                assert_eq!(f.count("lime.db", own), 5000, "{model} {list} {supplied}");
+                let new = "SELECT count(*) FROM related WHERE cword IN ('乙','丙','丁','戊','己','庚','辛')";
+                assert_eq!(f.count("lime.db", new), if supplied == "seed3.db" { 6000 } else if supplied == "seed1.db" { 4000 } else { 6000 });
+            }
+        }
+    }
+}
+
 /// Random tables with random changes of the user, over several updates
 #[test]
 fn edits_and_deletions_stay_over_many_random_updates() {

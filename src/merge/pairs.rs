@@ -55,11 +55,6 @@ const LARGEST: i64 = 9_999;
 /// The number of rows before and after a pair that show its origin
 const NEAR: usize = 32;
 
-/// The last number of a supplied row in `related` of released LIME. Before 2015, LIME had other rows, all without a
-/// `basescore`, and the list does not have them. This number is only for a database without its own list that has at least
-/// `SMALL` such rows. Fewer rows are pairs of the user, for example from a text file without numbers.
-const OLD_PAIRS: i32 = 64_326;
-
 /// The marks start at this part of the table. A version without marks reads all parts as one stream, and it ignores the
 /// data after the end of the list.
 const MARKS: i32 = 1_000_000;
@@ -67,9 +62,12 @@ const MARKS: i32 = 1_000_000;
 const NO_LIST: u64 = 1 << 32;
 
 /// The meaning of a row. The values are in a temporary table.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Kind {
     Supplied = 0,
+    /// It is not certain who made the pair, or LIME learned a pair that the supplied table does not have. The pair always
+    /// stays. Its number is not from the user, so it takes the supplied number if there is one.
+    Kept,
     /// The user or LIME added the pair.
     Added,
     /// A supplied pair with another `basescore`
@@ -84,7 +82,7 @@ enum Note {
     /// The user moved the pair up, or added it with a number.
     Raised = 0,
     Lowered,
-    /// A learned pair that the supplied table does not have. Its number is not from the user.
+    /// The pair stays, but its number is not from the user. See `Kind::Kept`.
     Learned,
     /// The user deleted the pair. An earlier update knew this.
     Deleted,
@@ -197,9 +195,10 @@ pub struct Base {
     fits: bool,
     /// The database has only the number of its supplied rows.
     numbered: bool,
-    /// A pair up to this row can be an old supplied pair that no list has. It belongs to the user only if it has a
-    /// score or a `basescore`.
-    pub old: i32,
+    /// The rows show that `list` is their origin. Otherwise a pair with a number of the list can also be from the user.
+    sure: bool,
+    /// The same for each table of `others`. An empty list means that no row shows it.
+    mixed: Vec<bool>,
     /// Sorted
     marks: Vec<Mark>,
     /// LIME has no rows of another supplied table, so a different number of a supplied pair is always an edit.
@@ -317,6 +316,21 @@ impl List {
         Ok((known, equal))
     }
 
+    /// The same for the pairs of this list. An import can have added a pair a second time with another number.
+    fn count_once(&self, rows: &[(u64, i64)]) -> (u64, u64) {
+        let same: HashSet<_> = rows.iter().map(|row| (scale(self.rows, row.0), row.1)).collect();
+        let places: HashSet<_> = same.iter().map(|row| row.0).collect();
+        let known = self.entries.iter().filter(|entry| places.contains(&entry.0)).count();
+        (known as u64, self.entries.iter().filter(|entry| same.contains(entry)).count() as u64)
+    }
+
+    /// An import added this table beside `list`: 9 of 10 pairs that only this table has are there with its number.
+    fn is_beside(&self, list: &List, rows: &[(u64, i64)]) -> bool {
+        let entries = self.without(&[list]);
+        let present: HashSet<_> = rows.iter().map(|row| (scale(self.rows, row.0), row.1)).collect();
+        !entries.is_empty() && entries.iter().filter(|entry| present.contains(entry)).count() * 10 >= entries.len() * 9
+    }
+
     /// The rows come from this list: at least half of its pairs are there, and 9 of 10 of them have its number.
     fn describes(&self, (known, equal): (u64, u64)) -> bool {
         known * 2 >= self.rows && equal * 10 >= known * 9
@@ -382,6 +396,15 @@ fn carried(db: &Connection, schema: &str) -> Result<Option<Carried>> {
     Ok(Some(Carried { list: list.map(|list| list.0), marks, sealed }))
 }
 
+/// The number of the first supplied rows, if the rows agree with it. An import can have replaced them. Then the table
+/// `lime_related_base` exists without a list, or rows are missing, or a row has no number. Each supplied row has one.
+fn first_rows(db: &Connection, schema: &str) -> Result<Option<i32>> {
+    let Some(first) = common::related_rows(db, schema)?.filter(|_| exists(db, schema, TABLE) == Ok(false)) else { return Ok(None) };
+    let rows = |rule: &str| common::count(db, &format!("SELECT count(*) FROM {schema}.related WHERE _id BETWEEN 1 AND {first}{rule}"));
+    let good = i64::from(rows("")?) * 20 >= i64::from(first) * 19 && rows(" AND coalesce(basescore,0)<=0")? == 0;
+    Ok(good.then_some(first))
+}
+
 /// A later version wrote the list.
 pub fn is_newer(db: &Connection, schema: &str) -> Result<bool> {
     match carried(db, schema) {
@@ -430,7 +453,7 @@ fn parts(db: &Connection, schema: &str, which: &str) -> Result<Option<Vec<u8>>> 
 impl Base {
     fn of(list: Option<List>) -> Self {
         let (others, marks) = (Vec::new(), Vec::new());
-        Self { list, first: 0, others, fits: false, numbered: false, old: 0, marks, exact: false, unknown: false, better: None }
+        Self { list, first: 0, others, fits: false, numbered: false, sure: true, mixed: Vec::new(), marks, exact: false, unknown: false, better: None }
     }
 
     /// Find the supplied rows of a database: its own list if it describes the rows, or a known table, or its number of
@@ -449,11 +472,8 @@ impl Base {
                 tables.push(list);
             }
         }
-        let (mut rows, mut old) = (Vec::new(), 0);
-        pairs(db, schema, |id, first, second, base| {
-            rows.push((hash(&first, &second), base));
-            old += usize::from(id <= OLD_PAIRS);
-        })?;
+        let mut rows = Vec::new();
+        pairs(db, schema, |_, first, second, base| rows.push((hash(&first, &second), base)))?;
         if own.is_some() && (tables[0].rows < SMALL || tables[0].describes(tables[0].count(&rows, &result)?)) {
             (result.list, result.fits) = (Some(tables.remove(0)), true);
             result.others = tables;
@@ -468,18 +488,17 @@ impl Base {
                 best = i;
             }
         }
-        let first = if own.is_none() { common::related_rows(db, schema)? } else { None };
+        let first = first_rows(db, schema)?;
         result.numbered = first.is_some();
         match first {
             // The number of a table that the library does not know is better than a similar table.
             Some(first) if !sure(best) || tables[best].rows != first as u64 => result.first = first,
             _ => {
-                let absent = |row: &&(u64, i64)| row.1 <= 0 && tables.iter().all(|list| list.find(row.0).is_empty());
-                if rows[..old].iter().filter(absent).count() as u64 >= SMALL {
-                    result.old = OLD_PAIRS;
-                }
                 result.unknown = result.strange(&tables, &rows);
-                result.list = Some(tables.remove(best));
+                result.sure = tables[best].describes(counts[best]) || tables[best].describes(tables[best].count_once(&rows));
+                let list = tables.remove(best);
+                result.mixed = tables.iter().map(|other| result.sure && other.is_beside(&list, &rows)).collect();
+                result.list = Some(list);
             }
         }
         result.others = tables;
@@ -523,7 +542,7 @@ impl Base {
     /// The database has no list, but its first rows are the rows of the new table. So the list of the new table is
     /// correct for it, and shows the edits before this call. Without this case, all first rows count as unchanged.
     pub fn use_list_of(&mut self, new: &Self) {
-        (self.list, self.first, self.fits) = (new.list.clone(), 0, true);
+        (self.list, self.first, self.fits, self.sure) = (new.list.clone(), 0, true, true);
     }
 
     /// The old list has the same rows. Take its marks of the edits, and the present deletions. Return true if the
@@ -681,16 +700,20 @@ impl Base {
     fn kind(&self, id: i32, first: &str, second: &str, base: i64) -> Kind {
         let hash = hash(first, second);
         if let Some(mark) = self.mark(hash).filter(|mark| mark.value == base.max(0)) {
-            return if mark.note == Note::Learned { Kind::Supplied } else { Kind::Marked };
+            return if mark.note == Note::Learned { Kind::Kept } else { Kind::Marked };
         }
         let known = self.list.as_ref().is_some_and(|list| !list.find(hash).is_empty());
         let others = if self.exact && self.fits && known { &[] } else { &self.others[..] };
-        if (1..=self.first).contains(&id) || self.list.iter().chain(others).any(|list| list.has(hash, base)) {
+        let mixed = |i: usize| self.mixed.get(i) == Some(&true);
+        let sure = self.sure && self.list.as_ref().is_some_and(|list| list.has(hash, base));
+        if (1..=self.first).contains(&id) || sure || others.iter().enumerate().any(|(i, list)| mixed(i) && list.has(hash, base)) {
             Kind::Supplied
+        } else if self.list.iter().chain(others).any(|list| list.has(hash, base)) {
+            Kind::Kept
         } else if self.tables().iter().all(|list| list.find(hash).is_empty()) {
             Kind::Added
-        } else if self.better.as_ref().is_some_and(|list| !list.find(hash).is_empty()) {
-            Kind::Supplied
+        } else if !self.sure && base <= 0 || self.better.as_ref().is_some_and(|list| !list.find(hash).is_empty()) {
+            Kind::Kept
         } else {
             Kind::Edited
         }
@@ -819,12 +842,12 @@ impl Base {
             return Ok(changes);
         }
         if self.first > 0 {
-            (self.list, self.fits) = (Some(list(db, "pack", self.first)?), true);
+            (self.list, self.fits, self.sure) = (Some(list(db, "pack", self.first)?), true, true);
             self.first = 0;
         }
         let target = own.list.as_ref().filter(|_| !own.unknown);
         let tables = self.tables();
-        if self.marks.is_empty() && target.is_some() && tables.iter().all(|list| Some(*list) == target) {
+        if self.marks.is_empty() && self.sure && self.better.is_none() && target.is_some() && tables.iter().all(|list| Some(*list) == target) {
             return Ok(changes);
         }
         let same: Vec<_> = tables.iter().map(|list| Some(*list) == target).collect();
@@ -850,23 +873,36 @@ impl Base {
                 None => numbers.get(second).copied(),
             };
             // The old mark is correct for a number that stays.
-            changes.marks.extend(rows.iter().filter(|row| own(row)).filter_map(|row| self.mark(row.hash).filter(|mark| mark.value == row.base)));
+            let known = |row: &&Old| own(row) && row.kind != Kind::Kept;
+            changes.marks.extend(rows.iter().filter(known).filter_map(|row| self.mark(row.hash).filter(|mark| mark.value == row.base)));
+            // Without this mark, the pair would look like a supplied one after this update, and the next one could remove it.
+            for row in rows.iter().filter(|row| row.kind == Kind::Kept) {
+                let value = supplied(&row.second).or((own(row) || row.base <= 0).then_some(row.base));
+                changes.marks.extend(value.map(|value| Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Learned, value: value.max(0) }));
+            }
             let zero = |row: &&Old| row.base == 0 && !own(row) && (row.kind == Kind::Marked || row.kind == Kind::Edited && row.score == 0);
             for row in rows.iter().filter(zero) {
                 changes.marks.push(Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Lowered, value: 0 });
             }
-            let edited = |row: &&Old| row.base > 0 && (row.kind != Kind::Supplied || row.score > 0 && supplied(&row.second).is_none());
+            let edited = |row: &&Old| {
+                let stays = match row.kind {
+                    Kind::Supplied => row.score > 0,
+                    Kind::Kept => true,
+                    _ => return row.base > 0,
+                };
+                row.base > 0 && stays && supplied(&row.second).is_none()
+            };
             // LIME 6 can have the pairs of the new table beside the old numbers. There, the largest number of the edit page
             // was the first one, and it is not the first one in the new table.
             let largest = rows.iter().map(|row| row.base).max();
             let first_place = |row: &&Old| {
-                row.base == LARGEST && largest == Some(LARGEST) && row.kind != Kind::Supplied && group.iter().any(|other| other.1 != row.second && other.2 > LARGEST)
+                row.base == LARGEST && largest == Some(LARGEST) && row.kind > Kind::Kept && group.iter().any(|other| other.1 != row.second && other.2 > LARGEST)
             };
             let (keep, edits): (Vec<_>, Vec<_>) = rows.iter().filter(edited).partition(|row| own(row) && !first_place(row));
             if edits.is_empty() {
                 continue;
             }
-            let lowered = |row: &Old| row.kind != Kind::Supplied && tables.get(row.origin).is_some_and(|list| self.lowered(list, row.hash, row.base));
+            let lowered = |row: &Old| row.kind > Kind::Kept && tables.get(row.origin).is_some_and(|list| self.lowered(list, row.hash, row.base));
             let names: HashSet<_> = keep.iter().chain(&edits).map(|row| row.second.as_str()).collect();
             // A pair of the user with the value 0 has no place. A second merge finds such pairs of the first one.
             let counts = |row: &&New| !names.contains(row.1.as_str()) && (target.is_none() || row.2 > 0 || supplied(&row.1).is_some());
@@ -892,7 +928,7 @@ impl Base {
                 let value = if target.is_some() { value.max(1) } else { value };
                 changes.placed.push((first.clone(), row.second.clone(), value));
                 let note = match row.kind {
-                    Kind::Supplied => Note::Learned,
+                    Kind::Supplied | Kind::Kept => Note::Learned,
                     _ if lowered(row) => Note::Lowered,
                     _ => Note::Raised,
                 };
@@ -1192,13 +1228,14 @@ mod tests {
         assert_eq!(deleted(&["乙"]), Vec::<i32>::new());
     }
 
-    /// DIME can have a learned row of an old supplied table. Its value is not a value of the user.
+    /// DIME can have a learned row of an old supplied table. Its value is not a value of the user. If only the number of
+    /// another table shows its origin, the pair stays.
     #[test]
     fn a_row_of_another_supplied_table_has_no_value_of_the_user() {
         let list = |rows: &[(&str, i64)]| List::new(&rows.iter().map(|(word, base)| ("前".into(), word.to_string(), *base)).collect::<Vec<_>>());
         let base = Base { fits: true, others: vec![list(&[("甲", 4), ("丙", 3)])], ..Base::of(Some(list(&[("甲", 900), ("乙", 800)]))) };
         let kind = |word: &str, value: i64| base.kind(1, "前", word, value);
-        assert_eq!([kind("甲", 900), kind("甲", 4), kind("丙", 3)], [Kind::Supplied; 3]);
+        assert_eq!([kind("甲", 900), kind("甲", 4), kind("丙", 3)], [Kind::Supplied, Kind::Kept, Kind::Kept]);
         assert_eq!([kind("甲", 5), kind("乙", 3)], [Kind::Edited; 2]);
         // The other table is not the origin of the rows here, so a new pair with the value 0 is not an edit.
         assert_eq!(kind("丙", 0), Kind::Added);
