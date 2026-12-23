@@ -528,16 +528,14 @@ impl Base {
             .collect();
         let origin = |(i, row): (usize, &(u64, i64))| {
             let (from, to) = (i.saturating_sub(NEAR), (i + NEAR + 1).min(rows.len()));
-            let all: Vec<_> = (0..tables.len()).collect();
-            let some = |filter: &dyn Fn(&List) -> bool| all.iter().copied().filter(|t| filter(tables[*t])).collect::<Vec<_>>();
-            let mut possible = some(&|list| list.has(row.0, row.1));
+            let mut possible: Vec<_> = (0..tables.len()).filter(|t| tables[*t].has(row.0, row.1)).collect();
+            // LIME 6 calculates a number in the scale of the new table for an edited pair, also if the new table does not have
+            // the pair. So the rows near it are more important than the tables that have the pair.
             if possible.is_empty() {
-                possible = some(&|list| !list.find(row.0).is_empty());
+                possible = (0..tables.len()).collect();
             }
-            if possible.is_empty() {
-                possible = all;
-            }
-            possible.into_iter().max_by_key(|t| (sums[*t][to] - sums[*t][from], std::cmp::Reverse(*t))).unwrap_or(0)
+            let votes = |t: usize| (sums[t][to] - sums[t][from], !tables[t].find(row.0).is_empty());
+            possible.into_iter().max_by_key(|t| (votes(*t), std::cmp::Reverse(*t))).unwrap_or(0)
         };
         rows.iter().enumerate().map(origin).collect()
     }

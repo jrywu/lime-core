@@ -265,19 +265,30 @@ fn both_tables_in_one_database() {
     f.check(0, false, "new numbers");
 }
 
-/// LIME 6 calculates a number for an edited pair, so that it keeps its place between the new numbers. No table has it.
+/// LIME 6 calculates a number for an edited pair, so that it keeps its place between the new numbers. No table has it. The
+/// pair can be in both tables, only in the released one, or in no table.
 #[test]
 fn a_number_that_no_table_has_is_an_edit() {
     let f = Database::new(1);
     f.sql("DELETE FROM related");
     let mut rows: BTreeMap<Key, i32> = keys(0).map(|key| (key, number(1, key).or(number(0, key)).unwrap())).collect();
     let edits: Vec<(Key, i32)> = (0..WORDS)
-        .step_by(4)
-        .map(|first| match first % 12 {
+        .filter(|first| first % 4 != 3)
+        .map(|first| {
+            let second = |raised, lowered| match first % 4 {
+                0 if first % 12 < 8 => raised,
+                0 => lowered,
+                // The later table does not have these pairs either.
+                1 => [0, 2][first / 4 % 2],
+                _ => 10,
+            };
             // The first place, the second one, and the last one
-            0 => ((first, 5), number(1, (first, 3)).unwrap() + 17),
-            4 => ((first, 5), number(1, (first, 4)).unwrap() + 17),
-            _ => ((first, 3), number(1, (first, 9)).unwrap() - 17),
+            let base = match first % 12 / 4 {
+                0 => number(1, (first, 3)).unwrap() + 17,
+                1 => number(1, (first, 4)).unwrap() + 17,
+                _ => number(1, (first, 9)).unwrap() - 17,
+            };
+            ((first, second(5, 3)), base)
         })
         .collect();
     rows.extend(edits.iter().copied());
@@ -285,8 +296,8 @@ fn a_number_that_no_table_has_is_an_edit() {
     fill(&f.0.open("lime.db"), keys(1).filter(|key| !rows.contains_key(key)).map(|key| (key, number(1, key).unwrap())));
     f.sql("INSERT INTO related(pword,cword,score,basescore) VALUES('前8','自訂',1,0)");
 
-    let places = |now: &Now| edits.iter().map(|(key, _)| place(now, *key, key.1 == 5)).collect::<Vec<_>>();
-    let wanted: Vec<_> = edits.iter().map(|(key, _)| usize::from(key.0 % 12 == 4)).collect();
+    let places = |now: &Now| edits.iter().map(|(key, _)| place(now, *key, key.0 % 12 < 8)).collect::<Vec<_>>();
+    let wanted: Vec<_> = edits.iter().map(|(key, _)| usize::from(key.0 % 12 / 4 == 1)).collect();
     let now = f.update("new.db");
     for (key, base) in &edits {
         assert_eq!(now[key], (0, *base), "{key:?}");
@@ -296,7 +307,8 @@ fn a_number_that_no_table_has_is_an_edit() {
         let edited: HashSet<_> = edits.iter().map(|edit| edit.0).collect();
         now.iter().filter(|(key, row)| !edited.contains(key) && Some(row.1) != number(table, **key)).count()
     };
-    assert_eq!((now.len(), others(&now, 1)), (keys(1).count(), 0));
+    let more = edits.iter().filter(|(key, _)| number(1, *key).is_none()).count();
+    assert_eq!((more, now.len(), others(&now, 1)), (100, keys(1).count() + 100, 0));
     let later = f.update("later.db");
     assert_eq!(places(&later), wanted);
     assert_eq!(others(&later, 2), 0);
