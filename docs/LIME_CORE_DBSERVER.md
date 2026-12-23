@@ -272,14 +272,27 @@ Rules for the seed (**proposal**):
 
 **`im` rows.** LIME needs these rows for each filled table: `name`, `source`, `version`, `amount`, `import`, and `keyboard`. If the table has them, it also needs `selkey`, `endkey`, `limeendkey`, `spacestyle`, `imkeys`, and `imkeynames`. The `keyboard` row uses the column `keyboard`, and the other rows use the column `desc`. A copy must keep all columns of these rows.
 
-**License of the model rows.** The language model uses the license CC BY-SA 4.0. The file `installer/Phrase-LICENSE.txt` of DIME names its sources:
+**License of the model rows.** The language model uses the license [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The file `installer/Phrase-LICENSE.txt` of DIME names its sources:
 
-- 國家教育研究院「通用詞頻表」, CC BY 4.0
-- MozTW cc0-sentences, CC0
-- UD Chinese-GSD r2.17, CC BY-SA 4.0
-- The word and reading list of McBopomofo, MIT
+- 國家教育研究院[「通用詞頻表」](https://coct.naer.edu.tw/page.jsp?ID=41) (定稿 1141208), CC BY 4.0
+- MozTW [繁體中文例句](https://github.com/moztw/cc0-sentences/tree/b473f2a3ee52/zh-TW), CC0 1.0
+- Tatoeba [華語例句](https://tatoeba.org/zh-tw/downloads), CC BY 2.0 FR
+- 數位發展部 datasets [163760](https://data.gov.tw/dataset/163760), [163762](https://data.gov.tw/dataset/163762), and [175337](https://data.gov.tw/dataset/175337), CC0 1.0
+- Datasets with the [政府資料開放授權條款](https://data.gov.tw/license):
+  - 衛生福利部食品藥物管理署 [11060](https://data.gov.tw/dataset/11060) and [17148](https://data.gov.tw/dataset/17148)
+  - 環境部 [6298](https://data.gov.tw/dataset/6298)
+  - 內政部警政署 [7505](https://data.gov.tw/dataset/7505) and [38262](https://data.gov.tw/dataset/38262)
+  - 國家發展委員會 [22927](https://data.gov.tw/dataset/22927)
+  - 國家科學及技術委員會 [41257](https://data.gov.tw/dataset/41257)
+  - 客家委員會 [178226](https://data.gov.tw/dataset/178226)
+  - 勞動部勞動力發展署 [11205](https://data.gov.tw/dataset/11205)
+  - 國立科學工藝博物館 [173797](https://data.gov.tw/dataset/173797)
+  - 經濟部智慧財產局 [16414](https://data.gov.tw/dataset/16414)
+  - 新竹科學園區管理局 [41245](https://data.gov.tw/dataset/41245)
+  - 金融監督管理委員會 [11024](https://data.gov.tw/dataset/11024)
+- The readings and the phrase frequencies of [McBopomofo](https://github.com/openvanilla/McBopomofo/tree/154a5537b6e2/Source/Data), MIT
 
-All rows that are made from the model have the same license CC BY-SA 4.0. This applies to `ngram`, the new `related` rows, and phrase frequencies in LIME downloads. A product or a download with these rows must include the notice.
+All rows that are made from the model have the license CC BY 4.0. The data of each source keeps its own license. This applies to `ngram`, the new `related` rows, and phrase frequencies in LIME downloads. A product or a download with these rows must include the notice.
 
 **License of the 倉頡 rows.** Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. A product with these rows must include `data/NOTICE.txt` of lime-core. That file is on the branch `jrywu/cangjie-tables`.
 
