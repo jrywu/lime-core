@@ -1,0 +1,62 @@
+# Purpose: find the codes of the old LIME tables that the new tables cj and cj5 do not have.
+#   It writes data/old_cangjie_codes.tsv with each lost code that libcangjie (public domain) also has.
+#   It prints all lost codes. The old LIME tables have no stated source, so no other code is copied from them.
+# Use: python -I scripts/find_old_cangjie_codes.py <cj.db> <cj5.db> <libcangjie table.txt> <Properties.zip> <MapingTables.zip>
+#   cj.db and cj5.db: from the LIME table packages. The two ZIP files: from CNS11643. They give the 10,576 common characters.
+import sqlite3
+import sys
+import zipfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_cangjie_tables as cangjie
+
+COMMON = {'常用國字標準字體表(《CNS 11643》96年公布)', '次常用字國字標準字體表(《CNS 11643》96年公布)'}
+
+
+def common_characters(properties, mapping):
+    def lines(path, part):
+        with zipfile.ZipFile(path) as archive:
+            for name in archive.namelist():
+                if part in name and name.endswith('.txt'):
+                    yield from (line.split('\t') for line in archive.read(name).decode('utf-8-sig').splitlines())
+
+    unicode = {fields[0]: chr(int(fields[1], 16)) for fields in lines(mapping, 'Unicode') if len(fields) > 1}
+    return {unicode[f[0]] for f in lines(properties, 'CNS_source') if len(f) > 1 and f[1] in COMMON and f[0] in unicode}
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')
+    old_files, library, (properties, mapping) = sys.argv[1:3], sys.argv[3], sys.argv[4:6]
+    common = common_characters(properties, mapping)
+    count = cangjie.counts()
+    print('common characters', len(common))
+    known = {'cj': set(), 'cj5': set()}
+    for line in Path(library).read_text('utf-8').splitlines():
+        fields = line.split(' ')
+        if len(fields) == 15:
+            for table, codes in zip(known, fields[11:13]):
+                known[table].update((code, fields[0]) for code in codes.split(','))
+    result = ['table\tword\tcode\tsource']
+    cangjie.old_codes = lambda table: ()  # Compare with the source tables only.
+    for table, path in zip(known, old_files):
+        db = sqlite3.connect(f'{Path(path).resolve().as_uri()}?mode=ro', uri=True)
+        old = set(db.execute(f'SELECT code,word FROM {table} WHERE code IS NOT NULL AND length(word)=1'))
+        new = {(row[0], row[2]) for row in cangjie.build(table)[0]}
+        lost = sorted(((c, w) for c, w in old - new if w in common), key=lambda p: (-count.get(p[1], 0), p[1], p[0]))
+        added = [(c, w) for c, w in lost if (c, w) in known[table] and c[0] not in 'xz']
+        column = 12 if table == 'cj' else 13
+        result += [f'{table}\t{w}\t{c}\tlibcangjie 1.4.0 data/table.txt, column {column}' for c, w in added]
+        left = [pair for pair in lost if pair not in added]
+        print(f'\n{table}: {len(lost)} lost codes of {len({w for _, w in lost})} characters, {len(added)} added')
+        for title, part in (('added', added), ('lost, x or z code', [p for p in left if p[0][0] in 'xz']),
+                            ('lost, other', [p for p in left if p[0][0] not in 'xz'])):
+            print(f'{title} ({len(part)}):', ' '.join(f'{w} {c}' for c, w in part))
+        words = {w for _, w in lost} - {w for c, w in old & (new | set(added))}
+        print(f'no old code remains ({len(words)}):', ' '.join(sorted(words)))
+    (cangjie.DATA / cangjie.OLD_CODES).write_bytes(('\ufeff' + '\n'.join(result) + '\n').encode('utf-8'))
+
+
+if __name__ == '__main__':
+    main()
