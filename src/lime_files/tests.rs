@@ -408,9 +408,9 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
     assert!(fs::read(f.path("lime.db")).unwrap() == file);
 }
 
-/// Tables have no order, so the caller must not give an older one. The rows of the user stay in both directions.
+/// Tables without a number have no order. The rows of the user stay in both directions.
 #[test]
-fn an_older_supplied_table_replaces_a_newer_one() {
+fn an_older_supplied_table_without_a_number_replaces_a_newer_one() {
     let f = Fixture::new();
     f.supplied("old.db", &[("甲", 500), ("乙", 400), ("丙", 300), ("丁", 200)]);
     f.supplied("new.db", &[("乙", 9000), ("甲", 8000), ("丙", 7000), ("戊", 6000), ("己", 5000)]);
@@ -442,6 +442,100 @@ fn an_older_supplied_table_replaces_a_newer_one() {
     assert_eq!(pairs(), ["丙 3 402", "乙 0 400", "丁 0 200", "己 3 199", "新 2 0"]);
     update("new.db");
     assert_eq!(pairs(), ["丙 3 9001", "乙 0 9000", "戊 0 6000", "己 3 5000", "新 2 0"]);
+}
+
+/// The number of the supplied table stays with its rows, and an older table changes nothing.
+#[test]
+fn an_older_supplied_table_with_a_number_changes_nothing() {
+    use crate::merge::pairs::{publish_number, stored_number};
+    let f = Fixture::new();
+    let tables = [("t3.db", 3, 100), ("t4.db", 4, 9000), ("t5.db", 5, 40), ("none.db", 0, 700)];
+    for (name, number, base) in tables {
+        f.supplied(name, &[("甲", base + 3), ("乙", base + 2), (name, base + 1)]);
+        publish_number(&f.path(name), number);
+    }
+    let stored = || stored_number(&f.path("lime.db"));
+    let update = |name: &str| f.update(&mut Seen::default(), name);
+    let newer = FileResult { code: Code::Newer as i32, sqlite: 0 };
+    let refuse = |name: &str| {
+        let file = fs::read(f.path("lime.db")).unwrap();
+        let mut seen = Seen::default();
+        assert_eq!(f.update(&mut seen, name), newer);
+        assert_eq!(seen.lines, ["4 1  0/0/0 related"]);
+        assert!(fs::read(f.path("lime.db")).unwrap() == file);
+    };
+    sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
+    assert_eq!((stored(), update("t4.db"), stored()), (-1, OK, 4));
+    refuse("t3.db");
+    // The same table. Then its list without the number, which an earlier version writes.
+    assert_eq!((update("t4.db"), stored()), (OK, 4));
+    merge::pairs::carry(&f.path("lime.db"), &[("前", "甲", 9003), ("前", "乙", 9002), ("前", "t4.db", 9001)]);
+    assert_eq!((stored(), update("t4.db"), stored()), (0, OK, 4));
+
+    // A backup of DIME with another table. The rows of the own table stay, so its number stays too.
+    sql_run(&f.open("lime.db"), "UPDATE related SET score=2 WHERE cword='乙'").unwrap();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    for (name, number, _) in tables {
+        let _ = fs::remove_file(f.path("dime.db"));
+        f.package();
+        let db = f.open("dime.db");
+        sql_run(&db, "DELETE FROM related").unwrap();
+        sql_run(&db, &format!("ATTACH DATABASE '{}' AS new", f.path(name).replace('\'', "''"))).unwrap();
+        sql_run(&db, "INSERT INTO related(pword,cword,score,basescore) SELECT pword,cword,score,basescore FROM new.related").unwrap();
+        drop(db);
+        publish_number(&f.path("dime.db"), number);
+        sql_run(&f.open("dime.db"), &format!("INSERT INTO related(pword,cword,score) VALUES('學','{name}',3)")).unwrap();
+        f.write_package("dime.db", "DIME");
+        assert_eq!((f.merge(&mut Seen::default()), stored()), (OK, 4), "{name}");
+        let new = format!("SELECT count(*) FROM related WHERE pword='學' AND cword='{name}' AND score=3");
+        assert_eq!(f.count("lime.db", &new), 1);
+        assert_eq!(f.count("lime.db", "SELECT basescore FROM related WHERE cword='甲'"), 9003);
+        refuse("t3.db");
+    }
+
+    // The package of LIME has the number.
+    let none = || Utf8 { data: std::ptr::null(), size: 0 };
+    let write = |p: &dyn Fn(&'static str) -> Utf8, c| unsafe { lime_package_write(p("lime.db"), p("learning.db"), none(), p("out.limedb"), None, None, c) };
+    assert_eq!(f.call(&mut Seen::default(), write), OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let copy = f.path("copy.db");
+    let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+    reader.extract(entry, &mut File::create(&copy).unwrap()).unwrap();
+    assert_eq!(stored_number(&copy), 4);
+
+    // Without a number, the table works as before. It has no age, so each table can follow it.
+    assert_eq!((update("none.db"), stored(), update("t3.db"), stored()), (OK, 0, OK, 3));
+    assert_eq!((update("t5.db"), stored()), (OK, 5));
+    refuse("t4.db");
+    assert_eq!(f.count("lime.db", "SELECT score FROM related WHERE cword='乙'"), 2);
+}
+
+/// The model is newer than the one of the database, but the pairs are not.
+#[test]
+fn a_new_model_with_older_pairs_leaves_the_pairs() {
+    use crate::merge::pairs::{publish_number, stored_number};
+    let f = Fixture::new();
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
+    fs::copy(f.path("dime.db"), f.path("lime.db")).unwrap();
+    let fill = |name: &str, base: i32, number: u64| {
+        sql_run(&f.open(name), "DELETE FROM related").unwrap();
+        sql_run(&f.open(name), &format!("INSERT INTO related(pword,cword,score,basescore) VALUES('前','甲',0,{base})")).unwrap();
+        publish_number(&f.path(name), number);
+    };
+    fill("lime.db", 500, 4);
+    fill("dime.db", 20, 3);
+    for sql in ["UPDATE ngram SET userscore=0,basescore=-3 WHERE word='天氣'", "UPDATE metadata SET value='3' WHERE key='ngram_data'"] {
+        sql_run(&f.open("dime.db"), sql).unwrap();
+    }
+    let supplied = f.path("dime.db");
+    let renew = |seen: &mut Seen| f.call(seen, |p, c| unsafe { lime_model_renew(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c) });
+    let mut seen = Seen::default();
+    assert_eq!(renew(&mut seen), OK);
+    assert_eq!(seen.lines, ["5 0 ngram 0/1/0 replaced", "5 2 related 0/0/0 newer-table"]);
+    assert_eq!((f.count("lime.db", "SELECT basescore FROM related WHERE cword='甲'"), stored_number(&f.path("lime.db"))), (500, 4));
+    let mut seen = Seen::default();
+    assert_eq!((renew(&mut seen), seen.lines.len()), (OK, 0));
 }
 
 /// Each function with a file gives LIME_OLD_SQLITE before its first change.

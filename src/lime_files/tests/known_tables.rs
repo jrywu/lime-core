@@ -1,6 +1,6 @@
 ﻿//! Databases with the rows of a known supplied table, but without a list that describes them. The tables are generated.
 use super::*;
-use crate::merge::pairs::{TABLE, know, packed, seal};
+use crate::merge::pairs::{TABLE, know, packed, seal, stored_number};
 use std::collections::{BTreeMap, HashSet};
 
 type Rows = Vec<(String, String, i64)>;
@@ -364,4 +364,32 @@ fn a_list_of_a_later_version_changes_nothing() {
     assert_eq!(f.0.merge(&mut seen), OK);
     assert!(seen.lines.contains(&"5 1 related 0/0/0 newer-list".to_string()), "{:?}", seen.lines);
     assert_eq!(f.now(), before);
+}
+
+/// The database has no list, an own list, or the rows of both tables. The table that no version knows has no age.
+#[test]
+fn an_older_known_table_changes_nothing() {
+    let newer = FileResult { code: Code::Newer as i32, sqlite: 0 };
+    for case in ["no list", "list", "both"] {
+        let d = Database::new(1);
+        let db = Connection::create(&d.0.path("released.db")).unwrap();
+        create_tables(&db).unwrap();
+        fill(&db, keys(0).map(|key| (key, number(0, key).unwrap())).chain(Some(TWICE)));
+        drop(db);
+        match case {
+            "list" => assert_eq!(d.0.update(&mut Seen::default(), "new.db"), OK),
+            "both" => fill(&d.0.open("lime.db"), keys(0).filter(|key| number(1, *key).is_none()).map(|key| (key, number(0, key).unwrap()))),
+            _ => {}
+        }
+        let file = fs::read(d.0.path("lime.db")).unwrap();
+        let mut seen = Seen::default();
+        assert_eq!(d.0.update(&mut seen, "released.db"), newer, "{case}");
+        assert_eq!(seen.lines, ["4 1  0/0/0 related"], "{case}");
+        assert!(fs::read(d.0.path("lime.db")).unwrap() == file, "{case}");
+        // A table without a number has the same effect as before, in both directions.
+        for (name, number) in [("later.db", 0), ("released.db", 1), ("new.db", 2)] {
+            d.update(name);
+            assert_eq!(stored_number(&d.0.path("lime.db")), number, "{case}, {name}");
+        }
+    }
 }

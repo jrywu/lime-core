@@ -1,6 +1,6 @@
 ﻿//! The results of the maintenance functions. The numbers are a part of the C interface.
 use crate::common;
-use crate::merge::pairs::NEWER;
+use crate::merge::pairs::{NEWER, OLDER};
 use crate::sqlite::OLD;
 use std::io;
 
@@ -91,6 +91,7 @@ impl From<i32> for Failure {
             8 => Code::ReadOnly,
             9 => Code::Cancelled,
             _ if error == NEWER => return Self { code: Code::Newer, sqlite: 0, detail: "lime_related_base".into() },
+            _ if error == OLDER => return Self { code: Code::Newer, sqlite: 0, detail: "related".into() },
             _ if error == OLD => return Self { code: Code::OldSqlite, sqlite: 0, detail: "sqlite".into() },
             _ if error == common::OUTDATED => return Self { code: Code::Outdated, sqlite: 0, detail: String::new() },
             _ => Code::Sqlite,

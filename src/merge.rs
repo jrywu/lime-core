@@ -44,6 +44,8 @@ pub enum Outcome {
     Ignored,
     /// A later version wrote the list of the supplied pairs. The target did not change.
     Newer,
+    /// The target has a newer supplied table of pairs. It did not change.
+    Older,
 }
 
 /// The result for one table
@@ -75,6 +77,7 @@ impl Line {
             Outcome::Failed => "other-columns",
             Outcome::Ignored => "unknown-table",
             Outcome::Newer => "newer-list",
+            Outcome::Older => "newer-table",
             Outcome::Kept => "not-in-package",
             Outcome::Converted => "converted-before",
             Outcome::Missing => "",
@@ -758,6 +761,8 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
 /// The merge needs most of the time, and other processes can write during it. If one of them changed `related`, the
 /// merge starts again. The third merge is in the transaction.
 ///
+/// An older table gives the error `pairs::OLDER`, and nothing changes. Only tables with a number have an age.
+///
 /// `lime` is true for a database of LIME. The function then writes the list of the supplied rows also if there is no
 /// other work, because a user of LIME can edit a pair after this call.
 pub fn update_related(path: &str, supplied: &str, lime: bool) -> Result<Option<Line>> {
@@ -804,6 +809,8 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
         ),
     )?;
     run(&db, "CREATE INDEX main.pair ON related(pword,cword)")?;
+    let mut own = Base::all(&db, "main")?;
+    own.take_number(&db, "new")?;
     run(&db, "DETACH DATABASE new")?;
     attach(&db, "live", path)?;
     common::erase_deleted(&mut db)?;
@@ -814,12 +821,14 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
     // The merge reads a copy. A long read of the live database would stop the learning and then the keys.
     attach(&db, "pack", ":memory:")?;
     run(&db, "CREATE TABLE pack.related(_id INTEGER PRIMARY KEY, pword, cword, score, basescore)")?;
-    let mut own = Base::all(&db, "main")?;
     let mut line = Line::new("related", Outcome::Replaced);
     let mut prepare = |db: &mut Connection, own: &mut Base| -> Result<Work> {
         run(db, "INSERT INTO pack.related SELECT _id,pword,cword,score,basescore FROM live.related")?;
         run(db, "CREATE INDEX pack.copy ON related(pword,cword)")?;
         let mut pack = Base::find(db, "live", Some(own))?;
+        if own.is_older(&pack) {
+            return Err(pairs::OLDER);
+        }
         pack.exact = lime;
         let unknown = pack.prefer(db, "pack", own)?;
         let listed = own.is_in(db, "live")?;

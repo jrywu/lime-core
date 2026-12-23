@@ -33,20 +33,23 @@ class RelatedList(unittest.TestCase):
         return self.run_sql('SELECT part,data FROM lime_related_base ORDER BY part')
 
     def test_content(self):
-        self.assertEqual(base.add(self.path)[0], 3)
+        self.assertEqual(base.add(self.path, 300)[0], 3)
         (part, data), = self.parts()
         self.assertEqual((part, data[:4]), (0, b'LRB\x01'))
         self.assertEqual(data[4:36], hashlib.sha256(data[:4] + data[36:]).digest())
-        self.assertEqual(zlib.decompress(data[36:], -15).hex(), '03e58f09c38601bbcf01fa922605ac02')
+        unpacker = zlib.decompressobj(-15)
+        self.assertEqual(unpacker.decompress(data[36:]).hex(), '03e58f09c38601bbcf01fa922605ac02')
+        # The number of the table
+        self.assertEqual(unpacker.unused_data.hex(), 'ac02')
         # A second run replaces the list.
         self.run_sql("UPDATE related SET basescore=6 WHERE cword='乙'")
-        base.add(self.path)
+        base.add(self.path, 301)
         self.assertNotEqual(self.parts(), [(part, data)])
 
     def test_a_large_list_has_several_parts(self):
         self.run_sql('WITH n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<60000) '
                      "INSERT INTO related(pword,cword,score,basescore) SELECT '前'||i,'後',0,i*7919%600000 FROM n")
-        data = base.add(self.path)[1]
+        data = base.add(self.path, 3)[1]
         parts = self.parts()
         self.assertGreater(len(parts), 1)
         self.assertEqual([len(part[1]) for part in parts[:-1]], [200_000] * (len(parts) - 1))
@@ -55,8 +58,22 @@ class RelatedList(unittest.TestCase):
     def test_a_table_of_a_user_is_refused(self):
         self.run_sql("UPDATE related SET score=1 WHERE cword='乙'")
         with self.assertRaises(SystemExit):
-            base.add(self.path)
+            base.add(self.path, 3)
         self.assertEqual(self.run_sql("SELECT count(*) FROM sqlite_master WHERE name='lime_related_base'"), [(0,)])
+
+    def test_a_new_table_needs_a_new_number(self):
+        for number in (0, 1, 2, 1 << 31):
+            with self.assertRaises(SystemExit):
+                base.add(self.path, number)
+        self.assertEqual(self.run_sql("SELECT count(*) FROM sqlite_master WHERE name='lime_related_base'"), [(0,)])
+        # A known table has a fixed number.
+        content = base.build(self.path)[1]
+        for number, name in ((1, 'related_base.bin'), (2, 'related_d9466e7.bin')):
+            known = (ROOT / 'src/merge' / name).read_bytes()
+            base.check_number(known, number)
+            with self.assertRaises(SystemExit):
+                base.check_number(known, 3)
+        base.check_number(content, 3)
 
 
 if __name__ == '__main__':

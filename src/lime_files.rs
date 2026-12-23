@@ -90,7 +90,7 @@ impl Reporter {
         let status = match line.outcome {
             Outcome::Failed | Outcome::Newer => FAILED,
             Outcome::Ignored => IGNORED,
-            Outcome::Kept | Outcome::Converted => KEPT,
+            Outcome::Kept | Outcome::Converted | Outcome::Older => KEPT,
             Outcome::Missing => ABSENT,
             _ if !line.left.is_empty() => PARTIAL,
             _ => DONE,

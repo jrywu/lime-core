@@ -26,7 +26,7 @@ use std::io::Read;
 
 /// The supplied tables that a database can have without a list: LIME up to 6.1.38, and the table of d9466e7. For each
 /// later table that a program without this module supplies, make a list with scripts/build_related_base.py, and add it
-/// here. THIRD_PARTY_NOTICES.md has the licenses.
+/// here. THIRD_PARTY_NOTICES.md has the licenses. The first table has the number 1, and the second one has the number 2.
 const KNOWN: [&[u8]; 2] = [include_bytes!("related_base.bin"), include_bytes!("related_d9466e7.bin")];
 pub const TABLE: &str = "lime_related_base";
 /// A list in a package is untrusted. These limits are far above each real list: the largest one has 93,301 rows and
@@ -47,6 +47,8 @@ const FORMAT: u8 = 1;
 const HEAD: usize = 4 + 32;
 /// The error for a list of a later version. SQLite does not use this number.
 pub const NEWER: i32 = 1 << 24 | 1;
+/// The error for an update to an older table
+pub const OLDER: i32 = 1 << 24 | 2;
 
 /// A smaller list always describes its database, because a few edits can change most of its rows.
 const SMALL: u64 = 1000;
@@ -109,7 +111,7 @@ fn write_marks(marks: &[Mark]) -> Result<Vec<u8>> {
 
 /// Damaged data gives no marks.
 fn read_marks(packed: &[u8]) -> Vec<Mark> {
-    let Some(data) = unpack(packed) else { return Vec::new() };
+    let Some((data, _)) = unpack(packed) else { return Vec::new() };
     let (mut data, mut marks) = (data.into_iter().peekable(), Vec::new());
     while data.peek().is_some() {
         let mut next = || take(&mut data);
@@ -152,11 +154,11 @@ fn unseal(data: &[u8]) -> Result<Option<(&[u8], bool)>> {
     }
 }
 
-/// Return `None` for damaged data and for too much data.
-fn unpack(packed: &[u8]) -> Option<Vec<u8>> {
-    let mut data = Vec::new();
-    DeflateDecoder::new(packed).take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= MAX_BYTES).then_some(data)
+/// The data, and the bytes after the packed data. Return `None` for damaged data and for too much data.
+fn unpack(packed: &[u8]) -> Option<(Vec<u8>, &[u8])> {
+    let (mut data, mut decoder) = (Vec::new(), DeflateDecoder::new(packed));
+    decoder.by_ref().take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= MAX_BYTES).then_some((data, &packed[decoder.total_in() as usize..]))
 }
 
 fn pack(data: &[u8]) -> Result<Vec<u8>> {
@@ -166,10 +168,20 @@ fn pack(data: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// One list, sorted by the place of the rows
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct List {
     rows: u64,
     entries: Vec<(u64, i64)>,
+    /// Each published table has a larger number than the table before it. The value 0 means that it is not known. The
+    /// number is after the packed data, and the checksum protects it. A version that does not know it ignores it.
+    number: u64,
+}
+
+/// The number is no part of the rows, so an equal list can be without it.
+impl PartialEq for List {
+    fn eq(&self, other: &Self) -> bool {
+        (self.rows, &self.entries) == (other.rows, &other.entries)
+    }
 }
 
 /// The table `lime_related_base` of a database
@@ -250,7 +262,7 @@ impl List {
         let count = rows.len() as u64;
         let mut entries: Vec<_> = rows.iter().map(|(first, second, base)| (place(count, first, second), (*base).max(0))).collect();
         entries.sort_unstable();
-        Self { rows: count, entries }
+        Self { rows: count, entries, number: 0 }
     }
 
     fn write(&self) -> Result<Vec<u8>> {
@@ -262,11 +274,16 @@ impl List {
             last = *place;
         }
         self.entries.iter().for_each(|(_, base)| put(&mut data, *base as u64));
-        pack(&data)
+        let mut packed = pack(&data)?;
+        if self.number > 0 {
+            put(&mut packed, self.number);
+        }
+        Ok(packed)
     }
 
     fn read(packed: &[u8]) -> Option<Self> {
-        let mut data = unpack(packed)?.into_iter();
+        let (data, rest) = unpack(packed)?;
+        let mut data = data.into_iter();
         let rows = take(&mut data).filter(|rows| (1..=MAX_ROWS).contains(rows))?;
         let mut last = 0;
         let mut entries = Vec::new();
@@ -278,7 +295,7 @@ impl List {
             entry.1 = take(&mut data)? as i64;
         }
         let few = entries.chunk_by(|a, b| a.0 == b.0).all(|same| same.len() <= MAX_SAME);
-        (few && data.next().is_none()).then_some(Self { rows, entries })
+        (few && data.next().is_none()).then_some(Self { rows, entries, number: take(&mut rest.iter().copied()).unwrap_or(0) })
     }
 
     /// The base scores of all rows at the place of this pair. Two pairs can have one place.
@@ -351,7 +368,7 @@ fn known() -> Result<Vec<List>> {
     if let Some(lists) = GENERATED.with_borrow(|lists| (!lists.is_empty()).then(|| lists.clone())) {
         return Ok(lists);
     }
-    KNOWN.into_iter().map(|data| List::read(data).ok_or(1)).collect()
+    KNOWN.into_iter().zip(1..).map(|(data, number)| Ok(List { number, ..List::read(data).ok_or(1)? })).collect()
 }
 
 /// Read the pairs of `related` with their number: `_id`, two words, and `basescore`.
@@ -392,7 +409,9 @@ fn carried(db: &Connection, schema: &str) -> Result<Option<Carried>> {
     }
     let (list, marks) = (parts(db, schema, &format!("part<{MARKS}"))?, parts(db, schema, &format!("part>={MARKS}"))?);
     let (list, marks) = (list.as_deref().map(unseal).transpose()?.flatten(), marks.as_deref().map(unseal).transpose()?.flatten());
-    let list = list.and_then(|(packed, sealed)| Some((List::read(packed)?, sealed)));
+    // The first format had the marks directly after the list, and no number.
+    let read = |packed, sealed| List::read(packed).map(|list| List { number: if sealed { list.number } else { 0 }, ..list });
+    let list = list.and_then(|(packed, sealed)| Some((read(packed, sealed)?, sealed)));
     // Without a list, only marks with a checksum are certain.
     let sealed = list.as_ref().is_none_or(|list| list.1);
     let marks = marks.filter(|marks| marks.1 == sealed).map_or(Vec::new(), |marks| read_marks(marks.0));
@@ -471,8 +490,9 @@ impl Base {
         });
         let new = new.and_then(|new| new.list.clone());
         for list in known()?.into_iter().chain(new.clone()) {
-            if !tables.contains(&list) {
-                tables.push(list);
+            match tables.iter_mut().find(|table| **table == list) {
+                Some(table) => table.number = table.number.max(list.number),
+                None => tables.push(list),
             }
         }
         let mut rows = Vec::new();
@@ -538,6 +558,37 @@ impl Base {
     /// The rows have the numbers of this table already.
     pub fn is_from(&self, new: &Self) -> bool {
         self.list.is_some() && self.list == new.list
+    }
+
+    /// The number of the supplied table of these rows. For a mix of tables, it is the largest number. The value 0 means
+    /// that the table or its number is not known.
+    pub fn number(&self) -> u64 {
+        let first = self.list.iter().filter(|_| self.fits || self.sure);
+        let mixed = self.others.iter().zip(&self.mixed).filter(|other| *other.1).map(|other| other.0);
+        first.chain(mixed).map(|list| list.number).max().unwrap_or(0)
+    }
+
+    /// `self` has all rows of the supplied table in `schema`. Take the number of this table.
+    pub fn take_number(&mut self, db: &Connection, schema: &str) -> Result<()> {
+        let own = match carried(db, schema) {
+            Err(NEWER) => None,
+            own => own?.and_then(|own| own.list),
+        };
+        self.take_number_of(own.iter().chain(&known()?));
+        Ok(())
+    }
+
+    fn take_number_of<'a>(&mut self, lists: impl Iterator<Item = &'a List>) {
+        if let Some(own) = &mut self.list {
+            own.number = lists.filter(|list| *list == own).map(|list| list.number).fold(own.number, u64::max);
+        }
+    }
+
+    /// The update is to an older table. If the rows are the same, `self` takes the number that the database knows.
+    pub fn is_older(&mut self, old: &Self) -> bool {
+        self.take_number_of(old.list.iter());
+        let number = self.list.as_ref().map_or(0, |list| list.number);
+        number > 0 && number < old.number()
     }
 
     /// All rows of `related` are supplied.
@@ -692,9 +743,10 @@ impl Base {
         }
     }
 
-    /// The database carries this list in the present format.
+    /// The database carries this list in the present format, with its number.
     pub fn is_in(&self, db: &Connection, schema: &str) -> Result<bool> {
-        Ok(carried(db, schema)?.is_some_and(|own| own.sealed && own.list.is_some() && own.list == self.list))
+        let same = |list: &List| self.list.as_ref().is_some_and(|own| own == list && own.number <= list.number);
+        Ok(carried(db, schema)?.is_some_and(|own| own.sealed && own.list.as_ref().is_some_and(same)))
     }
 
     /// The database has no list, and its first rows are these supplied rows.
@@ -1049,11 +1101,26 @@ pub fn carry(path: &str, rows: &[(&str, &str, i64)]) {
     base.write(&Connection::open(path, false).unwrap(), "main").unwrap();
 }
 
-/// Give a generated file the list of all its rows, as scripts/add_related_list.py does.
+/// Give a generated file the list of all its rows, as scripts/build_related_base.py does.
 #[cfg(test)]
 pub fn publish(path: &str) {
+    publish_number(path, 0);
+}
+
+/// The same with the number of the table
+#[cfg(test)]
+pub fn publish_number(path: &str, number: u64) {
     let db = Connection::open(path, false).unwrap();
-    Base::all(&db, "main").unwrap().write(&db, "main").unwrap();
+    let mut base = Base::all(&db, "main").unwrap();
+    base.list.as_mut().unwrap().number = number;
+    base.write(&db, "main").unwrap();
+}
+
+/// The number of the list in a database, or -1 without a list
+#[cfg(test)]
+pub fn stored_number(path: &str) -> i64 {
+    let own = carried(&Connection::open(path, false).unwrap(), "main").unwrap();
+    own.and_then(|own| own.list).map_or(-1, |list| list.number as i64)
 }
 
 /// The packed list of generated rows, as d21a50a wrote it
@@ -1065,7 +1132,7 @@ pub fn packed(rows: &[(String, String, i64)]) -> Vec<u8> {
 /// Use generated tables in place of `KNOWN` in this thread.
 #[cfg(test)]
 pub fn know(tables: &[&[(String, String, i64)]]) {
-    GENERATED.set(tables.iter().map(|rows| List::new(rows)).collect());
+    GENERATED.set(tables.iter().zip(1..).map(|(rows, number)| List { number, ..List::new(rows) }).collect());
 }
 
 #[cfg(test)]
@@ -1175,7 +1242,7 @@ mod tests {
 
     #[test]
     fn a_list_describes_a_table_with_half_of_its_pairs() {
-        let list = List { rows: 2000, entries: Vec::new() };
+        let list = List { rows: 2000, entries: Vec::new(), number: 0 };
         assert_eq!([(1000, 900), (999, 999), (1000, 899)].map(|counts| list.describes(counts)), [true, false, false]);
     }
 
@@ -1215,6 +1282,11 @@ mod tests {
         assert!(!is_supplied(&db, "main").unwrap());
         run(&db, &format!("INSERT INTO {TABLE} VALUES(0,x'4c524201dcae5dc16c56a23892e1dba6cb8ebd244cf2e8eebf2ea311042cf330fabafd5a637edacf79b88d71f779c65f93d458d7300100')")).unwrap();
         assert!(is_supplied(&db, "main").unwrap());
+        assert_eq!(carried(&db, "main").unwrap().unwrap().list.unwrap().number, 0);
+        // The same with the number 300
+        run(&db, &format!("UPDATE {TABLE} SET data=x'4c5242016ee70cf593a2b4583d12b89bf0fba885ffbcc721196b11c914b7568ca5b83fed637edacf79b88d71f779c65f93d458d7300100ac02'")).unwrap();
+        assert!(is_supplied(&db, "main").unwrap());
+        assert_eq!(carried(&db, "main").unwrap().unwrap().list.unwrap().number, 300);
         run(&db, "UPDATE related SET basescore=6 WHERE basescore=5").unwrap();
         assert!(!is_supplied(&db, "main").unwrap());
     }

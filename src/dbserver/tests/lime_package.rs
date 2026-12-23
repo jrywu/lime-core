@@ -502,3 +502,39 @@ fn a_merge_after_a_stop_in_a_table() {
     assert!(common::is_common(&live).unwrap());
     assert_eq!(rows(&live, "SELECT word FROM cj WHERE code='ab' ORDER BY _id"), ["明", "冐"]);
 }
+
+/// The number of the supplied pairs stays with the table that the result has: the own table after a merge, and the table
+/// of the package after a restore.
+#[test]
+fn the_number_of_the_pairs_follows_the_table() {
+    use crate::merge::pairs::{publish_number, stored_number};
+    let fill = |path: &Path, base: i32, number: u64| {
+        sql(path, "DELETE FROM related");
+        sql(path, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES('前','甲',0,{base}),('前','乙',0,7)"));
+        publish_number(path.to_str().unwrap(), number);
+    };
+    let live = |computer: &Computer| computer.path("data/lime.db");
+    let stored = |computer: &Computer| stored_number(live(computer).to_str().unwrap());
+    let supplied = |computer: &Computer| rows(&open(&live(computer)), "SELECT basescore FROM related WHERE cword='甲'");
+    for (own, other) in [(3, 5), (5, 3), (3, 0), (0, 3)] {
+        let folder = Folder::new();
+        let source = folder.join("source.db");
+        lime(&source);
+        fill(&source, 900, other);
+        sql(&source, "UPDATE related SET score=6 WHERE cword='乙'");
+        let file = folder.join("backup.zip");
+        let data = fs::read(&source).unwrap();
+        build(&file, &[("databases/lime.db", &data), ("shared_prefs.bak", b"old settings"), ("preferences/lime_prefs.json", b"{}")]);
+        let computer = upgraded(&[("天氣", 40)]);
+        fill(&live(&computer), 50, own);
+        computer.restore(&file).0.unwrap();
+        assert_eq!((stored(&computer), supplied(&computer)), (own as i64, vec!["50".to_string()]));
+
+        let package = folder.join("dime.limedb");
+        computer.backup(&package).0.unwrap();
+        let second = upgraded(&[("天氣", 40)]);
+        fill(&live(&second), 70, other);
+        second.restore(&package).0.unwrap();
+        assert_eq!((stored(&second), supplied(&second)), (own as i64, vec!["50".to_string()]));
+    }
+}

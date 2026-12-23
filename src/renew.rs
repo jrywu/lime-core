@@ -154,7 +154,10 @@ pub fn renew(path: &str, seed: &str) -> Result<Option<Renewal>> {
 pub fn renew_lime(path: &str, seed: &str) -> Result<Option<Renewal>> {
     let result = renew_parts(path, seed, PART, PAUSE, true)?;
     if result.is_none() && needs_list(path, seed)? {
-        let merged = merge::update_related(path, seed, true)?;
+        let merged = match merge::update_related(path, seed, true) {
+            Err(merge::pairs::OLDER) => return Ok(None),
+            merged => merged?,
+        };
         if merged.as_ref().is_some_and(|line| line.outcome == Outcome::Replaced) {
             return Ok(Some(Renewal { merged, ..Renewal::default() }));
         }
@@ -265,7 +268,14 @@ fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime:
     let (Some(old), Some(new)) = (old, new) else {
         #[cfg(feature = "backup")]
         {
-            result.merged = merge::update_related(_path, _seed, lime)?;
+            result.merged = match merge::update_related(_path, _seed, lime) {
+                // The model is newer, but the pairs are not.
+                Err(merge::pairs::OLDER) => {
+                    result.merged = Some(Line::new("related", Outcome::Older));
+                    return Ok(true);
+                }
+                merged => merged?,
+            };
             // The list of the new pairs is in the database now. The number is for a version without it.
             run(db, "INSERT OR REPLACE INTO main.metadata(key,value) VALUES('related_rows',(SELECT count(*) FROM seed.related))")?;
         }

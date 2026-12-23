@@ -148,14 +148,16 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * `supplied` must be a table from us, because all its rows count as supplied. A pair of a user in it, without a score, would
  * go away with the next table. The function accepts only
  * - a file with a list of exactly its rows in lime_related_base. For each table that we publish, make the list with
- *   "python -I scripts/build_related_base.py --into <database>" as the last step.
+ *   "python -I scripts/build_related_base.py --into <database> <number>" as the last step.
  * - the table of LIME 6.1.38 or of d9466e7, without a list.
  * For another file, the result is LIME_ARGUMENT with the detail "no-list", and nothing changes. A changed row, a new row, or
  * a missing row makes the list wrong, so an exported table with changes of the user is refused.
  *
- * Supplied tables have no order here, so an older `supplied` replaces a newer table. The data of the user stays, but the
- * newer supplied pairs without a score go away. Do not call the function with an older table. A second call with the same
- * table changes no pair. lime_model_renew has the number `ngram_data` for this.
+ * Each table that we publish has a number in its list. LIME 6.1.38 has the number 1, d9466e7 has the number 2, and each
+ * later table has a larger number. If `lime` has a table with a larger number than `supplied`, the result is LIME_NEWER with
+ * the detail "related", and nothing changes. LIME can then continue with the table that it has. The number stays with the
+ * table: a backup and a restore keep it, and a merge keeps the table and the number of the target. A table without a known
+ * number has no age, so each table can replace it, and it can replace each table.
  *
  * To import a table of a user, do these steps in one transaction:
  * 1. Replace the rows of `related` in `lime` with the rows of the file. A pair without a number gets the basescore 0.
@@ -173,7 +175,8 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * If an import adds its rows to the present ones, do not change lime_related_base. A pair of the file that is present
  * already is a supplied pair, and a later table can remove it. Give it a score of at least 1 if it must stay.
  *
- * LIME_NEWER: `lime` is from a later version. The detail "lime_related_base" means that only the list is. Nothing
+ * LIME_NEWER: `lime` is from a later version. The detail "lime_related_base" means that only the list is. The detail
+ * "related" means that `lime` has a newer supplied table, see above. Nothing
  * changes. lime_merge_files then merges the other tables, and the line of "related" has "newer-list".
  * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
 LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
@@ -184,6 +187,7 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
  * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
  *   away ("kept-for-user" in the report).
+ * - If `database` has a newer table `related` than `supplied`, this table stays ("newer-table" in the report).
  * - If both databases have the table `related`, it changes as in lime_related_update. Here `supplied` needs no list,
  *   because it is the database of the installation. Never give a database of a user. The rule for the first call is
  *   also the same: call this function with the supplied file of the installation before the user can edit a pair. If the

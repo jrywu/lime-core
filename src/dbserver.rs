@@ -928,7 +928,7 @@ impl Prepared {
             let status = match line.outcome {
                 Outcome::Failed | Outcome::Newer => Status::Failed,
                 Outcome::Ignored => Status::Ignored,
-                Outcome::Kept | Outcome::Converted => Status::Kept,
+                Outcome::Kept | Outcome::Converted | Outcome::Older => Status::Kept,
                 Outcome::Missing => Status::Absent,
                 _ if !line.left.is_empty() => Status::Partial,
                 _ => Status::Done,
