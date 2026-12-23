@@ -2,6 +2,8 @@
 
 [lime_ld.h](../include/lime_ld.h) describes the C functions. This document compares their results with the examples of LIME pull request 276 (76 cases, commit `2ba90a4`). [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) has the rules of the search.
 
+The final commit of the pull request is `427e7ab2`. Between the two commits, no rule for the results or their order changed. On Android, the search now reads the best built phrase in one step, which prevents a rare crash. On iOS, the end of an input now cancels a running search, as `lime_ld_cancel` does. So the comparison is also valid for `427e7ab2`. The other changes are the candidate bar, a wait for a locked database, and tests.
+
 **Method.** One desktop PC, 2026-12-24. The test used the tables of LIME, the current model of DIME (first bytes of its SHA-256: `36a4ebf5`), and a new learning file. `scripts/evaluate_lime_ld.py` runs it. The real files are not in the repository. A later session will learn phrases. Until then, the test does this work: it adds a use after a complete phrase, in the learning file and in the table.
 
 ## Result
