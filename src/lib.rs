@@ -11,6 +11,8 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(windows)]
 mod common;
+#[cfg(all(windows, feature = "backup"))]
+mod converter;
 #[cfg(windows)]
 mod dayi;
 mod dayi2;

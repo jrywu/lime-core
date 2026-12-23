@@ -1,0 +1,205 @@
+﻿//! The converter for old LIME learning: scores of phrase rows and `related` pairs become learned rows
+//! of `ngram`. It never changes the LIME rows.
+//!
+//! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
+//! run changes no count. It would bring back a phrase that the user deleted, so an identity in both
+//! files prevents it.
+use crate::common::{self, TABLES};
+use crate::sqlite::{Connection, Result};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Increase this number after a change of the rules. The identity contains it.
+const RULES: i32 = 1;
+/// The model uses the same limit for its own learning.
+pub const LIMIT: i32 = 1_000_000;
+/// `ngram` uses these signs at the start of a context or a word for other data.
+const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
+/// The only supplied phrases with a score in the packages of LIME: code, word, and score. They are in
+/// `scj.limedb`, which a user can import into each table.
+const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000", 500)];
+
+/// The numbers for the report.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub phrases: usize,
+    pub pairs: usize,
+    /// Rows with one character. Their order stays in the tables.
+    pub characters: usize,
+    /// Rows with five or more characters.
+    pub long: usize,
+    /// Rows that start with a reserved sign.
+    pub signs: usize,
+}
+
+/// The context and the word.
+type Key = (Vec<u16>, Vec<u16>);
+
+/// Learned rows with the largest score of each phrase and each pair.
+#[derive(Default)]
+pub struct Learning {
+    rows: HashMap<Key, i32>,
+    skipped: Counts,
+}
+
+/// The number of Unicode characters, or None for text that `ngram` cannot hold.
+fn characters(text: &[u16]) -> Option<usize> {
+    let mut count = 0;
+    for ch in char::decode_utf16(text.iter().copied()) {
+        if ch.ok()? == '\0' {
+            return None;
+        }
+        count += 1;
+    }
+    Some(count)
+}
+
+fn reserved(text: &[u16]) -> bool {
+    text.first().is_some_and(|ch| SIGNS.contains(ch))
+}
+
+impl Learning {
+    fn raise(&mut self, context: &[u16], word: &[u16], score: i32) {
+        let value = self.rows.entry((context.to_vec(), word.to_vec())).or_default();
+        *value = score.min(LIMIT).max(*value);
+    }
+
+    /// Add a row of a table. The host calls this function if lime-core cannot open the LIME database.
+    pub fn phrase(&mut self, code: &[u16], word: &[u16], score: i32) {
+        let same = |text: &str, found: &[u16]| text.encode_utf16().eq(found.iter().copied());
+        let supplied = SUPPLIED.iter().find(|(c, w, _)| same(c, code) && same(w, word));
+        let score = score.saturating_sub(supplied.map_or(0, |s| s.2));
+        if score <= 0 {
+            return;
+        }
+        match characters(word) {
+            None | Some(0) => {}
+            Some(1) => self.skipped.characters += 1,
+            Some(2..=4) if reserved(word) => self.skipped.signs += 1,
+            Some(2..=4) => self.raise(&[], word, score),
+            Some(_) => self.skipped.long += 1,
+        }
+    }
+
+    /// Add a row of `related`.
+    pub fn pair(&mut self, first: &[u16], second: &[u16], score: i32) {
+        if score <= 0 || [first, second].into_iter().any(|text| matches!(characters(text), None | Some(0))) {
+            return;
+        }
+        if reserved(first) || reserved(second) {
+            self.skipped.signs += 1;
+        } else {
+            self.raise(first, second, score);
+        }
+    }
+
+    /// Read a LIME database. The number of columns is different on Android and iOS.
+    pub fn read(db: &Connection) -> Result<Self> {
+        let mut result = Self::default();
+        for table in TABLES {
+            // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
+            let user = format!("{table}_user");
+            let name = if common::filled(db, table)? { table } else { &user };
+            if common::columns(db, name, &["code", "word", "score"])?.len() < 3 {
+                continue;
+            }
+            // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
+            let sql = format!(
+                "SELECT coalesce(code,''),word,min(score,2000000) FROM main.[{name}]
+                WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'"
+            );
+            let sql = CString::new(sql).map_err(|_| 1)?;
+            let mut stmt = db.once(&sql)?;
+            while stmt.next()? {
+                result.phrase(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
+            }
+        }
+        if common::columns(db, "related", &["pword", "cword", "score"])?.len() == 3 {
+            let mut stmt = db.once(
+                c"SELECT pword,cword,min(score,1000000) FROM main.related
+                WHERE typeof(score)='integer' AND score>0 AND typeof(pword)='text' AND typeof(cword)='text'",
+            )?;
+            while stmt.next()? {
+                result.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
+            }
+        }
+        Ok(result)
+    }
+
+    /// Write the rows into `ngram`. The caller owns the transaction. `basescore` and `customorder` stay.
+    pub fn write(&self, db: &mut Connection) -> Result<()> {
+        for ((context, word), score) in &self.rows {
+            let score: Vec<_> = score.to_string().encode_utf16().collect();
+            db.query(
+                c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
+                ON CONFLICT(context,word) DO UPDATE SET userscore=max(userscore,excluded.userscore)",
+                &[context, word, &score],
+            )?
+            .finish()?;
+        }
+        Ok(())
+    }
+
+    pub fn counts(&self) -> Counts {
+        let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
+        Counts { phrases, pairs: self.rows.len() - phrases, ..self.skipped }
+    }
+}
+
+fn read_identity(db: &Connection, table: &str) -> Result<Option<Vec<u16>>> {
+    if !common::exists(db, table)? {
+        return Ok(None);
+    }
+    let sql = format!("SELECT value FROM main.{table} WHERE key='lime_learning' AND value IS NOT NULL");
+    let sql = CString::new(sql).map_err(|_| 1)?;
+    let mut stmt = db.once(&sql)?;
+    Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
+}
+
+/// The identity of the conversion in a database with `ngram`.
+pub fn identity(db: &Connection) -> Result<String> {
+    Ok(read_identity(db, "metadata")?.map_or(String::new(), |t| String::from_utf16_lossy(&t)))
+}
+
+/// A random value. `RandomState` gets its keys from the system.
+fn new_identity() -> Vec<u16> {
+    let part = || {
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        hasher.write_u32(std::process::id());
+        hasher.finish()
+    };
+    format!("{RULES}-{:016x}{:016x}", part(), part()).encode_utf16().collect()
+}
+
+/// The table for the identity in `lime.db`. Released LIME ignores it.
+const LIME_TABLE: &str = "lime_core";
+
+/// Convert the learning of a LIME installation one time. LIME has two files, so one transaction for both
+/// is not possible. The identity in `lime.db` is the last step, and a stop before it repeats the work.
+/// Return None if both files have the same identity. DIME has one file and does not use this function.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Option<Counts>> {
+    let found = read_identity(lime, LIME_TABLE)?;
+    if found.is_some() && found == read_identity(learning, "metadata")? {
+        return Ok(None);
+    }
+    let rows = Learning::read(lime)?;
+    let identity = new_identity();
+    learning.write(|db| {
+        rows.write(db)?;
+        db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])
+    })?;
+    #[cfg(test)]
+    tests::step("learning");
+    lime.write(|db| {
+        db.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
+        db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
+    })?;
+    Ok(Some(rows.counts()))
+}
+
+#[cfg(test)]
+mod tests;

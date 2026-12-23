@@ -110,6 +110,29 @@ pub(crate) fn exists(db: &Connection, table: &str) -> Result<bool> {
     Ok(count(db, &sql)? != 0)
 }
 
+/// The table exists and has a row.
+#[cfg(feature = "backup")]
+pub(crate) fn filled(db: &Connection, table: &str) -> Result<bool> {
+    Ok(exists(db, table)? && count(db, &format!("SELECT EXISTS(SELECT 1 FROM main.[{table}])"))? != 0)
+}
+
+/// The columns of this list that the table has. A missing table has none.
+#[cfg(feature = "backup")]
+pub(crate) fn columns<'a>(db: &Connection, table: &str, wanted: &[&'a str]) -> Result<Vec<&'a str>> {
+    let mut found = Vec::new();
+    let sql = CString::new(format!("SELECT lower(name) FROM pragma_table_info('{table}','main')")).map_err(|_| 1)?;
+    let mut stmt = db.once(&sql)?;
+    while stmt.next()? {
+        found.push(String::from_utf16_lossy(&stmt.text(0)?));
+    }
+    Ok(wanted.iter().copied().filter(|name| found.iter().any(|f| f == name)).collect())
+}
+
+#[cfg(all(test, feature = "backup"))]
+pub(crate) fn create_tables(db: &Connection) -> Result<()> {
+    create(db, |_| Ok(()))
+}
+
 /// Upgrade a personal database. Return false if it is a common database already.
 ///
 /// All changes are in one transaction, so a failure keeps the old database. The caller tries again
