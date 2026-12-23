@@ -70,8 +70,20 @@ fn look(model: &mut Model) -> std::result::Result<(i32, i32, Option<String>), i3
     result
 }
 
+/// Open the live database. An open waits only 30 ms for the other processes, and an application opens it again at
+/// the next key.
+fn open_live(live: &str) -> Model {
+    let end = Instant::now() + WAIT;
+    loop {
+        match Model::open(live, "", false, false) {
+            Err(5) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            result => return result.unwrap_or_else(|e| panic!("the model did not open: SQLite error {e}")),
+        }
+    }
+}
+
 fn worker(role: &str, live: &str, root: &Path, name: &str) {
-    let mut model = Model::open(live, "", false, false).unwrap();
+    let mut model = open_live(live);
     let (mut ok, mut busy, mut stale, mut longest) = (0, 0, 0, 0.0f64);
     let (mut bad, mut acks, mut seen) = (Vec::new(), Vec::new(), HashMap::new());
     let mut last = Instant::now();
@@ -218,7 +230,7 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
         })
         .collect());
     std::thread::sleep(Duration::from_millis(300));
-    let mut model = Model::open(live.to_str().unwrap(), "", false, false).unwrap();
+    let mut model = open_live(live.to_str().unwrap());
     let mut inspect = || {
         let end = Instant::now() + WAIT;
         let (generation, value, problem) = loop {
