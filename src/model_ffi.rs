@@ -2,6 +2,7 @@
 //!
 //! Safety: each live pointer comes from the matching open operation. The C++ owner
 //! serializes access, closes once, and keeps each input array alive until return.
+use crate::cj;
 use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
@@ -419,6 +420,32 @@ unsafe extern "C" fn lime_model_dayi_rows(
             visit(context, id, Text::view(code), Text::view(word))
         })?;
         if current { Ok(()) } else { Err(1) }
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_cj_ready(ptr: *mut Model) -> i32 {
+    let mut ready = false;
+    call(ptr, false, |m| {
+        ready = m.cj_ready();
+        Ok(())
+    });
+    i32::from(ready)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_cj_rows(
+    ptr: *mut Model,
+    search: i32,
+    text: Text,
+    visit: Visit,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        let search = cj::Search::from_number(search).ok_or(phrases::MISUSE)?;
+        m.cj_rows(search, text.units(), |id, code, word| unsafe {
+            visit(context, id, Text::view(code), Text::view(word))
+        })
     })
 }
 

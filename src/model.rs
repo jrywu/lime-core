@@ -2,7 +2,7 @@
 #[cfg(test)]
 pub(crate) use crate::common::{ANY_GENERATION, OUTDATED};
 pub(crate) use crate::common::{current, generation, set_generation};
-use crate::phrases;
+use crate::{cj, phrases};
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -287,6 +287,10 @@ impl Model {
             for (i, &(context, word)) in changes.iter().enumerate() {
                 if word.is_empty() {
                     return Err(1);
+                }
+                if i >= word_count && context.starts_with(&cj::PICK) {
+                    cj::pick(db, &context[cj::PICK.len()..], word)?;
+                    continue;
                 }
                 if i >= word_count && context.starts_with(&FORGET) {
                     forget(db, &context[1..], word)?;

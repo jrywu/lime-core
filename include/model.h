@@ -63,6 +63,8 @@ PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, siz
 // these units again. The method is that of the first unit. Returns 0 after a failure. The visitor must not throw.
 typedef void (*PhraseVisit)(void* context, PhraseMethod, PhraseState, const Pair* units, size_t count);
 int lime_model_phrase_list(Model*, PhraseVisit, void* context);
+// The first wordCount pairs are words without a context. A pair with the context "^#c/" and a code of the table cj is
+// a selection from a list. It raises the score of this row by 1, in the same transaction.
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
@@ -79,6 +81,13 @@ int lime_model_dayi_store(Model*, Text version, const Pair* metadata, size_t met
 // Returns 0 if the table is missing or has a different version. Then ignore the visited rows.
 typedef void (*DayiVisit)(void* context, int id, Text code, Text word);
 int lime_model_dayi_rows(Model*, Text version, int search, Text text, DayiVisit, void* context);
+// The table cj of the supplied database. ready returns 1 if the table has rows. Codes are in lowercase.
+int lime_model_cj_ready(Model*);
+// Supplied: one code in the supplied order, for 智慧選字. Exact: one code, with the selections of the user first.
+// Codes: a pattern with * and ?, sorted by code. Pattern: the same, with the most common characters first.
+// Word: all codes of a word. The visitor must not throw or use the model. Returns 0 after a failure.
+enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
+int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
 // The Dayi 二碼模式. docs/LIME_CORE_DAYI2.md defines the behavior.
 typedef void (*DayiWord)(void* context, Text word);
 // The characters of a two-key code from the column code3r. Returns 0 if the table does not have this
