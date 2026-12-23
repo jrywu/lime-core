@@ -330,6 +330,8 @@ impl Session {
         let used = &keys[..keys.len().min(crate::continuous::LONGEST_INPUT)];
         let (column, longest) = if self.options.phonetic { (Column::Code3r, longest + 1) } else { (Column::Code, longest) };
         if !self.search.continues(used) {
+            // The host did not end the last input.
+            self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
             self.cache.limit();
         }
         // Ask the host before the read of the learning file starts, so that a slow host does not stop a write there.
@@ -375,6 +377,11 @@ impl Session {
         };
         let flags = if used { USED } else { 0 } | kind;
         Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags })
+    }
+
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        self.search.size()
     }
 
     /// The memory of the search is for one input. The rows of the table stay for the next input.

@@ -244,6 +244,11 @@ fn settle(path: &Path) -> Result<()> {
         if number(&db, c"PRAGMA wal_checkpoint(TRUNCATE)")? != 0 {
             return fail(Code::DatabaseBusy, "log");
         }
+        if beside(path, "-journal") {
+            // Only a change of the mode deletes an old journal. The mode WAL comes back.
+            set_journal(&mut db)?;
+            db.query(c"PRAGMA journal_mode=WAL", &[])?.finish()?;
+        }
     } else if beside(path, "-journal") {
         set_journal(&mut db)?;
     }

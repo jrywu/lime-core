@@ -234,9 +234,10 @@ fn check_seed(db: &mut Connection) -> Result<()> {
 /// The integrity check of SQLite 3.39 and earlier does not find a wrong order of the keys in `ngram`. The renewal reads
 /// the rows in this order, so it would stop only after the write of some parts.
 fn check_order(db: &Connection, schema: &str) -> Result<()> {
+    // With a window of one row, SQLite does not keep all rows in memory. It does so for `lag`.
     let sql = format!(
-        "SELECT EXISTS(SELECT 1 FROM (SELECT context,word,lag(context) OVER () AS c,lag(word) OVER () AS w
-        FROM {schema}.ngram NOT INDEXED) WHERE (context,word)<=(c,w))"
+        "SELECT EXISTS(SELECT 1 FROM (SELECT context,word,first_value(context) OVER p AS c,first_value(word) OVER p AS w
+        FROM {schema}.ngram NOT INDEXED WINDOW p AS (ROWS BETWEEN 1 PRECEDING AND 1 PRECEDING)) WHERE (context,word)<=(c,w))"
     );
     if count(db, &sql)? == 0 { Ok(()) } else { Err(11) }
 }

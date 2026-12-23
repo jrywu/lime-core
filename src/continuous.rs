@@ -277,6 +277,12 @@ impl Search {
         self.keys.first().is_some_and(|first| keys.first() == Some(first))
     }
 
+    /// The number of texts and codes in the memory
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        self.phrases.len() + self.following.len() + self.singles.len() + self.pieces.len()
+    }
+
     fn add_keys(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes, keys: &[u16]) -> Result<()> {
         for &key in keys {
             self.keys.push(key);
@@ -838,7 +844,9 @@ impl Search {
         if !whole && typed_tone && !near.is_empty() {
             // The user often picks the characters that start the first phrases. The first character of the table stays
             // first, because it is the most frequent one. LIME_LD_RESULTS.md has the measurement.
-            let known = phrases.iter().filter(|c| c.kind != Kind::Joined);
+            // A phrase whose first character takes another number of keys starts with another reading of it.
+            let same = |c: &&Candidate| c.cuts.first().is_none_or(|&keys| keys == near[0].keys);
+            let known = phrases.iter().filter(|c| c.kind != Kind::Joined).filter(same);
             let mut fronts: Vec<&[u16]> = Vec::new();
             for one in known.map(|c| character(&c.text)) {
                 if !fronts.contains(&one) {

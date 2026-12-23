@@ -640,3 +640,24 @@ fn the_real_models() {
     assert!(renew(&old, &new).unwrap().is_none());
     println!("second call {:.2} ms", begin.elapsed().as_secs_f64() * 1000.0);
 }
+
+const ORDER_CHILD: &str = "LIME_ORDER_CHILD";
+
+/// The check of a large file needs little memory. The limit of SQLite is for the complete process, so the test uses its own.
+#[test]
+fn the_check_of_the_order_needs_little_memory() {
+    if let Ok(path) = std::env::var(ORDER_CHILD) {
+        let db = open(&path);
+        run(&db, "PRAGMA temp_store=MEMORY").unwrap();
+        db.once(c"PRAGMA hard_heap_limit=4000000").unwrap().finish().unwrap();
+        assert_eq!(check_order(&db, "main"), Ok(()));
+        return;
+    }
+    let folder = Fixture::new();
+    let path = folder.database("model.db");
+    run(&open(&path), "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100000)
+        INSERT INTO ngram(context,word) SELECT '前後文','詞語的文字'||i FROM n").unwrap();
+    let name = "renew::tests::the_check_of_the_order_needs_little_memory";
+    let result = Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env(ORDER_CHILD, &path).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+}

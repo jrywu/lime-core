@@ -308,6 +308,14 @@ fn settle_the_live_learning_file() {
         assert_eq!(settle(&f), OK);
         assert!(!Path::new(&journal).exists() && fs::read(&file).unwrap() == clean);
     }
+    // An old empty journal next to a file in the mode WAL
+    f.open("learning.db").query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
+    fs::write(&journal, b"").unwrap();
+    for _ in 0..2 {
+        assert_eq!(settle(&f), OK);
+        assert!(!Path::new(&journal).exists());
+        assert_eq!(fs::read(&file).unwrap()[18..20], [2, 2]);
+    }
     // The mode WAL stays, and the committed rows of the log come into the file.
     let mut db = f.open("learning.db");
     for sql in [c"PRAGMA journal_mode=WAL", c"PRAGMA wal_autocheckpoint=0", c"UPDATE ngram SET userscore=77"] {
