@@ -7,7 +7,7 @@ DIME and LIME use the rows that these scripts make. The generated tables are not
 | [build_cangjie_tables.py](../scripts/build_cangjie_tables.py) | `cj`, `cj5` | The files in this folder | MIT, public domain |
 | [build_phonetic_tables.py](../scripts/build_phonetic_tables.py) | `phonetic`, `phoneticcomplete` | The files in this folder | MIT, public domain |
 | [build_related_table.py](../scripts/build_related_table.py) | `related` | The language model of DIME, an input of the script | The license of the model. The proposal for the model of 2026-12-23 is CC BY 4.0. |
-| [pack_lime_tables.py](../scripts/pack_lime_tables.py) | The download files of LIME for `cj`, `cj5`, `phonetic`, and `phoneticcomplete` | The files in this folder, and the present LIME files | See each table |
+| [pack_lime_tables.py](../scripts/pack_lime_tables.py) | The download files of LIME for `cj`, `cj5`, `phonetic`, and `phoneticcomplete`, and `cj.tsv` for DIME | The files in this folder, the present LIME files, and the table 注音 of DIME. The values come from the language model of DIME. | See each table. The values have the license of the model. |
 | [pack_related_table.py](../scripts/pack_related_table.py) | The file of LIME for `related` | The language model of DIME, an input of the script | The license of the model |
 
 ## Sources
@@ -72,7 +72,7 @@ Some characters have two printed forms, and the versions of 倉頡 have differen
 - **A clear difference is necessary for the first place:** a character with a derived code comes before the characters that have this standard code only if its value is 100 or more, and 10 times the highest value of these characters or more. If not, its row gets the lowest value of these characters. So 今 comes before 仃 for `omn`, but 给 stays before 牄 for `vmomr`, and 瑜 (480) stays before 琴 (1,424) for `mgomn`. A character can thus have two values.
 - **New first candidates in the small set (7):** 今 `omn`, 槍 `domr`, 玲 `mgomi`, 唸 `romp`, 艙 `hyomr`, 苓 `tomi`, 伶 `oomi`.
 - **New first candidates only in the full set (9):** 建 `nelq`, 萬 `twib`, 念 `omnp`, 領 `ommbc`, 令 `omni`, 蛋 `noli`, 誕 `yrnem`, 嶺 `uomc`, 狐 `khhio`. They replace rare characters outside the small set.
-- **LIME packages:** this rule is not for them. They keep the present order.
+- **LIME packages:** the files of `cj` have the order that this rule gives. The files of `cj5` do not use the rule, because they keep their present first candidates.
 - **No rule, no code:** we found no public rule for some other old codes, for example 育 `pib`, 華 `tmtq`, and 沒 `epe`. The table does not have them. 幾 `vio` is an error by the published rule.
 
 ### Small set
@@ -165,11 +165,11 @@ These keys give the order of the characters with one code:
 4. The Unicode block: basic, A to J, compatibility, symbols
 5. The code point
 
-**LIME keeps its own values.** LIME replaces `basescore` with its present value for each character that it has. The counts of `phrase.occ` are only for the DIME seed.
+**LIME and DIME have the same tables in the same order.** The order above is the order of `cj` in DIME and in LIME. The download files have another `basescore`, which comes from the language model of DIME and never contradicts this order. [Values of the download files](#values-of-the-download-files) has the rules. `cj5` in LIME is an exception: the present first candidate of each code stays the first.
 
-The counts come from text in Traditional Chinese, so simplified forms have a low count or no count. The first candidate can thus be different from the present LIME order:
+The counts come from text in Traditional Chinese, so simplified forms have a low count or no count. The first candidate of `cj` can thus be different from the last LIME order:
 
-| Code | First here | Count | Present LIME first | Count |
+| Code | First here | Count | Last LIME first | Count |
 |---|---|---:|---|---:|
 | `ol` | 仲 | 675 | 个 | 75 |
 | `yrf` | 京 | 3,028 | 点 | 1 |
@@ -243,21 +243,50 @@ The rows come from the word probabilities of the model file. Give the model to t
 | `cj3plus-full`, `cj5plus-full` | The full set |
 | `cj3plus-big5`, `cj5plus-big5` | Characters of Big5 |
 | `cj3plus-hkscs`, `cj5plus-hkscs` | Characters of Big5 and HKSCS. `cj3plus-hkscs` also has all other characters of the present `cjhk.zip`. |
-| `phonetic-ov`, `-full`, `-big5` | The same sets of `phonetic` |
-| `phoneticcomplete-mcb`, `-full`, `-big5` | The same sets of `phoneticcomplete`. The phrases have the value 0, as in the present file. |
+| `phonetic` | The table 注音 of DIME: 97,925 pairs, with the private-use characters |
+
+`cj.tsv` is not a file for LIME. It has the rows of `cj` with the same new values, for the DIME seed. DIME shows each code in the same order as before.
+
+These files are **not for the present release**. The option `--phrase-files` makes them, and they have their own list and notice:
+
+| File | Contents |
+|---|---|
+| `phoneticcomplete-mcb`, `-full`, `-big5` | The small set, the full set, and the characters of Big5 of `phoneticcomplete`. The phrases have the value 0, as in the present file. |
 | The same names with `-frequency` | The phrases have a value |
+
+Run the script again after a change of the model or of a table:
+
+```sh
+python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --phonetic <bpmf-ext.cin of DIME> --model <model lime.db> --model-license <Phrase-LICENSE.txt of the model> <TATOEBA_CONTRIBUTORS.txt of the model>
+```
+
+### Values of the download files
+
+[lime_values.py](../scripts/lime_values.py) calculates `basescore` for `cj`, `cj5`, and `phonetic`:
+
+1. **Amount of a character:** the sum of the probabilities of all words in the model that contain the character. A word that contains it two times counts two times. The probability of the character as a word by itself is not enough, because 什, 企, or 們 is seldom a word.
+2. **Whole number:** 20 + 310,645 × amount / amount of 的, rounded. The result is 20 to 310,665. The highest value is the highest value of the last LIME files.
+3. **A character without an amount:** if LIME has the value v above 0 for it, the new value is 2 + log2(v), rounded down. The present values give 2 to 17, so these characters keep about their order and stay below all others. In all other cases, the value is 0.
+4. **Values and the order of the rows:** `cj` and `phonetic` have a given order. If a later row of a code has a higher value than a row before it, these rows get a common value, the mean of log(value + 1). A private-use character gets the value of the next normal character of its code, or 0.
+5. **`cj`:** the characters of the shared table come first, in the order of DIME. The pairs that only LIME has come after them.
+6. **`cj5`:** the values decide the order. An additional code stays below the highest normal character of the code. The present first candidate then gets the highest value of the code + 1 if it is not the first. Only this row changes.
+7. **`phonetic`:** the amount belongs to a pair of reading and character. A phrase gives its amount to the readings in the phrase. The model and McBopomofo have several readings for some phrases. The phrases with one reading then give the shares. The amount of a character as a word by itself has the same shares, but for 23 common characters it belongs to one reading. The list is `WORD_READINGS`. Each reading gets at least 1/1000 of the amount of the character.
+
+The model has an amount for 6,679 characters of these tables. The repository does not contain the present LIME values, the model, or the calculated values.
+
+**Table of DIME:** `phonetic` is `installer/bpmf-ext.cin` of [DIME](https://github.com/jrywu/DIME), SHA-256 `b3bee066c5e7d4f946ef33eb91812f4bf24df2873ea689628574c68f0602e780`. It has the pairs of `openvanilla/bpmf-ext.cin` above, but the order is different in the codes `ao6`, `c/6`, and `u6`. The script stops if the file is another one. 314 pairs of the present `phonetic.zip` are not in it. Of these, 追 `2jo`, 鏞 `m/6`, 啐 `fu7`, and 顢 `a0` have a present value.
+
+### Rows of the download files
 
 **The packages have some different rows from the tables above:**
 
-- Each word that LIME has keeps its present `basescore`. The script reads these values from the present LIME files. The repository does not contain them.
-- A new word with a count gets the count multiplied by 0.467, and at least 2. This number is the median of present value / count.
 - `cj` also has the short codes of punctuation marks, for example `,` for 、 and ，. They come from column 14 of `table.txt` in libcangjie: [cj_punctuation.tsv](cj_punctuation.tsv).
 - `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
-- A phrase that LIME has stays, whatever its count.
+- `phoneticcomplete`: a phrase that LIME has stays, whatever its count. Each word that LIME has keeps its present `basescore`. A new word with a count gets the count multiplied by 0.467, and at least 2. This number is the median of present value / count.
 
-**Present codes:** each file that replaces a present download keeps every pair of that download, also for characters outside its set. `cj3plus` and `cj3plus-full` keep `cj.zip`, `cj3plus-big5` keeps `cjbig5.zip`, `cj3plus-hkscs` keeps `cjhk.zip`, and `cj5plus` and `cj5plus-full` keep `cj5.zip`. `cj5plus-big5` and `cj5plus-hkscs` are new choices. They keep only the present pairs of the characters of their set. In 22 damaged rows of `cjhk.zip`, a private-use mark (U+F87D to U+F87F) follows the symbol. The file has the clean symbol under the same code, as the first candidate. The x codes of `cj5` are part of these codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The first candidate of each present code stays the same. For this purpose, a word with a new code gets at most the value of the present first word of that code. The script stops if a present code is missing or a first candidate changes. `files.tsv` has both counts for each file. The version ends with `-lime`.
+**Present codes of 倉頡:** each file that replaces a present download keeps every pair of that download, also for characters outside its set. `cj3plus` and `cj3plus-full` keep `cj.zip`, `cj3plus-big5` keeps `cjbig5.zip`, `cj3plus-hkscs` keeps `cjhk.zip`, and `cj5plus` and `cj5plus-full` keep `cj5.zip`. `cj5plus-big5` and `cj5plus-hkscs` are new choices. They keep only the present pairs of the characters of their set. In 22 damaged rows of `cjhk.zip`, a private-use mark (U+F87D to U+F87F) follows the symbol. The file has the clean symbol under the same code. The x codes of `cj5` are part of these codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The script stops if a present code is missing, or if a first candidate of `cj5` changes. The first candidates of `cj` follow DIME, so some of them change. `files.tsv` has both counts for each file. The version ends with `-lime`, after the first characters of the SHA-256 value of the model.
 
-**Present readings:** the files of `phonetic` and `phoneticcomplete` keep all present pairs of code and character, with the present values. Their rows come first, in the present order. Then come the new rows.
+**Present readings of `phoneticcomplete`:** the files of `phoneticcomplete` keep all present pairs of code and character, with the present values. Their rows come first, in the present order. Then come the new rows.
 
 - **New readings of characters:** the value is 0, so a new reading comes after the present readings of the same code, with and without tones. Only 框 for ㄎㄨㄤ keeps its value, because this reading is clearly right. The list is `RIGHT_READINGS`. The script stops if another first candidate changes.
 - **Present phrases:** 571 phrases have no reading in `BPMFMappings.txt`. They keep all present codes. For the other phrases, 11,087 present pairs are not in McBopomofo. The present file has a code for each combination of the readings of the characters, so most of these pairs are wrong, for example 學童 with ㄒㄧㄠ. 900 of them are correct: 869 have a reading (多音, 又音, 語音, 讀音, or 或讀) in two dictionaries of the Ministry of Education, and 31 have a common reading in the list `SPOKEN`, for example 說服 with ㄕㄨㄛ. The other 10,187 pairs have a wrong reading. The files keep them too, so no user loses a code. They have the value 0 and are the last rows, so they come after all other candidates of the same code. Only the LIME files have them, and the shared tables do not.
@@ -268,11 +297,11 @@ The rows come from the word probabilities of the model file. Give the model to t
 
 [read_moe_dictionaries.py](../scripts/read_moe_dictionaries.py) reads the dictionaries: 國語辭典簡編本 (`dict_concised_2014_20260929.zip`) and 重編國語辭典修訂本 (`dict_revised_2015_20260929.zip`) from [language.moe.gov.tw](https://language.moe.gov.tw). Their license is CC BY-ND 3.0 TW. The script only compares readings. The files and the repository contain no text from the dictionaries.
 
-**SHA-256 values:** `files.tsv` has two values for each file. [lime_package_files.tsv](../scripts/lime_package_files.tsv) is a copy of the present `files.tsv`. The value of the database depends on the version of SQLite, which is in the last column. The value of the rows does not depend on it. It is the SHA-256 of UTF-8 text without a BOM: one line with the names of the columns, then one line for each row in the order of `_id`. A tab separates the fields, LF ends each line, and NULL is an empty field. The columns are `code`, `code3r`, `word`, `related`, `score`, `basescore`, or for `related`: `pword`, `cword`, `score`, `basescore`.
+**SHA-256 values:** `files.tsv` has two values for each file. [lime_package_files.tsv](../scripts/lime_package_files.tsv) is a copy of the present `files.tsv`, the list of the files to release. [lime_phrase_files.tsv](../scripts/lime_phrase_files.tsv) is a copy of `phrase_files.tsv`, the list of the files of `phoneticcomplete`. The value of the database depends on the version of SQLite, which is in the last column. The value of the rows does not depend on it. It is the SHA-256 of UTF-8 text without a BOM: one line with the names of the columns, then one line for each row in the order of `_id`. A tab separates the fields, LF ends each line, and NULL is an empty field. The columns are `code`, `code3r`, `word`, `related`, `score`, `basescore`, or for `related`: `pword`, `cword`, `score`, `basescore`.
 
-`NOTICE.txt` in the folder of the files starts with a statement about the present LIME values, order, codes, and phrases. The probable origin of the present 倉頡 tables is CNS11643, because 95% of their pairs are in a table with that name in its header. No document states this origin. The rest is [NOTICE.txt](NOTICE.txt) without two statements that are true only for the common tables.
+`NOTICE.txt` in the folder of the files goes with each file to release. It starts with the statement that the values come from the language model of DIME, 「DIME 智慧選字詞庫」, with the license CC BY 4.0 and the changes. Then it names the parts that come from the present LIME packages. The probable origin of the present 倉頡 tables is CNS11643, because 95% of their pairs are in a table with that name in its header. No document states this origin. Then comes [NOTICE.txt](NOTICE.txt) with other text for four statements that are true only for the common tables. The last part is the license and the source list of the model. The table `im` of each file also names the model and its license.
 
-`NOTICE-phoneticcomplete-mcb.txt` belongs to the three files with this order. It says where the order of the phrases comes from, and it contains the license and the sources of the model and of our counts. `NOTICE.txt` belongs to all other files.
+`NOTICE-phoneticcomplete-mcb.txt` belongs to the three files of `phoneticcomplete` with the new order of the phrases. It says where the order of the phrases comes from, and it contains the license and the sources of the model and of our counts.
 
 ## File of related
 

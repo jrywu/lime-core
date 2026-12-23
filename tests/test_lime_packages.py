@@ -17,6 +17,7 @@ import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
 import build_related_table as related
 import compare_lime_packages as compare
+import lime_values
 import pack_lime_tables as pack
 import pack_related_table as pack_related
 import read_moe_dictionaries as dictionaries
@@ -26,6 +27,11 @@ OUTPUT = {'phonetic': (87451, '56dbe9f503d0cee863e1f1cb8f01f79b8b10deffc7118d9b2
 PRESENT = {'我': 123003, '个': 22000, '仲': 390, '你': 31000, '妳': 900, '好': 40000, '資': 0, '你好': 0, '更深一層': 0}
 MODEL = [('', '電影', -3), ('', '電腦', -3.5), ('', '電', -4), ('', '看', -3), ('', '看電影', -5), ('看', '電影', -1),
          ('看', '書', -0.5), ('~電', '話', -0.8), ('@su3 cl3', '你好', -1)]
+SCORES = {'的': -1, '我': -1.5, '你': -2, '你好': -3, '好': -2.5, '今天': -2.5, '重': -3.5, '銀行': -3, '行人': -4, '行': -4}
+READINGS = {'你好': {('su3', 'cl3')}, '銀行': {('up6', 'c;6')}, '行人': {('vu/6', 'bp6')}}
+# A small table with the form of the table of DIME. \ue000 is a private-use character.
+PHONETIC = [('su3', '妳'), ('su3', '你'), ('cl3', '好'), ('cl3', '\ue000'), ('ji3', '我'), ('c;6', '行'), ('vu/6', '行'), ('up6', '銀'), ('bp6', '人'), ('2k7', '的')]
+RELEASED_FILES, PHRASE_FILES = dict(pack.FILES), list(pack.PHRASE_FILES)
 # The tables of a released LIME database.
 RELEASED = '''
 CREATE TABLE cj (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer);
@@ -184,10 +190,16 @@ class Packages(unittest.TestCase):
         with zipfile.ZipFile(cls.folder / 'present.zip', 'w') as archive:
             archive.write(source, 'cj.db')
         cls.present, packages = pack.read_present([source, cls.folder / 'present.zip'])
-        cls.packages = {**dict.fromkeys(('cjbig5', 'cj5'), packages['present']), 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好'), ('sz', '你好'), ('ub', '你好')]}
+        cls.characters = [pair for pair in packages['present'] if len(pair[1]) == 1]
+        cls.packages = {**dict.fromkeys(('cjbig5', 'cj5', 'cj'), cls.characters), 'phonetic': [('su3', '你'), ('zz', '你')], 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好'), ('sz', '你好'), ('ub', '你好')]}
         cls.wrong = {('sz', '你好'), ('ub', '你好')}
-        pack.FILES = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phoneticcomplete': [('phonetic-test', 'big5')]}
-        cls.lines = [line for table in pack.FILES for line in pack.table_files(cls.folder, table, cls.present, cls.packages, cls.wrong)]
+        cls.amounts = lime_values.character_amounts(SCORES)
+        files = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phonetic': [('bpmf-test', 'full')]}
+        for name, value in (('FILES', files), ('PHRASE_FILES', [('phonetic-test', 'big5')])):
+            patch = mock.patch.object(pack, name, value)
+            patch.start()
+            cls.addClassCleanup(patch.stop)
+        cls.lines = [*cls.release('cj'), *cls.release('cj5'), *pack.phrase_files(cls.folder, cls.present, cls.packages, cls.wrong), *cls.release('phonetic')]
         rows, _ = related.read_model(model_file(cls.folder))
         cls.lines.append(pack.pack(cls.folder, 'related', 'related', rows, []))
         cls.databases = {}
@@ -195,6 +207,10 @@ class Packages(unittest.TestCase):
             with zipfile.ZipFile(cls.folder / name) as archive:
                 cls.databases[name] = cls.folder / archive.namelist()[0]
                 cls.databases[name].write_bytes(archive.read(archive.namelist()[0]))
+
+    @classmethod
+    def release(cls, table, folder=None):
+        return pack.release_files(folder or cls.folder, table, cls.present, cls.packages, cls.amounts, 'abcdef0123', PHONETIC, READINGS, SCORES)
 
     @classmethod
     def tearDownClass(cls):
@@ -220,7 +236,7 @@ class Packages(unittest.TestCase):
 
     def test_one_file(self):
         self.assertEqual([line[0] for line in self.lines], ['cj-test.limedb', 'cj5-test.limedb', 'phonetic-test.limedb',
-                                                            'phonetic-test-frequency.limedb', 'related.limedb'])
+                                                            'phonetic-test-frequency.limedb', 'bpmf-test.limedb', 'related.limedb'])
         for name, table, *_ in self.lines:
             with zipfile.ZipFile(self.folder / name) as archive:
                 self.assertEqual(archive.namelist(), [name.replace('.limedb', '.db')])
@@ -240,6 +256,8 @@ class Packages(unittest.TestCase):
             for code, word, score, value in rows:
                 self.assertTrue(code and word and score == 0 and type(value) is int and 0 <= value <= pack.HIGHEST, (name, code, word))
                 self.assertTrue(table == 'phonetic' or len(code) <= 5)
+                if not name.startswith('phonetic-test'):
+                    continue
                 if (code, word) in self.wrong:
                     self.assertEqual(value, 0)
                 elif word in PRESENT and (len(word) == 1 or 'frequency' not in name):
@@ -258,7 +276,7 @@ class Packages(unittest.TestCase):
         self.assertGreaterEqual(with_phrases('更深一層'), 1)
 
     def test_keep_present_codes(self):
-        self.assertEqual(self.packages['cj5'], [('x', word) for word in PRESENT])
+        self.assertEqual(self.packages['cj5'], [('x', word) for word in PRESENT if len(word) == 1])
         # A private-use mark after a symbol is damage. A full-width space and a single private-use character are not.
         self.assertEqual([bool(pack.DAMAGED.fullmatch(word)) for word in ('，\uf87d', '╞\uf87f', '，', '\u3000', '\uf7ed')], [True, True, False, False, False])
         # 重 has the code hjwg in the source. The present first word of oin is an invented one.
@@ -284,9 +302,12 @@ class Packages(unittest.TestCase):
         self.assertEqual(pack.check_present(rows, pairs, value), ([], []))
         self.assertEqual(pack.check_present(plain, pairs, value), (
             [('oin', '㽂'), ('oin', '重'), ('z', '重')], [('oin', '重', '今'), ('z', '重', None)]))
-        self.assertEqual({line[8:] for line in self.lines[:-1]}, {(0, 0, sqlite3.sqlite_version)})
-        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-4-41ff4f3dcd-lime'))
-        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-5-41ff4f3dcd-lime'))
+        self.assertEqual({line[8:] for line in self.lines[1:4]}, {(0, 0, sqlite3.sqlite_version)})
+        # cj has the order of DIME. phonetic does not keep the present pair (zz, 你), and 妳 stays the first of su3.
+        self.assertEqual((self.lines[0][8], self.lines[4][8:10]), (0, (1, 2)))
+        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-6-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-7-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj5', 'small', 1, model='abcdef0123')[1][2].endswith('-model-abcdef01-lime'))
 
     def test_notice(self):
         notice = pack.notice()
@@ -322,7 +343,7 @@ class Packages(unittest.TestCase):
         scores, pairs, sha256 = pack.read_model(path)
         self.assertEqual((scores['電影'], pairs['~電', '話'], len(pairs), sha256), (-3, -0.8, 3, hashlib.sha256(before).hexdigest()))
         self.assertEqual(path.read_bytes(), before)
-        lines = pack.table_files(folder, 'phoneticcomplete', self.present, self.packages, self.wrong, {'你好': 0.5, '更深一層': 0.4, '電影': 0.3}, sha256)
+        lines = pack.phrase_files(folder, self.present, self.packages, self.wrong, {'你好': 0.5, '更深一層': 0.4, '電影': 0.3}, sha256)
         self.assertNotEqual(lines[0][6:8], self.lines[2][6:8])
         self.assertEqual(lines[1], self.lines[3])
         self.assertTrue(pack.im_rows('phoneticcomplete', 'big5', 1, False, sha256)[1][2].endswith(f'-big5-model-{sha256[:8]}-lime'))
@@ -468,10 +489,99 @@ class Packages(unittest.TestCase):
     def test_file_list(self):
         lines = [line.split('\t') for line in text('scripts/lime_package_files.tsv').splitlines()]
         self.assertEqual(lines[0][7:], ['SHA-256 of the rows', 'missing present codes', 'changed first candidates', 'SQLite'])
-        self.assertEqual(len(lines), 18)
-        # The list has only names, counts, hashes, and the version of SQLite.
-        for name, table, *line in lines[1:]:
-            self.assertRegex('\t'.join((name, table, *line)), r'\A[a-z0-9-]+\.limedb\t[a-z0-9]+(\t\d+){4}(\t[0-9a-f]{64}){2}\t0\t0\t[\d.]+\Z')
+        # The files of phoneticcomplete are not for the present release, so they have their own list.
+        phrases = [line.split('\t') for line in text('scripts/lime_phrase_files.tsv').splitlines()]
+        self.assertEqual(phrases[0], lines[0])
+        self.assertEqual([line[:2] for line in lines[1:]], [[f'{name}.limedb', table] for table, files in RELEASED_FILES.items() for name, _ in files])
+        self.assertEqual([line[0] for line in phrases[1:]], [f'{name}{end}.limedb' for name, _ in PHRASE_FILES for end in ('', '-frequency')])
+        # The lists have only names, counts, hashes, and the version of SQLite. Only phonetic, the table of DIME, does not have all present pairs.
+        for line in lines[1:] + phrases[1:]:
+            self.assertRegex('\t'.join(line), r'\A[a-z0-9-]+\.limedb\t[a-z0-9]+(\t\d+){4}(\t[0-9a-f]{64}){2}\t\d+\t\d+\t[\d.]+\Z')
+            self.assertTrue(line[8] == '0' or line[0] == 'phonetic.limedb')
+            self.assertTrue(line[9] == '0' or line[1] == 'cj' or line[0] == 'phonetic.limedb')
+        self.assertEqual(int(lines[-1][2]), 97925)
+
+    def test_release_values(self):
+        value = pack.natural_value(PRESENT, self.amounts)
+        self.assertEqual((value('的'), value('你'), value('妳'), value('資'), value('㽂')),
+                         (310665, 20 + round(310645 * (10 ** -2 + 10 ** -3) / 0.1), 2 + 9, 0, 0))
+        # The values never contradict the order of the rows, and each table has the same pairs as before.
+        for i in (0, 1, 4):
+            name, table = self.lines[i][:2]
+            for code, group in pack.by_code(self.rows(name, f'SELECT code,code3r,word,related,score,basescore FROM {table} ORDER BY _id')).items():
+                rows = self.rows(name, f"SELECT word FROM {table} WHERE code='{code.replace(chr(39), chr(39) * 2)}' ORDER BY _id")
+                self.assertEqual([row[2] for row in group], [word for word, in rows])
+        # cj has the order of DIME, and a pair that only LIME has comes last.
+        order = pack.dime_cangjie_order()
+        rows = pack.release_rows('cj', 'small', {'今': 9000, '㽂': 0}, {'cj': [('oin', '㽂'), ('oin', '重')]}, self.amounts)
+        found = [row[2] for row in rows if row[0] == 'oin']
+        self.assertEqual(found, sorted(found, key=lambda word: order['oin'].get(word, 99)))
+        more = [word for word in found if word not in order['oin']]
+        self.assertIn('重', more)
+        self.assertEqual(found[-len(more):], more)
+        # The rows for DIME have the order of the values, and DIME shows the same order as before.
+        before, after = pack.by_code(cangjie.build('cj')[0]), pack.dime_cangjie_rows(value)
+        shown = pack.by_code(after)
+        self.assertEqual({code: [row[2] for row in group] for code, group in shown.items()}, {code: [row[2] for row in group] for code, group in before.items()})
+        places = {}
+        for row in after:
+            places.setdefault(row[0], []).append(row)
+        self.assertEqual(places, shown)
+
+    def test_phonetic_release(self):
+        rows = self.rows('bpmf-test.limedb', 'SELECT code,code3r,word,basescore FROM phonetic ORDER BY _id')
+        self.assertEqual([(row[0], row[2]) for row in rows], PHONETIC)
+        self.assertTrue(all(row[1] == phonetic.TONES.sub('', row[0]) for row in rows))
+        values = {(code, word): value for code, _, word, value in rows}
+        # 妳 comes first in the table, so 妳 and 你 get a common value. A private-use character as the last one has the value 0.
+        self.assertEqual(values['su3', '妳'], values['su3', '你'])
+        self.assertEqual((values['2k7', '的'], values['cl3', '\ue000']), (310665, 0))
+        # The readings of the phrases divide 行: 銀行 is ten times more common than 行人.
+        self.assertGreater(values['c;6', '行'], 5 * values['vu/6', '行'])
+        path = self.folder / 'bpmf.cin'
+        content = '%chardef begin\n"su3" "你"\n%chardef end\n'.encode('utf-16')
+        path.write_bytes(content)
+        self.assertEqual(pack.read_dime_phonetic(path, hashlib.sha256(content).hexdigest()), [('su3', '你')])
+        with self.assertRaises(ValueError):
+            pack.read_dime_phonetic(path)
+
+    def test_release_check(self):
+        rows = [('a', None, '甲', None, 0, 5), ('a', None, '乙', None, 0, 5)]
+        value = {'甲': 1, '乙': 9, '丙': 0}.get
+        self.assertEqual(pack.check_release('cj', rows, [('a', '甲')], value), (0, 0))
+        self.assertEqual(pack.check_release('phonetic', rows, [('a', '乙'), ('b', '丙')], value), (1, 2))
+        for table, wrong, pairs in (('cj', [*rows, ('a', None, '丙', None, 0, 6)], []), ('cj', [*rows, rows[0]], []), ('cj', rows, [('b', '丙')]),
+                                    ('cj5', rows, [('a', '乙')]), ('cj', [('a', None, '甲', None, 0, 310666)], []), ('cj', [('a', None, '甲', None, 0, 1.0)], [])):
+            with self.assertRaises(ValueError):
+                pack.check_release(table, wrong, pairs, value)
+
+    def test_value_rules(self):
+        self.assertEqual([lime_values.whole_number(0, 1, present) for present in (0, 1, 2, 123003)], [0, 2, 3, 18])
+        self.assertEqual(lime_values.in_order([9, 5, 5, 0]), [9, 5, 5, 0])
+        self.assertEqual(lime_values.in_order([0, 99, 7]), [9, 9, 7])
+        self.assertEqual(lime_values.with_private([None, 50, None, 20, None]), [50, 50, 20, 20, 0])
+        self.assertEqual(lime_values.with_private([None, None]), [0, 0])
+        # An extra pair stays below the highest normal character. The present first character gets the first place.
+        rows = [('甲', 90, True, False), ('乙', 40, True, True), ('丙', 3, False, True)]
+        self.assertEqual(lime_values.with_first(rows, '乙'), [('乙', 40), ('甲', 39), ('丙', 3)])
+        self.assertEqual(lime_values.with_first(rows, '丙'), [('丙', 41), ('乙', 40), ('甲', 39)])
+        # A common word has one reading for the word alone. The other reading keeps a small part.
+        amounts = lime_values.reading_amounts({'的': -1}, {}, [('2k7', '的'), ('2u4', '的')])
+        self.assertAlmostEqual(amounts['2k7', '的'], 0.1)
+        self.assertAlmostEqual(amounts['2u4', '的'], 0.1 / 1000)
+        with self.assertRaises(ValueError):
+            lime_values.reading_amounts({'的': -1}, {}, [('2u4', '的')])
+        self.assertEqual(lime_values.model_readings([('@su3 cl3', '你好'), ('@su3', '你好')]), {'你好': {('su3', 'cl3')}})
+
+    def test_release_notice(self):
+        path = self.folder / 'release-license.txt'
+        path.write_text('invented license\n智慧選字程式改寫自 A\nMcBopomofo 注音對照表\nDIMESettings.exe B\n', 'utf-8-sig')
+        notice = pack.release_notice([path])
+        self.assertTrue(notice.startswith('THE DOWNLOAD FILES OF LIME'))
+        for part in ('CC BY 4.0', '「DIME 智慧選字詞庫」', 'OpenVanilla', 'McBopomofo', 'Cangjie3-Plus', 'Cangjie5', 'libcangjie', 'invented license', '注音對照表'):
+            self.assertIn(part, notice)
+        for part in ('DIMESettings', '程式改寫自', 'BY-SA', '\ufeff'):
+            self.assertNotIn(part, notice)
 
     def test_rows_sha256(self):
         for name, table, *line in self.lines:
@@ -538,7 +648,7 @@ class Packages(unittest.TestCase):
                     pairs = db.execute(f'SELECT code,word FROM {table} ORDER BY _id').fetchall()
                     self.assertEqual(pairs, self.rows(name, f'SELECT code,word FROM {table} ORDER BY _id'))
                 self.assertEqual(db.execute(f'SELECT count(*) FROM {table}').fetchone(), (amount,))
-                if table == 'phonetic':
+                if name.startswith('phonetic-test'):
                     self.assertEqual([compare.search(db, table, code)[0] for code in ('su3', 'sucl', 'su3cl3')], ['你', '你好', '你好'])
                 db.execute('ROLLBACK')
                 db.close()
@@ -546,7 +656,7 @@ class Packages(unittest.TestCase):
     def test_same_files(self):
         folder = self.folder / 'second'
         folder.mkdir()
-        self.assertEqual(pack.table_files(folder, 'cj5', self.present, self.packages), [self.lines[1]])
+        self.assertEqual(self.release('cj5', folder), [self.lines[1]])
         self.assertEqual((folder / 'cj5-test.limedb').read_bytes(), (self.folder / 'cj5-test.limedb').read_bytes())
 
     def test_documents(self):

@@ -17,7 +17,7 @@ import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
 
 PAIRS = [('cj3plus', 'cj'), ('cj3plus', 'cjhk'), ('cj3plus-full', 'cj'), ('cj3plus-big5', 'cjbig5'), ('cj3plus-hkscs', 'cjhk'), ('cj5plus', 'cj5'), ('cj5plus-full', 'cj5'),
-         ('phonetic-ov', 'phonetic'), ('phonetic-ov-full', 'phonetic'), ('phonetic-ov-big5', 'phoneticbig5'),
+         ('phonetic', 'phonetic'),
          ('phoneticcomplete-mcb', 'phoneticcomplete'), ('phoneticcomplete-mcb-frequency', 'phoneticcomplete'),
          ('phoneticcomplete-mcb-full', 'phoneticcomplete'), ('phoneticcomplete-mcb-big5', 'phoneticcompletebig5')]
 SAMPLE = 1500
@@ -132,7 +132,7 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8')
     new, old = Path(sys.argv[1]), Path(sys.argv[2])
     with ProcessPoolExecutor(6) as pool:
-        text = '\n\n'.join(pool.map(compare, [(new / f'{a}.limedb', old / f'{b}.zip') for a, b in PAIRS])) + '\n'
+        text = '\n\n'.join(pool.map(compare, [(new / f'{a}.limedb', old / f'{b}.zip') for a, b in PAIRS if (new / f'{a}.limedb').exists()])) + '\n'
     if len(sys.argv) > 3:
         Path(sys.argv[3]).write_text(text, 'utf-8')
     print(text)

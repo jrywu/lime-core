@@ -1,20 +1,23 @@
-# Purpose: make the download files (.limedb) of LIME from the tables cj, cj5, phonetic, and phoneticcomplete.
+# Purpose: make the download files (.limedb) of LIME from the tables cj, cj5, and phonetic, and cj.tsv for DIME.
 #   pack_related_table.py makes the file of the table related.
 #   A .limedb file is a ZIP file with one SQLite file. Released LIME can import it on Android and iOS.
-#   Each word that LIME already has keeps its present basescore. The script reads the present values from the LIME files.
-# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --dictionary <ZIP file>...
+#   lime_values.py calculates the basescore from the language model of DIME.
+# Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --phonetic <bpmf-ext.cin of DIME>
 #     --model <model lime.db> --model-license <license file of the model> [<file with the authors>]
+#     [--phrase-files --dictionary <ZIP file>...]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
-#   cj and cj5 keep each code and each first candidate of the present packages. files.tsv has the two counts of this check.
-#   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
-#   The files keep these codes too, after all other candidates.
-#   The phrases of phoneticcomplete without -frequency have the order of data/phrase_counts.tsv and the counts of McBopomofo.
-#   --model is the language model of DIME. It has a small share in this order.
-#   data/phrase_corrections.tsv corrects this order for single phrases. It does not change the model.
-#   NOTICE-phoneticcomplete-mcb.txt belongs to these files. NOTICE.txt belongs to all other files.
+#   cj and cj5 keep each present code. cj has the order of DIME. cj5 keeps each present first candidate. phonetic is the table of DIME.
+#   NOTICE.txt belongs to all these files. files.tsv is the list of the files to release.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
+#   --phrase-files also makes the files of phoneticcomplete. They are not in files.tsv, because they are not for the present release.
+#   NOTICE-phoneticcomplete-mcb.txt belongs to them. phrase_files.tsv is their list. Copy it to scripts/lime_phrase_files.tsv.
+#   --dictionary is the two dictionaries that read_moe_dictionaries.py describes. They find the wrong present codes of phrases.
+#   These codes stay in the files, after all other candidates.
+#   The phrases without -frequency have the order of data/phrase_counts.tsv and the counts of McBopomofo.
+#   The model has a small share in this order. data/phrase_corrections.tsv corrects this order for single phrases.
 # data/README.md explains the files, the sets, and the values.
 import argparse
+import functools
 import hashlib
 import io
 import math
@@ -31,15 +34,16 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as cangjie
 import build_phonetic_tables as phonetic
+import lime_values
 import read_moe_dictionaries as dictionaries
 
-# The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count.
+# The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count. Only phoneticcomplete uses it.
 LIME_SCALE = 0.467
 # Increase these numbers after a change of the rows in the packages.
-CANGJIE_RULES = 4
+CANGJIE_RULES = 6
 # cj with the set hkscs has its own number, because only this file has the clean symbols of the damaged rows.
-HKSCS_RULES = 5
-PHONETIC_RULES = {'phonetic': 2, 'phoneticcomplete': 6}
+HKSCS_RULES = 7
+PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 6}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 3
 HIGHEST = 1_000_000
@@ -52,12 +56,40 @@ DATE = (2026, 12, 23, 0, 0, 0)
 FILES = {
     'cj': [('cj3plus', 'small'), ('cj3plus-full', 'full'), ('cj3plus-big5', 'big5'), ('cj3plus-hkscs', 'hkscs')],
     'cj5': [('cj5plus', 'small'), ('cj5plus-full', 'full'), ('cj5plus-big5', 'big5'), ('cj5plus-hkscs', 'hkscs')],
-    'phonetic': [('phonetic-ov', 'small'), ('phonetic-ov-full', 'full'), ('phonetic-ov-big5', 'big5')],
-    'phoneticcomplete': [('phoneticcomplete-mcb', 'small'), ('phoneticcomplete-mcb-full', 'full'),
-                         ('phoneticcomplete-mcb-big5', 'big5')],
+    'phonetic': [('phonetic', 'full')],
 }
+# These files are not for the present release.
+PHRASE_FILES = [('phoneticcomplete-mcb', 'small'), ('phoneticcomplete-mcb-full', 'full'), ('phoneticcomplete-mcb-big5', 'big5')]
+# installer/bpmf-ext.cin of DIME. It has the pairs of data/openvanilla/bpmf-ext.cin, with other places for a few characters.
+DIME_PHONETIC = 'b3bee066c5e7d4f946ef33eb91812f4bf24df2873ea689628574c68f0602e780'
+MODEL_SOURCE = '; basescore: DIME 智慧選字詞庫 (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/'
 NAMES = {'cj': '倉頡輸入法', 'cj5': '倉頡五代輸入法', 'phonetic': '注音輸入法'}
-# These lines come before data/NOTICE.txt in the folder of the files.
+# These lines come before data/NOTICE.txt in NOTICE.txt, the notice of the files to release.
+RELEASE_NOTICE = '''THE DOWNLOAD FILES OF LIME
+
+本字根檔的字頻分數（basescore）由「DIME 智慧選字詞庫」計算而得，已換算為整數並依字碼調整。授權：CC BY 4.0，https://creativecommons.org/licenses/by/4.0/
+The base scores are calculated from the DIME language model ("DIME 智慧選字詞庫"), CC BY 4.0. Changes: converted to whole numbers and adjusted for each code.
+Section 4 has the sources of the language model.
+
+The present LIME packages supply these parts of the 倉頡 files:
+- codes that the projects below do not have, including codes that start with x
+- the first candidate of each present code of 倉頡五代
+- the order of the characters that are not in the language model
+No document states the origin of these LIME data. The probable origin of the
+present 倉頡 tables is CNS11643.
+'''
+# The notice of the files to release has these statements in place of those of data/NOTICE.txt.
+RELEASE_STATEMENTS = (
+    ('- The candidates have a new order. It comes from the counts of McBopomofo.\n',
+     '- The candidates of 倉頡三代 have the order of DIME. It comes from the counts of McBopomofo.\n'),
+    ('- Codes for symbols and repeated codes that start with x are not included.\n', ''),
+    ('- The phrases and more readings of the table 注音 come from McBopomofo.\n  The readings are converted to the keys of the standard keyboard.\n',
+     '- The readings of phrases in McBopomofo divide the base scores of 注音 between the\n  readings of a character.\n'),
+    ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (counts for the order of the candidates, and readings of phrases)'),
+)
+# These parts of the license file of the model are about the program DIME. The files of LIME do not contain it.
+PROGRAM_NOTICES = re.compile('智慧選字程式改寫自.*?(?=McBopomofo 注音對照表)|DIMESettings\\.exe .*', re.S)
+# These lines come before data/NOTICE.txt in the notice of the files of phoneticcomplete.
 PACKAGE_NOTICE = '''THE DOWNLOAD FILES OF LIME
 
 The present LIME packages supply these parts of the files:
@@ -187,6 +219,107 @@ def keep_present_codes(rows, pairs, value):
     return result
 
 
+def read_dime_phonetic(path, sha256=DIME_PHONETIC):
+    """The pairs of code and character in bpmf-ext.cin of DIME, in the order of the file."""
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f'{path} is not the file with the stated SHA-256 value')
+    pairs = []
+    for line in data.decode('utf-16').split('%chardef begin')[1].split('%chardef end')[0].split():
+        match = re.fullmatch(r'"([^"]+)"', line)
+        pairs.append(match[1])
+    return list(zip(pairs[::2], pairs[1::2]))
+
+
+def by_code(rows):
+    """{code: the rows of the code, in the order that the program shows: the highest basescore first, then the first row}."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row[0], []).append(row)
+    return {code: sorted(group, key=lambda row: -row[5]) for code, group in groups.items()}
+
+
+def exchange(rows, groups):
+    """Put the new rows of each code into the places of the rows with this code."""
+    new = {code: iter(group) for code, group in groups.items()}
+    return [next(new[row[0]]) for row in rows]
+
+
+def natural_value(present, amounts):
+    """The basescore of a character before the rules for its code."""
+    highest = amounts[lime_values.MOST_COMMON]
+    return lambda word: lime_values.whole_number(amounts.get(word, 0), highest, present.get(word, 0))
+
+
+@functools.cache
+def dime_cangjie_order():
+    """{code: {character: place}} of the table cj of DIME."""
+    return {code: {row[2]: i for i, row in enumerate(group)} for code, group in by_code(cangjie.build('cj')[0]).items()}
+
+
+def dime_cangjie_rows(value):
+    """The rows of the table cj for DIME with the new values. DIME shows each code in the same order as before."""
+    rows, _ = cangjie.build('cj')
+    return exchange(rows, {code: given_order(group, value) for code, group in by_code(rows).items()})
+
+
+def given_order(rows, value):
+    """The rows of one code with values that follow the given order."""
+    values = lime_values.with_private([None if cangjie.private(row[2]) else value(row[2]) for row in rows])
+    return [(*row[:5], number) for row, number in zip(rows, values)]
+
+
+def release_rows(table, characters, present, packages, amounts, phonetic_pairs=(), readings=None, scores=None):
+    """The rows of a file to release. amounts: the result of character_amounts()."""
+    if table == 'phonetic':
+        highest, found = amounts[lime_values.MOST_COMMON], lime_values.reading_amounts(scores, readings, phonetic_pairs)
+        rows, groups = [(code, phonetic.TONES.sub('', code), word, None, 0, 0) for code, word in phonetic_pairs], {}
+        for code, group in by_code(rows).items():
+            groups[code] = given_order(group, lambda word: lime_values.whole_number(found[code, word], highest, present.get(word, 0)))
+        return exchange(rows, groups)
+    value, groups = natural_value(present, amounts), {}
+    rows = table_rows(table, characters, present, packages)
+    if table == 'cj':
+        dime = dime_cangjie_order()
+        for code, group in by_code(rows).items():
+            places = dime.get(code, {})
+            groups[code] = given_order(sorted(group, key=lambda row: places.get(row[2], len(places))), value)
+        return exchange(rows, groups)
+    source = set(cangjie.source_pairs('cj5'))
+    for code, group in by_code(rows).items():
+        new = lime_values.with_first([(row[2], value(row[2]), amounts.get(row[2], 0) > 0, (code, row[2]) in source) for row in group], group[0][2])
+        groups[code] = [(code, None, word, None, 0, number) for word, number in new]
+    return exchange(rows, groups)
+
+
+def check_release(table, rows, pairs, value):
+    """The number of missing present pairs, and the number of present codes with another first candidate.
+
+    An error in the values stops the script. 倉頡 keeps all present pairs, and cj5 all present first candidates."""
+    before = {}
+    for code, _, word, _, score, number in rows:
+        if type(number) is not int or not 0 <= number <= lime_values.LOWEST + lime_values.SCALE or score or number > before.get(code, number):
+            raise ValueError(f'{table}: wrong value {number} of {code} {word}')
+        before[code] = number
+    if len({(row[0], row[2]) for row in rows}) != len(rows):
+        raise ValueError(f'{table}: a pair is in the file two times')
+    missing, changed = check_present(rows, pairs, value)
+    if table != 'phonetic' and missing or table == 'cj5' and changed:
+        raise ValueError(f'{table}: missing {missing[:9]}, another first candidate {changed[:9]}')
+    return len(missing), len(changed)
+
+
+def release_files(folder, table, present, packages, amounts, model, phonetic_pairs=(), readings=None, scores=None):
+    """Write the files to release of one table. Return their lines for the list of files. model: the SHA-256 value of the model."""
+    result = []
+    for name, characters in FILES[table]:
+        rows = release_rows(table, characters, present, packages, amounts, phonetic_pairs, readings, scores)
+        line = pack(folder, name, table, rows, im_rows(table, characters, len(rows), model=model))
+        checks = check_release(table, rows, present_pairs(table, characters, packages), value_function(present, False))
+        result.append((*line, *checks, sqlite3.sqlite_version))
+    return result
+
+
 def wrong_pairs(pairs, found):
     """The present pairs of 注音 with a wrong code of a phrase. found: the contents of the dictionaries.
 
@@ -208,6 +341,12 @@ def read_model(path):
     if not scores:
         raise ValueError(f'{path} has no words')
     return scores, pairs, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_readings(path):
+    """The readings of the words in the language model."""
+    with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro&immutable=1', uri=True)) as db:
+        return lime_values.model_readings(db.execute("SELECT context,word FROM ngram WHERE context LIKE '@%'"))
 
 
 def path_scores(phrases, scores, pairs):
@@ -370,11 +509,14 @@ def im_rows(table, characters, amount, phrase_values=False, model=''):
     if table in cangjie.TABLES:
         rules = HKSCS_RULES if (table, characters) == ('cj', 'hkscs') else CANGJIE_RULES
         version, source = cangjie.metadata(table, amount, characters, rules)[0][2], cangjie.TABLES[table]['source']
-        version += '-lime'
+        version += f'{"-model-" + model[:8] if model else ""}-lime'
+        source += MODEL_SOURCE if model else ''
         rows = []
         keyboard = CANGJIE_KEYBOARD
     else:
         version, source = f'{phonetic.version(table, FREQUENCY_RULES if phrase_values else PHONETIC_RULES[table])}-{characters}{"-frequency" if phrase_values else ""}{"-model-" + model[:8] if model else ""}-lime', phonetic.SOURCE
+        if table == 'phonetic':
+            source = 'OpenVanilla bpmf-ext.cin (public domain), https://github.com/openvanilla/openvanilla, in the order of DIME' + MODEL_SOURCE
         rows = [('selkey', '123456789', None), ('endkey', '3467' + SHIFTED, None), ('imkeys', PHONETIC_KEYS + SHIFTED, None),
                 ('imkeynames', '|'.join(PHONETIC_LABELS + SHIFTED_LABELS), None)]
         keyboard = PHONETIC_KEYBOARD
@@ -431,14 +573,14 @@ def pack(folder, name, table, rows, im):
             len(target.getvalue()), len(content), hashlib.sha256(content).hexdigest(), rows_sha256(table, rows))
 
 
-def table_files(folder, table, present, packages, wrong=frozenset(), values=None, model='', corrections=None):
-    """Write the files of one table. Return their lines for the list of files.
+def phrase_files(folder, present, packages, wrong=frozenset(), values=None, model='', corrections=None):
+    """Write the files of phoneticcomplete. Return their lines for the list of files.
 
     values: the result of phrase_values(). model: the SHA-256 value of the model. corrections: the result of read_corrections()."""
-    result = []
-    for name, characters in FILES[table]:
-        for phrase_values in (False, True) if table == 'phoneticcomplete' else (False,):
-            sort = bool(values) and table == 'phoneticcomplete' and not phrase_values
+    result, table = [], 'phoneticcomplete'
+    for name, characters in PHRASE_FILES:
+        for phrase_values in (False, True):
+            sort = bool(values) and not phrase_values
             key = corrected(common_first(values), corrections) if sort else None
             rows = table_rows(table, characters, present, packages, phrase_values, wrong, key)
             if sort and corrections and characters != 'big5':    # Big5 has fewer phrases.
@@ -446,18 +588,29 @@ def table_files(folder, table, present, packages, wrong=frozenset(), values=None
                 if unknown:
                     raise ValueError(f'phrase_corrections.tsv has phrases that are not in {name}: {sorted(unknown)[:9]}')
             im = im_rows(table, characters, len(rows), phrase_values, model if sort else '')
-            line = pack(folder, name + ('-frequency' if phrase_values else ''), im[0][0], rows, im)
+            line = pack(folder, name + ('-frequency' if phrase_values else ''), 'phonetic', rows, im)
             pairs, value = present_pairs(table, characters, packages), value_function(present, False)
-            missing, changed = check_present(rows, pairs, value) if table in cangjie.TABLES else check_readings(
-                rows, pairs, value, phrase_values, wrong, key)
+            missing, changed = check_readings(rows, pairs, value, phrase_values, wrong, key)
             if missing or changed:
                 raise ValueError(f'{name}: missing {missing[:9]}, another first candidate {changed[:9]}')
             result.append((*line, len(missing), len(changed), sqlite3.sqlite_version))
     return result
 
 
+def release_notice(license_paths):
+    """The text of NOTICE.txt for the files to release, with the license and the sources of the model."""
+    text = (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
+    for old, new in RELEASE_STATEMENTS:
+        if text.count(old) != 1:
+            raise ValueError(f'data/NOTICE.txt does not contain once: {old}')
+        text = text.replace(old, new)
+    line = '-' * 72
+    texts = [PROGRAM_NOTICES.sub('', path.read_text('utf-8-sig')).strip('\n') for path in license_paths]
+    return f'{RELEASE_NOTICE}\n{text.rstrip()}\n\n{line}\n4. DIME 智慧選字詞庫 (base scores)\n\n' + f'\n\n{line}\n'.join(texts) + '\n'
+
+
 def notice():
-    """The text of NOTICE.txt for the files."""
+    """The notice of the files of phoneticcomplete without the model."""
     text = (cangjie.DATA / 'NOTICE.txt').read_text('utf-8-sig')
     for statement in COMMON_TABLES_ONLY:
         if text.count(statement) != 1:
@@ -478,35 +631,55 @@ def model_notice(license_paths):
     return f'{text.rstrip()}\n\n{line}\n4. {MODEL_TITLE}\n\n' + f'\n\n{line}\n'.join(texts) + '\n'
 
 
+def write_list(path, files):
+    # Another version of SQLite can write another database file for the same rows.
+    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
+               'changed first candidates', 'SQLite')
+    path.write_bytes(b'\xef\xbb\xbf' + cangjie.tsv(columns, files))
+    for line in files:
+        print(*line)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Make the download files of LIME.')
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
-    parser.add_argument('--dictionary', type=Path, nargs='+', required=True)
+    parser.add_argument('--phonetic', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--model-license', type=Path, nargs='+', required=True)
+    parser.add_argument('--phrase-files', action='store_true')
+    parser.add_argument('--dictionary', type=Path, nargs='+', default=[])
     args = parser.parse_args()
+    if args.phrase_files and not args.dictionary:
+        parser.error('--phrase-files needs --dictionary')
     args.folder.mkdir(parents=True, exist_ok=True)
     present, packages = read_present(args.present)
     scores, pairs, model = read_model(args.model)
-    phrases = {word for word in {*phonetic.phrase_readings(), *(word for name in ('phoneticcomplete', 'phoneticcompletebig5')
-                                                                for _, word in packages[name])} if len(word) > 1}
+    amounts = lime_values.character_amounts(scores)
+    phonetic_input = read_dime_phonetic(args.phonetic), read_readings(args.model), scores
+    with ProcessPoolExecutor(len(FILES) + 1) as pool:
+        tasks = [pool.submit(release_files, args.folder, table, present, packages, amounts, model, *(phonetic_input if table == 'phonetic' else ()))
+                 for table in FILES]
+        phrase_task = pool.submit(all_phrase_files, args.folder, args.dictionary, present, packages, scores, pairs, model) if args.phrase_files else None
+        content = cangjie.tsv(cangjie.COLUMNS, dime_cangjie_rows(natural_value(present, amounts)))
+        (args.folder / 'cj.tsv').write_bytes(content)
+        print('cj.tsv for DIME', hashlib.sha256(content).hexdigest())
+        write_list(args.folder / 'files.tsv', [line for task in tasks for line in task.result()])
+        (args.folder / 'NOTICE.txt').write_text(release_notice(args.model_license), 'utf-8-sig', newline='\n')
+        if phrase_task:
+            write_list(args.folder / 'phrase_files.tsv', phrase_task.result())
+            (args.folder / 'NOTICE-phoneticcomplete-mcb.txt').write_text(model_notice(args.model_license), 'utf-8-sig', newline='\n')
+
+
+def all_phrase_files(folder, dictionary_paths, present, packages, scores, pairs, model):
+    names = 'phoneticcomplete', 'phoneticcompletebig5'
+    found = list(map(dictionaries.read, dictionary_paths))
+    wrong = set().union(*(wrong_pairs(packages[name], found) for name in names))
+    print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
+    phrases = {word for word in {*phonetic.phrase_readings(), *(word for name in names for _, word in packages[name])} if len(word) > 1}
     values = phrase_values(sorted(phrases), scores, pairs, *read_phrase_counts(cangjie.DATA / 'phrase_counts.tsv'))
     corrections = read_corrections(cangjie.DATA / 'phrase_corrections.tsv')
-    with ProcessPoolExecutor(len(FILES)) as pool:
-        found = list(pool.map(dictionaries.read, args.dictionary))
-        wrong = set().union(*(wrong_pairs(packages[name], found) for name in ('phoneticcomplete', 'phoneticcompletebig5')))
-        print(f'{len(wrong)} present pairs have a wrong code of a phrase. They come after all other candidates.')
-        tasks = [pool.submit(table_files, args.folder, table, present, packages, wrong, values, model, corrections) for table in FILES]
-        files = [line for task in tasks for line in task.result()]
-    (args.folder / 'NOTICE.txt').write_text(notice(), 'utf-8-sig', newline='\n')
-    (args.folder / 'NOTICE-phoneticcomplete-mcb.txt').write_text(model_notice(args.model_license), 'utf-8-sig', newline='\n')
-    # Another version of SQLite can write another database file for the same rows.
-    columns = ('file', 'table', 'rows', 'words', 'bytes', 'database bytes', 'SHA-256 of the database', 'SHA-256 of the rows', 'missing present codes',
-               'changed first candidates', 'SQLite')
-    (args.folder / 'files.tsv').write_bytes(b'\xef\xbb\xbf' + cangjie.tsv(columns, files))
-    for line in files:
-        print(*line)
+    return phrase_files(folder, present, packages, wrong, values, model, corrections)
 
 
 if __name__ == '__main__':

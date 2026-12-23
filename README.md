@@ -30,7 +30,9 @@ The folder [data](data/README.md) contains the sources of the 倉頡 and 注音 
 | [scripts/pack_related_table.py](scripts/pack_related_table.py) | The script that makes the file of `related` for LIME from a language model |
 | [scripts/lime_related_files.tsv](scripts/lime_related_files.tsv) | The rows, sizes, and SHA-256 values of this file |
 | [scripts/pack_lime_tables.py](scripts/pack_lime_tables.py) | The script that makes the download files of LIME |
-| [scripts/lime_package_files.tsv](scripts/lime_package_files.tsv) | The rows, sizes, and SHA-256 values of these files |
+| [scripts/lime_values.py](scripts/lime_values.py) | The rules that calculate the base scores of these files from a language model |
+| [scripts/lime_package_files.tsv](scripts/lime_package_files.tsv) | The rows, sizes, and SHA-256 values of the files to release |
+| [scripts/lime_phrase_files.tsv](scripts/lime_phrase_files.tsv) | The same values of the files of `phoneticcomplete`, which are not for the present release |
 | [scripts/compare_lime_packages.py](scripts/compare_lime_packages.py) | The script that compares these files with the present files of LIME |
 | [tests/test_lime_packages.py](tests/test_lime_packages.py) | The tests for the 注音 rows, `related`, and the download files |
 | [tests/test_cangjie_tables.py](tests/test_cangjie_tables.py) | The tests for these rows and for the license texts |
