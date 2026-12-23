@@ -124,7 +124,7 @@ Some settings stay on Windows: the reverse lookup uses Windows identifiers, and 
 
 1. Take the maintenance lock of the user.
 2. Make a private temporary folder.
-3. Copy the database with the SQLite backup function. Do not copy the file directly, because an application can write at the same time. If `lime.db` does not exist yet, use `Phrase.db`.
+3. Copy the database with the SQLite backup function. Do not copy the file directly, because an application can write at the same time. If `lime.db` does not exist yet, use `Phrase.db`. Then run `VACUUM` on the copy, because the copied pages also have the text of deleted rows.
 4. Check the copy.
 5. Copy the settings files and the tables of section 2.3.
 6. Write the manifest and the ZIP file. Open the ZIP file again and check each SHA-256 value.
@@ -182,7 +182,7 @@ SQLite also has `PRAGMA data_version`. lime-core uses it today to clear the cach
 
 An old `DIME.dll` that is still in memory does not know the generation. It cannot damage the database, but it can add some old learning after a restore.
 
-**Maintenance lock.** One lock for each user permits one backup, restore, or import at a time. Typing does not use this lock.
+**Maintenance lock.** One lock for each user permits one backup, restore, or import at a time. Typing does not use this lock. The upgrade of section 7.4 also holds `database-update.lock`. A backup or a restore waits 5 seconds for the maintenance lock, and 15 seconds more during such an upgrade. Then it returns the code `Updating` (21), and DIME tells the user to try again in one minute.
 
 ## 6. Safety test
 
@@ -325,6 +325,21 @@ Reasons for 105:
   - It finds the pairs of the user in `related` with the list of section 8.3, so an edited base score stays.
 - DIME.dll does this step without the feature `backup`, because many users never open DIMESettings. In `related`, this build replaces the rows only if the table has no list of section 8.3 and each row is a supplied row without use. Otherwise it leaves the table and writes the old number as `related_data` in `metadata`. A build with the feature then replaces these rows at its next call and removes `related_data`.
 - DIME calls the function in each application. A call without work only reads. One process does the work, and another call returns 0 at once. An app container cannot write, so DIME does not call the function there.
+- **The text of the old rows (measured with the real models).** `PRAGMA secure_delete=ON` writes zeros over deleted rows and pages. At the end, the step also overwrites the pages that were free before it, and it empties a write-ahead log. A search for 1,193 old rows found 1,148 of them in the file before this change, and 4 after it.
+  - The last ones are single copies in the unused part of pages that are in use. SQLite leaves them when it moves rows between pages. Only `VACUUM` removes them, and its lock is too long for a live database. A new backup had none of them.
+  - Old backups and old safety backups keep the complete old model. The free space of the disk can also have deleted files of SQLite.
+- **The pause after each write is two times as long as the write, but at least 15 ms and at most 1 second.** The step has about 115 writes, so all pauses together need less than about two minutes. A key can read most of the time.
+
+  | Delay for each sync (simulated) | Keys that failed before | Keys that fail now | Total time now |
+  |---|---|---|---|
+  | None | 0% | 0% | 5.4 s |
+  | 30 ms | 59% | 13% | 60 s |
+  | 60 ms | 50% | 16% | 97 s |
+  | 100 ms | 65% | 15% | 150 s |
+
+  The test had one key each 40 ms and a Windows timer of 1 ms. The value before for 100 ms is from a normal timer. A real slow disk is not measured.
+- The step opens the seed for reads only, and it stops before the first change if `integrity_check` finds damage. This check does not find each wrong character or score. A wrong row then stays until the next number. A hash of the content needs a new value in the seed (**proposal** for a later release).
+- A seed without the LIME tables gives its model rows only. Later calls then return 1, because there is nothing to do.
 - After the step, no row has a score of the old model. A row of the old model that the new model does not have stays only if the user used, imported, or added it. Then it has the text and the data of the user, and an empty `basescore`.
 - A restore of an older backup brings its old rows and its old number back. DIME must call `lime_model_upgrade` after each restore.
 
@@ -511,12 +526,13 @@ The copy uses the same loop as the other merges, so the additional work is small
 | Pair in the old table | Result |
 |---|---|
 | With a score, also in the new file | The score stays. The pair gets the new `basescore`. |
-| With a score, not in the new file | The pair stays without a change. |
+| With a score, not in the new file | The pair stays, and keeps its place with a new number. If a later file has it again, it gets the supplied number. |
 | With a `basescore` from the user, or with an old number and not in the new file | The pair stays, and gets a new number for its old place. See the rules below. |
 | Unchanged supplied pair without a score | It stays out if the new file does not have it. |
 | Supplied pair that the user deleted, or whose words the user changed | It stays out. The list of supplied rows has it, and the old table does not. |
 
-- LIME calls the function for a new installation too, and after each restore of a backup. A second call changes nothing.
+- LIME calls the function for a new installation too, before the user can edit a pair, and after each restore of a backup. The first call uses the file that the database started from. It writes the list of the supplied rows, also without other work. A second call changes nothing. `lime_model_renew` has the same rule.
+- **Limit:** a database that started from the common seed has the number of its supplied rows, but no list. If the first call already has a newer file, the function cannot see earlier edits and deletions.
 - **Only the edit page of Android writes `basescore`** (0 to 9,999). The page of iOS writes `score`.
 - **An edited pair keeps its place, and not its number (decided by LIME).** The old supplied values are 1 to 725, and the new values go up to 625,018.
   - Raised, or without an old supplied number: the same number of pairs stays before it.
@@ -525,9 +541,11 @@ The copy uses the same loop as the other merges, so the additional work is small
   - The place is after the last pair: the lowest number minus 1, but at least 0.
   - Several edits of one first word: from the largest old number to the smallest, so that their order stays.
   - Between two equal numbers or two following numbers there is no space. The pair then gets the number of the next pair.
+  - **The direction stays for later updates.** The new number of a raised pair can be less than its new supplied number, so a comparison would show the wrong direction at the next update. `lime_related_base` therefore has a mark for each pair with a number of the user: a hash, the direction, and the number that the update wrote. A number between this number and the supplied number keeps the old direction. A number outside of both is a new edit.
+  - A raised pair can get the same number as the supplied row by chance. The mark shows that it is an edit, so it does not go away later.
   - The function calculates only if the list in the database differs from the list of the new file. So a second call does not move a pair.
-- **A deleted pair stays out, but a doubt brings the row.** All new rows come if the old table is empty, or if more than 1 in 20 supplied rows is missing. Then an import probably replaced the table. A row also comes if two new pairs fit one missing entry of the list.
-- The list has a part of a hash. If the new file does not have the deleted pair, another new pair can fit its entry by chance. The probability is about 1 in 45,000 for each deleted pair (calculated).
+- **A deleted pair stays out, but a doubt brings the row.** All new rows come if the old table is empty, or if more than 1 in 20 supplied rows is missing since the last call. Then an import probably replaced the table. The mark of a deletion shows which rows an earlier call knew. With this mark, a deleted pair also stays out if one file does not have it and a later file has it again. A row also comes if two new pairs fit one missing entry of the list.
+- The list has a part of a hash. If the new file does not have the deleted pair, another new pair can fit its entry by chance. The probability is about 1 in 45,000 for each deleted pair (calculated). The new pair then stays out in later updates too. This case is accepted.
 - **Android:** the rows get a new `_id`. LIME opens the database again and clears its suggestion cache after the call.
 - **iOS:** LIME calls the function only when no learning waits in the keyboard. It raises the revision together with a table fence.
 
@@ -606,6 +624,8 @@ A user can add a phrase in 智慧選字. DIME and LIME use the same functions of
 **Effect of a correction in 二碼模式.** One newer correction of the same keys wins against an added phrase. The row gets the mark -3 and loses its uses. The graph then does not see the row, as if it did not exist. The list still shows the phrase, and the user can remove it. A new selection of the phrase counts as for a phrase without a mark. A new add writes the mark -1 again.
 
 The version before the marks (`88aaa4e`) deleted the row. A test compares both versions with 300 random profiles and 6 corrections each. Half of the profiles have added phrases. The order and all path scores are equal, bit for bit. In the other modes, a correction of the same phrase gets -0.6, so one correction is sufficient (read in the code).
+
+**An older DIME does not know the mark -3 (accepted).** It shows the replaced phrase as an active added phrase. The next correction there removes the phrase, also from the list. No other data of the user is lost. This case needs a user who goes back to an older version, or who restores a new database there.
 
 **The undo is not exact in these rare states:**
 
