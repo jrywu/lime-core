@@ -318,9 +318,13 @@ Reasons for 105:
 
 **A third number, `ngram_data` in `metadata`, gives the version of the supplied model rows.** A missing number means 0. A release with other rows of `ngram` or `related` gets a larger number, and the other two numbers stay. The seed builder needs the number as an argument and can compare it with the seed of the last release. The manifest of a backup contains it.
 
-- The present upgrade adds tables. It does not replace supplied model rows. Thus an upgraded database keeps its number, or gets 0, and never takes the number of the seed.
+- The first part of the upgrade adds tables, and an upgraded database keeps its number or gets 0. The second part replaces the supplied rows if the number of the seed is larger. It writes the number of the seed at the end.
 - A merge does not change the number, because it takes learning only. A full restore takes the number of the package.
-- The step that replaces the supplied rows is a proposal in section 14 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) on the branch `jrywu/ld-qp-core`. The owner decides about the model first.
+- `lime_model_upgrade` for DIME and `lime_model_renew` for LIME do the second part. The code is in `src/renew.rs`. The proposal is in section 14 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) on the branch `jrywu/ld-qp-core`. The code has two differences from it:
+  - It writes `ngram` in parts of 4,000 rows. One transaction for all rows had a lock of 550 ms on a fast PC, and a slow disk needs more. After a stop, the database has old and new scores until the next call.
+  - It finds the pairs of the user in `related` with the list of section 8.3, so an edited base score stays.
+- After the step, no row has a score of the old model. A row of the old model that the new model does not have stays only if the user used, imported, or added it. Then it has the text and the data of the user, and an empty `basescore`.
+- A restore of an older backup brings its old rows and its old number back. DIME must call `lime_model_upgrade` after each restore.
 
 **Upgrade of a personal database in DIME:**
 
