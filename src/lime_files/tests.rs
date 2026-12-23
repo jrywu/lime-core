@@ -129,6 +129,20 @@ impl Fixture {
         self.call(seen, |p, c| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) })
     }
 
+    fn update(&self, seen: &mut Seen, supplied: &str) -> FileResult {
+        let supplied = self.path(supplied);
+        self.call(seen, |p, c| unsafe { lime_related_update(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c) })
+    }
+
+    /// A download file with supplied rows. The words are 前 and the text.
+    fn supplied(&self, name: &str, rows: &[(&str, i32)]) {
+        let db = Connection::create(&self.path(name)).unwrap();
+        sql_run(&db, "CREATE TABLE related(_id INTEGER PRIMARY KEY AUTOINCREMENT, pword, cword, score integer default 0 not null, basescore integer default 0)").unwrap();
+        for (word, base) in rows {
+            sql_run(&db, &format!("INSERT INTO related(pword,cword,basescore) VALUES('前','{word}',{base})")).unwrap();
+        }
+    }
+
     fn merge(&self, seen: &mut Seen) -> FileResult {
         self.call(seen, |p, c| unsafe {
             lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
@@ -266,6 +280,104 @@ fn a_long_statement_can_stop() {
     let _active = Active::new(Some(on_progress), (&mut seen as *mut Seen).cast());
     let long = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<100000000) SELECT count(*) FROM c";
     assert_eq!(count(&db, long).map_err(|e| e & 255), Err(9));
+}
+
+#[test]
+fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
+    use crate::fixture::rows;
+    let f = Fixture::new();
+    let old = [("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)];
+    f.supplied("new.db", &[("丙", 9000), ("己", 8000), ("乙", 7000), ("庚", 6000), ("癸", 5000)]);
+    f.supplied("next.db", &[("庚", 600), ("乙", 700), ("子", 100)]);
+    f.supplied("empty.db", &[]);
+    sql_run(&f.open("lime.db"), "DELETE FROM related").unwrap();
+    for (word, base) in old {
+        sql_run(&f.open("lime.db"), &format!("INSERT INTO related(pword,cword,basescore) VALUES('前','{word}',{base})")).unwrap();
+    }
+    merge::pairs::carry(&f.path("lime.db"), &old.map(|(word, base)| ("前", word, base.into())));
+    for text in [
+        // Learned: in both tables, and only in the old one. Edited: only in the old one. Added by LIME: in the new
+        // one, and in no table. Added by the user on the page of Android.
+        "UPDATE related SET score=3 WHERE cword IN ('乙','丁')",
+        "UPDATE related SET basescore=77 WHERE cword='戊'",
+        "INSERT INTO related(pword,cword,score) VALUES('前','己',4),('前','新',2)",
+        "INSERT INTO related(pword,cword,score,basescore) VALUES('前','手',0,12)",
+        "CREATE TABLE lime_core(key TEXT PRIMARY KEY, value TEXT)",
+        "INSERT INTO lime_core VALUES('lime_learning','id')",
+    ] {
+        sql_run(&f.open("lime.db"), text).unwrap();
+    }
+    let others = || {
+        let db = f.open("lime.db");
+        let names = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('related','lime_related_base','sqlite_sequence') AND name NOT LIKE 'emoji_fts%' ORDER BY 1");
+        let schema = rows(&db, "SELECT sql FROM sqlite_master WHERE name LIKE 'related%' ORDER BY name");
+        (names.iter().map(|name| rows(&db, name)).collect::<Vec<_>>(), schema)
+    };
+    let pairs = || rows(&f.open("lime.db"), "SELECT _id,cword,score,basescore FROM related ORDER BY _id");
+    let (other, before) = (others(), pairs());
+    let original = fs::read(f.path("lime.db")).unwrap();
+
+    // A file without rows, a wrong file, and a stop change nothing.
+    assert_eq!(f.update(&mut Seen::default(), "empty.db").code, 10);
+    assert_eq!(f.update(&mut Seen::default(), "missing.db").code, 12);
+    assert_eq!(f.update(&mut Seen::default(), "lime.db").code, 18);
+    for n in 0..2 {
+        let mut seen = Seen { stop_after: Some(n), ..Default::default() };
+        let result = f.update(&mut seen, "new.db");
+        assert!(result.code == 17 && pairs() == before || n == 1, "{n} {result:?}");
+        fs::write(f.path("lime.db"), &original).unwrap();
+    }
+
+    let mut seen = Seen::default();
+    assert_eq!(f.update(&mut seen, "new.db"), OK);
+    let wanted = ["1|丙|0|9000", "2|己|4|8000", "3|乙|3|7000", "4|庚|0|6000", "5|癸|0|5000", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12"];
+    assert_eq!(pairs(), wanted);
+    // Only 甲 stayed out: 丙 is in both files.
+    assert_eq!(seen.lines, ["5 0 related 2/3/0 replaced supplied-pairs=1"]);
+    assert_eq!(others(), other);
+
+    // A second call does not write.
+    let file = fs::read(f.path("lime.db")).unwrap();
+    let mut seen = Seen::default();
+    assert_eq!(f.update(&mut seen, "new.db"), OK);
+    assert_eq!(seen.lines, ["5 0 related 0/0/0 merged"]);
+    assert!(fs::read(f.path("lime.db")).unwrap() == file);
+
+    // The user edits a new supplied pair. A later file has a different number of rows and lower values.
+    sql_run(&f.open("lime.db"), "UPDATE related SET basescore=1 WHERE cword='癸'").unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "next.db"), OK);
+    let wanted = ["1|庚|0|600", "2|乙|3|700", "3|子|0|100", "4|己|4|8000", "5|癸|0|1", "6|丁|3|10", "7|戊|0|77", "8|新|2|0", "9|手|0|12"];
+    assert_eq!(pairs(), wanted);
+
+    // An old backup comes back, and LIME calls the function again.
+    fs::write(f.path("lime.db"), &original).unwrap();
+    assert_eq!(f.update(&mut Seen::default(), "new.db"), OK);
+    assert!(fs::read(f.path("lime.db")).unwrap() == file);
+}
+
+/// $env:LIME_TEST_LIME = '<lime.db of released LIME>'; $env:LIME_TEST_RELATED = '<database of related.limedb>'
+#[test]
+#[ignore = "needs LIME_TEST_LIME and LIME_TEST_RELATED"]
+fn the_real_supplied_pairs() {
+    let f = Fixture::new();
+    let copy = |name: &str, to: &str| fs::copy(std::env::var(name).expect(name), f.path(to)).unwrap();
+    copy("LIME_TEST_LIME", "lime.db");
+    copy("LIME_TEST_RELATED", "new.db");
+    let db = f.open("lime.db");
+    sql_run(&db, "UPDATE related SET score=_id WHERE _id%1000=7 AND cword<>''").unwrap();
+    sql_run(&db, "UPDATE related SET basescore=5000 WHERE _id%1000=8 AND cword<>''").unwrap();
+    sql_run(&db, "INSERT INTO related(pword,cword,score) VALUES('甲乙丙','丁戊己',5)").unwrap();
+    drop(db);
+    for _ in 0..2 {
+        let start = std::time::Instant::now();
+        let mut seen = Seen::default();
+        assert_eq!(f.update(&mut seen, "new.db"), OK);
+        println!("{:?} in {} ms", seen.lines, start.elapsed().as_millis());
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE score>0"), 66);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE basescore=5000 AND score=0"), 65);
+    }
+    let size = f.count("lime.db", "SELECT total(length(data)) FROM lime_related_base");
+    println!("{} rows, list {size} bytes", f.count("lime.db", "SELECT count(*) FROM related"));
 }
 
 #[test]

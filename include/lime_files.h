@@ -89,6 +89,26 @@ LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, Li
 LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);
 
+/* Give a LIME user new supplied rows of `related` without a loss of learned words.
+ *   Source of the new rows: `supplied`, the database in the download file. The function only reads it.
+ *   Target: `lime`, the database of the user. Only its table `related` and the list below change.
+ * The direction is important. In the other direction, no new row arrives.
+ *
+ * The new rows come first. Then the function merges the old table of the user into them:
+ * - A pair with a score stays with its score. If the new file has the pair, it gets the new `basescore`.
+ * - A pair of the user stays. A supplied pair with a `basescore` that the user edited keeps this value.
+ * - An old supplied pair without a score and without an edit stays out ("supplied-pairs" in the report).
+ * - A supplied pair that the user deleted comes back if the new file has it.
+ * The change is one transaction. A stop leaves the old or the new table. A second call changes nothing.
+ *
+ * Call it for a new installation too, and again after each restore of a backup. The function writes a list of the
+ * supplied rows into the table lime_related_base of `lime`, without text. The next call and a restore in DIME find
+ * the pairs of the user with this list, so the number of supplied rows can change. The library knows the table of
+ * released LIME. A file with new rows but without this list would look like a table with pairs of the user.
+ *
+ * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
+LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
+
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
  * `output` must not exist. The package is not encrypted. */
 LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,

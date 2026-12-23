@@ -1,6 +1,6 @@
 ﻿//! The merge of a backup of the other product. DIME and LIME have different tables, so a full copy
-//! would delete data. All rules use names, codes, and words, never `_id`. Two exceptions find the
-//! supplied rows of `related`.
+//! would delete data. All rules use names, codes, and words, never `_id`. One exception is the number of
+//! supplied `related` rows that the seed of DIME carries.
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
@@ -8,9 +8,11 @@ use crate::converter::{self, Learning};
 use crate::phrases;
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
+use pairs::Base;
 use scores::Known;
 use std::ffi::CString;
 
+pub(crate) mod pairs;
 mod scores;
 
 /// The product that owns the target.
@@ -113,7 +115,8 @@ fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
 
 const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
-/// The supplied rows of `related` have the numbers from 1 to this value in each released LIME.
+/// The last number of a supplied row in `related` of released LIME. Before 2015, LIME had other rows, all without a
+/// score. A pair without a score and without a `basescore` belongs to the user only after this number.
 const OLD_PAIRS: i32 = 64_326;
 
 /// Attach the database of the package. A transaction cannot do this.
@@ -269,7 +272,9 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         }
     }
     if exists(db, "pack", "related")? {
-        lines.push(merge_related(db)?);
+        let (pack, mut own) = (Base::find(db, "pack")?, Base::find(db, "main")?);
+        own.complete(db)?;
+        lines.push(merge_related(db, &pack, &own)?);
     }
     merge_use(db, target, &mut lines)?;
     if exists(db, "pack", "im")? && !has(db, "pack", "im", &["code", "title", "desc"])? {
@@ -284,8 +289,8 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
 
 /// The package has a table that this version does not know. Its name does not go into SQL.
 fn unknown_tables(db: &Connection, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 13] = [
-        "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", "lime_score_base", "lime_score_mark",
+    const OTHER: [&str; 14] = [
+        "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
         "mapping", "metadata", "ngram", "related", "emoji_user",
     ];
     let mut stmt = db.once(c"SELECT name FROM pack.sqlite_master WHERE type='table' ORDER BY name")?;
@@ -662,9 +667,9 @@ fn add_rows(db: &Connection, from: &str, to: &str, every: bool, known: bool) -> 
     )
 }
 
-/// Merge the pairs. A supplied pair of LIME without a score stays out, also if the user changed its
-/// `basescore`, because the supplied values of LIME are not known.
-fn merge_related(db: &Connection) -> Result<Line> {
+/// Merge the pairs. A supplied pair without a score stays out if the user did not edit it. `pack` and `own` tell
+/// which rows are supplied and which `basescore` the user wrote.
+fn merge_related(db: &Connection, pack: &Base, own: &Base) -> Result<Line> {
     let mut line = Line::new("related", Outcome::Merged);
     let Some([score, base]) = common::pair_scores(db, "pack")?.filter(|_| has(db, "pack", "related", &["_id"]) == Ok(true)) else {
         line.outcome = Outcome::Failed;
@@ -672,18 +677,21 @@ fn merge_related(db: &Connection) -> Result<Line> {
     };
     db.execute(c"DROP TABLE IF EXISTS temp.pairs", &[])?;
     db.execute(
-        c"CREATE TEMP TABLE pairs(pword, cword, score INTEGER, base INTEGER, row INTEGER, PRIMARY KEY(pword,cword)) WITHOUT ROWID",
+        c"CREATE TEMP TABLE pairs(pword, cword, score INTEGER, base INTEGER, row INTEGER, kind INTEGER, PRIMARY KEY(pword,cword)) WITHOUT ROWID",
         &[],
     )?;
-    // The row with the largest score gives `basescore`. The largest number shows if the user has the pair.
+    pack.sort(db, "pack", "pack_kinds")?;
+    own.sort(db, "main", "own_kinds")?;
+    // `basescore` comes from an edited row, or from the row with the largest score.
     let good = "typeof(pword)='text' AND typeof(cword)='text' AND pword<>'' AND cword<>''";
     run(
         db,
         &format!(
-            "INSERT INTO temp.pairs SELECT pword,cword,score,base,last FROM (
-                SELECT pword,cword,score,base,max(_id) OVER (PARTITION BY pword,cword) AS last,
-                    row_number() OVER (PARTITION BY pword,cword ORDER BY score DESC,base DESC,_id) AS place
-                FROM (SELECT pword,cword,_id,CASE WHEN typeof({score})='integer' THEN max({score},0) ELSE 0 END AS score,
+            "INSERT INTO temp.pairs SELECT pword,cword,best,base,last,kind FROM (
+                SELECT pword,cword,max(score) OVER (PARTITION BY pword,cword) AS best,base,kind,
+                    max(_id) OVER (PARTITION BY pword,cword) AS last,
+                    row_number() OVER (PARTITION BY pword,cword ORDER BY kind DESC,score DESC,base DESC,_id) AS place
+                FROM (SELECT coalesce((SELECT k.kind FROM temp.pack_kinds AS k WHERE k.row=_id),0) AS kind, pword,cword,_id,CASE WHEN typeof({score})='integer' THEN max({score},0) ELSE 0 END AS score,
                     CASE WHEN typeof({base})='integer' THEN {base} ELSE 0 END AS base FROM pack.related WHERE {good}))
             WHERE place=1"
         ),
@@ -698,14 +706,15 @@ fn merge_related(db: &Connection) -> Result<Line> {
             WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.score>coalesce(t.score,0))"
         ),
     )?;
-    // The supplied rows are the first ones. LIME changes `basescore` for a pair of the user, not `score`.
-    let last = common::related_rows(db, "pack")?.unwrap_or(OLD_PAIRS);
-    let own = common::related_rows(db, "main")?.unwrap_or(OLD_PAIRS);
+    // The user wrote this `basescore`. LIME writes 0 for a pair that it learned, so 0 counts only for a supplied pair
+    // that the user edited and never used. A value of the user in the target stays if it is larger.
+    const WRITTEN: &str = "(p.kind>0 AND p.base>0 OR p.kind=2 AND p.score=0)";
     line.changed += changed(
         db,
         &format!(
-            "UPDATE main.related AS t SET basescore=(SELECT p.base FROM temp.pairs AS p WHERE {PAIR}) WHERE t._id>{own}
-            AND EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.row>{last} AND p.base>coalesce(t.basescore,0))"
+            "UPDATE main.related AS t SET basescore=(SELECT p.base FROM temp.pairs AS p WHERE {PAIR})
+            WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND {WRITTEN} AND CASE WHEN t._id IN (SELECT row FROM temp.own_kinds)
+                THEN p.base>coalesce(t.basescore,0) ELSE p.base IS NOT coalesce(t.basescore,0) END)"
         ),
     )?;
     db.execute(
@@ -716,12 +725,68 @@ fn merge_related(db: &Connection) -> Result<Line> {
         db,
         &format!(
             "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base
-            FROM temp.pairs WHERE score>0 OR row>{last} ORDER BY row"
+            FROM temp.pairs AS p WHERE score>0 OR {WRITTEN} OR row>{OLD_PAIRS} AND kind>0 ORDER BY row"
         ),
     )?;
     line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
-    db.execute(c"DROP TABLE temp.pairs", &[])?;
+    for name in ["pairs", "pack_kinds", "own_kinds"] {
+        run(db, &format!("DROP TABLE temp.{name}"))?;
+    }
     Ok(line)
+}
+
+/// Replace the supplied rows of `related` in the database `lime` with the rows of `supplied`. The new rows are the
+/// target of a merge in memory, and the old table is its source. Then the result replaces the old table in one
+/// transaction. The other tables do not change.
+pub fn update_related(lime: &str, supplied: &str) -> Result<Option<Line>> {
+    tell(Phase::Tables, 0, 1)?;
+    let mut db = Connection::create(":memory:")?;
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
+    db.watch();
+    run(&db, "CREATE TABLE main.related(_id INTEGER PRIMARY KEY, pword, cword, score INTEGER, basescore INTEGER)")?;
+    attach(&db, "new", supplied)?;
+    let Some([_, base]) = common::pair_scores(&db, "new")? else { return Ok(None) };
+    run(
+        &db,
+        &format!(
+            "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,0,CASE WHEN typeof({base})='integer' THEN {base} ELSE 0 END
+            FROM new.related WHERE typeof(pword)='text' AND typeof(cword)='text' AND pword<>'' AND cword<>'' ORDER BY _id"
+        ),
+    )?;
+    run(&db, "CREATE INDEX main.pair ON related(pword,cword)")?;
+    run(&db, "DETACH DATABASE new")?;
+    attach(&db, "pack", lime)?;
+    let known = common::pair_scores(&db, "pack")?.is_some_and(|names| names == ["score", "basescore"]);
+    if !known || !has(&db, "pack", "related", &["_id"])? || !filled(&db, "main", "related")? {
+        return Ok(None);
+    }
+    let own = Base::all(&db, "main")?;
+    let mut line = Line::new("related", Outcome::Replaced);
+    db.write(|db| {
+        let pack = Base::find(db, "pack")?.and(&own);
+        let merged = merge_related(db, &pack, &own)?;
+        (line.left, line.notes) = (merged.left, merged.notes);
+        let pairs = |schema: &str| format!("SELECT pword,cword FROM {schema}.related");
+        line.added = count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", pairs("main"), pairs("pack")))?;
+        let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
+        let other = |a: &str, b: &str| count(db, &format!("SELECT count(*) FROM ({} EXCEPT {})", rows(a), rows(b)));
+        if other("main", "pack")? + other("pack", "main")? == 0 && own.is_in(db, "pack")? {
+            line.outcome = Outcome::Merged;
+            return Ok(());
+        }
+        line.changed = count(
+            db,
+            "SELECT count(*) FROM main.related AS n WHERE EXISTS(SELECT 1 FROM pack.related AS o WHERE o.pword=n.pword AND o.cword=n.cword)
+            AND NOT EXISTS(SELECT 1 FROM pack.related AS o WHERE o.pword=n.pword AND o.cword=n.cword
+                AND coalesce(o.score,0)=n.score AND coalesce(o.basescore,0)=n.basescore)",
+        )?;
+        run(db, "DELETE FROM pack.related")?;
+        run(db, &format!("INSERT INTO pack.related(_id,pword,cword,score,basescore) {} ORDER BY _id", rows("main")))?;
+        own.write(db, "pack")
+    })?;
+    tell(Phase::Tables, 1, 1)?;
+    Ok(Some(line))
 }
 
 /// Merge the use of English words and emoji.

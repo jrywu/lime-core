@@ -290,6 +290,26 @@ fn merge(lime: &Path, learning: &Path, package: &Path, temp: &Path, report: &Rep
     Ok(())
 }
 
+fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
+    if lime == supplied {
+        return fail(Code::Argument, "The paths are equal.");
+    }
+    let db = open(lime)?;
+    if number(&db, c"PRAGMA user_version")? > common::VERSION {
+        return fail(Code::Newer, "database");
+    }
+    db.close()?;
+    let mut db = Connection::open(text(supplied)?, true)?;
+    check::check_objects(&mut db, false)?;
+    check::check_pages(&mut db)?;
+    db.close()?;
+    let Some(line) = merge::update_related(text(lime)?, text(supplied)?)? else {
+        return fail(Code::OtherSchema, "related");
+    };
+    report.line(&line, "");
+    Ok(())
+}
+
 fn write(lime: &Path, learning: &Path, settings: Option<&Path>, output: &Path, report: &Reporter) -> Result<()> {
     if [Some(lime), Some(learning), settings].contains(&Some(output)) {
         return fail(Code::Argument, "The paths are equal.");
@@ -381,6 +401,17 @@ unsafe extern "C" fn lime_merge_files(
     run(report, progress, context, |report| {
         merge(&lime.path()?, &learning.path()?, &package.path()?, &temp.path()?, report)
     })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_related_update(
+    lime: Utf8,
+    supplied: Utf8,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| update_related(&lime.path()?, &supplied.path()?, report))
 }
 
 #[unsafe(no_mangle)]

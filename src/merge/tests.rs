@@ -196,12 +196,13 @@ fn filled_tables_take_the_larger_score_and_rows_of_the_user() {
 fn related_pairs() {
     let folder = Fixture::new();
     let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
-    // DIME has 你好 90 and 我們 80 without a score. The supplied rows of LIME end at 64326.
+    // DIME has 你好 90 and 我們 80 without a score. The user wrote the pairs 我家 33 and 我們 44.
     sql(&phone, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'你','好',4,70),(2,'舊','列',0,60),(3,'學','習',2,50),
         (4,'學','習',9,51),(5,'空',NULL,9,1),(64327,'我','家',0,33),(64328,'我','們',0,44),(64329,'他','們',1,0)");
+    pairs::carry(&phone, &[("你", "好", 70), ("舊", "列", 60), ("學", "習", 50), ("學", "習", 51)]);
     let lines = into_dime(&computer, &phone);
     let query = "SELECT pword,cword,score,basescore FROM related ORDER BY pword,cword";
-    let wanted = ["他|們|1|0", "你|好|4|90", "學|習|9|51", "我|們|0|80", "我|家|0|33"];
+    let wanted = ["他|們|1|0", "你|好|4|90", "學|習|9|51", "我|們|0|44", "我|家|0|33"];
     assert_eq!(all(&computer, query), wanted);
     assert_eq!((line(&lines, "related"), left(&lines, "related")),
         (Some((Outcome::Merged, false)), vec![(1, "wrong-type")]));
@@ -209,12 +210,40 @@ fn related_pairs() {
     assert_eq!(all(&computer, "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY word"),
         ["他|們|1", "你|好|4", "學|習|9"]);
 
-    // Back to LIME: the DIME seed has two supplied rows, so the pair of the user is known.
+    // Back to LIME: DIME carries the list of its two supplied rows, so the pair and the value of the user are known.
     let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
     into_lime(&new, &model, &computer);
-    assert_eq!(all(&new, query), ["他|們|1|0", "你|好|4|90", "學|習|9|51", "我|家|0|33"]);
+    assert_eq!(all(&new, query), wanted);
     into_dime(&computer, &phone);
     assert_eq!(all(&computer, query), wanted);
+}
+
+/// The edit page of Android writes `basescore`. A comparison with the supplied rows finds this change.
+#[test]
+fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    // Edited; edited to 0; edited and used; used; unchanged; learned, and DIME has it; the same words, but new
+    sql(&phone, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'甲','一',0,99),(2,'甲','二',0,0),(3,'甲','三',2,88),
+        (4,'甲','四',3,40),(5,'甲','五',0,50),(90001,'你','好',1,0),(90002,'甲','六',0,7)");
+    pairs::carry(&phone, &[("甲", "一", 10), ("甲", "二", 20), ("甲", "三", 30), ("甲", "四", 40), ("甲", "五", 50)]);
+    let query = "SELECT pword,cword,score,basescore FROM related ORDER BY pword,basescore DESC,score";
+    let wanted = ["你|好|1|90", "我|們|0|80", "甲|一|0|99", "甲|三|2|88", "甲|四|3|40", "甲|六|0|7", "甲|二|0|0"];
+    for _ in 0..2 {
+        let lines = into_dime(&computer, &phone);
+        assert_eq!(all(&computer, query), wanted);
+        assert_eq!((left(&lines, "related"), notes(&lines, "related")), (vec![], vec![(1, "supplied-pairs")]));
+    }
+    // A database with the same supplied pairs takes the edits too, and the value goes through DIME to it.
+    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    sql(&new, "INSERT INTO related(pword,cword,basescore) VALUES('甲','一',10),('甲','二',20),('甲','三',30),('甲','四',45)");
+    pairs::carry(&new, &[("甲", "一", 10), ("甲", "二", 20), ("甲", "三", 30), ("甲", "四", 45)]);
+    for _ in 0..2 {
+        into_lime(&new, &model, &computer);
+        // DIME has no list for 甲四, so its value looks like a value of the user. DIME knows the released table of LIME.
+        // A pair of the user with the value 0 and without a score says nothing about a supplied value.
+        assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|99", "甲|三|2|88", "甲|四|3|40", "甲|二|0|20", "甲|六|0|7"]);
+    }
 }
 
 #[test]
@@ -495,6 +524,36 @@ fn a_list_works_for_a_table_with_another_name_in_dime() {
     into_dime(&computer, &phone);
     assert_eq!(all(&computer, "SELECT word,score FROM lime_cj"), ["日|70", "月|61"]);
     assert_eq!(all(&computer, "SELECT tbl,word,score FROM lime_score_base"), ["lime_cj|月|60"]);
+}
+
+/// A LIME version with new supplied rows starts with the new table. The merge brings the learning of the old database.
+#[test]
+fn new_supplied_pairs_keep_the_learning_of_the_old_database() {
+    let folder = Fixture::new();
+    let (old, new) = (lime(&folder, "old.db"), lime(&folder, "new.db"));
+    // Only the tables. The pack is a LIME database, so it has no `ngram`.
+    let into = |target: &str, pack: &str| with_package(&mut open(target), pack, |db| merge_tables(db, Target::Lime)).unwrap();
+    // Two supplied rows without learning, two supplied rows with learning, and two rows of the user.
+    sql(&old, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'電','池',0,4),(2,'電','話',0,3),(3,'電','視',2,2),
+        (4,'電','扇',5,1),(64327,'電','路',1,0),(64328,'我','家',3,0)");
+    pairs::carry(&old, &[("電", "池", 4), ("電", "話", 3), ("電", "視", 2), ("電", "扇", 1)]);
+    sql(&new, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'電','影',0,900),(2,'電','話',0,800),(3,'電','視',0,700),(4,'我','們',0,600)");
+    pairs::carry(&new, &[("電", "影", 900), ("電", "話", 800), ("電", "視", 700), ("我", "們", 600)]);
+    let query = "SELECT pword,cword,score,basescore FROM related ORDER BY pword,score DESC,basescore DESC";
+    let wanted = ["我|家|3|0", "我|們|0|600", "電|扇|5|1", "電|視|2|700", "電|路|1|0", "電|影|0|900", "電|話|0|800"];
+    for _ in 0..2 {
+        let lines = into(&new, &old);
+        assert_eq!(all(&new, query), wanted);
+        assert_eq!(notes(&lines, "related"), [(1, "supplied-pairs")]);
+    }
+
+    // The other direction keeps the old table, and the new supplied rows stay out.
+    let before = all(&old, query);
+    let fresh = lime(&folder, "fresh.db");
+    sql(&fresh, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'電','影',0,900),(2,'電','話',0,800)");
+    pairs::carry(&fresh, &[("電", "影", 900), ("電", "話", 800)]);
+    into(&old, &fresh);
+    assert_eq!(all(&old, query), before);
 }
 
 #[test]

@@ -44,7 +44,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
-| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_merge_files`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
+| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_merge_files`, `lime_related_update`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
@@ -88,6 +88,7 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 - The tables `cj` and `dayi` of DIME take the scores for the same code and word. `cj` also takes the learned rows of the user.
 - A later backup adds its new rows, also rows with the score 0. If its table has another source, DIME takes the new table and keeps the learned rows of the old one.
 - If the supplied rows of a table have scores, the lists `lime_score_base` and `lime_score_mark` show which rows changed. The library contains the supplied scores of `scj.limedb`. If the supplied scores are not known, the scores of the target stay.
+- A comparison with the supplied rows of `related` finds the pairs of the user and the supplied pairs that the user edited. The library contains a list for the table of released LIME (145 KB, hash parts and base scores, no text). A database with other supplied rows carries its own list in `lime_related_base`. `lime_related_update` gives new supplied rows to a LIME user and keeps the learned and edited pairs.
 - `<table>_user` has the learning of a table that the user deleted. DIME keeps it.
 - Settings of LIME have no effect.
 - A second restore of the same package changes nothing.
