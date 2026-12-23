@@ -9,7 +9,7 @@ Use:
 --lime    the LIME repository
 --model   a DIME model database with the change of txt/ld_qp/build_phrase_db_scores.patch
 --before  the model before the change. The script then also compares 智慧選字 and 二碼模式 with both models.
---part    run only one part: compare, places, time, or selection
+--part    run only one part: compare, places, extra (one more tone key), time, or selection
 --data    keep the data in this folder, and use it again in the next run. Delete the folder afterwards.
 """
 import argparse
@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PARTS = ["compare", "places", "time", "selection"]
+PARTS = ["compare", "places", "extra", "time", "selection"]
 
 
 def database(model, tables, target):
@@ -51,8 +51,8 @@ def prepare(args, work):
     database(args.model, tables, work / "lime.db")
     # The table `phonetic` with phrases is a separate download of LIME with the same table name.
     database(args.model, [("phonetic", work / "phoneticcomplete.db"), *tables[1:]], work / "complete.db")
-    if args.before:
-        database(args.before, tables, work / "before.db")
+    # The marker shows that no file is only a part.
+    (work / "ready").touch()
 
 
 def main():
@@ -66,8 +66,15 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     work = args.data or Path(tempfile.mkdtemp(prefix="ld_core_"))
     try:
-        if not (work / "complete.db").exists():
+        if not (work / "ready").exists():
             prepare(args, work)
+        before = work / "before.db"
+        if args.before:
+            # A later run can add or change the older model.
+            before.unlink(missing_ok=True)
+            database(args.before, [(name, work / f"{name}.db") for name in ("phonetic", "dayi", "array")], before)
+        elif args.part in (None, "selection") and not before.exists():
+            print("The part selection has only one model. Use --before to compare two models.")
         env = {**os.environ, "LIME_LD_DATA": str(work)}
         command = ["cargo", "test", "--release", "--offline", "--features", "continuous", "--target", "x86_64-pc-windows-msvc"]
         subprocess.run([*command, "--no-run"], cwd=ROOT, check=True, stderr=subprocess.DEVNULL)

@@ -254,6 +254,35 @@ fn places() {
     }
 }
 
+/// One more tone key or Space after an input with tones.
+#[test]
+#[ignore = "needs the data of scripts/evaluate_ld_core.py"]
+fn extra() {
+    println!("| Input | Last key | Inputs | With one more tone key | The same list | Place without and with the key: first / 5 / 10 |");
+    println!("|---|---|---|---|---|---|");
+    for (name, rows) in each_form("lime.db", "phonetic", |engine, list| {
+        let mut rows: BTreeMap<(bool, char), (usize, Ranks, Ranks)> = BTreeMap::new();
+        for sample in list.into_iter().step_by(4) {
+            let keys = sample.codes.concat();
+            let texts = |list: Vec<crate::continuous::Candidate>| -> Vec<String> { list.iter().map(|c| String::from_utf16(&c.text).unwrap()).collect() };
+            let before = texts(engine.run(&keys).candidates());
+            for key in [' ', '3', '4', '6', '7'] {
+                let after = texts(engine.run(&format!("{keys}{key}")).candidates());
+                let row = rows.entry((keys.ends_with(['3', '4', '6', '7', ' ']), key)).or_default();
+                row.0 += usize::from(before == after);
+                row.1.0.push(place(before.iter().map(String::as_str), &sample.text));
+                row.2.0.push(place(after.iter().map(String::as_str), &sample.text));
+            }
+        }
+        rows
+    }) {
+        for ((tone, key), (same, old, new)) in rows {
+            let last = if tone { "a tone" } else { "no tone" };
+            println!("| {name} | {last} | {} | `{key}` | {same} | {}; {} |", old.0.len(), old.text(), new.text());
+        }
+    }
+}
+
 /// The private memory of this process in bytes.
 fn process_memory() -> usize {
     #[link(name = "kernel32")]

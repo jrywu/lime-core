@@ -144,9 +144,69 @@ fn a_space_is_the_first_tone() {
     let found = list("wu0 ");
     assert_eq!(find(&found, "天").kind, Kind::Character);
     assert_eq!(find(&found, "田").kind, Kind::Contrary);
-    // A space after a tone, or a tone without a syllable, is no code.
-    assert!(search(&mut model(), &mut phonetic(), "su3 ").results().0 == 3);
+    // A tone without a syllable is no code.
     assert!(list("3").is_empty());
+}
+
+#[test]
+fn an_idle_tone_key_belongs_to_the_character_before_it() {
+    let same = |keys: &str, idle: &str, at: usize| {
+        let (expected, found) = (list(keys), list(idle));
+        assert_eq!(texts(&expected), texts(&found), "{idle}");
+        for (a, b) in expected.iter().zip(&found) {
+            let more = if a.keys >= at { idle.len() - keys.len() } else { 0 };
+            assert_eq!((a.kind, a.keys + more), (b.kind, b.keys), "{idle}: {}", plain(&a.text));
+            assert_eq!(b.cuts.iter().sum::<usize>(), if a.cuts.is_empty() { 0 } else { b.keys });
+        }
+    };
+    // A second tone, also between two syllables and more than one time.
+    for (keys, idle, at) in [
+        ("wu0fu4", "wu0fu4 ", 6), ("wu0fu4", "wu0fu43", 6), ("su3cl3", "su3cl3 ", 6), ("su3cl3", "su3cl37", 6),
+        ("su3cl3", "su3 cl3", 3), ("su3cl3", "su34cl3", 3), ("su3cl3", "su3cl3  6", 6), ("vu 0 ", "vu 0  ", 5),
+    ] {
+        same(keys, idle, at);
+    }
+    // No character of the table has the syllable 好 or 氣 with this tone.
+    same("sucl", "sucl6", 4);
+    same("wu0fu", "wu0fu ", 5);
+    let found = search(&mut model(), &mut phonetic(), "wu0fu4 ");
+    assert_eq!((found.results().0, plain(found.results().1.next().unwrap().0)), (7, "天氣".into()));
+    // The tone is not idle if a character has it, also with another division of the keys.
+    assert_eq!(find(&list("su6"), "你").kind, Kind::Contrary);
+    assert_eq!(find(&list("sucl4"), "你號").kind, Kind::Joined);
+    assert_eq!(find(&list("sucl4"), "妳好").kind, Kind::Contrary);
+}
+
+#[test]
+fn a_character_outside_the_main_blocks_can_be_in_a_phrase() {
+    let mut table = Phonetic(Fixed::new(&[("xu/6", "〇"), ("xu/6", "零"), ("s", "ㄋ"), ("u6", "一")]));
+    let found = search(&mut Words::new(&[("", "一〇", -4.0)]), &mut table, "u6xu/6").candidates();
+    assert_eq!(texts(&found)[0], "一〇");
+}
+
+/// A table with codes of equal keys has very many divisions.
+#[test]
+fn a_long_row_needs_little_time() {
+    let long = format!("二{}", "一".repeat(39));
+    let keys = "a".repeat(40);
+    let rows = [("a", "一"), ("aa", "一"), ("aaa", "一"), ("aaaa", "一"), ("aaaaa", "一"), (keys.as_str(), long.as_str())];
+    // The row has no exact match with its keys here, so the search looks at all divisions.
+    let found = search(&mut model(), &mut Plain(Fixed::new(&rows)), &keys);
+    let begin = std::time::Instant::now();
+    assert!(find(&found.candidates(), &long).cuts.is_empty());
+    assert!(begin.elapsed().as_secs() < 2);
+}
+
+#[test]
+fn the_length_of_the_input_has_a_limit() {
+    let keys = "su3cl3".repeat(100);
+    let found = search(&mut model(), &mut phonetic(), &keys);
+    assert_eq!(found.keys.len(), LONGEST_INPUT);
+    // 200 keys end inside a syllable: 33 phrases and `su`.
+    assert_eq!(found.results().0, LONGEST_INPUT);
+    // All idle keys belong to one character.
+    let found = list(&format!("su3{}", " ".repeat(500)));
+    assert_eq!((texts(&found)[0].as_str(), found[0].keys, &found[0].cuts[..]), ("你", LONGEST_INPUT, &[LONGEST_INPUT][..]));
 }
 
 #[test]
@@ -377,5 +437,80 @@ mod reference {
             used.push(case.id());
         }
         assert_eq!(used.len(), 15, "{used:?}");
+    }
+
+    /// One more tone key or Space, for each input of the reference cases.
+    #[test]
+    fn one_extra_tone_key_keeps_the_correct_results() {
+        let (mut idle, mut typed) = (0, 0);
+        for case in area(&["split", "query", "runtime", "settings", "session", "learning"]) {
+            if case.keyboard().is_none() {
+                continue;
+            }
+            let phonetic = case.table() == "phonetic";
+            let mut input = String::new();
+            for step in case.steps() {
+                let mut rows = case.rows();
+                if let Some(keys) = step["input"].as_str() {
+                    input = keys.into();
+                    let row = &step["split"];
+                    rows.push((row["code"].as_str().unwrap().into(), row["word"].as_str().unwrap().into(), 0, 1));
+                } else if let Some(keys) = step["type"].as_str() {
+                    input += keys;
+                } else if let Some(n) = step["backspace"].as_u64() {
+                    input.truncate(input.len().saturating_sub(n as usize));
+                } else {
+                    input.clear(); // A pick or the end of the input. The next keys are a new input here.
+                }
+                if input.is_empty() {
+                    continue;
+                }
+                let base = run(&case, rows.clone(), &input);
+                let standard = plain(&remap(case.keyboard().unwrap(), &input));
+                let is_tone = |key: char| phonetic && "3467 ".contains(key);
+                for at in 1..=input.len() {
+                    // Inside a syllable, a tone is another input. Only the end and a place after a tone matter.
+                    let second = is_tone(standard[..at].chars().last().unwrap());
+                    if at < input.len() && !second {
+                        continue;
+                    }
+                    for key in "3467 ".chars() {
+                        // The key of the user for this tone.
+                        let raw = (' '..='~').find(|&k| crate::keys::standard(case.keyboard().unwrap(), k) == key).unwrap();
+                        let more = format!("{}{raw}{}", &input[..at], &input[at..]);
+                        let found = run(&case, rows.clone(), &more);
+                        let name = format!("{} {more}", case.id());
+                        // The table decides if the last character has this tone.
+                        let fits = |c: &&Candidate| {
+                            let word = plain(&c.text);
+                            let Some(n) = c.cuts.last().filter(|_| phonetic && !second && c.keys == at) else { return false };
+                            let code = &standard[at - n..at];
+                            let with = if key == ' ' { code.to_string() } else { format!("{code}{key}") };
+                            let last = word.chars().last().unwrap().to_string();
+                            rows.iter().any(|row| row.0 == with && row.1 == last)
+                                || (key == '7' && matches!(c.kind, Kind::Row | Kind::Phrase) && c.cuts.len() > 1)
+                        };
+                        let right: Vec<_> = base.iter().filter(fits).collect();
+                        if right.is_empty() {
+                            assert_eq!(texts(&found), texts(&base), "{name}");
+                            for (a, b) in base.iter().zip(&found) {
+                                assert_eq!(a.kind, b.kind, "{name}");
+                                let more = usize::from(phonetic && a.keys >= at);
+                                assert_eq!(a.keys + more, b.keys, "{name}: {}", plain(&a.text));
+                            }
+                            idle += 1;
+                        } else {
+                            for one in right {
+                                let here = find(&found, &plain(&one.text));
+                                assert!(here.kind != Kind::Contrary && here.keys == at + 1, "{name}: {here:?}");
+                            }
+                            typed += 1;
+                        }
+                    }
+                }
+            }
+        }
+        println!("idle {idle}, typed {typed}");
+        assert!(idle > 100 && typed > 10, "idle {idle}, typed {typed}");
     }
 }

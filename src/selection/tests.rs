@@ -26,6 +26,14 @@ impl Dictionary for Words {
     }
 }
 
+#[test]
+fn a_negative_count_has_no_effect() {
+    let base = Entry { base: -3.0, uses: 0, order: 0 };
+    for uses in [-1, i32::MIN] {
+        assert_eq!(score(Entry { uses, ..base }), score(base));
+    }
+}
+
 struct Text {
     words: Vec<Vec<Word>>,
     selected: Vec<u32>,

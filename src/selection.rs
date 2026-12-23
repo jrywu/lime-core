@@ -113,7 +113,7 @@ pub(crate) fn score(e: Entry) -> f64 {
     } else {
         e.base
     };
-    base + (1.0 + 30.0 * f64::from(e.uses)).log10()
+    base + (1.0 + 30.0 * f64::from(e.uses.max(0))).log10()
 }
 pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     let fallback = unigram + backoff;

@@ -150,10 +150,11 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
 | 29 | A learning batch belongs to one input and to its table. A change of the table ends the open phrase. | Same as the LIME fix of 2026-12-23 |
 | 30 | Input with tones: a phrase row matches if each of its characters has the typed syllable and tone in the table. The row itself has no tones, so the core checks the characters. | Decided (rules of LIME, 2026-12-23) |
-| 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the score decides. | Decided (rules of LIME, 2026-12-23) |
+| 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the score decides. | Decided (rules of LIME, 2026-12-23). The engine has one exception, which the owner must confirm: open question 13. |
 | 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
 | 33 | A pick uses exactly the typed keys of its characters, with the tones. | Decided (rules of LIME, 2026-12-23) |
 | 34 | A neutral tone (`7`) after the first syllable of a phrase fits each tone. For example, `a8a87` gives 媽媽. | Decided (rules of LIME, 2026-12-23) |
+| 35 | An idle tone key belongs to the character before it and changes no result. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
 
 ## 4. How each input method saves keys
 
@@ -908,6 +909,8 @@ Decisions 1 to 13 are from 2026-12-22. Decisions 14 and 15 are from 2026-12-23.
 | 10 | Must LD work on Hsu and ETEN26? | No, as on Android. The user can use the standard or ETEN keyboard. |
 | 11 | Which row gets the score of a character with several readings: all rows (Android) or the picked row (iOS)? | The picked row |
 | 12 | Are the physical keyboard maps of old phones still necessary? | Leave them in the host until a user needs them |
+| 13 | If the full input is one code, are its characters before the phrases? For `vu0`, five characters are first, and 西安 is sixth. Rule 31 and decision 15 do not contain this exception. | Yes. A user who types one character then finds it in its usual place. Without it, 西安 is first. |
+| 14 | What does Space do after a syllable without a tone, for example `sucl` and Space? By rule 5, it is the first tone, so 你好 is only in the last group or absent (section 13.9). | Space takes the first result (accepted, section 8.1). The host then does not send this Space to the search. |
 
 ### Open questions for later: Windows touch keyboard
 
@@ -942,7 +945,7 @@ The file [txt/ld_qp/build_phrase_db_scores.patch](../txt/ld_qp/build_phrase_db_s
 
 - Each phrase with only a reading row gets a row with an empty context. This adds 69,593 rows. The file grows from 16.2 MB to 18.1 MB.
 - 34,937 of these phrases get a score from the counts of McBopomofo (`phrase.occ`, the same commit that the builder already uses). A linear fit over 67,212 shared phrases changes a count to a score. The correlation is 0.82.
-- The other 34,656 phrases have the count 0. They keep −7.5.
+- The other 34,656 phrases have the count 0. They keep −7.5. The lower limit also gives −7.5 to 11,191 phrases with a small count. So 45,847 of the new rows have −7.5.
 - The score has a deduction of 0.5. The development part of the evaluation script selected this value from 0, 0.5, 1, and 1.5. With no deduction, the test part lost 5 characters.
 
 智慧選字 and 二碼模式, right characters before and after the change:
@@ -959,6 +962,12 @@ The file [txt/ld_qp/build_phrase_db_scores.patch](../txt/ld_qp/build_phrase_db_s
 The phonetic sentences lose one character of 263. All other groups are equal or better in right characters. In the group of unknown phonetic phrases, 183 of 500 phrases are completely right after the change, and 184 before.
 
 For LD without tones, the prototype has these first places with the old and the new model: 90.8% and 89.4% for model phrases, 79.2% and 80.5% for table phrases, and 19.8% and 19.6% for unknown phrases. For 快拼, 你好 moves from position 104 to 32 of 150. Two-character QP does not improve in general: 28.2% and 28.4% of the table phrases are in the first ten.
+
+**Effect on learned phrases.** A learned phrase without a base score starts at −6. With one use, it has −4.51. The patch gives such a phrase a base score, and −7.5 then gives −6.01 with one use. The review measured this effect. In the same mode, it is small. If only the shared count of a phrase exists, for example from another input method, phonetic 智慧選字 gives 1,100 of 1,122 phrases before the patch and 1,001 after it.
+
+**Proposal, not tested:** a learned phrase has a base score of −6 or more. This changes the function `score`, which 智慧選字 also uses. So it needs a measurement and a decision before the release of the model.
+
+**Existing profiles do not get the new rows.** The patch keeps the version 3, and the present upgrade reads only the versions 1 and 2. Section 14 proposes a step for this.
 
 ### 13.3 Comparison with the prototype
 
@@ -1036,6 +1045,8 @@ Release build, one desktop PC, all data in SQLite, one snapshot for each key. Th
 | The full input is one code | Its characters are before the phrases, so a single character keeps its place. For `vu0`, 西安 is sixth. | Yes |
 | Neutral tone | It fits only inside a phrase of the model or of the table. A character alone needs its exact tone. | Yes |
 | End of a result | A result never ends before a tone key. For `su3cl3`, 呢 (`su6`) is only in the last group. | Yes |
+| Idle tone key | It belongs to the character before it (rule 35) | Yes |
+| Length of the input | The search uses the first 200 keys. The keys after them stay as an unfinished code. | Yes |
 | Bonus of 0.75 for phonetic phrases | Each phrase gets it, as in the prototype | Yes |
 | Learned rows of 智慧選字 | LD reads the counts of phrases and pairs. It ignores the corrections for one reading (`@`). | Yes |
 
@@ -1043,7 +1054,7 @@ Release build, one desktop PC, all data in SQLite, one snapshot for each key. Th
 
 1. **The table for DIME.** DIME has no `phonetic` table in `lime.db`. An import from the CIN file must fill `code` and `code3r`. This part only reads such a table.
 2. **The table `dayi` of DIME.** It has generated shortcut rows after the native rows. LD must exclude them before Dayi uses it.
-3. **Session.** Each result has its number of keys and the keys of each character. The session can calculate the rest from them. It must remove one leading Space from the rest (rule 5), and it must limit the length of the input.
+3. **Session.** Each result has its number of keys and the keys of each character. The session can calculate the rest from them. It must remove one leading Space from the rest (rule 5). A tone key before the first syllable stops the search, because no character is before it.
 4. **Learning.** The score of a phrase grows without a limit: 100 uses add 3.5. A score above 0 then favors more and shorter words. LD needs an upper limit, because it also selects the boundaries. A repeated pair needs the same limit.
 5. **QP.** The new scores do not solve two-character QP. So the recommendation of open question 5 stays: learned phrases first, and then phrases of three or more characters.
 6. **Mobile.** `table.rs` needs the SQLite provider of step 13. The search does not.
@@ -1051,3 +1062,154 @@ Release build, one desktop PC, all data in SQLite, one snapshot for each key. Th
 ### 13.8 Repeat the measurements
 
 [scripts/evaluate_ld_core.py](../scripts/evaluate_ld_core.py) makes the test databases in `%TEMP%`, runs the measurements, and deletes the databases. It needs the LIME repository and a copy of a model.
+
+### 13.9 Changes after the review
+
+The review of commit 0632239 had three medium and six low findings.
+
+| No. | Finding | Result |
+|---|---|---|
+| 1 | Merge with 二碼模式, build for Android and iOS | `TWO_KEY` and `FORGET_ANY` are in `entry.rs`. `cargo check` with all features passes for both platforms. |
+| 2 | One more tone key removes the correct phrases | Corrected with rule 35 |
+| 3 | Existing profiles do not get the new rows | Proposal in section 14 |
+| 4 | Exponential time for a long row of a table | Corrected. The comparison keeps the parts without a result. |
+| 5 | No limit for the length of the input | Corrected. The limit is 200 keys. |
+| 6 | The tests do not name the omitted cases | See the table below |
+| 7 | The order differs from decision 15 for one code | No change. The owner must decide: open question 13. |
+| 8 | 〇 and three forms of 龜 cannot be in a phrase | Corrected. A row with two or more keys is a syllable. |
+| 9 | Numbers of the patch, the option `--before`, and a negative count | Corrected. The lower limit for learned phrases stays a proposal (section 13.2). |
+
+**One more tone key.** A test adds each of the keys `3`, `4`, `6`, `7`, and Space to each input of the reference cases, at the end and after each tone. In 335 inputs, the key is idle and the list is the same. In 30 inputs, a character has the typed tone, and each phrase with this tone stays. Some inputs occur in several cases.
+
+With the complete model and one quarter of the phonetic inputs of section 13.3, the result is:
+
+| The input ends with | Inputs | Result of one more tone key |
+|---|---|---|
+| A tone or Space | 1,423, with five keys each | The list is the same in all 7,115 tests. |
+| No tone (form without tones) | 635 | The key is a typed tone. Rule 4 then removes the phrases with another tone. |
+
+The second row has a cost. Space means the first tone there. The wanted phrase is first in 73.2% without the Space and in 18.9% with it. For the neutral tone `7`, the share stays at 73.2%. A user who types no tones and then presses Space to take the first result must not get this list. See open question 14.
+
+**Reference cases in the tests:**
+
+| Area | Used | Cases | Omitted |
+|---|---:|---:|---|
+| `remap` | 2 | 11 | Nine cases for Hsu and ETEN26 |
+| `split` | 8 | 12 | Two for Hsu and ETEN26, one for dual codes of a physical keyboard, one for a function that does not exist here |
+| `query` | 5 | 9 | Two for Hsu and ETEN26, two for the English dictionary |
+| `runtime` | 10 | 11 | One for a related pair. Five of the used cases stop at the first pick. |
+| `settings` | 0 | 5 | They need the session. |
+| `session` | 0 | 15 | They need the session. |
+| `learning` | 0 | 25 | They need learning. |
+
+The test for one more tone key also uses the inputs of `settings`, `session`, and `learning`.
+
+The tests compare only the relative order of the results of LIME. Two differences thus pass:
+
+- `runtime-two-paths` (`abc`): LIME starts with 甲丙. The engine starts with 乙丁, which LIME does not show.
+- `runtime-pick-with-tones`: LIME also shows ㄋ. The engine does not show it, because a single symbol starts no longer input (rule 24).
+
+## 14. Proposal: one step for new supplied rows
+
+**This section is a proposal. No code exists.** It extends section 7.4 of `LIME_CORE_DBSERVER.md` (branch `jrywu/ld-qp-spec`) and the function `upgrade` on the branch `jrywu/common-db`.
+
+### 14.1 Problem
+
+Three changes give DIME new supplied rows:
+
+1. The scores and the 69,593 new rows of section 13.2
+2. The common database, with the tables of LIME
+3. A model without UD Chinese-GSD, if the owner decides this. It removes rows and changes scores.
+
+The present upgrade compares only `user_version`. It never removes a row, and it does not run again for a profile with the version 3 or 105. So a profile that gets the common database first would never get a later model.
+
+### 14.2 Numbers
+
+| Number | Meaning | When it changes |
+|---|---|---|
+| `user_version` | The tables of LIME. It stays 105. | A LIME table gets another form. |
+| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. It stays 3. | `ngram` gets another form. |
+| **`ngram_data` in `metadata` (new)** | The supplied rows of `ngram` and `related`. A whole number. A missing key means 0. | Each release with another model. The first patched model has 1. |
+
+- A new model must not change `user_version`, because LIME for iOS refuses a number above 105.
+- A new model must not change `ngram_schema`, because `is_common` accepts only 3. The form of the table is also the same.
+- The script `build_common_seed.py` writes `ngram_data`. It gets the number as an argument, so that nobody forgets it. The seed also needs a check: if the rows differ from the last release, the number must be higher.
+- `cj` and other supplied tables keep their own version in `im`.
+
+### 14.3 Which rows belong to the user
+
+The table `ngram` shows this without a new column:
+
+| Row | Meaning |
+|---|---|
+| `basescore` has a value | The row is supplied. |
+| `basescore` is NULL | The row is only from the user. |
+| `userscore` is not 0, or `customorder` has a value | The user also uses the row. The step never changes these two columns. |
+
+Learning and phrases of the user never write `basescore` (read in `model.rs`). The converter and the merge must keep this rule.
+
+### 14.4 The step
+
+One function replaces the present upgrade for the versions 1 and 2, and the upgrade to the common database. It runs on a worker, never for a key.
+
+1. Take the maintenance lock. Open the installed seed. Stop if the seed is no common database.
+2. Compare `ngram_data`. If the number of the profile is equal or higher, skip steps 3 and 4. An older program thus never puts old rows into a new profile.
+3. **Read, without a write transaction.** Put these rows into temporary tables:
+   - New or changed: the rows of the seed that are absent in the profile or have another `basescore`
+   - Absent: the rows of the profile with a `basescore` that the seed does not have
+4. **Start the write transaction.** Check the numbers again. Then change `ngram`:
+   - Add the new rows, and set `basescore` for the changed rows.
+   - For each absent row, set `basescore` to NULL. Then delete it if `userscore` is 0 and `customorder` is NULL.
+5. Create the missing tables of LIME, as `change` does now.
+6. Change `related` if `ngram_data` changed (section 14.5).
+7. Write `ngram_schema`, `ngram_data`, and `user_version`, in this order. Commit.
+
+A failure at any place keeps the old database, and the next start tries again. A second run changes nothing. The generation number stays, because all learning is still valid. The caches of other processes see the change through `data_version`.
+
+The versions 1, 2, 3, and 105 use the same path, because step 3 compares rows and not versions. So the order "first the model, then 105" of section 7.4 is no longer a special case.
+
+**A new model without UD Chinese-GSD** needs no more code. The absent rows leave the profile, and a word that the user learned stays without a supplied score. This is also necessary for the license: no supplied row of the old source stays.
+
+### 14.5 `related`
+
+The rows of `related` come from the same model. DIME does not use them, but a restore can bring learned pairs of LIME.
+
+The merge identifies the supplied pairs by `_id` from 1 to `related_rows`. New rows at the end of the table would look like pairs of the user. So the step must number the table again:
+
+1. Keep the pairs of the user in a temporary table: `score` above 0, or `_id` above the old `related_rows`.
+2. Empty the table. Copy the pairs of the seed with the numbers 1 to N.
+3. For a pair that is in both, take the `score` of the user. Add the other pairs of the user after N.
+4. Write N to `related_rows`.
+
+### 14.6 Restore, LIME, and old programs
+
+| Case | Result |
+|---|---|
+| A DIME backup with an older `ngram_data` | The restore copies it. The step runs after it, as after an update of the program. |
+| A DIME backup with a higher `ngram_data` | The rows stay. The step does nothing. |
+| A LIME backup | The merge takes learning only and keeps `basescore` of the target. It needs no step. |
+| LIME with a separate `model.db` | The application package replaces the file. `learning.db` has no `basescore`, so LIME needs no step. |
+| An old DIME with a new profile | It works, because the form of the tables is the same. |
+| A Store app before the step | It reads the installed seed or the old profile, as today. |
+
+### 14.7 Measurement of the statements
+
+The test used SQL statements on temporary copies: a v3 profile of 16.2 MB with 8,150 generated rows of a user, and the patched model. It used Python with SQLite 3.51.2 on one PC, while other programs ran. It did not test `related`, the tables of LIME, or a stop of the process.
+
+| Case | Changed rows | Read | Write | Rows of the user |
+|---|---:|---:|---:|---|
+| The patched model | 94,897 added or changed | 0.94 to 0.98 s | 0.23 to 0.24 s | All kept |
+| One in five rows with a context absent | 89,889 added or changed, 68,052 absent | 0.91 to 0.97 s | 0.90 to 1.00 s | All kept |
+
+After each run, all supplied rows were equal to the seed, and no old supplied row remained.
+
+- One statement for all rows, without step 3, held the write lock for about 3 seconds. Learning waits only 1 second for the lock (`busy_timeout`), so it would fail. The separate read phase corrects this.
+- The second case is near the limit of 1 second. If the real model without UD Chinese-GSD needs more, the learning must try again after the step.
+
+### 14.8 Order of the work
+
+1. The owner decides about UD Chinese-GSD and the patch. One model with both changes needs only one step and one evaluation.
+2. `jrywu/common-db` gets `ngram_data` and this step **before** the first release with 105. Without it, the first profiles with 105 have no path to a new model.
+3. The C++ model of DIME opens the same file. It must not run its own upgrade at the same time, or it must call the function of the core.
+
+Necessary tests: profiles with the versions 1, 2, 3, and 105, each with learning; a stop at each step; two processes at the same time; a second run; a seed with a lower number; a row that is supplied and learned and that the new seed does not have; and a merge of `related` after the step.

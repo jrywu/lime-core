@@ -16,6 +16,9 @@ use std::rc::Rc;
 const PATHS: usize = 30;
 /// The number of characters of one piece that can be a word alone. A phrase can use all characters.
 const SINGLES: usize = 40;
+/// The search uses this number of keys at most. The memory grows with the square of the length.
+/// The number of keys of one character must fit into `Cuts`.
+pub const LONGEST_INPUT: usize = 200;
 /// The number of characters of the longest phrase.
 const LONGEST_PHRASE: usize = 8;
 /// The score of a character that the model does not contain.
@@ -31,6 +34,7 @@ pub const FULL_RESULTS: usize = 10;
 /// The number of keys of each character of a word.
 type Cuts = [u8; LONGEST_PHRASE];
 
+#[derive(Clone)]
 struct Path {
     score: f64,
     /// The score of the front character. It decides between equal scores.
@@ -63,6 +67,7 @@ struct Partial {
 }
 
 /// The characters of the piece from `start` to this position. They can start a phrase.
+#[derive(Clone)]
 struct Head {
     start: usize,
     characters: Vec<Word>,
@@ -93,7 +98,7 @@ struct Piece {
 /// The results for the keys before one position.
 #[derive(Default)]
 struct Position {
-    /// The last key can start a code, so an earlier result can end before it.
+    /// A result can end before the last key. This is false for a key that cannot start a code.
     starts: bool,
     paths: Vec<Path>,
     partials: Vec<Partial>,
@@ -162,6 +167,29 @@ fn count(word: &[u16]) -> usize {
     char::decode_utf16(word.iter().copied()).count()
 }
 
+/// Add one key to the last character.
+fn longer(mut keys: Cuts) -> Cuts {
+    if let Some(last) = keys.iter_mut().rev().find(|n| **n > 0) {
+        *last += 1;
+    }
+    keys
+}
+
+impl Position {
+    /// The same results with one more key, which belongs to the last character of each result.
+    fn with_idle_key(&self) -> Self {
+        Self {
+            starts: false,
+            paths: self.paths.iter().map(|path| Path { cuts: longer(path.cuts), ..path.clone() }).collect(),
+            partials: self.partials.iter().map(|p| Partial { cuts: longer(p.cuts), ..p.clone() }).collect(),
+            heads: self.heads.clone(),
+            words: self.words.iter().map(|(word, cuts, base)| (word.clone(), longer(*cuts), *base)).collect(),
+            pieces: self.pieces.clone(),
+            rows: self.rows.clone(),
+        }
+    }
+}
+
 impl Search {
     pub fn new(bonus: f64) -> Self {
         Self {
@@ -182,6 +210,7 @@ impl Search {
 
     /// Search for these standard keys. The search uses the results for the keys that are the same as
     /// before. `version` changes when the data of the model or of the table changes.
+    /// The keys after `LONGEST_INPUT` have no effect, as an unfinished code at the end.
     pub fn update(
         &mut self,
         db: &mut impl Dictionary,
@@ -193,6 +222,7 @@ impl Search {
             self.clear();
             self.version = version.to_vec();
         }
+        let keys = &keys[..keys.len().min(LONGEST_INPUT)];
         let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
         self.positions.truncate(same + 1);
@@ -282,6 +312,12 @@ impl Search {
             .map(|edge| (edge.word.clone(), edge.cuts, edge.base))
             .collect();
         out.paths = self.rank(db, edges)?;
+        // A key that cannot start a code, for example a tone, is idle if it gives no result here: a
+        // second tone, or a tone that no character has. It must not remove the earlier results.
+        let result = !out.paths.is_empty() || out.rows.iter().any(|(_, grade)| *grade == Match::Exact);
+        if !out.starts && !result {
+            return Ok(self.positions[end - 1].with_idle_key());
+        }
         Ok(out)
     }
 
@@ -441,7 +477,12 @@ impl Search {
     }
 
     /// The number of keys of each character of a phrase, if its characters fit the typed keys.
-    fn align(&self, word: &[u16], end: usize) -> Option<Vec<usize>> {
+    /// `failed` holds the parts without a result, so that the time does not grow with the number of
+    /// divisions.
+    fn align(&self, word: &[u16], end: usize, failed: &mut HashSet<(usize, usize)>) -> Option<Vec<usize>> {
+        if failed.contains(&(word.len(), end)) {
+            return None;
+        }
         let mut before = word;
         let last = match word {
             [] => return None,
@@ -449,7 +490,7 @@ impl Search {
             _ => word.len() - 1,
         };
         before = &before[..last];
-        self.positions[end].pieces.iter().find_map(|(start, piece)| {
+        let found = self.positions[end].pieces.iter().find_map(|(start, piece)| {
             let grade = *piece.grades.get(&word[last..])?;
             if before.is_empty() {
                 return (*start == 0 && grade == Match::Exact).then(|| vec![end]);
@@ -457,10 +498,14 @@ impl Search {
             if grade == Match::Contrary || *start == 0 {
                 return None;
             }
-            let mut parts = self.align(before, *start)?;
+            let mut parts = self.align(before, *start, failed)?;
             parts.push(end - start);
             Some(parts)
-        })
+        });
+        if found.is_none() {
+            failed.insert((word.len(), end));
+        }
+        found
     }
 
     /// The number of keys of each character of a path.
@@ -503,7 +548,7 @@ impl Search {
         for position in ends() {
             let here = &self.positions[position];
             for (word, grade) in here.rows.iter().filter(|(word, _)| count(word) > 1) {
-                let cuts = self.align(word, position);
+                let cuts = self.align(word, position, &mut HashSet::new());
                 let fits = *grade == Match::Exact || cuts.is_some();
                 let kind = if fits { Kind::Row } else { Kind::Contrary };
                 let row = Candidate { text: word.clone(), kind, keys: position, cuts: cuts.unwrap_or_default() };

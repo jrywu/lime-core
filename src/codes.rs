@@ -133,13 +133,14 @@ impl<T: Table> Codes for Phonetic<T> {
         !tone(key)
     }
 
-    /// The rows for a single symbol, for example ㄋ, are no syllables.
+    /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some
+    /// characters are not in the main blocks of Unicode, for example 〇.
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
         let Some((body, end)) = syllable(keys) else {
             return Ok(Vec::new());
         };
         let rows = self.0.rows(Column::Code3r, body)?.into_iter();
-        let characters = rows.filter(|row| single(&row.word));
+        let characters = rows.filter(|row| single(&row.word) || (body.len() > 1 && one_character(&row.word)));
         Ok(distinct(characters.map(|row| {
             let grade = grade(&row, body, end);
             (row.word, grade)
