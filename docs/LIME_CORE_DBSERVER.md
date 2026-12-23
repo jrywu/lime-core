@@ -702,13 +702,13 @@ The condition `customorder<0` is important. With `customorder IS NOT NULL`, the 
 
 ### 8.7 The table `lime_related_base`
 
-The table has the list of the supplied pairs, and marks for the pairs that the user changed. Only lime-core writes it. An operation that copies or replaces `related` must copy or delete this table in the same transaction. lime-core also finds the case where this did not occur.
+The table has the list of the supplied pairs, and marks for the pairs that the user changed. Only lime-core and `scripts/build_related_base.py` write it. An operation that copies or replaces `related` must copy or delete this table in the same transaction. lime-core also finds the case where this did not occur.
 
 ```sql
 CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)
 ```
 
-**Parts.** The list and the marks are two streams of bytes. The parts 0, 1, and so on have the list. The parts 1,000,000, 1,000,001, and so on have the marks. A stream is the content of its parts, in the order of `part`. A part has at most 200,000 bytes. Without marks, there is no part from 1,000,000. The table has exactly these two columns. If it has others, lime-core makes it again.
+**Parts.** The list and the marks are two streams of bytes. The parts 0, 1, and so on have the list. The parts 1,000,000, 1,000,001, and so on have the marks. A stream is the content of its parts, in the order of `part`. A part has at most 200,000 bytes. Without marks, there is no part from 1,000,000. A merge can write marks into a database without a list, because its rows can be from several tables. The table then has no part below 1,000,000, and `lime_related_update` writes the list later. The table has exactly these two columns. If it has others, lime-core makes it again.
 
 **Start of each stream, version 1.**
 
@@ -726,7 +726,7 @@ CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)
 - **Marks:** four numbers for each mark: `rows`, the place, the note, and the value. They are sorted.
   - Notes: 0 raised, 1 lowered, 2 learned pair with a number for its old place, 3 deleted.
   - For a deleted pair, `rows` is the number of rows of the list that had it, and the value is 0. For the other notes, `rows` is 4,294,967,296, and the value is the number that the update wrote.
-- **Limits:** a list has 1 to 4,000,000 rows. A stream has at most 64 MiB of unpacked data.
+- **Limits:** a list has 1 to 1,000,000 rows and at most 16 rows at one place. There are at most 1,000,000 marks. A stream has at most 32 MiB of stored data and 32 MiB of unpacked data. lime-core checks the stored size before it reads a part. A stream above a limit is damaged. The largest real list has 93,301 rows and 362,000 bytes.
 
 The same rows always give the same unpacked data. The packed bytes can change with another version of the DEFLATE library, so compare the unpacked data.
 
@@ -752,10 +752,27 @@ A later version must keep the first 36 bytes, so that an old version can recogni
 
 Limits:
 
-- An edit that has by chance the number of a known table is lost. In a test with real tables, this occurred for 5 of 400 edits, all with the lowest number 1.
-- If an import brings a deleted pair back, no data shows the deletion.
+- An edit that has by chance the number of a known table is lost. With a good list, this does not occur. The table shows how often it occurs for the 31,400 pairs that are in both known tables:
 
-**A later supplied table.** Make its list with `scripts/build_related_base.py`, and add one line to `KNOWN` in `src/merge/pairs.rs`. This is necessary only if a program without lime-core supplies the table. Add the license of the table to `THIRD_PARTY_NOTICES.md`.
+  | New number of the edit | Rows of the new table, number of the old table | Rows of the old table, number of the new table |
+  |---|---:|---:|
+  | 1 | 5.35% | 0.01% |
+  | 10 | 2.15% | 0.10% |
+  | 100 | 0.18% | 0.25% |
+  | Random, up to 2 times the old number | 0.38% | 0.16% |
+  | 0 or 9,999 | 0% | 0% |
+
+- If an import brings a deleted pair back, no data shows the deletion.
+- The edit page of Android permits 0 to 9,999. If the pairs of the old table still have their old numbers, a pair with 9,999 is the first one, and it stays the first one after the update. If two pairs of one first word have 9,999, only one of them can be the first one. In the new table, some first words have larger numbers. There, a user cannot move a pair to the first place on this page.
+- LIME before 2015 had other supplied pairs without a `basescore`. If at least 1000 pairs up to row 64,326 have no `basescore` and are in no table, those without a score are old supplied pairs and go away. Fewer such pairs belong to the user and stay. So an imported text file with 1000 or more pairs without numbers can lose them.
+
+**A table that lime-core does not know.** Without a list, more than 1 in 10 pairs of the compared tables usually have a number that none of these tables has. A user does not edit so many pairs. lime-core then uses the numbers of the new table, also for real edits of the user. The scores stay. A pair that the new table does not have stays, and it looks like a pair of the user from then on. The report has `unknown-table=<rows>` and the status Partial. In a test with an invented later table, no supplied pair of the new table had a wrong number after the first update. 1,046 old pairs stayed, and 100 of 200 deleted pairs came back. Before this rule, 84,349 pairs had a wrong number.
+
+**A merge.** The package and the database can have different tables. An edited pair of the package gets a number for its place, as in an update, and a mark. A pair with the scale of the database keeps its number. If the user also edited the pair in the database, the larger number stays. The deletions of the package have no effect. In a test with real tables and 1,456 edits, all 1,000 raised pairs were the first ones after the merge and after the next update. Before this rule, 411 of them were.
+
+**A later supplied table.** Each table that we publish must have its list. Run `python -I scripts/build_related_base.py --into <database>` as the last step. `lime_related_update` accepts only a supplied file with a list of exactly its rows, or a known table. For another file, it returns `LIME_ARGUMENT` with the detail `no-list`. So an exported table of a user never counts as supplied. For the import of such a table, LIME puts the rows and the list of the file into its database, and then it calls `lime_related_update` with the newest table from us. `lime_model_renew` does not need a list, because its file is the database of the installation.
+
+If a table was published without a list, make a list file with the same script, and add one line to `KNOWN` in `src/merge/pairs.rs`. Add the license of the table to `THIRD_PARTY_NOTICES.md`.
 
 **DIME.** A restore in DIME uses the same rules. A DIME of `fd38e9f` knows only the released table and its own seed. If its seed is later than the table in a backup of LIME 6, it takes supplied pairs for edits. In a test with an invented later table, 84,757 of 87,770 pairs got the number of the old table, and 7,151 old pairs came in. With the same seed as the backup, the result was correct. DIME must therefore use this version of lime-core before it gets a later table.
 
