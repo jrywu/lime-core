@@ -718,6 +718,14 @@ CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)
 | 1 | The version: 1 |
 | 32 | SHA-256 of the 4 bytes before it and of all bytes after it |
 | Others | The packed data: raw DEFLATE, without a zlib header |
+| 0 to 5 | Only for the list: the number of the table, as one LEB128 number |
+
+**Number of the table.** It shows which of two supplied tables is older. LIME 6.1.38 has the number 1, `d9466e7` has the number 2, and each later table has a larger number. `scripts/build_related_base.py --into <database> <number>` writes it.
+
+- If the table of `supplied` has a smaller number than the table of the user, `lime_related_update` changes nothing and returns `LIME_NEWER` with the detail `related`. `lime_model_renew` renews the model, leaves the pairs, and reports `newer-table`.
+- If a number is absent, the table has no age. The update then works as before. For a list with exactly the rows of a known table, lime-core knows the number. If a database has the rows of two known tables, the larger number counts.
+- The number stays with its list. A backup and a restore copy both. A merge keeps the rows, the list, and the number of the target.
+- lime-core before this number (for example `9d5e3f8`) ignores the bytes after the packed data. All tests of `9d5e3f8` pass with a number in each list. If this version installs a new table, it writes the list without a number.
 
 **Numbers.** The unpacked data has only LEB128 numbers without a sign: 7 bits in each byte, the lowest bits first, and the bit 128 if more bytes follow.
 
