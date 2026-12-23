@@ -252,6 +252,14 @@ impl Statement<'_> {
         Ok(())
     }
 
+    /// Run the statement again with other values.
+    #[cfg(feature = "backup")]
+    pub fn again(&mut self, values: &[&[u16]]) -> Result<()> {
+        unsafe { (self.api.reset)(self.raw) };
+        self.bind(values)?;
+        self.finish()
+    }
+
     pub fn next(&mut self) -> Result<bool> {
         match unsafe { (self.api.step)(self.raw) } {
             ROW => Ok(true),

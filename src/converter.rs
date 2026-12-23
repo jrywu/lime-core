@@ -11,7 +11,8 @@ use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Increase this number after a change of the rules. The identity contains it.
+/// The version of the rules. The identity contains it as information. A new version does not start the
+/// converter again, because a second run brings back deleted phrases.
 const RULES: i32 = 1;
 /// The model uses the same limit for its own learning.
 pub const LIMIT: i32 = 1_000_000;
@@ -116,11 +117,13 @@ impl Learning {
                 result.phrase(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
         }
-        if common::columns(db, "main", "related", &["pword", "cword", "score"])?.len() == 3 {
-            let mut stmt = db.once(
-                c"SELECT pword,cword,min(score,1000000) FROM main.related
-                WHERE typeof(score)='integer' AND score>0 AND typeof(pword)='text' AND typeof(cword)='text'",
-            )?;
+        if let Some([score, _]) = common::pair_scores(db, "main")? {
+            let sql = format!(
+                "SELECT pword,cword,min({score},1000000) FROM main.related
+                WHERE typeof({score})='integer' AND {score}>0 AND typeof(pword)='text' AND typeof(cword)='text'"
+            );
+            let sql = CString::new(sql).map_err(|_| 1)?;
+            let mut stmt = db.once(&sql)?;
             while stmt.next()? {
                 result.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
@@ -140,6 +143,17 @@ impl Learning {
             .finish()?;
         }
         Ok(())
+    }
+
+    /// The number of rows with a larger score than in `ngram`. Released LIME learned them after the
+    /// conversion, or the user deleted them in `ngram`.
+    pub fn behind(&self, db: &mut Connection) -> Result<i32> {
+        let mut result = 0;
+        for ((context, word), score) in &self.rows {
+            let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
+            result += i32::from(!stmt.next()? || stmt.int(0) < *score);
+        }
+        Ok(result)
     }
 
     pub fn counts(&self) -> Counts {

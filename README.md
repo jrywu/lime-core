@@ -56,11 +56,11 @@ The key `generation` in the table `metadata` is an integer. A restore and an imp
 
 ### Common database
 
-A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. The number 105 alone does not show that a database has a model.
+A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. `ngram_data` is the version of the supplied model rows. An upgrade does not replace these rows, so an upgraded database keeps its number or gets 0. The number 105 alone does not show that a database has a model.
 
 `lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. All changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
 
-[scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file.
+[scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file. [scripts/build_scj_scores.py](scripts/build_scj_scores.py) makes `src/merge/scj_scores.bin`.
 
 ### Maintenance lock
 
@@ -77,13 +77,16 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 **A LIME backup is merged.** A restore also accepts the backup of released LIME, which has no manifest, and the LIME format with `databases/learning.sqlite`. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
 
 - Learned phrases and pairs of old LIME tables become rows of `ngram`. The largest score of a phrase counts.
-- An empty table gets the table of the package with its `im` rows. A filled table keeps its rows and takes the larger scores and the rows of the user.
-- The Dayi table of LIME becomes `lime_dayi`. DIME does not use it, but each DIME backup contains it.
-- `scj` stays if both products have it, because DIME does not have the supplied file for the comparison.
+- A table that DIME does not use goes into the database with all rows and its `im` rows. DIME also keeps `cj`, `cj5`, and `dayi` of a LIME user, as `lime_cj`, `lime_cj5`, and `lime_dayi`. Each DIME backup contains these tables, and LIME puts them back.
+- The tables `cj` and `dayi` of DIME take the scores for the same code and word. `cj` also takes the learned rows of the user.
+- A later backup adds its new rows, also rows with the score 0. If its table has another source, DIME takes the new table and keeps the learned rows of the old one.
+- If the supplied rows of a table have scores, the lists `lime_score_base` and `lime_score_mark` show which rows changed. The library contains the supplied scores of `scj.limedb`. If the supplied scores are not known, the scores of the target stay.
+- `<table>_user` has the learning of a table that the user deleted. DIME keeps it.
 - Settings of LIME have no effect.
 - A second restore of the same package changes nothing.
+- SQLite never gets a journal from the package. Each database of a package is alone in a new folder.
 
-The report has a line with `Part::Rows` for each table. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
+The report has a line with `Part::Rows` for each table. It says "merged" only if the table took all rows. If not, the status is `Partial`, and the detail has the numbers and the reasons. `dbserver.h` lists them. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
 
 `merge_into_lime` and `convert` do the work for the two files of LIME. No C function exports them yet.
 

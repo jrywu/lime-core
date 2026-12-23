@@ -3,7 +3,7 @@
 //! The reader refuses each feature that this module does not write or that hides data: ZIP64,
 //! encryption, links, repeated names, overlapping data, and data after the directory. It ignores
 //! bytes between two entries, because other ZIP programs write a data descriptor there.
-use crate::common::LIME_DAYI;
+use crate::common::KEPT;
 use crate::dbserver::{Code, Failure, Result, fail};
 use flate2::{Compression, Crc, read::DeflateDecoder, write::DeflateEncoder};
 use serde_json::{Value, json};
@@ -375,6 +375,8 @@ pub struct Manifest {
     pub schema_version: i32,
     /// The version of `ngram`, or 0 for format 1.
     pub ngram_schema: i32,
+    /// The version of the supplied model rows, or 0 if the package does not have it.
+    pub ngram_data: i32,
     /// The database contains the supplied rows of the model.
     pub model: bool,
     /// The identity of the converter, or an empty text.
@@ -423,6 +425,7 @@ impl Manifest {
             schema: LIME_SCHEMA.to_string(),
             schema_version: 0,
             ngram_schema: 0,
+            ngram_data: 0,
             model: false,
             converter: String::new(),
             tables: Vec::new(),
@@ -441,8 +444,8 @@ impl Manifest {
             .iter()
             .map(|t| {
                 let mut value = json!({"rows": t.rows, "version": t.version, "source": t.source});
-                if t.name == LIME_DAYI {
-                    value["role"] = "Dayi table of LIME".into();
+                if let Some((table, _)) = KEPT.iter().find(|k| k.1 == t.name) {
+                    value["role"] = format!("The table {table} of LIME").into();
                 }
                 (t.name.clone(), value)
             })
@@ -454,7 +457,7 @@ impl Manifest {
             "platform": self.platform,
             "version": self.version,
             "created": self.created,
-            "database": {"path": self.database, "schema": self.schema, "version": self.schema_version, "ngram_schema": self.ngram_schema},
+            "database": {"path": self.database, "schema": self.schema, "version": self.schema_version, "ngram_schema": self.ngram_schema, "ngram_data": self.ngram_data},
             "model": if self.model { "included" } else { "left out" },
             "converter": self.converter,
             "tables": tables,
@@ -518,6 +521,7 @@ impl Manifest {
             schema: text(database, "schema")?,
             schema_version: number(&database["version"]),
             ngram_schema: number(&database["ngram_schema"]),
+            ngram_data: number(&database["ngram_data"]),
             // A package of format 1 always contains the model.
             model: root["model"].as_str() != Some("left out"),
             converter: optional(&root["converter"]),

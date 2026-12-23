@@ -325,6 +325,7 @@ fn manifest(database: &[u8], extra: &[(&str, &str, &[u8])]) -> Manifest {
         schema: MODEL_SCHEMA.into(),
         schema_version: common::NGRAM_SCHEMA,
         ngram_schema: common::NGRAM_SCHEMA,
+        ngram_data: 0,
         model: true,
         converter: String::new(),
         tables: Vec::new(),

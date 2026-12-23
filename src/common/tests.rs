@@ -44,7 +44,7 @@ pub(crate) fn make_common(path: &str) {
         "INSERT INTO keyboard(_id,code,name) VALUES(8,'dayisym','大易字根'),(10,'cj','倉頡')",
         "INSERT INTO cj(code,word,score,basescore) VALUES('a','日',0,900),('ab','明',0,700),('ab','冐',0,0)",
         "INSERT INTO im(code,title,desc,keyboard) VALUES('cj','version','cj-1',NULL),('cj','keyboard','倉頡','cj')",
-        "INSERT INTO metadata VALUES('ngram_schema','3'),('related_rows','2')",
+        "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','2'),('related_rows','2')",
         "PRAGMA user_version=105",
     ] {
         run(&db, sql).unwrap();
@@ -95,7 +95,7 @@ fn check(live: &str) {
     let learned = "SELECT context,word,userscore,customorder FROM ngram WHERE userscore>0 ORDER BY word";
     assert_eq!(rows(&db, learned), ["|天|7|~", "@wu0|添|2|~", "|自己的詞|3|1"]);
     assert_eq!(rows(&db, "SELECT basescore FROM ngram WHERE context='~天'"), ["-4.0"]);
-    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["4", "3", "2"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["4", "3", "0", "2"]);
 }
 
 #[test]

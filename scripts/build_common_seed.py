@@ -1,7 +1,7 @@
 # Purpose: make the common database of DIME and LIME, which the DIME installer supplies as lime.db.
 #   The file has the language model of DIME and the tables of LIME version 105.
 # Use: python scripts/build_common_seed.py <output> --model <file> --keyboards <file> --cangjie <folder>
-#      --date <YYYY-MM-DD> [--related <file>] [--cj5]
+#      --date <YYYY-MM-DD> --ngram-data <number> [--previous <file>] [--related <file>] [--cj5]
 #   --model      A database of the model builder with user_version 3 and without learning
 #   --keyboards  Database/lime.db of LIME. The script reads the rows of keyboard and compares the columns.
 #                It never copies the old related rows.
@@ -9,6 +9,9 @@
 #   --related    The file related.tsv of scripts/build_related_table.py, made from the same model.
 #                Its rows have the license of the model. Without this option, the table is empty.
 #   --cj5        Also fill cj5
+#   --ngram-data The version of the supplied rows of ngram and related. A model with other rows needs a
+#                larger number than the last release. The first number is 1.
+#   --previous   The seed of the last release. The script then checks this number.
 #   --date       The date in the im rows. The same input and the same SQLite versions give the same file.
 # src/common/schema.sql contains the tables. The table dayi is always empty.
 import argparse
@@ -125,11 +128,28 @@ def add_search_table(path, sql):
         raise ValueError(f'winsqlite3.dll cannot create the search table, error {code}')
 
 
-def build(output, model, keyboards, cangjie, date, related=None, cj5=False):
+def check_number(db, previous, number):
+    """Other model rows need a larger number. Equal rows need the same number."""
+    db.execute('ATTACH DATABASE ? AS previous', (f'{previous.resolve().as_uri()}?mode=ro',))
+    old = one(db, "SELECT coalesce(max(CAST(value AS INTEGER)),0) FROM previous.metadata WHERE key='ngram_data'")
+    names = {row[0] for row in db.execute("SELECT name FROM previous.sqlite_master WHERE type='table'")}
+    changed = False
+    for table, columns in (('ngram', 'context,word,basescore'), ('related', '_id,pword,cword,basescore')):
+        a, b = (f'SELECT {columns} FROM {schema}.{table}' for schema in ('main', 'previous'))
+        changed = changed or table not in names or any(
+            one(db, f'SELECT EXISTS({x} EXCEPT {y})') for x, y in ((a, b), (b, a)))
+    db.execute('DETACH DATABASE previous')
+    if number <= old if changed else number != old:
+        raise ValueError(f'the number of the last release is {old}, and the rows are {"different" if changed else "equal"}')
+
+
+def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5=False, previous=None):
+    if ngram_data < 1:
+        raise ValueError('the version of the model rows is not above 0')
     new = output.with_name(output.name + '.tmp')
     new.unlink(missing_ok=True)
     source = sqlite3.connect(f'{model.resolve().as_uri()}?mode=ro', uri=True)
-    db = sqlite3.connect(':memory:')
+    db = sqlite3.connect('file::memory:', uri=True)
     try:
         check_model(source)
         source.backup(db)
@@ -149,10 +169,13 @@ def build(output, model, keyboards, cangjie, date, related=None, cj5=False):
         for sql in late:
             db.execute(sql)
         db.execute("INSERT INTO metadata VALUES('ngram_schema','3')")
+        db.execute("INSERT INTO metadata VALUES('ngram_data',?)", (str(ngram_data),))
         # The merge identifies the pairs of the user with this number.
         db.execute("INSERT INTO metadata SELECT 'related_rows',count(*) FROM related")
         db.execute(f'PRAGMA user_version={VERSION}')
         db.execute('COMMIT')
+        if previous:
+            check_number(db, previous, ngram_data)
         if one(db, 'PRAGMA integrity_check') != 'ok' or one(db, 'SELECT count(*) FROM dayi'):
             raise ValueError('the check of the new database failed')
         db.execute('VACUUM INTO ?', (str(new),))
@@ -175,9 +198,12 @@ def main():
     parser.add_argument('--related', type=Path)
     parser.add_argument('--cj5', action='store_true')
     parser.add_argument('--date', required=True)
+    parser.add_argument('--ngram-data', type=int, required=True)
+    parser.add_argument('--previous', type=Path)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
-    report = build(args.output, args.model, args.keyboards, args.cangjie, args.date, args.related, args.cj5)
+    report = build(args.output, args.model, args.keyboards, args.cangjie, args.date, args.ngram_data,
+                   args.related, args.cj5, args.previous)
     print(f'{args.output.name}: {args.output.stat().st_size:,} bytes, SQLite {sqlite3.sqlite_version}')
     print(', '.join(f'{name}: {count:,}' for name, count in report.items()))
 

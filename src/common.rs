@@ -22,9 +22,16 @@ pub const TABLES: [&str; 24] = [
     "imtable9", "imtable10",
 ];
 
-/// The Dayi table of a LIME user in a DIME database. DIME keeps it for LIME and does not use it.
+/// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
 #[cfg(feature = "backup")]
-pub const LIME_DAYI: &str = "lime_dayi";
+pub const KEPT: [(&str, &str); 3] = [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi")];
+
+/// Tables for 行列 in a later version, with their columns. A merge keeps them without a change.
+#[cfg(feature = "backup")]
+pub const EXTRA: [(&str, &str); 2] = [
+    ("array_shortcode", "code text, position integer, word text"),
+    ("array_special", "code text, word text"),
+];
 
 const SCHEMA: &str = include_str!("common/schema.sql");
 
@@ -44,6 +51,13 @@ fn step(_name: &str) {
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
+}
+
+/// Run one statement and return the number of changed rows.
+#[cfg(feature = "backup")]
+pub(crate) fn changed(db: &Connection, sql: &str) -> Result<i32> {
+    run(db, sql)?;
+    db.number(c"SELECT changes()")
 }
 
 /// Read one number with a statement that is not a constant.
@@ -72,9 +86,25 @@ pub(crate) fn related_rows(db: &Connection, schema: &str) -> Result<Option<i32>>
     Ok(None)
 }
 
+/// The names of the two scores in `related`. A LIME database of version 77 has other names.
+#[cfg(feature = "backup")]
+pub(crate) fn pair_scores(db: &Connection, schema: &str) -> Result<Option<[&'static str; 2]>> {
+    let found = columns(db, schema, "related", &["pword", "cword", "score", "user_score", "basescore", "base_score"])?;
+    let first = |names: [&'static str; 2]| names.into_iter().find(|name| found.contains(name));
+    let score = first(["score", "user_score"]).filter(|_| found.starts_with(&["pword", "cword"]));
+    Ok(score.map(|score| [score, first(["basescore", "base_score"]).unwrap_or("NULL")]))
+}
+
 /// The version of the model tables, or 0 for a database without this value.
 pub fn ngram_schema(db: &Connection) -> Result<i32> {
     number(db, c"SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='ngram_schema'")
+}
+
+/// The version of the supplied model rows, or 0 for a database without this value. A new model gets a
+/// larger number, and the other two versions stay.
+#[cfg(feature = "backup")]
+pub fn ngram_data(db: &Connection) -> Result<i32> {
+    number(db, c"SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='ngram_data'")
 }
 
 pub fn is_common(db: &Connection) -> Result<bool> {
@@ -225,6 +255,8 @@ fn change(db: &mut Connection) -> Result<()> {
         Ok(())
     })?;
     db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_schema','3')", &[])?;
+    // This upgrade does not replace the supplied model rows, so it must not take the number of the seed.
+    db.execute(c"INSERT OR IGNORE INTO main.metadata(key,value) VALUES('ngram_data','0')", &[])?;
     step("schema");
     db.number(c"SELECT count(*) FROM (SELECT context,word,basescore,userscore,customorder FROM main.ngram LIMIT 1)")?;
     if ngram_schema(db)? != NGRAM_SCHEMA {

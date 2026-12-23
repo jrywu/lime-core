@@ -26,6 +26,7 @@ fn check_result(computer: &Computer) {
     assert_eq!(rows(&live, learned), ["|你好|5", "|天氣|40", "你|好|6"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM cj WHERE score>0 ORDER BY _id"), ["a|日|4", "xx|日|2"]);
     assert_eq!(rows(&live, "SELECT word FROM lime_dayi"), ["詩"]);
+    assert_eq!(rows(&live, "SELECT code,word,score FROM lime_cj"), ["a|日|4", "xx|日|2"]);
     assert_eq!(rows(&live, "SELECT word FROM dayi ORDER BY _id"), ["日", "月"]);
     assert_eq!(rows(&live, "SELECT desc FROM im WHERE code='phonetic'"), ["p1"]);
 }
@@ -51,14 +52,19 @@ fn a_backup_of_released_lime() {
         let file = package(&folder, names);
         let computer = upgraded(&[("天氣", 40)]);
         let generation = computer.generation();
+        sql(&computer.path("data/lime.db"), "UPDATE metadata SET value='5' WHERE key='ngram_data'");
         let (result, lines) = computer.restore(&file);
         result.unwrap();
         check_result(&computer);
         assert_eq!(computer.generation(), generation);
+        // The supplied model rows of DIME stay, and also their number.
+        assert_eq!(common::ngram_data(&open(&computer.path("data/lime.db"))), Ok(5));
         let wanted = [
             "Safety Done safety.limedb",
-            "Rows Done ngram phrases=1 pairs=1 characters=4 long=0 signs=0",
+            "Rows Done ngram merged phrases=1 pairs=1 characters=4 long=0 signs=0",
             "Rows Done cj merged",
+            "Rows Done lime_cj added unused",
+            "Rows Partial dayi partial only-in-lime-table=1",
             "Rows Done lime_dayi added unused",
             "Rows Done phonetic added unused",
             "Rows Done related merged",
@@ -77,7 +83,7 @@ fn a_backup_of_released_lime() {
         check_result(&other);
         let manifest = Manifest::read(&Reader::open(File::open(&copy).unwrap()).unwrap()).unwrap();
         let text = String::from_utf8(manifest.write()).unwrap();
-        assert!(text.contains("Dayi table of LIME"), "{text}");
+        assert!(text.contains("The table dayi of LIME") && text.contains("The table cj of LIME"), "{text}");
     }
 }
 
@@ -130,7 +136,7 @@ fn a_backup_of_the_next_lime() {
     result.unwrap();
     // The identity is the same in both files, so the converter does not run.
     assert_eq!((computer.uses("手機"), computer.uses("你好"), computer.uses("天氣")), (8, -1, 40));
-    assert!(lines.contains(&"Rows Done ngram phrases=0 pairs=0 characters=0 long=0 signs=0".to_string()), "{lines:?}");
+    assert!(lines.contains(&"Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0".to_string()), "{lines:?}");
     let folder = Folder::new();
     let computer = upgraded(&[("天氣", 40)]);
     computer.restore(&new_package(&folder, false)).0.unwrap();
@@ -171,11 +177,11 @@ fn refused_lime_packages_change_nothing() {
 }
 
 #[test]
-fn an_interrupted_write_of_android_is_undone() {
+fn sqlite_never_sees_a_journal_from_a_package() {
     let folder = Folder::new();
     let source = folder.join("source.db");
     lime(&source);
-    // A journal without a header has no effect.
+    // A journal without content belongs to a complete database.
     let file = folder.join("backup.zip");
     build(&file, &[("databases/lime.db", &fs::read(&source).unwrap()), ("databases/lime.db-journal", &[0; 512])]);
     let computer = upgraded(&[("天氣", 40)]);
@@ -228,6 +234,128 @@ fn a_stop_at_each_step_of_the_merge() {
     });
 }
 
+/// The journal of a real interrupted change. Its end has the name of a file that SQLite deletes after the
+/// rollback in some versions.
+#[test]
+fn a_journal_with_content_has_no_effect() {
+    let folder = Folder::new();
+    let source = folder.join("source.db");
+    lime(&source);
+    let victim = folder.join("victim.txt");
+    fs::write(&victim, b"text of the user").unwrap();
+    let db = open(&source);
+    common::run(&db, "PRAGMA cache_size=1").unwrap();
+    common::run(&db, "BEGIN IMMEDIATE").unwrap();
+    // A large change makes SQLite write the journal and a part of the pages.
+    common::run(&db, "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<20000)
+        INSERT INTO hs(code,word,score) SELECT 'c'||n,'字',0 FROM c").unwrap();
+    let side = files::append(&source, "-journal");
+    let mut journal = fs::read(&side).unwrap();
+    // The database has the new rows. A rollback with this journal would delete them.
+    db.execute(c"COMMIT", &[]).unwrap();
+    drop(db);
+    assert_eq!(journal[..8], JOURNAL_START);
+    let name = victim.to_str().unwrap().as_bytes().to_vec();
+    journal.resize(journal.len().next_multiple_of(512), 0);
+    journal.extend((0x4000_0000u32 / 4096 + 1).to_be_bytes());
+    journal.extend(&name);
+    journal.extend((name.len() as u32).to_be_bytes());
+    journal.extend(name.iter().fold(0u32, |sum, b| sum.wrapping_add(*b as i8 as u32)).to_be_bytes());
+    journal.extend(JOURNAL_START);
+    let file = folder.join("backup.zip");
+    build(&file, &[("databases/lime.db", &fs::read(&source).unwrap()), ("databases/lime.db-journal", &journal)]);
+    let computer = upgraded(&[("天氣", 40)]);
+    {
+        let prepared = Prepared::open(computer.profile(), &file).unwrap();
+        for name in [PREPARED, LEARNING] {
+            let path = prepared.staging.file(name);
+            let count = fs::read_dir(path.parent().unwrap()).map_or(0, |d| d.count());
+            assert_eq!(count, usize::from(name == PREPARED));
+        }
+        assert!(!prepared.staging.file("journal").exists());
+    }
+    let (result, lines) = computer.restore(&file);
+    result.unwrap();
+    check_result(&computer);
+    assert_eq!(common::count(&open(&computer.path("data/lime.db")), "SELECT count(*) FROM hs"), Ok(20_000));
+    assert!(lines.contains(&"Package Ignored lime.db-journal interrupted-change".to_string()), "{lines:?}");
+    assert_eq!(fs::read(&victim).unwrap(), b"text of the user");
+}
+
+#[test]
+fn a_backup_of_lime_up_to_6_1_15() {
+    let folder = Folder::new();
+    let source = folder.join("source.db");
+    lime(&source);
+    for text in [
+        "DROP TABLE dictionary", "DROP TABLE emoji_user", "DROP TABLE emoji_data", "DROP TABLE emoji_fts",
+        "CREATE VIRTUAL TABLE dictionary USING fts3(word)", "INSERT INTO dictionary VALUES('hello')",
+        "PRAGMA user_version=104",
+    ] {
+        sql(&source, text);
+    }
+    let file = folder.join("backup.zip");
+    build(&file, &[("databases/lime.db", &fs::read(&source).unwrap())]);
+    let computer = upgraded(&[("天氣", 40)]);
+    let (result, lines) = computer.restore(&file);
+    result.unwrap();
+    check_result(&computer);
+    assert!(!lines.iter().any(|l| l.contains("dictionary")), "{lines:?}");
+}
+
+#[test]
+fn a_damaged_search_index_does_not_stop_the_merge() {
+    let folder = Folder::new();
+    let source = folder.join("source.db");
+    lime(&source);
+    // LIME did not fill the index.
+    sql(&source, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,name_en,version) VALUES('😀','1','g','s',1,'grin',1)");
+    let file = folder.join("backup.zip");
+    build(&file, &[("databases/lime.db", &fs::read(&source).unwrap())]);
+    let computer = upgraded(&[("天氣", 40)]);
+    computer.restore(&file).0.unwrap();
+    check_result(&computer);
+}
+
+#[test]
+fn a_read_only_database_has_its_own_code() {
+    let folder = Folder::new();
+    let file = package(&folder, ["databases/lime.db", "a", "b"]);
+    for computer in [upgraded(&[("天氣", 40)]), new_release(&[("天氣", 40)])] {
+        let live = computer.path("data/lime.db");
+        let before = fs::read(&live).unwrap();
+        let set = |value| {
+            let mut access = fs::metadata(&live).unwrap().permissions();
+            access.set_readonly(value);
+            fs::set_permissions(&live, access).unwrap();
+        };
+        set(true);
+        let result = computer.restore(&file).0;
+        set(false);
+        assert_eq!(code(result), Code::ReadOnly);
+        assert_eq!(fs::read(&live).unwrap(), before);
+    }
+}
+
+#[test]
+fn a_safety_backup_of_the_trial_version_from_a_common_database() {
+    let folder = Folder::new();
+    let source = folder.join("source.db");
+    database(&source, 3, &[("天氣", 40)]);
+    crate::common::tests::make_common(source.to_str().unwrap());
+    let file = folder.join("safety.limedb");
+    let data = fs::read(&source).unwrap();
+    let mut content = manifest(&data, &[]);
+    content.schema_version = common::VERSION;
+    let mut value: serde_json::Value = serde_json::from_slice(&content.write()).unwrap();
+    value["format"] = 1.into();
+    value["database"].as_object_mut().unwrap().remove("ngram_schema");
+    build(&file, &[(DATABASE, &data), (package::MANIFEST, value.to_string().as_bytes())]);
+    let computer = upgraded(&[("別的", 1)]);
+    computer.restore(&file).0.unwrap();
+    assert_eq!((computer.uses("天氣"), computer.uses("別的")), (40, -1));
+}
+
 /// Set LIME_TEST_SEED to a common database, and LIME_TEST_BACKUP to a backup file of LIME with learning.
 #[test]
 #[ignore = "needs a supplied database and a backup of LIME"]
@@ -272,7 +400,7 @@ fn a_large_backup() {
     merge::attach(&db, "pack", source.to_str().unwrap()).unwrap();
     let mut tables = 0;
     for name in common::TABLES {
-        let target = if name == "dayi" { common::LIME_DAYI } else { name };
+        let target = common::KEPT.iter().find(|k| k.0 == name).map_or(name, |k| k.1);
         if !common::filled(&db, "pack", name).unwrap() {
             continue;
         }
@@ -280,7 +408,7 @@ fn a_large_backup() {
         let missing = format!("SELECT count(*) FROM pack.[{name}] AS p WHERE score>0 AND code IS NOT NULL AND word<>'' AND NOT EXISTS(
             SELECT 1 FROM main.[{target}] AS t WHERE t.code=p.code AND t.word=p.word AND t.score>=p.score)");
         assert_eq!(common::count(&db, &missing), Ok(0), "{name}");
-        if name != "cj" {
+        {
             let rows = |schema: &str, table: &str| common::count(&db, &format!("SELECT count(*) FROM {schema}.[{table}]"));
             assert_eq!(rows("main", target), rows("pack", name), "{name}");
         }

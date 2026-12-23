@@ -3,10 +3,13 @@
 //! supplied rows of `related`.
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
-use crate::common::{self, LIME_DAYI, TABLES, count, exists, filled, run};
+use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
 use crate::sqlite::{Connection, Result};
+use scores::Known;
 use std::ffi::CString;
+
+mod scores;
 
 /// The product that owns the target.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,14 +24,45 @@ pub enum Outcome {
     /// The target had no rows. It has the table of the package now.
     Added,
     Merged,
-    /// The target keeps its table without a change.
+    /// DIME only keeps the table, and the package has a different one. The target has the new table now.
+    Replaced,
+    /// The package has no rows for this table. The target keeps its table.
     Kept,
     /// The package has learning for a table that the target does not have.
     Missing,
+    /// The table lacks a necessary column. The target did not change.
+    Failed,
+    /// This version does not know the table.
+    Ignored,
 }
 
-/// The table, the result, and a detail. The detail `unused` means that DIME only keeps the table.
-pub type Lines = Vec<(String, Outcome, String)>;
+/// The result for one table
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub table: String,
+    pub outcome: Outcome,
+    /// DIME only keeps the table.
+    pub unused: bool,
+    pub added: i32,
+    pub changed: i32,
+    /// The rows that the target did not take, with the reason. The header lists the reasons.
+    pub left: Vec<(i32, &'static str)>,
+}
+
+pub type Lines = Vec<Line>;
+
+impl Line {
+    pub fn new(table: &str, outcome: Outcome) -> Self {
+        Self { table: table.to_string(), outcome, unused: false, added: 0, changed: 0, left: Vec::new() }
+    }
+
+    /// Add rows that the target did not take.
+    pub fn leave(&mut self, rows: i32, reason: &'static str) {
+        if rows != 0 {
+            self.left.push((rows, reason));
+        }
+    }
+}
 
 const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
@@ -48,9 +82,13 @@ fn shared(db: &Connection, from: &str, to: &str, wanted: &[&str]) -> Result<Stri
     Ok(common::columns(db, "main", to, &source)?.join(","))
 }
 
+fn has(db: &Connection, schema: &str, table: &str, wanted: &[&str]) -> Result<bool> {
+    Ok(common::columns(db, schema, table, wanted)?.len() == wanted.len())
+}
+
 /// The value of an `im` row, or an empty text.
 fn info(db: &Connection, schema: &str, table: &str, title: &str) -> Result<String> {
-    if !exists(db, schema, "im")? {
+    if !has(db, schema, "im", &["code", "title", "desc"])? {
         return Ok(String::new());
     }
     let sql = format!("SELECT coalesce(desc,'') FROM {schema}.im WHERE code='{table}' AND title='{title}'");
@@ -61,27 +99,40 @@ fn info(db: &Connection, schema: &str, table: &str, title: &str) -> Result<Strin
 
 /// Take the learned rows and the phrases of the user from `ngram` in the attached database `from`. The
 /// caller owns the transaction.
-pub fn merge_model(db: &Connection, from: &str) -> Result<()> {
-    run(
+pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
+    let mut line = Line::new("ngram", Outcome::Merged);
+    let good = "typeof(context)='text' AND typeof(word)='text'";
+    let rows = || count(db, "SELECT count(*) FROM main.ngram");
+    let before = rows()?;
+    let mut all = changed(
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,userscore)
-            SELECT context,word,min(userscore,1000000) FROM {from}.ngram WHERE userscore>0
-            ON CONFLICT(context,word) DO UPDATE SET userscore=max(userscore,excluded.userscore)"
+            SELECT context,word,min(userscore,1000000) FROM {from}.ngram
+            WHERE typeof(userscore)='integer' AND userscore>0 AND {good}
+            ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore"
         ),
     )?;
     // The phrases of the package follow the phrases of the target.
     let last = count(db, "SELECT coalesce(max(customorder),0) FROM main.ngram WHERE customorder IS NOT NULL")?;
-    run(
+    all += changed(
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,customorder)
             SELECT context,word,{last}+row_number() OVER (ORDER BY customorder,context,word) FROM {from}.ngram AS p
-            WHERE customorder IS NOT NULL AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
+            WHERE typeof(customorder)='integer' AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
                 WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
-    )
+    )?;
+    line.added = rows()? - before;
+    line.changed = all - line.added;
+    let bad = format!(
+        "SELECT count(*) FROM {from}.ngram WHERE typeof(userscore) NOT IN ('integer','null')
+        OR typeof(customorder) NOT IN ('integer','null') OR NOT ({good}) AND (userscore>0 OR customorder IS NOT NULL)"
+    );
+    line.leave(count(db, &bad)?, "wrong-type");
+    Ok(line)
 }
 
 /// The learning of a LIME package: the rows of its model file, or the converted rows of its tables.
@@ -89,89 +140,308 @@ pub struct Learned {
     pub rows: Option<Learning>,
     /// The model file of the package.
     pub model: Option<String>,
+    /// Rows of the tables with a larger score than in the model file, although the converter did not run.
+    pub behind: i32,
 }
 
 impl Learned {
     /// `lime` is the database of the package, and `model` is its learning file.
     pub fn read(lime: &Connection, model: Option<&str>) -> Result<Self> {
-        let mut rows = None;
-        let same = match model {
-            Some(path) => converter::converted(lime, &Connection::open(path, true)?)?,
-            None => false,
-        };
-        if !same {
-            rows = Some(Learning::read(lime)?);
+        let rows = Learning::read(lime)?;
+        if let Some(path) = model {
+            let mut file = Connection::open(path, true)?;
+            if converter::converted(lime, &file)? {
+                // A phrase that the user deleted must not come back, so these rows stay in the tables.
+                let behind = rows.behind(&mut file)?;
+                return Ok(Self { rows: None, model: Some(path.to_string()), behind });
+            }
         }
-        Ok(Self { rows, model: model.map(str::to_string) })
+        Ok(Self { rows: Some(rows), model: model.map(str::to_string), behind: 0 })
     }
 }
 
 /// Merge the tables of the attached database `pack` into `main`. The caller owns the transaction.
-/// `supplied` is the name of an attached database with the supplied `scj` file, if it is known.
-pub fn merge_tables(db: &mut Connection, target: Target, supplied: bool) -> Result<Lines> {
+pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     let mut lines = Vec::new();
+    let dime = target == Target::Dime;
     for table in TABLES {
-        let (from, to) = match (target, table) {
-            // DIME builds its Dayi table from the Windows file and keeps the LIME table next to it.
-            (Target::Dime, "dayi") => ("dayi", LIME_DAYI),
-            (Target::Lime, "dayi") => (LIME_DAYI, "dayi"),
+        let kept = KEPT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let (from, to) = match (target, kept) {
+            (Target::Dime, Some(kept)) => (table, kept),
+            (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
-        let outcome = match merge_table(db, from, to, supplied)? {
-            None if filled(db, "main", to)? => Outcome::Kept,
-            None => continue,
-            Some(outcome) => outcome,
-        };
-        let unused = target == Target::Dime && table != "cj";
-        lines.push((to.to_string(), outcome, if unused { "unused" } else { "" }.to_string()));
+        let copy = merge_copy(db, from, to)?;
+        let mut line = merge_table(db, from, to, dime)?;
+        if kept.is_some() {
+            let second = if dime { take_scores(db, table)? } else { from_dime(db, table, line.is_some() || copy.is_some())? };
+            match (dime, &mut line, second) {
+                // LIME has one table, and both tables of the package go into it.
+                (false, Some(line), Some(second)) => {
+                    line.added += second.added;
+                    line.changed += second.changed;
+                    line.left.extend(second.left);
+                }
+                (false, None, second) => line = second,
+                (_, _, second) => lines.extend(second),
+            }
+        }
+        if line.is_none() && filled(db, "main", to)? {
+            line = Some(Line::new(to, Outcome::Kept));
+        }
+        for mut line in line.into_iter().chain(copy) {
+            line.unused = dime;
+            lines.push(line);
+        }
+        if dime && kept.is_some() && filled(db, "main", table)? && !lines.iter().any(|l| l.table == table) {
+            lines.push(Line::new(table, Outcome::Kept));
+        }
     }
-    // The other Dayi table gives its scores only. A code without a row stays in the LIME table.
-    if learned(db, "dayi", None)? != 0 {
-        if filled(db, "main", "dayi")? {
-            raise(db, "dayi")?;
-        } else if target == Target::Lime {
-            lines.push(("dayi".to_string(), Outcome::Missing, String::new()));
+    for (table, columns) in EXTRA {
+        if let Some(mut line) = merge_extra(db, table, columns)? {
+            line.unused = true;
+            lines.push(line);
         }
     }
     if exists(db, "pack", "related")? {
-        merge_related(db)?;
-        lines.push(("related".to_string(), Outcome::Merged, String::new()));
+        lines.push(merge_related(db)?);
     }
-    merge_use(db, target)?;
-    db.execute(c"DROP TABLE IF EXISTS temp.learned", &[])?;
+    merge_use(db, target, &mut lines)?;
+    if exists(db, "pack", "im")? && !has(db, "pack", "im", &["code", "title", "desc"])? {
+        lines.push(Line::new("im", Outcome::Failed));
+    }
+    unknown_tables(db, &mut lines)?;
+    for name in ["learned", "missing", "old", "base_p", "base_t"] {
+        run(db, &format!("DROP TABLE IF EXISTS temp.{name}"))?;
+    }
     Ok(lines)
 }
 
-/// Return None if the package has no rows for this table.
-fn merge_table(db: &mut Connection, from: &str, to: &str, supplied: bool) -> Result<Option<Outcome>> {
-    // The Windows table never goes to LIME, also not from a package that has it under a wrong name.
-    if !filled(db, "pack", from)? || info(db, "pack", from, "version")?.starts_with(crate::dayi::VERSION_PREFIX) {
-        return Ok(None);
-    }
-    let outcome = if !filled(db, "main", to)? {
-        add_table(db, from, to)?;
-        Outcome::Added
-    } else if from == "scj" {
-        if !supplied || !merge_scj(db)? {
-            return Ok(Some(Outcome::Kept));
+/// The package has a table that this version does not know. Its name does not go into SQL.
+fn unknown_tables(db: &Connection, lines: &mut Lines) -> Result<()> {
+    const OTHER: [&str; 13] = [
+        "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", "lime_score_base", "lime_score_mark",
+        "mapping", "metadata", "ngram", "related", "emoji_user",
+    ];
+    let mut stmt = db.once(c"SELECT name FROM pack.sqlite_master WHERE type='table' ORDER BY name")?;
+    while stmt.next()? {
+        let name = String::from_utf16_lossy(&stmt.text(0)?);
+        let table = name.strip_suffix("_user").unwrap_or(&name);
+        let known = TABLES.contains(&table)
+            || KEPT.iter().any(|k| k.1 == table)
+            || EXTRA.iter().any(|e| e.0 == name)
+            || OTHER.contains(&name.as_str())
+            || ["sqlite_", "emoji_data", "emoji_fts"].iter().any(|start| name.starts_with(start));
+        if !known {
+            lines.push(Line::new(&name.chars().take(64).collect::<String>(), Outcome::Ignored));
         }
-        Outcome::Merged
-    } else {
-        learned(db, from, None)?;
-        raise(db, to)?;
-        add_rows(db, from, to)?;
-        Outcome::Merged
-    };
-    // The old copy of learned rows. Its counts can be old, so a copy in the target has priority.
-    let (from, to) = (format!("{from}_user"), format!("{to}_user"));
-    if exists(db, "pack", &from)? && !exists(db, "main", &to)? {
-        run(db, &format!("CREATE TABLE main.[{to}] AS SELECT * FROM pack.[{from}]"))?;
     }
-    Ok(Some(outcome))
+    Ok(())
 }
 
-/// Copy a complete table with its `im` rows.
-fn add_table(db: &Connection, from: &str, to: &str) -> Result<()> {
+/// The `im` rows show if two tables have the same source.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Same,
+    Different,
+    Unknown,
+}
+
+fn source(db: &Connection, from: &str, to: &str) -> Result<Source> {
+    let mut result = Source::Unknown;
+    // The amount changes when the user adds a row, so it says nothing about the source.
+    for title in ["source", "import", "version", "name"] {
+        let (a, b) = (info(db, "pack", from, title)?, info(db, "main", to, title)?);
+        if a.is_empty() || b.is_empty() {
+            continue;
+        }
+        if a != b {
+            return Ok(Source::Different);
+        }
+        result = Source::Same;
+    }
+    Ok(result)
+}
+
+/// The Windows table never goes to LIME, also not from a package that has it under a wrong name.
+fn windows(db: &Connection, from: &str) -> Result<bool> {
+    Ok(info(db, "pack", from, "version")?.starts_with(crate::dayi::VERSION_PREFIX))
+}
+
+/// Merge a table. `keep` means that the target only keeps it for the other product, so it can take a new
+/// table. Return None if the package has no rows for this table.
+fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<Option<Line>> {
+    if !filled(db, "pack", from)? || windows(db, from)? {
+        return Ok(None);
+    }
+    if !has(db, "pack", from, &["_id", "code", "word"])? {
+        return Ok(Some(Line::new(to, Outcome::Failed)));
+    }
+    let new = scores::find(db, "pack", from, "base_p")?;
+    if !filled(db, "main", to)? {
+        let mut line = Line::new(to, Outcome::Added);
+        line.added = add_table(db, from, to)?;
+        scores::write(db, to, (new == Known::Listed).then_some("base_p"))?;
+        return Ok(Some(line));
+    }
+    let old = scores::find(db, "main", to, "base_t")?;
+    let source = source(db, from, to)?;
+    if keep && source == Source::Different && new != Known::Unknown && old != Known::Unknown {
+        return replace(db, from, to, new, old).map(Some);
+    }
+    let mut line = Line::new(to, Outcome::Merged);
+    // One list is sufficient for two tables from the same file.
+    let shared = source == Source::Same && (new == Known::Listed || old == Known::Listed);
+    if shared {
+        for (a, b) in [("base_t", "base_p"), ("base_p", "base_t")] {
+            run(db, &format!("INSERT OR IGNORE INTO temp.{a} SELECT * FROM temp.{b}"))?;
+        }
+        if old == Known::Listed {
+            run(db, "DELETE FROM temp.base_p")?;
+            run(db, "INSERT INTO temp.base_p SELECT * FROM temp.base_t")?;
+        }
+    }
+    let known = shared || new != Known::Unknown && old != Known::Unknown;
+    let (new, old) = if shared { (Known::Listed, Known::Listed) } else { (new, old) };
+    if known {
+        learned(db, "pack", from, (new == Known::Listed).then_some("base_p"))?;
+        // Only the package changed this row, so its score is right, also if it is lower.
+        let same = new == old && new == Known::Listed && (shared || equal_bases(db)?);
+        line.changed = raise(db, to, same.then_some("base_t"))?;
+    } else {
+        learned(db, "pack", from, None)?;
+        let other = format!(
+            "SELECT count(*) FROM temp.learned AS l WHERE EXISTS(SELECT 1 FROM main.[{to}] AS t WHERE {SAME})
+            AND NOT EXISTS(SELECT 1 FROM main.[{to}] AS t WHERE {SAME} AND t.score IS l.score)"
+        );
+        line.leave(count(db, &other)?, "unknown-scores");
+    }
+    // A row that the target lacks can be a row of the user, also with the score 0. A row of a different
+    // table must not come into a table that somebody uses.
+    let every = source == Source::Same || keep && source == Source::Unknown;
+    line.added = add_rows(db, from, to, every, known)?;
+    if every && keep {
+        add_info(db, from, to)?;
+    }
+    line.leave(missing(db, from, to)?, "other-table");
+    if known && old == Known::Listed {
+        scores::write(db, to, Some("base_t"))?;
+    }
+    Ok(Some(line))
+}
+
+/// Both lists have the same supplied scores.
+fn equal_bases(db: &Connection) -> Result<bool> {
+    let other = "SELECT count(*) FROM temp.base_p AS p JOIN temp.base_t AS t ON t.code=p.code AND t.word=p.word WHERE t.score IS NOT p.score";
+    Ok(count(db, other)? == 0)
+}
+
+/// Take the table of the package. The changed rows of the old table stay.
+fn replace(db: &mut Connection, from: &str, to: &str, new: Known, old: Known) -> Result<Line> {
+    let mut line = Line::new(to, Outcome::Replaced);
+    let columns = common::columns(db, "main", to, &COLUMNS)?.join(",");
+    run(db, "DROP TABLE IF EXISTS temp.old")?;
+    run(db, &format!("CREATE TEMP TABLE old AS SELECT _id,{columns} FROM main.[{to}]"))?;
+    run(db, &format!("DELETE FROM main.[{to}]"))?;
+    line.added = add_table(db, from, to)?;
+    learned(db, "temp", "old", (old == Known::Listed).then_some("base_t"))?;
+    line.changed = raise(db, to, None)?;
+    line.changed += changed(
+        db,
+        &format!(
+            "INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM temp.old WHERE _id IN (SELECT l.row FROM temp.learned AS l
+            WHERE NOT EXISTS(SELECT 1 FROM main.[{to}] AS t WHERE {SAME})) ORDER BY _id"
+        ),
+    )?;
+    let rows = format!("SELECT count(*) FROM (SELECT code,word FROM temp.old EXCEPT SELECT code,word FROM main.[{to}])");
+    line.leave(count(db, &rows)?, "old-table");
+    scores::write(db, to, (new == Known::Listed).then_some("base_p"))?;
+    Ok(line)
+}
+
+/// Merge `<table>_user`. LIME moves the learned rows there when the user deletes a table, so this can be
+/// the only copy.
+fn merge_copy(db: &mut Connection, from: &str, to: &str) -> Result<Option<Line>> {
+    let (from, to) = (format!("{from}_user"), format!("{to}_user"));
+    if !filled(db, "pack", &from)? {
+        return Ok(None);
+    }
+    let needed = ["_id", "code", "word", "score"];
+    let mut line = Line::new(&to, Outcome::Added);
+    if !has(db, "pack", &from, &needed)? || exists(db, "main", &to)? && !has(db, "main", &to, &needed)? {
+        line.outcome = Outcome::Failed;
+        return Ok(Some(line));
+    }
+    if !filled(db, "main", &to)? {
+        let columns = common::columns(db, "pack", &from, &COLUMNS)?.join(",");
+        run(db, &format!("DROP TABLE IF EXISTS main.[{to}]"))?;
+        run(db, &format!("CREATE TABLE main.[{to}] AS SELECT _id,{columns} FROM pack.[{from}]"))?;
+        line.added = count(db, &format!("SELECT count(*) FROM main.[{to}]"))?;
+        number_rows(db, &to)?;
+        return Ok(Some(line));
+    }
+    line.outcome = Outcome::Merged;
+    learned(db, "pack", &from, None)?;
+    line.changed = raise(db, &to, None)?;
+    line.added = add_rows(db, &from, &to, true, true)?;
+    number_rows(db, &to)?;
+    Ok(Some(line))
+}
+
+/// LIME makes these tables without a key, so a new row has no number.
+fn number_rows(db: &Connection, table: &str) -> Result<()> {
+    run(db, &format!("UPDATE main.[{table}] SET _id=rowid+(SELECT coalesce(max(_id),0) FROM main.[{table}]) WHERE _id IS NULL"))
+}
+
+/// DIME fills this table. It takes the learned rows of LIME. The other rows are only in the LIME table.
+fn take_scores(db: &mut Connection, table: &str) -> Result<Option<Line>> {
+    let copy = format!("{table}_user");
+    let from = if filled(db, "pack", table)? { table } else { &copy };
+    if !filled(db, "main", table)? || !filled(db, "pack", from)? || !has(db, "pack", from, &["_id", "code", "word", "score"])? {
+        return Ok(None);
+    }
+    let mut line = Line::new(table, Outcome::Merged);
+    let listed = scores::find(db, "pack", from, "base_p")? == Known::Listed;
+    learned(db, "pack", from, listed.then_some("base_p"))?;
+    line.changed = raise(db, table, None)?;
+    // DIME makes its Dayi table from the Windows file again, so it takes no other row.
+    if table != "dayi" {
+        line.added = add_rows(db, from, table, false, true)?;
+    }
+    line.leave(missing(db, from, table)?, if windows(db, from)? { "windows-table" } else { "only-in-lime-table" });
+    Ok(Some(line))
+}
+
+/// The table that DIME fills gives its learned rows to LIME. `other` means that the package also has the
+/// table of a LIME user, which has priority.
+fn from_dime(db: &mut Connection, table: &str, other: bool) -> Result<Option<Line>> {
+    if !filled(db, "pack", table)? {
+        return Ok(None);
+    }
+    let own = filled(db, "main", table)?;
+    if !own && !other && table != "dayi" {
+        return merge_table(db, table, table, false);
+    }
+    let mut line = Line::new(table, Outcome::Merged);
+    let rows = learned(db, "pack", table, None)?;
+    if own {
+        line.changed = raise(db, table, None)?;
+        if table != "dayi" {
+            line.added = add_rows(db, table, table, false, true)?;
+        }
+    } else {
+        if rows == 0 {
+            return Ok(None);
+        }
+        line.outcome = Outcome::Missing;
+    }
+    let left = if own { missing(db, table, table)? } else { rows };
+    line.leave(left, if table == "dayi" { "windows-table" } else { "other-table" });
+    Ok(Some(line))
+}
+
+/// Copy a complete table with its `im` rows. Return the number of rows.
+fn add_table(db: &Connection, from: &str, to: &str) -> Result<i32> {
     run(
         db,
         &format!(
@@ -180,168 +450,248 @@ fn add_table(db: &Connection, from: &str, to: &str) -> Result<()> {
         ),
     )?;
     let columns = shared(db, from, to, &COLUMNS)?;
-    run(db, &format!("INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM pack.[{from}] ORDER BY _id"))?;
-    if to == LIME_DAYI {
-        db.execute(c"CREATE INDEX IF NOT EXISTS main.lime_dayi_idx_code ON lime_dayi(code)", &[])?;
+    let rows = changed(db, &format!("INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM pack.[{from}] ORDER BY _id"))?;
+    if KEPT.iter().any(|k| k.1 == to) {
+        run(db, &format!("CREATE INDEX IF NOT EXISTS main.{to}_idx_code ON [{to}](code)"))?;
     }
-    if exists(db, "pack", "im")? {
-        // The code of the row is the name of the table.
-        let columns = shared(db, "im", "im", &INFO[1..])?;
+    if has(db, "pack", "im", &["code", "title", "desc"])? {
         run(db, &format!("DELETE FROM main.im WHERE code='{to}'"))?;
-        run(
-            db,
-            &format!(
-                "INSERT INTO main.im(code,{columns}) SELECT '{to}',{columns} FROM pack.im WHERE code='{from}' ORDER BY _id"
-            ),
-        )?;
+        add_info(db, from, to)?;
     }
-    Ok(())
+    Ok(rows)
 }
 
-/// Put the learned rows of a table into `temp.learned`: one row for each code and word, with the largest
-/// score. `supplied` gives an expression for the score of the supplied row. Return the number of rows.
-fn learned(db: &Connection, from: &str, supplied: Option<&str>) -> Result<i32> {
+/// Take the `im` rows of the package. The code of a row is the name of the table.
+fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
+    if !has(db, "pack", "im", &["code", "title", "desc"])? {
+        return Ok(());
+    }
+    let columns = shared(db, "im", "im", &INFO[1..])?;
+    let new = format!("SELECT {columns} FROM pack.im WHERE code='{from}' EXCEPT SELECT {columns} FROM main.im WHERE code='{to}'");
+    if count(db, &format!("SELECT count(*) FROM ({new})"))? == 0 {
+        return Ok(());
+    }
+    run(
+        db,
+        &format!("DELETE FROM main.im AS t WHERE code='{to}' AND EXISTS(SELECT 1 FROM pack.im AS p WHERE p.code='{from}' AND p.title IS t.title)"),
+    )?;
+    run(
+        db,
+        &format!("INSERT INTO main.im(code,{columns}) SELECT '{to}',{columns} FROM pack.im WHERE code='{from}' ORDER BY rowid"),
+    )
+}
+
+/// Keep a table for a later version. All its rows stay, also rows without a word.
+fn merge_extra(db: &Connection, table: &str, columns: &str) -> Result<Option<Line>> {
+    if !filled(db, "pack", table)? {
+        return Ok(None);
+    }
+    let names: Vec<_> = columns.split(", ").filter_map(|c| c.split(' ').next()).collect();
+    if !has(db, "pack", table, &names)? || !has(db, "pack", table, &["_id"])? {
+        return Ok(Some(Line::new(table, Outcome::Failed)));
+    }
+    run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}(_id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"))?;
+    if !has(db, "main", table, &names)? {
+        return Ok(Some(Line::new(table, Outcome::Failed)));
+    }
+    let names = names.join(",");
+    let mut line = Line::new(table, Outcome::Merged);
+    if filled(db, "main", table)? {
+        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{table} EXCEPT SELECT {names} FROM main.{table})");
+        line.leave(count(db, &rows)?, "other-table");
+    } else {
+        line.outcome = Outcome::Added;
+        line.added = changed(db, &format!("INSERT INTO main.{table}({names}) SELECT {names} FROM pack.{table} ORDER BY _id"))?;
+        add_info(db, table, table)?;
+    }
+    Ok(Some(line))
+}
+
+/// Put the changed rows of a table into `temp.learned`: one row for each code and word, with the largest
+/// score. Without `base`, each supplied score is 0. Return the number of rows.
+fn learned(db: &Connection, schema: &str, from: &str, base: Option<&str>) -> Result<i32> {
     db.execute(c"DROP TABLE IF EXISTS temp.learned", &[])?;
     db.execute(
         c"CREATE TEMP TABLE learned(code, word, score INTEGER, row INTEGER, PRIMARY KEY(code,word)) WITHOUT ROWID",
         &[],
     )?;
-    if common::columns(db, "pack", from, &["code", "word", "score"])?.len() < 3 {
+    if !has(db, schema, from, &["code", "word", "score"])? {
         return Ok(0);
     }
-    let rule = supplied.map_or("score>0".to_string(), |s| format!("score IS NOT {s}"));
-    run(
+    let rule = base.map_or("score>0".to_string(), |base| format!("score IS NOT {}", scores::of(base, "p")));
+    changed(
         db,
         &format!(
-            "INSERT INTO temp.learned SELECT code,word,max(score),_id FROM pack.[{from}] AS p
-            WHERE typeof(score)='integer' AND code IS NOT NULL AND word<>'' AND {rule} GROUP BY code,word"
+            "INSERT INTO temp.learned SELECT code,word,score,_id FROM (
+                SELECT code,word,max(coalesce(score,0)) AS score,_id FROM {schema}.[{from}]
+                WHERE typeof(score) IN ('integer','null') AND typeof(code)='text' AND typeof(word)='text' AND word<>''
+                GROUP BY code,word) AS p WHERE {rule}"
         ),
-    )?;
-    count(db, "SELECT count(*) FROM temp.learned")
+    )
 }
 
 const SAME: &str = "l.code=t.code AND l.word=t.word";
 
-fn raise(db: &Connection, to: &str) -> Result<()> {
-    run(
+/// Take the scores of `temp.learned`. The larger value counts. With `base`, a row that only the package
+/// changed takes the score of the package. Return the number of changed rows.
+fn raise(db: &Connection, to: &str, base: Option<&str>) -> Result<i32> {
+    let larger = "max(l.score,coalesce(t.score,0))";
+    let score = match base {
+        Some(base) => format!("CASE WHEN coalesce(t.score,0) IS {} THEN l.score ELSE {larger} END", scores::of(base, "t")),
+        None => larger.to_string(),
+    };
+    changed(
         db,
         &format!(
-            "UPDATE main.[{to}] AS t SET score=(SELECT l.score FROM temp.learned AS l WHERE {SAME})
-            WHERE EXISTS(SELECT 1 FROM temp.learned AS l WHERE {SAME} AND l.score>coalesce(t.score,0))"
+            "UPDATE main.[{to}] AS t SET score=(SELECT {score} FROM temp.learned AS l WHERE {SAME})
+            WHERE EXISTS(SELECT 1 FROM temp.learned AS l WHERE {SAME} AND {score} IS NOT coalesce(t.score,0))"
         ),
     )
 }
 
-/// Add the learned rows without a row in the target. They are rows of the user.
-fn add_rows(db: &Connection, from: &str, to: &str) -> Result<()> {
-    let columns = shared(db, from, to, &COLUMNS)?;
-    run(
-        db,
-        &format!(
-            "INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM pack.[{from}] WHERE _id IN (
-            SELECT l.row FROM temp.learned AS l WHERE NOT EXISTS(SELECT 1 FROM main.[{to}] AS t WHERE {SAME})) ORDER BY _id"
-        ),
-    )
+/// Find the pairs of code and word that the target does not have. NULL is equal to NULL here.
+fn find_missing(db: &Connection, from: &str, to: &str) -> Result<()> {
+    run(db, "DROP TABLE IF EXISTS temp.missing")?;
+    run(db, &format!("CREATE TEMP TABLE missing AS SELECT code,word FROM pack.[{from}] EXCEPT SELECT code,word FROM main.[{to}]"))?;
+    run(db, "CREATE INDEX temp.missing_pair ON missing(code,word)")
 }
 
-/// All rows of `scj` have supplied scores, and a pick can lower other rows. Thus only a difference from the
-/// supplied file is learning. Return false if the three versions are not the same.
-fn merge_scj(db: &Connection) -> Result<bool> {
-    let table = if filled(db, "supplied", "scj")? { "scj" } else { "custom" };
-    let version = info(db, "supplied", "scj", "version")?;
-    let same = |schema: &str| -> Result<bool> { Ok(info(db, schema, "scj", "version")? == version) };
-    if version.is_empty() || !filled(db, "supplied", table)? || !same("main")? || !same("pack")? {
-        return Ok(false);
+/// The number of rows that the target does not have.
+fn missing(db: &Connection, from: &str, to: &str) -> Result<i32> {
+    count(db, &format!("SELECT count(*) FROM (SELECT code,word FROM pack.[{from}] EXCEPT SELECT code,word FROM main.[{to}])"))
+}
+
+/// Add the rows that the target does not have: all of them, or only the changed rows.
+fn add_rows(db: &Connection, from: &str, to: &str, every: bool, known: bool) -> Result<i32> {
+    if !every && !known {
+        return Ok(0);
     }
-    db.execute(c"DROP TABLE IF EXISTS temp.original", &[])?;
-    db.execute(
-        c"CREATE TEMP TABLE original(code, word, score INTEGER, PRIMARY KEY(code,word)) WITHOUT ROWID",
-        &[],
-    )?;
-    run(
+    find_missing(db, from, to)?;
+    let columns = shared(db, from, to, &COLUMNS)?;
+    let rule = if every { "" } else { "AND p._id IN (SELECT row FROM temp.learned)" };
+    changed(
         db,
         &format!(
-            "INSERT INTO temp.original SELECT code,word,max(score) FROM supplied.[{table}]
-            WHERE code IS NOT NULL AND word IS NOT NULL GROUP BY code,word"
+            "INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM pack.[{from}] AS p
+            WHERE EXISTS(SELECT 1 FROM temp.missing AS m WHERE m.code IS p.code AND m.word IS p.word) {rule} ORDER BY _id"
         ),
-    )?;
-    let original =
-        |row: &str| format!("(SELECT o.score FROM temp.original AS o WHERE o.code={row}.code AND o.word={row}.word)");
-    learned(db, "scj", Some(&original("p")))?;
-    let original = original("t");
-    run(
-        db,
-        &format!(
-            "UPDATE main.scj AS t SET score=(SELECT CASE WHEN t.score IS {original} THEN l.score
-                ELSE max(l.score,coalesce(t.score,0)) END FROM temp.learned AS l WHERE {SAME})
-            WHERE EXISTS(SELECT 1 FROM temp.learned AS l WHERE {SAME})"
-        ),
-    )?;
-    add_rows(db, "scj", "scj")?;
-    db.execute(c"DROP TABLE temp.original", &[])?;
-    Ok(true)
+    )
 }
 
 /// Merge the pairs. A supplied pair of LIME without a score stays out, also if the user changed its
 /// `basescore`, because the supplied values of LIME are not known.
-fn merge_related(db: &Connection) -> Result<()> {
-    if common::columns(db, "pack", "related", &["pword", "cword", "score", "basescore"])?.len() < 4 {
-        return Ok(());
-    }
+fn merge_related(db: &Connection) -> Result<Line> {
+    let mut line = Line::new("related", Outcome::Merged);
+    let Some([score, base]) = common::pair_scores(db, "pack")?.filter(|_| has(db, "pack", "related", &["_id"]) == Ok(true)) else {
+        line.outcome = Outcome::Failed;
+        return Ok(line);
+    };
     db.execute(c"DROP TABLE IF EXISTS temp.pairs", &[])?;
     db.execute(
         c"CREATE TEMP TABLE pairs(pword, cword, score INTEGER, base INTEGER, row INTEGER, PRIMARY KEY(pword,cword)) WITHOUT ROWID",
         &[],
     )?;
-    // The row with the largest score also gives `basescore`.
-    db.execute(
-        c"INSERT INTO temp.pairs SELECT pword,cword,max(score),basescore,max(_id) FROM (
-            SELECT pword,cword,CASE WHEN typeof(score)='integer' THEN max(score,0) ELSE 0 END AS score,basescore,_id
-            FROM pack.related WHERE pword<>'' AND cword<>'') GROUP BY pword,cword",
-        &[],
+    // The row with the largest score gives `basescore`. The largest number shows if the user has the pair.
+    let good = "typeof(pword)='text' AND typeof(cword)='text' AND pword<>'' AND cword<>''";
+    run(
+        db,
+        &format!(
+            "INSERT INTO temp.pairs SELECT pword,cword,score,base,last FROM (
+                SELECT pword,cword,score,base,max(_id) OVER (PARTITION BY pword,cword) AS last,
+                    row_number() OVER (PARTITION BY pword,cword ORDER BY score DESC,base DESC,_id) AS place
+                FROM (SELECT pword,cword,_id,CASE WHEN typeof({score})='integer' THEN max({score},0) ELSE 0 END AS score,
+                    CASE WHEN typeof({base})='integer' THEN {base} ELSE 0 END AS base FROM pack.related WHERE {good}))
+            WHERE place=1"
+        ),
     )?;
-    db.execute(
-        c"UPDATE main.related AS t SET score=(SELECT p.score FROM temp.pairs AS p WHERE p.pword=t.pword AND p.cword=t.cword)
-        WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE p.pword=t.pword AND p.cword=t.cword AND p.score>coalesce(t.score,0))",
-        &[],
+    let left = format!("SELECT count(*) FROM pack.related WHERE NOT ({good}) AND {score}>0 OR typeof({score}) NOT IN ('integer','null')");
+    line.leave(count(db, &left)?, "wrong-type");
+    const PAIR: &str = "p.pword=t.pword AND p.cword=t.cword";
+    line.changed = changed(
+        db,
+        &format!(
+            "UPDATE main.related AS t SET score=(SELECT p.score FROM temp.pairs AS p WHERE {PAIR})
+            WHERE EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.score>coalesce(t.score,0))"
+        ),
+    )?;
+    // The supplied rows are the first ones. LIME changes `basescore` for a pair of the user, not `score`.
+    let last = common::related_rows(db, "pack")?.unwrap_or(OLD_PAIRS);
+    let own = common::related_rows(db, "main")?.unwrap_or(OLD_PAIRS);
+    line.changed += changed(
+        db,
+        &format!(
+            "UPDATE main.related AS t SET basescore=(SELECT p.base FROM temp.pairs AS p WHERE {PAIR}) WHERE t._id>{own}
+            AND EXISTS(SELECT 1 FROM temp.pairs AS p WHERE {PAIR} AND p.row>{last} AND p.base>coalesce(t.basescore,0))"
+        ),
     )?;
     db.execute(
         c"DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.related AS t WHERE t.pword=pairs.pword AND t.cword=pairs.cword)",
         &[],
     )?;
-    // The supplied rows are the first ones. LIME changes `basescore` for a pair of the user, not `score`.
-    let last = common::related_rows(db, "pack")?.unwrap_or(OLD_PAIRS);
-    run(
+    line.added = changed(
         db,
         &format!(
-            "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,coalesce(base,0)
+            "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base
             FROM temp.pairs WHERE score>0 OR row>{last} ORDER BY row"
         ),
     )?;
-    db.execute(c"DROP TABLE temp.pairs", &[])
+    line.leave(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
+    db.execute(c"DROP TABLE temp.pairs", &[])?;
+    Ok(line)
 }
 
 /// Merge the use of English words and emoji.
-fn merge_use(db: &Connection, target: Target) -> Result<()> {
-    if exists(db, "pack", "dictionary")? && exists(db, "main", "dictionary")? {
-        db.execute(
-            c"INSERT INTO main.dictionary(word,basescore,score) SELECT word,basescore,score FROM pack.dictionary
-            WHERE score>0 AND word<>'' ON CONFLICT(word) DO UPDATE SET score=max(score,excluded.score)",
-            &[],
-        )?;
-    }
-    if exists(db, "pack", "emoji_user")? && exists(db, "main", "emoji_user")? {
-        // LIME shows the use only for an emoji that it has. DIME has no emoji and keeps the rows for LIME.
-        let known = if target == Target::Lime { "AND value IN (SELECT value FROM main.emoji_data)" } else { "" };
-        run(
-            db,
-            &format!(
-                "INSERT INTO main.emoji_user(value,last_used,use_count) SELECT value,last_used,use_count FROM pack.emoji_user
-                WHERE use_count>0 AND value<>'' {known} ON CONFLICT(value) DO UPDATE SET
-                last_used=nullif(max(coalesce(last_used,0),coalesce(excluded.last_used,0)),0),
-                use_count=max(use_count,excluded.use_count)"
+fn merge_use(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
+    // LIME shows the use only for an emoji that it has. DIME has no emoji and keeps the rows for LIME.
+    let known = if target == Target::Lime { "value IN (SELECT value FROM main.emoji_data)" } else { "1" };
+    let word = "typeof(word)='text' AND word<>'' AND typeof(score)='integer' AND score>0";
+    let emoji = "typeof(value)='text' AND value<>'' AND typeof(use_count)='integer' AND use_count>0";
+    let time = |name: &str| format!("CASE WHEN typeof({name})='integer' THEN {name} END");
+    let time = [time("last_used"), time("excluded.last_used")];
+    for (table, columns, rule, used, sql) in [
+        (
+            "dictionary",
+            ["word", "basescore", "score"],
+            word.to_string(),
+            "score",
+            "INSERT INTO main.dictionary(word,basescore,score)
+            SELECT word,CASE WHEN typeof(basescore)='integer' THEN basescore ELSE 0 END,score FROM pack.dictionary WHERE {rule}
+            ON CONFLICT(word) DO UPDATE SET score=excluded.score WHERE excluded.score>score"
+                .to_string(),
+        ),
+        (
+            "emoji_user",
+            ["value", "last_used", "use_count"],
+            format!("{emoji} AND {known}"),
+            "use_count",
+            format!(
+                "INSERT INTO main.emoji_user(value,last_used,use_count) SELECT value,{0},use_count FROM pack.emoji_user WHERE {{rule}}
+                ON CONFLICT(value) DO UPDATE SET last_used=nullif(max(coalesce(last_used,0),coalesce({1},0)),0),
+                use_count=max(use_count,excluded.use_count)
+                WHERE excluded.use_count>use_count OR coalesce({1},0)>coalesce(last_used,0)",
+                time[0], time[1]
             ),
-        )?;
+        ),
+    ] {
+        if !filled(db, "pack", table)? {
+            continue;
+        }
+        let mut line = Line::new(table, Outcome::Merged);
+        if !has(db, "pack", table, &columns)? || !has(db, "main", table, &columns)? {
+            line.outcome = Outcome::Failed;
+            lines.push(line);
+            continue;
+        }
+        let rows = || count(db, &format!("SELECT count(*) FROM main.{table}"));
+        let before = rows()?;
+        let all = changed(db, &sql.replace("{rule}", &rule))?;
+        line.added = rows()? - before;
+        line.changed = all - line.added;
+        let left = format!("SELECT count(*) FROM pack.{table} WHERE {used} IS NOT NULL AND {used}<>0 AND NOT ({rule})");
+        line.leave(count(db, &left)?, "not-usable");
+        if count(db, &format!("SELECT count(*) FROM pack.{table} WHERE {used}<>0"))? != 0 {
+            lines.push(line);
+        }
     }
     Ok(())
 }
@@ -349,27 +699,28 @@ fn merge_use(db: &Connection, target: Target) -> Result<()> {
 /// Merge a DIME package into the two files of LIME. A stop between the files repeats the work, and the
 /// larger value makes that safe. `pack` is the checked database of the package.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn merge_into_lime(lime: &mut Connection, model: &mut Connection, pack: &str, scj: Option<&str>) -> Result<Lines> {
-    attach(model, "pack", pack)?;
-    model.write(|db| merge_model(db, "pack"))?;
+pub fn merge_into_lime(lime: &mut Connection, model: &mut Connection, pack: &str) -> Result<Lines> {
+    let first = with_package(model, pack, |db| merge_model(db, "pack"))?;
     #[cfg(test)]
     tests::step("model");
-    attach(lime, "pack", pack)?;
-    if let Some(path) = scj {
-        attach(lime, "supplied", path)?;
-    }
-    let mut lines = Vec::new();
-    lime.write(|db| {
-        lines = merge_tables(db, Target::Lime, scj.is_some())?;
-        Ok(())
-    })?;
-    // A failure leaves the names attached until the host closes the connection.
-    model.execute(c"DETACH DATABASE pack", &[])?;
-    lime.execute(c"DETACH DATABASE pack", &[])?;
-    if scj.is_some() {
-        lime.execute(c"DETACH DATABASE supplied", &[])?;
-    }
+    let mut lines = vec![first];
+    lines.extend(with_package(lime, pack, |db| merge_tables(db, Target::Lime))?);
     Ok(lines)
+}
+
+/// Run one transaction with the attached package. The package is not attached after it, also after an error.
+fn with_package<T>(db: &mut Connection, pack: &str, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    attach(db, "pack", pack)?;
+    let mut value = None;
+    let result = db.write(|db| {
+        value = Some(work(db)?);
+        Ok(())
+    });
+    let detached = db.execute(c"DETACH DATABASE pack", &[]);
+    result?;
+    detached?;
+    value.ok_or(1)
 }
 
 #[cfg(test)]

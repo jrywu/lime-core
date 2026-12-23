@@ -45,9 +45,9 @@ class Seed(unittest.TestCase):
     def write(self, name, *lines):
         (self.folder / name).write_bytes(('\n'.join(lines) + '\n').encode())
 
-    def build(self, name='out.db', **options):
+    def build(self, name='out.db', number=1, **options):
         path = self.folder / name
-        seed.build(path, self.folder / 'model.db', self.folder / 'lime.db', self.folder, '2026-12-23', **options)
+        seed.build(path, self.folder / 'model.db', self.folder / 'lime.db', self.folder, '2026-12-23', number, **options)
         return path
 
     def rows(self, path, sql):
@@ -59,7 +59,7 @@ class Seed(unittest.TestCase):
         path = self.build(related=self.folder / 'related.tsv')
         rows = lambda sql: self.rows(path, sql)
         self.assertEqual(rows('PRAGMA user_version'), [(105,)])
-        self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_schema', '3'), ('related_rows', '2')])
+        self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_data', '1'), ('ngram_schema', '3'), ('related_rows', '2')])
         self.assertEqual(rows('SELECT * FROM ngram'), [('', '天氣', -2.0, 0, None)])
         self.assertEqual(rows('SELECT code,code3r,word,related,score,basescore FROM cj ORDER BY _id'),
                          [('a', None, '日', None, 0, 900), ('ab', None, '明', None, 0, 7), ('ab', None, '𠀀', None, 0, 0)])
@@ -85,6 +85,21 @@ class Seed(unittest.TestCase):
             self.build(**options)
         self.assertFalse((self.folder / 'out.db').exists())
         self.assertFalse((self.folder / 'out.db.tmp').exists())
+
+    def test_number_of_the_model_rows(self):
+        self.refuse(number=0)
+        last = self.build('last.db', number=4)
+        self.build(number=4, previous=last)
+        (self.folder / 'out.db').unlink()
+        self.refuse(number=5, previous=last)
+        self.run_sql('model.db', "UPDATE ngram SET basescore=-3")
+        self.refuse(number=4, previous=last)
+        self.build(number=5, previous=last)
+        (self.folder / 'out.db').unlink()
+        self.run_sql('model.db', "UPDATE ngram SET basescore=-2")
+        self.refuse(number=4, previous=last, related=self.folder / 'related.tsv')
+        # The trial version has no table related and no number.
+        self.build(number=1, previous=self.folder / 'model.db')
 
     def test_refused_models(self):
         for sql in ("INSERT INTO ngram VALUES('','我的詞',NULL,1,NULL)", 'CREATE TABLE dayi(x)', 'PRAGMA user_version=2'):

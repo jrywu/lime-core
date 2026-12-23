@@ -32,10 +32,14 @@ fn read(file: &Path) -> (Manifest, String) {
 fn a_package_of_the_common_database() {
     let first = upgraded(&[("天氣", 40)]);
     sql(&first.path("data/lime.db"), "UPDATE cj SET score=6 WHERE word='冐'");
+    // The upgraded profile still has the old model rows.
+    assert_eq!(common::ngram_data(&open(&first.path("data/lime.db"))), Ok(0));
+    sql(&first.path("data/lime.db"), "UPDATE metadata SET value='7' WHERE key='ngram_data'");
     let file = first.path("one.limedb");
     first.backup(&file).0.unwrap();
     let (manifest, text) = read(&file);
     assert_eq!((manifest.schema.as_str(), manifest.schema_version, manifest.ngram_schema), ("common", 105, 3));
+    assert_eq!(manifest.ngram_data, 7);
     assert_eq!(manifest.database, "databases/dime.sqlite");
     let names: Vec<_> = manifest.tables.iter().map(|t| (t.name.as_str(), t.rows, t.version.as_str())).collect();
     assert_eq!(names, [("cj", 3, "cj-1"), ("dayi", 2, ""), ("related", 2, "")]);
@@ -47,6 +51,7 @@ fn a_package_of_the_common_database() {
     let live = open(&second.path("data/lime.db"));
     assert_eq!(rows(&live, "SELECT score FROM cj WHERE word='冐'"), ["6"]);
     assert!(common::is_common(&live).unwrap());
+    assert_eq!(common::ngram_data(&live), Ok(7));
     // The safety backup has the same format.
     let safety = second.path("data/Backup").join(&names_of(&second)[0]);
     second.restore(&safety).0.unwrap();
