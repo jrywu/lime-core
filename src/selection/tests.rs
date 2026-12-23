@@ -664,7 +664,8 @@ impl Readings {
         graph.build(&mut self.model, &[], &units, true).unwrap();
         self.model.end().unwrap();
         let mut result: Vec<_> = units.iter().map(|u| u.selected as usize).collect();
-        for choice in graph.choices() {
+        // The session does not change a unit that the user selected.
+        for choice in graph.choices().iter().filter(|c| !units[c.position].locked) {
             result[choice.position] = choice.selected as usize;
         }
         let text = result.iter().zip(&words).map(|(&i, words)| String::from_utf16(&words[i]).unwrap()).collect();
@@ -695,8 +696,11 @@ fn a_phrase_with_a_rare_reading_gets_the_deductions_of_its_characters() {
     assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
     let (text, scores) = db.read("wji 2u4", true, None, "他的");
     assert_eq!(text, "拖地");
-    // The phrase 他的 gets both shares.
-    assert!((f64::from_bits(scores[0]) - (-4.35 - 0.92 - 1.18)).abs() < 1e-9);
+    // The phrase 他的 gets both shares. Both are below 1/3, so they count two times.
+    assert!((f64::from_bits(scores[0]) - (-4.35 - 2.0 * (0.92 + 1.18))).abs() < 1e-9);
+    // A more common reading counts one time.
+    let scores = db.read("d04 2k7", true, None, "看的").1;
+    assert!(scores.iter().any(|&s| (f64::from_bits(s) - (-5.03 - 0.08 - 0.33)).abs() < 1e-9));
     // The pair 他 and 的 gets the shares too. Without the phrase, only the pair can give 他的.
     db.insert("", "他的", "NULL", 0, "NULL");
     assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
@@ -721,9 +725,10 @@ fn a_reading_row_gives_a_phrase_with_a_second_reading() {
 
 #[test]
 fn choices_of_the_user_have_no_deduction_for_a_rare_reading() {
-    // A pair that the user taught, an imported phrase, a learned phrase, and a phrase that the user added for these keys.
+    // A pair that the user taught, an imported phrase, a learned phrase that has no supplied score, and a phrase that
+    // the user added for these keys.
     for (context, word, base, uses, order) in [
-        ("他", "的", "-0.82", 1, "NULL"), ("", "他的", "-4.35", 0, "2"), ("", "他的", "-4.35", 1, "NULL"), ("@wji 2u4", "他的", "NULL", 0, "-1"),
+        ("他", "的", "-0.82", 1, "NULL"), ("", "他的", "-4.35", 0, "2"), ("", "他的", "NULL", 1, "NULL"), ("@wji 2u4", "他的", "NULL", 0, "-1"),
     ] {
         let mut db = Readings::new();
         assert_eq!(db.best("wji 2u4"), "拖地");
@@ -738,8 +743,66 @@ fn choices_of_the_user_have_no_deduction_for_a_rare_reading() {
     let mut db = Readings::new();
     let (text, scores) = db.read("wji 2u4", true, Some((0, "他")), "他的");
     assert_eq!(text, "他的");
-    assert!((f64::from_bits(scores[0]) - (-4.35 - 1.18)).abs() < 1e-9);
+    assert!((f64::from_bits(scores[0]) - (-4.35 - 2.0 * 1.18)).abs() < 1e-9);
     assert_eq!(db.read("wji 2u4", true, Some((1, "的")), "").0, "他的");
+}
+
+#[test]
+fn a_selection_with_the_usual_keys_does_not_change_a_rare_reading() {
+    let mut db = Readings::new();
+    // One selection of 他的 writes the shared row and the row with the keys.
+    db.insert("", "他的", "-4.35", 1, "NULL");
+    db.insert("@w8 2k7", "他的", "-4.35", 1, "NULL");
+    assert_eq!(db.best("w8 2k7"), "他的");
+    assert_eq!(db.best("wji 2u4"), "拖地");
+    // The other input methods use the shared row.
+    assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
+    // A selection with the rare keys stays.
+    db.insert("@wji 2u4", "他的", "NULL", 1, "NULL");
+    assert_eq!(db.best("wji 2u4"), "他的");
+    // The list of readings has 看得 for these keys, so the shared row counts. 得 is rare there.
+    let mut db = Readings::new();
+    assert_eq!(db.best("d04 2k7"), "看的");
+    db.insert("", "看得", "-5.15", 1, "NULL");
+    assert_eq!(db.best("d04 2k7"), "看得");
+    assert_eq!(db.menu("d04 2k7")[0], "看得");
+    // The same rule for a character. 的 keeps its use for ㄉㄜ˙.
+    let mut db = Readings::new();
+    let before = [db.read("2u4", true, None, "的").1, db.read("2k7", true, None, "的").1];
+    // The model keeps the row of a character, so the change needs a new model.
+    db = Readings::new();
+    db.insert("", "的", "-1.26", 1, "NULL");
+    assert_eq!(db.read("2u4", true, None, "的").1, before[0]);
+    assert_ne!(db.read("2k7", true, None, "的").1, before[1]);
+}
+
+#[test]
+fn an_untaught_pair_does_not_hide_a_taught_pair() {
+    let mut db = Readings::new();
+    // Before the deduction, the pair 重 and 的 has the better score.
+    db.insert("重", "的", "-0.1", 0, "NULL");
+    assert_eq!(db.read("tj/6 2u4", false, None, "").0, "重的");
+    db.insert("蟲", "的", "NULL", 1, "NULL");
+    assert_eq!(db.best("tj/6 2u4"), "蟲的");
+}
+
+#[test]
+fn a_phrase_of_the_user_keeps_its_place_in_the_menu() {
+    // An imported phrase and a learned phrase. The listed word 重慶 has the bonus of the list of readings.
+    for (base, uses, order) in [("-4.5", 0, "2"), ("-6", 1, "NULL")] {
+        let mut db = Readings::new();
+        db.insert("", "蟲慶", base, 0, "NULL");
+        assert_eq!(db.menu("tj/6 fu/4")[..2], ["重慶", "蟲慶"]);
+        db.insert("", "蟲慶", base, uses, order);
+        assert_eq!(db.menu("tj/6 fu/4")[..2], ["蟲慶", "重慶"]);
+        // The rule is only for the menu.
+        assert_eq!(db.best("tj/6 fu/4"), "重慶");
+    }
+    // The rows with the keys have no second bonus: a phrase that the user added and sent stays after a selected one.
+    let mut db = Readings::new();
+    db.insert("@tj/6 fu/4", "蟲慶", "NULL", 1, "-1");
+    db.insert("@tj/6 fu/4", "重慶", "NULL", 2, "NULL");
+    assert_eq!(db.menu("tj/6 fu/4")[..2], ["重慶", "蟲慶"]);
 }
 
 /// 300 random profiles with 6 selections each, half of them with added phrases of the trial version. The number is
