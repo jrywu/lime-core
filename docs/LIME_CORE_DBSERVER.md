@@ -249,7 +249,7 @@ The shipped `lime.db` has 4,114,432 bytes and `user_version` 105. Only `related`
 | `metadata` | Absent | 1 | `model`, `ngram_schema` | lime-core |
 | `related` | 64,326 | No | New rows from the language model | Seed. LIME learns into it. DIME does not use it. |
 | `keyboard` | 22 | No | 22 | Seed. DIME does not use it. |
-| `cj` | 0 | No | 115,985 rows of Cangjie3-Plus | Seed in DIME. The set for LIME is open, see section 13. |
+| `cj` | 0 | No | 116,122 rows of Cangjie3-Plus | Seed in DIME. The set for LIME is open, see section 13. |
 | `dayi` | 0 | On the PC only | **Always 0** | DIME, from the Windows file of the user |
 | `im` | 0 | With `dayi` only | Rows for `cj` only | The import of each table |
 | `cj5` | 0 | No | 0. The seed builder can fill it with Cangjie5. | LIME downloads. In DIME, only a restore fills it. |
@@ -294,7 +294,7 @@ All rows that are made from the model have the same license CC BY-SA 4.0. This a
 
 - The seed increases by 1.6 MB. Each MSI increases by about 0.9 MB, or about 1.4 MB with a `cj` table.
 - `DIME-Universal.exe` contains two MSI files. It increases by about 1.8 MB, or about 2.9 MB with `cj`. The last trial file has 22.2 MB.
-- The measured common seed contains the old `related` rows. The new rows change these numbers.
+- The table above contains the old `related` rows. **The complete seed with the new rows of `related` and `cj` has 21,794,816 bytes, and 7,040,855 bytes with LZX:21** (measured with `scripts/build_common_seed.py`). Each MSI thus increases by about 2.2 MB.
 - These are estimates from `makecab`. No MSI was built. The `cj` row used the present LIME table only for its size. A table with extended characters is larger.
 
 ### 7.4 `user_version`, schema names, and the upgrade
@@ -446,7 +446,7 @@ The rules use names, codes, and words. They never use `_id`.
 - **Larger value, never the sum.** A second restore of the same package then changes nothing.
 - **`scj` has supplied scores.** All 77,295 rows have one (measured). A pick on Android can also make the score of other rows lower (read by LIME). The larger value is thus not always the learned value.
 - **`<table>_user`** is an old copy of learned records from a table change. Its counts can be old, and it can contain phrases that the user deleted later.
-- **Pairs of the user with `score` 0:** the edit page of Android writes the number of the user into `basescore` (read by LIME). A pair with `score` 0 is a pair of the user if the supplied `related` rows of the source do not contain it. If these rows are unknown, add no such pair and give their number in the report.
+- **Pairs of the user with `score` 0:** the edit page of Android writes the number of the user into `basescore` (read by LIME). The supplied pairs have the first numbers in `_id`: 1 to 64,326 in each released LIME. A later pair with `score` 0 is thus a pair of the user. The key `related_rows` gives this number for new files, in `metadata` or in the table `lime_core`. A supplied pair with a changed `basescore` stays out, because it looks like a supplied pair.
 - **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
 - **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
 - **Generation:** a merge does not change it, because existing learning stays valid. In DIME, SQLite reports the change to the caches through `data_version`. LIME on iOS must publish a new snapshot and increase the revision of the table. LIME on Android must clear its Java caches.
@@ -535,7 +535,7 @@ The signs have these meanings in `ngram`: `@` a reading, `~` a supplementary tra
 
 ### 9.3 Mark and repeated runs
 
-Each conversion has one random **identity**. LIME stores it in both files: in `metadata` of `learning.db` with the key `lime_learning`, and in a small table of `lime.db`. The converter runs if the identity is missing in one file or different in the two files.
+Each conversion has one random **identity**. LIME stores it in both files: in `metadata` of `learning.db` with the key `lime_learning`, and with the same key in the small table `lime_core(key, value)` of `lime.db`. The converter runs if the identity is missing in one file or different in the two files.
 
 The order in LIME is:
 
@@ -570,7 +570,7 @@ The identity never comes from the content. LIME continues to raise scores in the
 | 5,000 phrases and 2,000 pairs in a database of 19.9 MB | 132 ms, all counts correct |
 | 20,000 phrases and 8,000 pairs in a database of 21.5 MB | 210 ms, all counts correct |
 
-All rows are measured. **All learning in these tests was generated. No real learned data of a LIME user was tested.** The script is a prototype of the rules. The Rust code needs the same cases, a stop at each step, and the same input on Windows, Android, and iOS.
+All rows are measured. **All learning in these tests was generated. No real learned data of a LIME user was tested.** The script is a prototype of the rules. The Rust code passes the same cases on Windows, also with 30 supplied packages and with a stop between the two files. Android and iOS are not tested.
 
 ### 9.5 Single characters
 
@@ -680,6 +680,17 @@ LIME asks that DIME also raises `score` in the table when the user picks a chara
 
 Backup and restore from DIME to DIME, the generation number, and the maintenance lock exist in `main`. The page in `DIMESettings` and the commands exist on the DIME branch.
 
+The branch `jrywu/common-db` has the seed builder, the upgrade, the converter, package format 2, and the merge in both directions. These are the steps 1, 3, 4, and 5 for lime-core. The DIME parts of these steps are open. A LIME backup of 29 MB with generated learning took 1.6 to 3.0 seconds to restore, with its safety backup (measured). The longest read of another connection was 116 ms.
+
+DIME must do this work:
+
+- Accept a seed with the number 105 in the C++ model.
+- Call `lime_model_upgrade` from a worker.
+- Show the lines with `Part::Rows` in the restore report.
+- Build the installed `lime.db` with `scripts/build_common_seed.py`, and add the notices.
+
+LIME must call the converter and the merge through bindings for Java and Swift. These bindings do not exist.
+
 ### 12.2 Next steps
 
 The line counts are estimates without tests.
@@ -730,8 +741,7 @@ Additional tests for the common database:
 
 - Real learned data of a LIME or DIME user, and the effect of LIME counts on 智慧選字
 - Windows 10, Android, and iOS
-- The Rust code for the upgrade, the merge, and the converter. It does not exist yet.
-- The live upgrade and a large merge while applications type
+- The Rust code with the real `DIME.dll` and with real applications
 - An MSI with the common seed
 - A package exchange between real versions of DIME and LIME
 
