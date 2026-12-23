@@ -226,7 +226,19 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool)
 /// Find a damaged supplied file before the first change. This check does not find a wrong character or score.
 fn check_seed(db: &mut Connection) -> Result<()> {
     let mut stmt = db.query(c"PRAGMA seed.integrity_check(1)", &[])?;
-    if stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "ok" { Ok(()) } else { Err(11) }
+    let good = stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "ok";
+    drop(stmt);
+    if good { check_order(db, "seed") } else { Err(11) }
+}
+
+/// The integrity check of SQLite 3.39 and earlier does not find a wrong order of the keys in `ngram`. The renewal reads
+/// the rows in this order, so it would stop only after the write of some parts.
+fn check_order(db: &Connection, schema: &str) -> Result<()> {
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM (SELECT context,word,lag(context) OVER () AS c,lag(word) OVER () AS w
+        FROM {schema}.ngram NOT INDEXED) WHERE (context,word)<=(c,w))"
+    );
+    if count(db, &sql)? == 0 { Ok(()) } else { Err(11) }
 }
 
 /// Pages that were free before this step can have old text, because an earlier version did not erase it. Use all of

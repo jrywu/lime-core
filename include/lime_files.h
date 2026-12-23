@@ -6,7 +6,7 @@
 /* Conversion, merge, and backup for LIME on Android and iOS. The library contains these functions only with
  * the Cargo feature "backup". This header is plain C.
  *
- * Rules for each function:
+ * Rules for each function, except lime_learning_settle:
  * - The host gives absolute paths of private copies. No other library can have these files open.
  * - The function works in the calling thread. Do not call it in the thread of the user interface.
  * - It closes each file before it returns. Both databases then have the journal mode DELETE, and no journal
@@ -31,6 +31,7 @@ typedef struct { int32_t code; int32_t sqlite; } LimeResult;
 enum {
     LIME_OK = 0,
     LIME_BUSY = 1,             /* The callback of the host is busy. Only for lime_ld.h. */
+    LIME_NO_DATABASE = 2,      /* The learning file does not exist. Only for lime_learning_settle. */
     LIME_IO = 3,
     LIME_DISK_FULL = 4,
     LIME_NOT_BACKUP = 5,       /* The file is not a backup package. */
@@ -45,7 +46,7 @@ enum {
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
     LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. Or `supplied` has no list. */
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
-    LIME_OUTDATED = 20,        /* A restore or an import changed the generation, or the table changed. Not in this header. */
+    LIME_OUTDATED = 20,        /* A restore changed the generation, or the table changed. Not in this header. */
     LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
     LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. No file changed. */
     LIME_INTERNAL = 100
@@ -87,6 +88,25 @@ typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8
  * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
  * and again after a full restore of an old backup. */
 LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
+
+/* Finish the work of a stopped process in the LIVE learning file. A stop during a write leaves a filled journal
+ * (learning.db-journal). Without it, the file can have a part of the write, and a copy is damaged.
+ *
+ * LIME must call this function before each copy of learning.db, when no session of lime_ld.h is open. After LIME_OK, the
+ * one file is complete, and no journal or WAL file is next to it. LIME must never delete, rename, or leave out a filled
+ * journal. Call the function also when the process starts, before lime_ld_open: a session only reads, so it cannot repair
+ * the file, and lime_ld_open gives LIME_READ_ONLY until then.
+ *
+ * - It rolls back an incomplete write and deletes an old journal that has no use. It changes nothing else.
+ * - Without a journal, it writes nothing and is fast. A second call and a stop of the process are safe.
+ * - LIME_NO_DATABASE: the file does not exist. The function does not make it.
+ * - LIME_DATABASE_BUSY: another connection reads or writes. The function waited about 0.1 seconds, and up to 0.5 seconds
+ *   on Windows, and changed nothing. SQLite does not show a connection that is open but does no work.
+ *
+ * Do not use it for lime.db. The SQLite of LIME finishes that journal at its first read. Do the first read before each
+ * copy, close the file, and copy only lime.db. If a file lime.db-journal is still there, copy it too, with the name of the
+ * copy and the end "-journal". */
+LimeResult lime_learning_settle(LimeUtf8 learning);
 
 /* Take learned words that came into the tables of `lime` after the conversion: from an import of a table, or from the old
  * search. If the files are not converted, the function converts them as lime_convert_files does. Call it after each import

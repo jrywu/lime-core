@@ -91,7 +91,7 @@ fn find<'a>(list: &'a [Candidate], text: &str) -> &'a Candidate {
 fn typed_tones_select_the_characters_of_a_phrase() {
     // `5j` is also the code of 住, and 殖 is not in the table.
     let found = list("56j4");
-    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "植", "職"]);
+    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "直", "植"]);
     assert_eq!(find(&found, "植物").kind, Kind::Row);
     assert_eq!(find(&found, "殖吾").kind, Kind::Contrary);
     assert!(place(&found, "殖吾") > place(&found, "植"));
@@ -485,7 +485,8 @@ fn an_unfinished_last_syllable_gives_known_phrases() {
         assert_eq!(done(&run(keys)), ["天氣好"], "{keys}");
     }
     // Two syllables are not complete, an earlier tone is wrong, or the last code is complete.
-    for keys in ["su3c a", "s", "c", "su6c", "su3cl4a", "su3cl3", "su3cl", "wu0fu4"] {
+    // A typed tone ends the last syllable, also if no character has it.
+    for keys in ["su3c a", "s", "c", "su6c", "su3cl4a", "su3cl3", "su3cl", "wu0fu4", "su3c4", "su3c3", "suc6", "su3c4 ", "su3cl3a7"] {
         assert_eq!(done(&run(keys)), [""; 0], "{keys}");
     }
     // The keys are no start of a syllable with these characters.
@@ -544,13 +545,15 @@ fn the_first_phrases_decide_the_first_characters() {
         ("", "金體", -7.0), ("", "今天", -3.0),
     ]);
     for (keys, expected) in [
-        ("56j4", &["植物", "職務", "植", "職", "直", "值", "執"][..]),
-        ("56j", &["植物", "職務", "職位", "植", "職", "直"]),
-        ("56j4m06", &["植物園", "植物", "職務", "植", "職", "直"]),
-        ("56j4m", &["植物", "職務", "植物園", "植", "職", "直"]),
+        ("56j4", &["植物", "職務", "直", "植", "職", "值", "執"][..]),
+        ("56j", &["植物", "職務", "職位", "直", "植", "職"]),
+        ("56j4m06", &["植物園", "植物", "職務", "直", "植", "職"]),
+        ("56j4m", &["植物", "職務", "植物園", "直", "植", "職"]),
         ("wu3m4c", &["體育", "體育會", "體"]),
         ("vul3gjir", &["小說", "小說家", "小"]),
-        ("a8a8", &["媽媽", "麻麻", "罵罵", "媽", "麻", "罵", "嗎"]),
+        ("a8a87", &["媽媽", "麻麻", "罵罵", "嗎", "媽", "麻", "罵"]),
+        // Without a typed tone, the characters keep the order of the table.
+        ("a8a8", &["媽媽", "麻麻", "罵罵", "嗎", "媽", "麻", "罵"]),
         // 今天 needs one more key, and 金體 has all keys.
         ("rup wu", &["金體", "今天"]),
         // One code: the order of the table
@@ -568,7 +571,8 @@ fn the_first_phrases_decide_the_first_characters() {
     db.0.insert((vec![], wide("職務")), Entry { base: -4.0, uses: 9, order: 0 });
     let found = completed(&mut db, &mut codes, "56j4");
     assert_eq!(texts(&found)[..2], ["職務", "植物"]);
-    assert_eq!(texts(&found)[PHRASES_FIRST..PHRASES_FIRST + 2], ["職", "植"]);
+    // The first character of the table stays first.
+    assert_eq!(texts(&found)[PHRASES_FIRST..PHRASES_FIRST + 3], ["直", "職", "植"]);
     // A phrase from parts takes all keys. The unfinished phrase is directly behind it.
     let found = completed(&mut db, &mut codes, "wu3m4cj");
     assert_eq!((texts(&found)[..2].concat(), found[0].kind), ("體育呼體育會".into(), Kind::Joined));
@@ -638,6 +642,24 @@ fn a_space_that_no_character_has_changes_nothing() {
     let found = run(&rows, "gji ");
     assert_eq!((texts(&found)[0].as_str(), find(&found, "碩").kind), ("說", Kind::Contrary));
     assert_eq!(texts(&run(&rows, "su3gji "))[0], "你說");
+}
+
+/// No character of the first syllable has the typed tone. The Space after it must not become its first tone.
+#[test]
+fn a_space_after_a_typed_tone_changes_nothing() {
+    let rows = [("2u", "低"), ("2u", "滴"), ("2u4", "地"), ("2u6", "提"), ("cl3", "好"), ("su3", "你")];
+    let run = |keys: &str| completed(&mut model(), &mut Phonetic(Fixed::new(&rows)), keys);
+    for (keys, with) in [
+        ("2u7", "2u7 "), ("2u7", "2u7  "), ("2u3", "2u3 "), ("su32u7", "su32u7 "), ("2u7cl3", "2u7 cl3"), ("2u4", "2u4 "),
+        ("su3c4", "su3c4 "),
+    ] {
+        let (a, b) = (run(keys), run(with));
+        assert!(!a.is_empty());
+        assert_eq!(texts(&a), texts(&b), "{with}");
+        assert!(a.iter().zip(&b).all(|(a, b)| a.kind == b.kind), "{with}");
+    }
+    // Without a typed tone, Space is the first tone.
+    assert_ne!(texts(&run("2u4")), texts(&run("2u ")));
 }
 
 /// Dayi and Array codes have no end mark. These rows are written for the test.

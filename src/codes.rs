@@ -183,7 +183,7 @@ impl<T: Table> Codes for Plain<T> {
 /// `code`, and the user can type Space for it.
 pub struct Phonetic<T>(pub T);
 
-const SPACE: u16 = b' ' as u16;
+pub const SPACE: u16 = b' ' as u16;
 const NEUTRAL: u16 = b'7' as u16;
 
 fn tone(key: u16) -> bool {
@@ -229,13 +229,17 @@ impl<T: Table> Codes for Phonetic<T> {
         };
         // Another Space has no other effect than the first one.
         let before = &before[..before.iter().rposition(|&key| key != SPACE).map_or(0, |place| place + 1)];
+        // A Space after a typed tone has no effect, also if no character of the syllable has this tone.
+        if before.last().is_some_and(|&key| tone(key)) {
+            return Ok(true);
+        }
         for part in before.split(|&key| tone(key)).filter(|part| !part.is_empty()) {
             // More than one syllable without a tone between them.
             if self.piece(part)?.is_empty() {
                 return Ok(true);
             }
         }
-        // Without a last syllable, for example after a tone, the search decides.
+        // Without a last syllable, the search decides.
         let start = before.iter().rposition(|&key| tone(key)).map_or(0, |place| place + 1);
         Ok(start < before.len() && !self.piece(&keys[start..=before.len()])?.iter().any(|(_, grade)| *grade == Match::Exact))
     }

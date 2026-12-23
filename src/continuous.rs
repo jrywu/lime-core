@@ -5,7 +5,7 @@
 //! The search reads only. The result depends on the keys and the data only. The work for the earlier
 //! keys stays in memory, and it has the same content as a new search for these keys.
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
-use crate::codes::{Codes, Match, Word};
+use crate::codes::{Codes, Match, SPACE, Word};
 use crate::entry::{Entry, Result};
 use crate::selection::{Dictionary, character, highest, score};
 use std::cmp::Ordering;
@@ -272,6 +272,11 @@ impl Search {
         result
     }
 
+    /// These keys are the last input with more or fewer keys at its end.
+    pub fn continues(&self, keys: &[u16]) -> bool {
+        self.keys.first().is_some_and(|first| keys.first() == Some(first))
+    }
+
     fn add_keys(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes, keys: &[u16]) -> Result<()> {
         for &key in keys {
             self.keys.push(key);
@@ -293,6 +298,10 @@ impl Search {
 
     fn find_completed(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
         self.completed.clear();
+        // A typed tone ends the last syllable, also if no character has this tone. A Space after it changes nothing.
+        if self.keys.iter().rfind(|&&key| key != SPACE).is_none_or(|&key| !codes.starts(key)) {
+            return Ok(());
+        }
         let end = self.keys.len();
         let mut found: Vec<(f64, f64, Completed)> = Vec::new();
         let starts: Vec<_> = (1..end).rev().filter(|&start| !self.idle(start)).take(codes.longest()).collect();
@@ -695,8 +704,8 @@ impl Search {
     ///
     /// The first entry is the result that the user gets without a choice.
     /// The order is: phrases, characters of the first syllable, other phrases, other characters, and
-    /// the rows that contradict a typed tone. The characters that start the first phrases are the first ones
-    /// of their syllable. After the first characters, the list also shows the first
+    /// the rows that contradict a typed tone. With a typed tone, the characters that start the first
+    /// phrases follow the first character of the table. After the first characters, the list also shows the first
     /// characters of a shorter or longer front syllable with a typed tone, and the phrases of `complete`.
     /// A phrase with more keys is before a phrase with fewer
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
@@ -793,7 +802,8 @@ impl Search {
         let full = whole || phrases.iter().any(full);
         // With a typed tone, an unfinished phrase is probably the wanted one, so the first group can have some of them.
         let mut middle = Vec::new();
-        if !whole && self.positions.iter().any(|position| position.toned) {
+        let typed_tone = self.positions.iter().any(|position| position.toned);
+        if !whole && typed_tone {
             if let Some(keys) = phrases.first().map(|c| c.keys) {
                 // They follow the first phrase and the known phrases with the same keys.
                 let same = |c: &&Candidate| c.keys == keys && matches!(c.kind, Kind::Row | Kind::Phrase);
@@ -825,8 +835,9 @@ impl Search {
             std::mem::swap(&mut early, &mut late);
         }
         let more = phrases.split_off(phrases.len().min(phrases_first));
-        if !whole {
-            // The user most likely picks the characters that start the first phrases.
+        if !whole && typed_tone && !near.is_empty() {
+            // The user often picks the characters that start the first phrases. The first character of the table stays
+            // first, because it is the most frequent one. LIME_LD_RESULTS.md has the measurement.
             let known = phrases.iter().filter(|c| c.kind != Kind::Joined);
             let mut fronts: Vec<&[u16]> = Vec::new();
             for one in known.map(|c| character(&c.text)) {
@@ -834,7 +845,7 @@ impl Search {
                     fronts.push(one);
                 }
             }
-            near.sort_by_key(|c| fronts.iter().position(|front| *front == c.text).unwrap_or(fronts.len()));
+            near[1..].sort_by_key(|c| fronts.iter().position(|front| *front == c.text).unwrap_or(fronts.len()));
         }
         let others = near.split_off(near.len().min(characters_first));
         let rest = near.split_off(near.len().min(1));

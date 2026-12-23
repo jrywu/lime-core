@@ -45,7 +45,7 @@ typedef struct { LimeUtf8 key, character; } LimeUnit;
 /* Add one phrase of 2 to 8 units. Each unit has a key without a space, and exactly one Chinese character. A
  * punctuation mark and the sign U+3007 are not permitted. A key cannot be only a prefix. For other units, the
  * result is LIME_ARGUMENT. `generation` is the number from lime_phrase_generation, or -1 for each
- * generation. After a restore or an import, an older number gives LIME_OUTDATED.
+ * generation. After a restore, an older number gives LIME_OUTDATED.
  * With LIME_PHRASE_COUNT_USE, the function also counts one use of the text, as the automatic learning does. It
  * counts only if the phrase was not added before. The options can be 0.
  * `before` gets the old state. It can be null. For the undo, call lime_phrase_remove only if the old state was
@@ -76,7 +76,8 @@ LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
 typedef void (*LimePhraseVisit)(void *context, LimeUtf8 table, int32_t state, const LimeUnit *units, size_t count);
 LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
 
-/* The generation of the file. A restore and a table import change it. */
+/* The generation of the file. A restore changes it. The import of a table and the functions of lime_files.h that change
+ * the learning file keep it. */
 LimeResult lime_phrase_generation(LimeUtf8 learning, int32_t *generation);
 
 #ifdef __cplusplus

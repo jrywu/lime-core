@@ -128,6 +128,39 @@ impl Fixture {
         result
     }
 
+    /// Put a journal next to the file, as a stopped process does. Return the bytes of the file before the write.
+    /// `hot`: SQLite must roll back the pages of the write. `half`: a stop during this rollback.
+    fn leave_journal(&self, name: &str, kind: &str) -> Vec<u8> {
+        let (file, journal) = (self.path(name), self.path(&format!("{name}-journal")));
+        let clean = fs::read(&file).unwrap();
+        let table = if name == "lime.db" { "ez(code,word,score)" } else { "ngram(context,word,userscore)" };
+        // The cache is small, so SQLite writes the journal and some pages of the database before the commit.
+        let mut db = self.open(name);
+        for sql in [c"PRAGMA journal_mode=DELETE", c"PRAGMA cache_size=1", c"BEGIN"] {
+            db.query(sql, &[]).unwrap().finish().unwrap();
+        }
+        sql_run(&db, &format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900)
+            INSERT INTO {table} SELECT 'zz','未完'||i,7 FROM n")).unwrap();
+        let (mut pages, mut old) = (fs::read(&file).unwrap(), fs::read(&journal).unwrap());
+        sql_run(&db, "ROLLBACK").unwrap();
+        drop(db);
+        assert!(old.len() > 512 && old[0] != 0 && pages != clean);
+        match kind {
+            "none" => return clean,
+            "empty" => old.clear(),
+            "zeros" => old[..512].fill(0),
+            _ => {
+                if kind == "half" {
+                    let half = clean.len() / 8192 * 4096;
+                    pages[..half].copy_from_slice(&clean[..half]);
+                }
+                fs::write(&file, pages).unwrap();
+            }
+        }
+        fs::write(&journal, old).unwrap();
+        clean
+    }
+
     fn convert(&self, seen: &mut Seen) -> FileResult {
         self.call(seen, |p, c| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) })
     }
@@ -158,6 +191,114 @@ impl Fixture {
             lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
         })
     }
+}
+
+/// SQLite leaves a journal that is not hot next to the file, for example from the mode TRUNCATE or from a restore of LIME for
+/// Android. Such a file must not look like another user of the database. A hot journal has the old pages of a stopped write.
+#[test]
+fn a_leftover_journal_stops_no_function() {
+    let check = |function: &str| for name in ["lime.db", "learning.db"] {
+        for kind in ["empty", "zeros", "hot"] {
+            let f = Fixture::new();
+            assert_eq!(f.convert(&mut Seen::default()), OK);
+            f.package();
+            f.supplied("new.db", &[("新", 9)]);
+            f.leave_journal(name, kind);
+            // This function does not use the learning file.
+            if (function, name) == ("related", "learning.db") {
+                continue;
+            }
+            let mut seen = Seen::default();
+            let result = match function {
+                "convert" => f.convert(&mut seen),
+                "learning" => f.call(&mut seen, |p, c| unsafe {
+                    lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c)
+                }),
+                "merge" => f.merge(&mut seen),
+                "related" => f.update(&mut seen, "new.db"),
+                _ => f.call(&mut seen, |p, c| unsafe {
+                    let none = Utf8 { data: std::ptr::null(), size: 0 };
+                    lime_package_write(p("lime.db"), p("learning.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
+                }),
+            };
+            assert_eq!(result, OK, "{function} {name} {kind}");
+            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ez WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
+            assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
+            assert_eq!(f.count("lime.db", "SELECT count(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'"), 0);
+            assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word IN('詞語','習')"), 2);
+        }
+    };
+    std::thread::scope(|scope| {
+        for function in ["convert", "learning", "merge", "related", "package"] {
+            scope.spawn(move || check(function));
+        }
+    });
+}
+
+fn old_is_hot(journal: &str) -> bool {
+    fs::read(journal).unwrap().first().is_some_and(|&byte| byte != 0)
+}
+
+/// The live file is complete after the call, with the same bytes as before the stopped write.
+#[test]
+fn settle_the_live_learning_file() {
+    let settle = |f: &Fixture| unsafe { lime_learning_settle(Utf8::view(&f.path("learning.db"))) };
+    let f = Fixture::new();
+    // A missing file
+    assert_eq!(settle(&f), FileResult { code: 2, sqlite: 0 });
+    assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 2);
+    assert_eq!(unsafe { lime_learning_settle(Utf8 { data: std::ptr::null(), size: 0 }) }.code, 18);
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let (file, journal) = (f.path("learning.db"), f.path("learning.db-journal"));
+    let clean = fs::read(&file).unwrap();
+    let time = || fs::metadata(&file).unwrap().modified().unwrap();
+    let before = time();
+    assert_eq!(settle(&f), OK);
+    assert!(before == time(), "a call without a journal writes nothing");
+    for kind in ["empty", "zeros", "hot", "half"] {
+        assert!(f.leave_journal("learning.db", kind) == clean);
+        // A session only reads, so SQLite cannot repair the file for it. This is LIME_READ_ONLY.
+        let read = Connection::open(&file, true).unwrap().number(c"SELECT count(*) FROM ngram");
+        assert_eq!(read.map(|_| ()).map_err(|error| error & 255), if old_is_hot(&journal) { Err(8) } else { Ok(()) });
+        for _ in 0..2 {
+            assert_eq!(settle(&f), OK, "{kind}");
+            assert!(!Path::new(&journal).exists(), "{kind}");
+            assert!(fs::read(&file).unwrap() == clean, "{kind}");
+        }
+    }
+    // Another connection uses the file: a read with an old journal, and a write with its own journal.
+    for write in [false, true] {
+        f.leave_journal("learning.db", if write { "none" } else { "empty" });
+        let mut db = f.open("learning.db");
+        let start = if write { c"BEGIN IMMEDIATE" } else { c"BEGIN" };
+        db.query(start, &[]).unwrap().finish().unwrap();
+        let work = if write { "UPDATE ngram SET userscore=9" } else { "CREATE TEMP TABLE x AS SELECT * FROM main.ngram" };
+        sql_run(&db, work).unwrap();
+        let old = (fs::read(&file).unwrap(), fs::metadata(&journal).map(|file| file.len()).ok());
+        assert!(old.1.is_some());
+        let start = std::time::Instant::now();
+        assert_eq!(settle(&f).code, 11, "{write}");
+        assert!(start.elapsed().as_secs_f64() < 2.0);
+        assert!(old == (fs::read(&file).unwrap(), fs::metadata(&journal).map(|file| file.len()).ok()));
+        sql_run(&db, "ROLLBACK").unwrap();
+        drop(db);
+        assert_eq!(settle(&f), OK);
+        assert!(!Path::new(&journal).exists() && fs::read(&file).unwrap() == clean);
+    }
+    // The mode WAL stays, and the committed rows of the log come into the file.
+    let mut db = f.open("learning.db");
+    for sql in [c"PRAGMA journal_mode=WAL", c"PRAGMA wal_autocheckpoint=0", c"UPDATE ngram SET userscore=77"] {
+        db.query(sql, &[]).unwrap().finish().unwrap();
+    }
+    let log = f.path("learning.db-wal");
+    let copy = (fs::read(&file).unwrap(), fs::read(&log).unwrap());
+    drop(db);
+    fs::write(&file, copy.0).unwrap();
+    fs::write(&log, copy.1).unwrap();
+    assert_eq!(settle(&f), OK);
+    assert!(!Path::new(&log).exists());
+    assert_eq!(fs::read(&file).unwrap()[18..20], [2, 2]);
+    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE userscore<>77"), 0);
 }
 
 /// A database of the user can have each content. A view or a trigger in it must not call a function with an effect, and a
