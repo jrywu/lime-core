@@ -24,7 +24,7 @@ A case counts as different if one of its inputs is different.
 | 2 | lime-core knows more phrases. | `su3cl3`: 擬好 is third. `a8a87`: 麻麻, 罵罵. `rup wu0`: 金田 | LIME, a little | 你好 and 今天 stay first. The added phrases are rare. |
 | 3 | A character with a typed first tone also takes its Space. | `5 5`: 之 takes two keys, in LIME one | lime-core | The Space is the tone of 之. In LIME, the rest starts with a Space without a meaning. |
 | 6 | The first tone after 今天 or 你好天 changes the places after the first one. | `rup wu0 `: 金天 replaces 金田 | lime-core | 田 has another tone. The first result is equal. |
-| 7 | The transition 妳 to 好好 has a high score. | `suclcl`: 妳好好 is first, 你好好 third | LIME | 你好 is much more frequent. The cause is one pair of the model. |
+| 7 | The transition 妳 to 好好 has a high score. | `suclcl`: 妳好好 is first, 你好好 third | LIME | 你好 is much more frequent. Only the next model can correct this. The model has one good pair 妳 → 好好 (-2.68) and a poor pair 你 → 好好 (-4.34). 呢好好 is also before 你好好, because 呢 has no pairs and gets no deduction. A rule in the search would change the transitions of all words. |
 | 8 | The model selects another first phrase. | `eji6cj84` with the standard table: 國畫, in LIME 國華. `wk4fm`: 特區, in LIME 特去 | lime-core for 特區. Open for 國畫 | 特去 is no usual word. LIME also gives 特區 after the Space. 國畫 and 國華 are both real words. |
 | 10 | A row of the table with another tone is absent if the tones contradict it. | `56j4` has no 豬 | lime-core | 豬 has the first tone, and the keys have two syllables. |
 | 11 | lime-core finds 你好 before the user used it. | `sucl` with the small table | lime-core | The model has the phrase. |

@@ -55,6 +55,8 @@ enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
  *   syllables that start with the last one or two keys, so one key can need 40 codes. A search for more new keys, for example the
  *   first search for a long text, asks for the codes of all keys together. Then `count` can be larger than the number of
  *   variables that SQLite permits (999 before 3.32), so use several statements.
+ * - It must not wait for the database. During a backup, a restore, an import, or an export, LIME can wait for up to 5
+ *   seconds. The callback must return LIME_LD_READ_BUSY at once in this case. The next search asks again for the rows.
  * - It returns LIME_LD_READ_BUSY if the database is not available now, and LIME_LD_READ_ERROR or another number for an
  *   error. lime-core then stores nothing of this request, and the search has no result. Never return LIME_LD_READ_OK
  *   for an incomplete answer.
