@@ -445,7 +445,7 @@ DIME continues to read format 1 with `databases/dime.db`, because trial users ha
 
 SQLite makes the database as large as the header of the journal says. The size is correct if it is not larger than both files together. If the preparation fails, the error names the journal.
 
-The rules use names, codes, and words. They do not use `_id` as an identity. Two exceptions exist: the supplied rows of `related`, and the first rows of `scj`.
+The rules use names, codes, and words. They do not use `_id` as an identity. Two exceptions exist: the first rows of `scj`, and the number of supplied `related` rows in the seed of DIME.
 
 | Data | Rule |
 |---|---|
@@ -457,7 +457,7 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 | Table filled in both, DIME only keeps it, different source | Take the table of the package with its `im` rows. Keep the learned rows of the old table. Report the number of its other rows. |
 | Table filled in both, in use (`cj` in DIME, each table in LIME) | The same source: add each row that the target does not have. A different or unknown source: add only learned rows, and report the number of the others. |
 | `<table>_user` | Take it, also if its table is empty. If both sides have it, add the missing rows and take the larger scores. |
-| `related` | Take the larger `score` for each pair. Add each unknown pair that has a score. Also add a pair of the user with `score` 0. For duplicate pairs, `basescore` comes from the row with the largest `score`. |
+| `related` | Take the larger `score` for each pair. Add each unknown pair that has a score. Also add a pair of the user with `score` 0. Keep a `basescore` that the user wrote. For duplicate pairs, `basescore` comes from the edited row, or from the row with the largest `score`. |
 | Later tables for 行列 | Copy them completely if the target has none. See section 12.2. |
 | A table that lime-core does not know, or a table without a necessary column | Leave it out, name it in the report, and continue. |
 | `ngram` | Take only learned rows and phrases of the user. Take the larger `userscore`. Keep `basescore` of the target. Add the import order of the package after the rows of the target. A phrase that the user added on one side is an added phrase in the result. See section 8.6. |
@@ -478,7 +478,10 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 - The built-in scores have priority over a list. Released LIME does not write the list, so a list can have gaps after a downgrade.
 - **`<table>_user`** is a copy of learned records that LIME makes when the user deletes a table. It can be the only copy. Its counts can be old, and it can contain phrases that the user deleted later.
 - **Learning after a downgrade:** if both converter identities agree, the converter does not run. The report gives the number of rows with more learning in the tables than in the model. They stay in the kept tables.
-- **Pairs of the user with `score` 0:** the edit page of Android writes the number of the user into `basescore` (read by LIME). The supplied pairs have the first numbers in `_id`: 1 to 64,326 in each released LIME. A later pair with `score` 0 is thus a pair of the user. The key `related_rows` gives this number for new files, in `metadata` or in the table `lime_core`. A supplied pair with a changed `basescore` stays out, because it looks like a supplied pair.
+- **Pairs of the user and edited pairs in `related`:** LIME changes only `score` when it learns. The edit page of Android writes only `basescore` (read in the code of LIME). lime-core compares each row with the supplied rows. A row with the same words and the same `basescore` is an unchanged supplied row. The number `_id` has no effect.
+  - The library contains a list for the table of released LIME: 64,325 pairs in 145 KB. It has a part of a hash and the base score for each pair, and no text. All releases with `basescore` have the same table (compared in the Git history of LIME).
+  - A database with other supplied rows carries its own list in the table `lime_related_base`. For 93,456 rows it has 259 KB. `lime_related_update` writes it. DIME writes it before the first merge, from the number `related_rows` of its seed.
+  - A pair of the user with an empty `basescore` and without a score counts only if its number is above 64,326. LIME before 2015 had other supplied rows, and none of them had a score.
 - **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
 - **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
 - **Order in LIME: convert first, then merge.** A merge puts learned rows of DIME into the tables. A conversion after it would take them for old learning and bring back phrases that the user deleted. Thus `lime_merge_files` converts first if the learning file is not converted.
@@ -496,6 +499,19 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 | `dayiunip`, `phoneticcomplete`, `hs` | 6.6 to 9.4 |
 
 The copy uses the same loop as the other merges, so the additional work is small. The cost is space in `lime.db`, in each backup, and in up to five safety backups. The time for a large table in a live database is not measured.
+
+**New supplied `related` rows for a present LIME user.** An update of the app does not bring new rows, and the import of released LIME deletes the learned rows. `lime_related_update` starts with the new rows and merges the old table of the user into them, in one transaction.
+
+| Pair in the old table | Result |
+|---|---|
+| With a score, also in the new file | The score stays. The pair gets the new `basescore`. |
+| With a score, not in the new file | The pair stays without a change. |
+| Added by the user, or a supplied pair with an edited `basescore` | The pair stays with the value of the user. |
+| Unchanged supplied pair without a score | It stays out if the new file does not have it. |
+| Supplied pair that the user deleted | It comes back if the new file has it. The old table does not show the deletion. |
+
+- LIME calls the function for a new installation too, and after each restore of a backup. A second call changes nothing.
+- **Open point: the values have a different scale.** The old supplied values are 1 to 725. The new values go up to 625,018. An edited old value stays as it is, so the pair is behind most new pairs with the same first word. The user probably wanted the opposite. LIME must decide if it keeps the number or the place in the list.
 
 ### 8.4 The tables that DIME fills: `cj`, `cj5`, and `dayi`
 
@@ -878,6 +894,7 @@ Additional tests for the common database:
 23. An added phrase stays in the list after the synchronization of Phrase.cin, `clear`, a correction, and a merge. Undo gives the same rows as before, with a new row and with an older row.
 24. Convert and merge give the same learning in LIME in both orders.
 25. The order after corrections is the same as before the marks, for 300 random profiles.
+26. New supplied `related` rows keep the learned, added, and edited pairs. A second call and a stop are safe. The number of supplied rows can change.
 
 ### 12.4 Not tested
 
