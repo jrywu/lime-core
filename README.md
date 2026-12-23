@@ -4,7 +4,7 @@ lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) 
 
 DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME does not use the core yet.
 
-This repository contains source code only. It contains no dictionary, language model, or other data file.
+The folder [data](data/README.md) contains the sources of the 倉頡 tables and the counts for their order. The repository contains no language model and no generated table.
 
 ## Contents
 
@@ -22,6 +22,9 @@ This repository contains source code only. It contains no dictionary, language m
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
+| [data/](data/README.md) | The sources, licenses, and rules of the tables `cj` and `cj5` |
+| [scripts/build_cangjie_tables.py](scripts/build_cangjie_tables.py) | The script that makes the rows of `cj` and `cj5` |
+| [tests/test_cangjie_tables.py](tests/test_cangjie_tables.py) | The tests for these rows and for the license texts |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
 
@@ -118,6 +121,12 @@ scripts\test_binding.ps1
 scripts\test_binding.ps1 -Architecture arm64,arm64ec
 ```
 
+The tests for the 倉頡 tables need Python 3.9 or later.
+
+```powershell
+python tests\test_cangjie_tables.py
+```
+
 The ARM targets compile only. The script does not run their tests.
 
 The tests that compare this core with the C++ implementation of DIME are in the DIME repository, because they include DIME headers and use the DIME language model.
@@ -166,7 +175,9 @@ These documents record the completed work and the plan for the remaining work.
 
 [src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notices of the crates in a build with the feature `backup`.
 
-A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
+The 倉頡 tables come from Cangjie3-Plus and Cangjie5, and their order comes from McBopomofo. These projects use the MIT license. A product that contains the tables must include [data/NOTICE.txt](data/NOTICE.txt).
+
+A source distribution must keep these notices. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 
 ## License
 
