@@ -26,6 +26,37 @@ pub trait Table {
     fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>>;
 }
 
+/// The codes of the table that the search for these keys reads, in one list. A host can then read them
+/// together. An idle key can make one more code necessary, so the list is not always complete.
+pub fn wanted(phonetic: bool, longest: usize, keys: &[u16]) -> Vec<Word> {
+    let mut seen = std::collections::HashSet::new();
+    let mut codes = Vec::new();
+    let mut add = |code: Word| {
+        if !code.is_empty() && seen.insert(code.clone()) {
+            codes.push(code);
+        }
+    };
+    for end in 1..=keys.len() {
+        for start in (0..end).rev() {
+            let part = &keys[start..end];
+            let code = if phonetic { bare(part) } else { part.to_vec() };
+            // A tone divides two pieces. Space can be a key without an effect.
+            let divided = phonetic && part[..part.len() - 1].iter().any(|&key| tone(key) && key != SPACE);
+            if divided || code.len() > longest {
+                break;
+            }
+            add(code);
+        }
+        add(if phonetic { bare(&keys[..end]) } else { keys[..end].to_vec() });
+    }
+    codes
+}
+
+/// The code without its tones
+pub fn bare(keys: &[u16]) -> Word {
+    keys.iter().copied().filter(|&key| !tone(key)).collect()
+}
+
 /// How a character or a row agrees with the typed keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Match {
@@ -75,7 +106,7 @@ fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
     found
 }
 
-fn one_character(word: &[u16]) -> bool {
+pub fn one_character(word: &[u16]) -> bool {
     char::decode_utf16(word.iter().copied()).count() == 1
 }
 
@@ -170,7 +201,7 @@ impl<T: Table> Codes for Phonetic<T> {
 
     /// The code of a phrase has no tones.
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
-        let bare: Word = keys.iter().copied().filter(|&key| !tone(key)).collect();
+        let bare = bare(keys);
         if bare.is_empty() {
             return Ok(Vec::new());
         }

@@ -30,6 +30,7 @@ typedef struct { int32_t code; int32_t sqlite; } LimeResult;
 
 enum {
     LIME_OK = 0,
+    LIME_BUSY = 1,             /* The callback of the host is busy. Only for lime_ld.h. */
     LIME_IO = 3,
     LIME_DISK_FULL = 4,
     LIME_NOT_BACKUP = 5,       /* The file is not a backup package. */
@@ -44,7 +45,9 @@ enum {
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
     LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. Or `supplied` has no list. */
     LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
-    LIME_OUTDATED = 20,        /* A restore or an import changed the generation. Only for lime_phrases.h. */
+    LIME_OUTDATED = 20,        /* A restore or an import changed the generation, or the table changed. Not in this header. */
+    LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
+    LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.25. */
     LIME_INTERNAL = 100
 };
 

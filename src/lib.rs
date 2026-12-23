@@ -22,7 +22,7 @@ mod dayi;
 #[cfg(windows)]
 mod dayi2;
 #[cfg(feature = "continuous")]
-#[cfg_attr(not(test), allow(dead_code))] // The session will use it.
+#[cfg_attr(not(all(test, windows)), allow(dead_code))] // Only the feature `backup` has the C functions.
 mod codes;
 #[cfg(feature = "continuous")]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
@@ -33,6 +33,10 @@ mod entry;
 #[cfg(feature = "continuous")]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod keys;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+mod ld;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+mod ld_ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]

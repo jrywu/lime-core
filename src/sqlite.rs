@@ -9,8 +9,15 @@ type Ptr = *mut c_void;
 pub use crate::entry::Result;
 const ROW: i32 = 100;
 const DONE: i32 = 101;
-#[cfg(windows)]
+#[cfg(any(windows, feature = "continuous"))]
 const SQL_NULL: i32 = 5;
+/// The first version with each function that the statements use: UPSERT (3.24) and window functions (3.25).
+/// The statements use nothing that is newer than 3.35. iOS 15 has 3.36.
+#[cfg(any(not(windows), all(feature = "backup", feature = "continuous")))]
+pub const OLDEST: i32 = 3_025_000;
+/// The version of SQLite is lower than `OLDEST`. SQLite does not use this value.
+#[cfg(feature = "backup")]
+pub const OLD: i32 = -3;
 const TRANSIENT: isize = -1;
 
 #[cfg(windows)]
@@ -82,6 +89,11 @@ mod native {
         pub fn sqlite3_column_text16(stmt: Ptr, column: i32) -> *const u16;
         pub fn sqlite3_column_bytes16(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_column_int(stmt: Ptr, column: i32) -> i32;
+        #[cfg(feature = "continuous")]
+        pub fn sqlite3_column_double(stmt: Ptr, column: i32) -> f64;
+        #[cfg(feature = "continuous")]
+        pub fn sqlite3_column_type(stmt: Ptr, column: i32) -> i32;
+        pub fn sqlite3_libversion_number() -> i32;
         pub fn sqlite3_progress_handler(db: Ptr, steps: i32, handler: Progress, context: Ptr);
         pub fn sqlite3_file_control(db: Ptr, name: *const c_char, operation: i32, value: Ptr) -> i32;
         #[cfg(test)]
@@ -113,6 +125,11 @@ linked! {
     column_text16 = sqlite3_column_text16(Ptr, i32) -> *const u16;
     column_bytes16 = sqlite3_column_bytes16(Ptr, i32) -> i32;
     column_int = sqlite3_column_int(Ptr, i32) -> i32;
+    #[cfg(feature = "continuous")]
+    column_double = sqlite3_column_double(Ptr, i32) -> f64;
+    #[cfg(feature = "continuous")]
+    column_type = sqlite3_column_type(Ptr, i32) -> i32;
+    libversion_number = sqlite3_libversion_number() -> i32;
     progress_handler = sqlite3_progress_handler(Ptr, i32, Progress, Ptr) -> ();
     file_control = sqlite3_file_control(Ptr, *const c_char, i32, Ptr) -> i32;
     #[cfg(test)]
@@ -139,6 +156,8 @@ provider! {
     column_int(Ptr, i32) -> i32;
     column_double(Ptr, i32) -> f64;
     column_type(Ptr, i32) -> i32;
+    #[cfg(all(feature = "backup", feature = "continuous"))]
+    libversion_number() -> i32;
     #[cfg(test)]
     column_count(Ptr) -> i32;
     #[cfg(feature = "backup")]
@@ -159,6 +178,19 @@ fn check(code: i32) -> Result<()> {
     if code == 0 { Ok(()) } else { Err(code) }
 }
 
+#[cfg(any(not(windows), all(feature = "backup", feature = "continuous")))]
+fn new_enough(version: i32) -> Result<()> {
+    if version >= OLDEST { Ok(()) } else { Err(OLD) }
+}
+
+/// The version of the SQLite library, for example 3051002. A version that is too old is an error.
+#[cfg(all(feature = "backup", feature = "continuous"))]
+pub fn version() -> Result<i32> {
+    let version = unsafe { (Api::load()?.libversion_number)() };
+    new_enough(version)?;
+    Ok(version)
+}
+
 pub struct Connection {
     api: Api,
     db: Ptr,
@@ -177,8 +209,18 @@ impl Connection {
         Self::with_flags(path, 6)
     }
 
+    /// Open a file that nobody changes, also in a folder without write access. SQLite makes no lock and no file next
+    /// to it. After a change of the file, the results are wrong.
+    #[cfg(all(feature = "backup", feature = "continuous"))]
+    pub fn open_immutable(path: &str) -> Result<Self> {
+        Self::with_flags(&(crate::common::uri(path) + "?immutable=1"), 1)
+    }
+
     fn with_flags(path: &str, flags: i32) -> Result<Self> {
         let api = Api::load()?;
+        // DIME has its own requirement for the version of Windows.
+        #[cfg(not(windows))]
+        new_enough(unsafe { (api.libversion_number)() })?;
         let path = CString::new(path).map_err(|_| 14)?;
         let mut db = null_mut();
         // SQLITE_OPEN_URI permits a mode in the name of an attached file. No path of a host starts with "file:".
@@ -379,6 +421,13 @@ impl Statement<'_> {
         self.finish()
     }
 
+    /// Start the statement again with other values. The caller reads the rows.
+    #[cfg(all(test, windows, feature = "backup", feature = "continuous"))]
+    pub fn start(&mut self, values: &[&[u16]]) -> Result<()> {
+        unsafe { (self.api.reset)(self.raw) };
+        self.bind(values)
+    }
+
     pub fn next(&mut self) -> Result<bool> {
         match unsafe { (self.api.step)(self.raw) } {
             ROW => Ok(true),
@@ -401,7 +450,7 @@ impl Statement<'_> {
         unsafe { (self.api.column_int)(self.raw, column) }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, feature = "continuous"))]
     pub fn base(&self, column: i32) -> f64 {
         unsafe {
             if (self.api.column_type)(self.raw, column) == SQL_NULL {

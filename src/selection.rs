@@ -44,6 +44,11 @@ pub trait Dictionary {
     fn generation(&self) -> i32 {
         0
     }
+    #[cfg_attr(not(feature = "continuous"), allow(dead_code))]
+    /// The user removed this phrase. The 連打 search does not give it as a result.
+    fn blocked(&self, _phrase: &[u16]) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]

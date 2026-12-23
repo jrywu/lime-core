@@ -1,0 +1,326 @@
+﻿//! The C interface of the 連打 search for LIME on Android and iOS. `lime_ld.h` describes it.
+//!
+//! Safety: the host keeps each input alive until the call returns, and it uses a session only before `lime_ld_close`.
+//! The callbacks must not throw.
+use crate::check::text;
+use crate::codes::{Column, Row, Word};
+use crate::failure::{Code, Failure, Result, fail};
+use crate::keys::Keyboard;
+use crate::ld::{HOST, HOST_BUSY, Host, HostRow, Options as Settings, Session, Stop};
+use crate::lime_files::{FileResult, INTERNAL, Utf8};
+use crate::sqlite;
+use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::{self, ThreadId};
+
+/// The longest permitted code of one character
+const LONGEST: i32 = 64;
+/// The answers of the callback. Each other number is an error.
+const ANSWER_OK: i32 = 0;
+const ANSWER_BUSY: i32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostRowView {
+    asked: usize,
+    code: Utf8,
+    word: Utf8,
+    used: i32,
+}
+
+/// The rows of one request. The host sees only a pointer.
+pub struct Answer {
+    count: usize,
+    rows: Vec<HostRow>,
+    bad: bool,
+}
+
+type Read = unsafe extern "C" fn(*mut c_void, i32, *const Utf8, usize, *mut Answer) -> i32;
+
+#[repr(C)]
+pub struct Options {
+    model: Utf8,
+    learning: Utf8,
+    phonetic: i32,
+    keyboard: i32,
+    build: i32,
+    longest_code: i32,
+    longest_code3r: i32,
+    read: Option<Read>,
+    context: *mut c_void,
+}
+
+#[repr(C)]
+pub struct View {
+    text: Utf8,
+    cuts: *const i32,
+    cut_count: usize,
+    keys: i32,
+    source: u32,
+    flags: u32,
+}
+
+type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
+
+struct Caller {
+    read: Read,
+    context: *mut c_void,
+    /// The error number of the host
+    error: i32,
+}
+
+impl Host for Caller {
+    fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        let codes: Vec<String> = codes.iter().map(|code| String::from_utf16_lossy(code)).collect();
+        let views: Vec<Utf8> = codes.iter().map(|code| Utf8::view(code)).collect();
+        let column = if column == Column::Code { 0 } else { 1 };
+        let mut answer = Answer { count: codes.len(), rows: Vec::new(), bad: false };
+        self.error = unsafe { (self.read)(self.context, column, views.as_ptr(), views.len(), &mut answer) };
+        // A row with an error makes the answer incomplete, also if the host does not look at the result.
+        match self.error {
+            ANSWER_OK if !answer.bad => Ok(answer.rows),
+            ANSWER_BUSY => Err(HOST_BUSY),
+            _ => Err(HOST),
+        }
+    }
+}
+
+/// A session and the parts that other threads can change
+pub struct Ld {
+    /// The thread that uses `inner` now
+    owner: Mutex<Option<ThreadId>>,
+    /// The number of the last change in the upper half, and the longest code in the lower half
+    table: AtomicU64,
+    phonetic: bool,
+    stop: Stop,
+    inner: Mutex<(Session, Caller)>,
+}
+
+/// One call that uses the session. A call of another thread waits for its end.
+struct Use<'a> {
+    owner: &'a Mutex<Option<ThreadId>>,
+    inner: Option<MutexGuard<'a, (Session, Caller)>>,
+}
+
+/// The parts that a panic cannot leave incomplete
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<'a> Use<'a> {
+    /// A call from the callback of the same session would wait for itself, so it is an error.
+    fn new(ld: &'a Ld) -> Result<Self> {
+        let here = thread::current().id();
+        if *lock(&ld.owner) == Some(here) {
+            return fail(Code::Argument, "callback");
+        }
+        let inner = ld.inner.lock().unwrap_or_else(|error| {
+            // A panic can leave the search incomplete. Start it again.
+            let mut inner = error.into_inner();
+            inner.0.end_input();
+            ld.inner.clear_poison();
+            inner
+        });
+        *lock(&ld.owner) = Some(here);
+        Ok(Self { owner: &ld.owner, inner: Some(inner) })
+    }
+
+    fn inner(&mut self) -> &mut (Session, Caller) {
+        self.inner.as_mut().unwrap()
+    }
+}
+
+impl Drop for Use<'_> {
+    fn drop(&mut self) {
+        *lock(self.owner) = None;
+        self.inner = None;
+    }
+}
+
+fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(Ok(())) => FileResult { code: 0, sqlite: 0 },
+        Ok(Err(Failure { code, sqlite, .. })) => FileResult { code: code as i32, sqlite },
+        Err(_) => FileResult { code: INTERNAL, sqlite: 0 },
+    }
+}
+
+unsafe fn session<'a>(ld: *const Ld) -> Result<&'a Ld> {
+    unsafe { ld.as_ref() }.map_or_else(|| fail(Code::Argument, "session"), Ok)
+}
+
+/// The longest code in the column that the session uses
+fn longest(phonetic: bool, code: i32, code3r: i32) -> Result<u64> {
+    let used = if phonetic { code3r } else { code };
+    if (1..=LONGEST).contains(&used) { Ok(used as u64) } else { fail(Code::Argument, "longest") }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_sqlite_version(version: *mut i32) -> FileResult {
+    run(|| {
+        let found = sqlite::version()?;
+        if !version.is_null() {
+            unsafe { version.write(found) };
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld) -> FileResult {
+    run(|| {
+        let (Some(options), false) = (unsafe { options.as_ref() }, output.is_null()) else {
+            return fail(Code::Argument, "options");
+        };
+        unsafe { output.write(std::ptr::null_mut()) };
+        let Some(read) = options.read else { return fail(Code::Argument, "read") };
+        let keyboard = match options.keyboard {
+            0 => Keyboard::Standard,
+            1 => Keyboard::Eten,
+            2 => Keyboard::Symbols,
+            _ => return fail(Code::Argument, "keyboard"),
+        };
+        let phonetic = options.phonetic != 0;
+        let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
+        sqlite::version()?;
+        let model = options.model.path()?;
+        let learning = if options.learning.is_empty() { None } else { Some(options.learning.path()?) };
+        let learning = learning.as_deref().map(text).transpose()?;
+        let session = Session::open(text(&model)?, learning, Settings { phonetic, keyboard, build: options.build != 0 }, longest as usize);
+        // SQLite has the general error 1 for a file without the table.
+        let session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
+        let ld = Ld {
+            owner: Mutex::new(None),
+            table: AtomicU64::new(longest),
+            phonetic,
+            stop: Stop::default(),
+            inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),
+        };
+        unsafe { output.write(Box::into_raw(Box::new(ld))) };
+        Ok(())
+    })
+}
+
+/// The host calls this function in its callback.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_rows(answer: *mut Answer, rows: *const HostRowView, count: usize) -> FileResult {
+    run(|| {
+        let Some(answer) = (unsafe { answer.as_mut() }) else { return fail(Code::Argument, "answer") };
+        if count == 0 {
+            return Ok(());
+        }
+        let add = |answer: &mut Answer| -> Result<()> {
+            if rows.is_null() || count > isize::MAX as usize / size_of::<HostRowView>() {
+                return fail(Code::Argument, "rows");
+            }
+            for row in unsafe { std::slice::from_raw_parts(rows, count) } {
+                if row.asked >= answer.count {
+                    return fail(Code::Argument, "asked");
+                }
+                let wide = |text: &Utf8| {
+                    if text.is_empty() { Ok(Word::new()) } else { text.text("row").map(|t| t.encode_utf16().collect()) }
+                };
+                let content = Row { code: wide(&row.code)?, word: wide(&row.word)? };
+                answer.rows.push(HostRow { asked: row.asked, row: content, used: row.used != 0 });
+            }
+            Ok(())
+        };
+        add(answer).inspect_err(|_| answer.bad = true)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        let Some(visit) = visit else { return fail(Code::Argument, "visit") };
+        let keys = if keys.is_empty() { "" } else { keys.text("keys")? };
+        // A stop that comes while this call waits for another search is also valid.
+        let stop = ld.stop.now();
+        let mut busy = Use::new(ld)?;
+        // Read the number before the rows. A change during the search thus starts the next search again.
+        let table = ld.table.load(Ordering::Acquire);
+        let (session, caller) = busy.inner();
+        let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
+            match error {
+                HOST => Err(Failure { code: Code::Host, sqlite: caller.error, detail: "callback".into() }),
+                HOST_BUSY => fail(Code::Busy, "callback"),
+                _ => Err(error.into()),
+            }
+        })?;
+        if ld.table.load(Ordering::Acquire) != table {
+            return fail(Code::Outdated, "table");
+        }
+        // Another search can start before the host copied the list.
+        drop(busy);
+        let texts: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.text)).collect();
+        let cuts: Vec<Vec<i32>> = found.iter().map(|one| one.cuts.iter().map(|&n| n as i32).collect()).collect();
+        let list: Vec<View> = found
+            .iter()
+            .zip(texts.iter().zip(&cuts))
+            .map(|(one, (text, cuts))| View {
+                text: Utf8::view(text),
+                cuts: cuts.as_ptr(),
+                cut_count: cuts.len(),
+                keys: one.keys as i32,
+                source: one.source,
+                flags: one.flags,
+            })
+            .collect();
+        unsafe { visit(context, list.as_ptr(), list.len()) };
+        Ok(())
+    })
+}
+
+/// Stop the searches that started before this call. It never waits.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_cancel(ld: *const Ld) -> FileResult {
+    run(|| {
+        unsafe { session(ld) }?.stop.ask();
+        Ok(())
+    })
+}
+
+/// This function never waits. It can run at the same time as a search, also in the callback.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_table_changed(ld: *const Ld, longest_code: i32, longest_code3r: i32) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        let longest = longest(ld.phonetic, longest_code, longest_code3r)?;
+        let mut old = ld.table.load(Ordering::Acquire);
+        loop {
+            let next = ((old >> 32).wrapping_add(1) << 32) | longest;
+            match ld.table.compare_exchange(old, next, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(now) => old = now,
+            }
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_end_input(ld: *const Ld) -> FileResult {
+    run(|| {
+        Use::new(unsafe { session(ld) }?)?.inner().0.end_input();
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_close(ld: *mut Ld) -> FileResult {
+    run(|| {
+        if ld.is_null() {
+            return Ok(());
+        }
+        // A callback cannot free the session that calls it.
+        drop(Use::new(unsafe { session(ld) }?)?);
+        drop(unsafe { Box::from_raw(ld) });
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

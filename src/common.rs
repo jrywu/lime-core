@@ -113,6 +113,12 @@ pub(crate) fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
 /// Then each write transaction locks this file too, and makes one more journal file.
 #[cfg(any(windows, feature = "backup"))]
 pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Result<()> {
+    attach(db, name, &(uri(path) + "?mode=ro"))
+}
+
+/// The name of a file for SQLite, so that options can follow it.
+#[cfg(any(windows, feature = "backup"))]
+pub(crate) fn uri(path: &str) -> String {
     let mut uri = String::from(if path.starts_with("//") { "file://" } else { "file:" });
     for c in path.chars() {
         match c {
@@ -122,7 +128,7 @@ pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Resul
             c => uri.push(c),
         }
     }
-    attach(db, name, &(uri + "?mode=ro"))
+    uri
 }
 
 /// Let SQLite write zeros over each deleted row and page, so that the old text does not stay in the file. SQLite can

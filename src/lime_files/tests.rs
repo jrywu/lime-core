@@ -220,6 +220,36 @@ fn merge_a_backup_of_dime() {
     assert_eq!(fs::read(f.path("lime.db")).unwrap().len(), before);
 }
 
+/// A session of the 連打 search has the learning file open. After its close, the functions can use the file.
+#[cfg(feature = "continuous")]
+#[test]
+fn a_closed_search_gives_the_learning_file_back() {
+    use crate::ld_ffi::tests::Desk;
+    let f = Fixture::new();
+    f.package();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let supplied = crate::fixture::Fixture::new();
+    let model = supplied.database("model.db");
+    let learning = f.path("learning.db");
+    let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "器"), ("fu4", "氣")]);
+    let mut before = 0;
+    for round in 0..3 {
+        let ld = desk.open(&model, &learning, true);
+        let found = ld.search("wu0fu4").unwrap();
+        assert_eq!((found[0].text.as_str(), found[0].flags), ("天氣", u32::from(round > 0)));
+        ld.close();
+        // Windows refuses this change while the file is open.
+        fs::rename(&learning, f.path("other.db")).unwrap();
+        fs::rename(f.path("other.db"), &learning).unwrap();
+        assert_eq!(f.merge(&mut Seen::default()), OK);
+        f.supplied(&format!("new{round}.db"), &[("天", 5)]);
+        assert_eq!(f.update(&mut Seen::default(), &format!("new{round}.db")), OK);
+        let rows = f.count("learning.db", "SELECT count(*) FROM ngram");
+        assert!(rows >= before && rows > 0);
+        before = rows;
+    }
+}
+
 /// The user of another phone deleted a phrase after its conversion. DIME has the row of the table with its score.
 #[test]
 fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {

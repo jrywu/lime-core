@@ -27,7 +27,9 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
-| [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`). No host uses it yet. |
+| [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`) |
+| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search for LIME: the model, the learning file, and the table rows of the host, and its C interface (features `backup` and `continuous`) |
+| [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
 | [include/](include/) | The headers for C and C++ callers |
@@ -42,7 +44,7 @@ This repository contains source code only. It contains no dictionary, language m
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The two headers for LIME use UTF-8 with a length in bytes. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The three headers for LIME use UTF-8 with a length in bytes. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
@@ -228,17 +230,17 @@ The tests that compare this core with the C++ implementation of DIME are in the 
 | `i686-pc-windows-msvc` | Built and tested |
 | `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
 | `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with the feature `backup` for the files of LIME. Not run on a device. |
+| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. Not run on a device. |
 | Linux, macOS | The tests of the same parts run in the workflow. |
 
 The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the feature `continuous`, it also contains the 連打 search without a SQLite provider. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h`. The oldest SQLite that works is 3.25, and lime-core checks the version. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
-- [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite and the numbers with a fraction are only in the Windows part.
+- [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
 - [src/model.rs](src/model.rs) publishes the first copy of a profile with `MoveFileW` and uses `std::os::windows::ffi::OsStrExt`.
 - [src/maintenance.rs](src/maintenance.rs) and [src/dbserver.rs](src/dbserver.rs) use the share modes and the file attributes of Windows.
 - The headers [model.h](include/model.h), [selection.h](include/selection.h), [session.h](include/session.h), and [dbserver.h](include/dbserver.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.

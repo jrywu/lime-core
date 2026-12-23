@@ -1,6 +1,6 @@
 ﻿//! Measurements with a complete model. scripts/evaluate_ld_core.py makes the data and runs them.
 use super::*;
-use crate::continuous::{CHARACTERS_FIRST, PHRASES_FIRST};
+use crate::continuous::{CHARACTERS_FIRST, FULL_RESULTS, PHRASES_FIRST};
 use crate::selection::{Graph, Unit};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -201,7 +201,7 @@ fn taps(engine: &mut Engine, sample: &Sample, order: (usize, usize)) -> usize {
     let mut rest = sample.text.clone();
     let mut taps = keys.len();
     while !rest.is_empty() {
-        let list = engine.run(&keys).list(order.0, order.1);
+        let list = engine.run(&keys).list(order.0, order.1, FULL_RESULTS);
         let texts: Vec<_> = list.iter().map(|c| String::from_utf16(&c.text).unwrap()).collect();
         let hit = (0..list.len()).filter(|&i| rest.starts_with(&texts[i]) && list[i].kind != Kind::Contrary);
         let Some(i) = hit.max_by_key(|&i| (texts[i].len(), usize::MAX - i)) else { return taps + 200 };
@@ -234,7 +234,7 @@ fn places() {
                 let row = rows.entry(sample.group.clone()).or_default();
                 let search = engine.run(&sample.codes.concat());
                 for (i, (_, order)) in orders.iter().enumerate() {
-                    let texts: Vec<_> = search.list(order.0, order.1).iter().map(|c| String::from_utf16(&c.text).unwrap()).collect();
+                    let texts: Vec<_> = search.list(order.0, order.1, FULL_RESULTS).iter().map(|c| String::from_utf16(&c.text).unwrap()).collect();
                     row.0[i].0.push(place(texts.iter().map(String::as_str), &sample.text));
                     if number % 8 == 0 {
                         row.1[i] += taps(engine, sample, *order);

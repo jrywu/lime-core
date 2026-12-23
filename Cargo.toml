@@ -11,7 +11,8 @@ crate-type = ["cdylib", "staticlib"]
 model-tests = []
 # Backup and restore. A build without this feature has no dependencies.
 backup = ["dep:flate2", "dep:serde_json", "dep:sha2", "dep:libsqlite3-sys"]
-# The 連打 search. DIME.dll does not use it yet, so a default build does not contain it.
+# The 連打 search. DIME.dll does not use it yet, so a default build does not contain it. LIME needs it together with
+# `backup` for the functions of lime_ld.h.
 continuous = []
 # The reference cases of LIME for the Rust tests.
 continuous-cases = ["continuous", "dep:serde_json"]

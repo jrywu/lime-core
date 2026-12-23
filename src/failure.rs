@@ -1,11 +1,12 @@
 ﻿//! The results of the maintenance functions. The numbers are a part of the C interface.
 use crate::common;
 use crate::merge::pairs::NEWER;
+use crate::sqlite::OLD;
 use std::io;
 
 /// The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(all(windows, feature = "continuous")), allow(dead_code))]
 pub enum Code {
     /// Another backup, restore, or import is active.
     Busy = 1,
@@ -40,6 +41,10 @@ pub enum Code {
     Outdated,
     /// Another process replaces the supplied rows of the database. This can need some minutes on a slow disk.
     Updating,
+    /// A callback of the host returned an error. `sqlite` has the number of the host.
+    Host,
+    /// The SQLite library is older than the oldest version that lime-core can use.
+    OldSqlite,
 }
 
 #[derive(Debug, PartialEq)]
@@ -86,6 +91,7 @@ impl From<i32> for Failure {
             8 => Code::ReadOnly,
             9 => Code::Cancelled,
             _ if error == NEWER => return Self { code: Code::Newer, sqlite: 0, detail: "lime_related_base".into() },
+            _ if error == OLD => return Self { code: Code::OldSqlite, sqlite: 0, detail: "sqlite".into() },
             _ if error == common::OUTDATED => return Self { code: Code::Outdated, sqlite: 0, detail: String::new() },
             _ => Code::Sqlite,
         };

@@ -1,0 +1,154 @@
+﻿#ifndef LIME_LD_H
+#define LIME_LD_H
+#include "lime_files.h"
+
+/* The 連打 search for LIME on Android and iOS: the user types the codes of several characters without an end key, and the
+ * language model ranks the results. The library contains these functions only with the Cargo features "backup" and
+ * "continuous". This header is plain C. The search reads only. It learns nothing.
+ *
+ * Three sources:
+ * - The language model. lime-core opens this file. It can be in a folder without write access. SQLite opens it with
+ *   immutable=1, without a lock. So nobody can change the file while a session is open. Give a new model a new file name.
+ *   The file must be a complete database in the journal mode DELETE, without a WAL file. On Android, copy it from the APK
+ *   to a normal file first.
+ * - The learning file. ONLY lime-core opens this file. No other SQLite library and no other code can open it, also not to
+ *   read or to copy it. On Android, this includes the SQLite of the system. A session keeps the file open. Close each
+ *   session before a function of lime_files.h uses the file, or before you replace or delete it. The functions of
+ *   lime_phrases.h can work while a session is open.
+ * - The table of the input method in lime.db. lime-core never opens lime.db. The callback below gives the rows.
+ *
+ * Threads:
+ * - A session can be used in each thread, but one call at a time does the work. A second search of another thread waits
+ *   for the first one. Call lime_ld_cancel before it, so that it does not wait long.
+ * - Do not search in the thread of the user interface.
+ * - lime_ld_cancel and lime_ld_table_changed never wait. All threads can call them at each time before the close.
+ * - No call can run at the same time as lime_ld_close, or after it. */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The version of the SQLite library, for example 3051002. Call this function when LIME starts. LIME_OLD_SQLITE: the
+ * version is older than 3.25, and lime-core cannot work. lime_ld_open makes the same check. `version` can be null. */
+LimeResult lime_sqlite_version(int32_t *version);
+
+typedef struct LimeLd LimeLd;             /* One session, for one table */
+typedef struct LimeLdAnswer LimeLdAnswer; /* The rows of one request */
+
+/* The column of a request. Only the table "phonetic" uses code3r, the code without the tone keys 3, 4, 6, 7, and space. */
+enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1 };
+
+/* The answer of the callback. LIME_LD_READ_OK is also correct if there is no row. */
+enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
+
+/* The callback: give all rows whose `column` is exactly equal to one of the `count` codes, for example with
+ * "WHERE code3r IN (?, ?, ?)". Give each row to lime_ld_rows.
+ * - It runs only in the thread that calls lime_ld_search, before that function returns.
+ * - It must not call lime_ld_search, lime_ld_end_input, or lime_ld_close for the same session. The result of the first
+ *   two is LIME_ARGUMENT, and a close there also closes nothing. The other functions of this header are permitted.
+ * - It must not wait for a thread that waits for this session.
+ * - The rows of one code stay in the order in which you give them. This is the order of equal results for the user, so
+ *   use the order of LIME, for example "score DESC, basescore DESC, _id". Rows of different codes can be mixed.
+ * - lime-core keeps the rows, and it does not ask again for the same code before lime_ld_table_changed. Most searches ask
+ *   one time for all new codes, or not at all. A second request in one search is possible, for example after a space.
+ *   One new key needs at most the longest code of one character + 2 codes. A search for more new keys, for example the
+ *   first search for a long text, asks for the codes of all keys together. Then `count` can be larger than the number of
+ *   variables that SQLite permits (999 before 3.32), so use several statements.
+ * - It returns LIME_LD_READ_BUSY if the database is not available now, and LIME_LD_READ_ERROR or another number for an
+ *   error. lime-core then stores nothing of this request, and the search has no result. Never return LIME_LD_READ_OK
+ *   for an incomplete answer.
+ * - `codes` is valid until the callback returns.
+ * - It must not throw. Kotlin and Java: the C code of LIME must clear a waiting exception and return an error.
+ * An index on the column is important for the time. */
+typedef int32_t (*LimeLdRead)(void *context, int32_t column, const LimeUtf8 *codes, size_t count,
+                              LimeLdAnswer *answer);
+
+/* One row. `asked` is the place of its code in `codes`. `code` is the value of the column `code`, with the tones, also in a
+ * request for code3r. A row without a word has no effect. `used` is not 0 if the user selected the row before, for example
+ * score > 0. */
+typedef struct { size_t asked; LimeUtf8 code, word; int32_t used; } LimeLdRow;
+
+/* Add one or more rows. Call it only in the callback. There is no limit for the number of calls and rows. lime-core copies
+ * the texts before it returns, so the memory stays with LIME. LIME_ARGUMENT: a text is no correct UTF-8, or `asked` is too
+ * large. The search then ends with LIME_HOST, also if the callback returns LIME_LD_READ_OK. */
+LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t count);
+
+/* The keyboard gives the table key for a typed key. SYMBOLS is for a table without digits, for example "array". A shifted
+ * digit then stays the same. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
+enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2 };
+
+typedef struct {
+    LimeUtf8 model;          /* The path of the model */
+    LimeUtf8 learning;       /* The path of the learning file. The size 0 is for a search without learning. */
+    int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
+    int32_t keyboard;        /* LIME_LD_KEYS_... */
+    int32_t build;           /* 1: also join words to new phrases (LIME_LD_BUILT), the setting 智慧組詞. 0: only known phrases */
+    int32_t longest_code;    /* The number of keys of the longest code of ONE character: SELECT max(length(code)) ... WHERE */
+    int32_t longest_code3r;  /* length(word)=1. The search uses code3r for phonetic and code for the others. 1 to 64. */
+    LimeLdRead read;
+    void *context;           /* For the callback. It can select the table and the connection of LIME. */
+} LimeLdOptions;
+
+/* Open a session. Another table, another keyboard, or another file needs a new session. The files must exist:
+ * lime_convert_files makes the learning file. `session` is null after an error.
+ * LIME_SQLITE with the SQLite code 14: a file does not exist. LIME_OTHER_SCHEMA: a file has no table `ngram`. */
+LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
+
+/* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
+enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
+/* The flags of a result, as a sum. USED: the learning file has a use of the text, or a row of the table has `used`.
+ * OTHER_TONE: the user typed another tone. These results are at the end of the list. */
+enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2 };
+
+/* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
+ * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.
+ * Each text is in the list one time. The first result is the one that the user gets without a choice. */
+typedef struct {
+    LimeUtf8 text;
+    const int32_t *cuts;
+    size_t cut_count;
+    int32_t keys;
+    uint32_t source;
+    uint32_t flags;
+} LimeLdResult;
+
+/* The complete list. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and
+ * only after a search without an error. The search is complete then, so the callback can call each function here. */
+typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t count);
+
+/* Search for these typed keys: the complete text that the user typed and did not pick yet. lime-core compares it with the
+ * last search and does only the work for the new keys, so Backspace and a new key need no other function. The keys after
+ * the first 200 have no effect. A phrase that the user removed (mark -2 in the learning file) is not in the list.
+ *
+ * After an error, `visit` does not run, and there is no partial result:
+ *   LIME_BUSY           The callback returned LIME_LD_READ_BUSY. Use another search, or try again later.
+ *   LIME_HOST           The callback returned an error. Its number is in `sqlite` of the result.
+ *   LIME_CANCELLED      lime_ld_cancel stopped the search.
+ *   LIME_OUTDATED       The table changed during the search. Search again.
+ *   LIME_DATABASE_BUSY  A write to the learning file needed more than 0.1 seconds. Search again. */
+LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, void *context);
+
+/* Stop each search that started before this call, also a search that waits for another one. A later search is normal, so
+ * nothing must be set back. The rows that lime-core has already stay. */
+LimeResult lime_ld_cancel(LimeLd *session);
+
+/* Tell lime-core that rows of the table changed. Call it after the change is complete (after the commit), and not in a
+ * transaction or while you hold a lock that the callback needs. The next search asks for all rows again.
+ * Call it after each of these events:
+ * - A row or a score changed: learning of LIME, an edit in the settings, and the synchronization of iOS.
+ * - The table was imported, emptied, restored, or repaired, for example its column code3r.
+ * - The setting that changes the order of the rows changed.
+ * The learning file and the model do not need this call. */
+LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t longest_code3r);
+
+/* The input ended: a commit, a cancel, or the last Backspace. It frees the memory of the search. The rows of the table stay
+ * for the next input. Call it also when the system needs memory. */
+LimeResult lime_ld_end_input(LimeLd *session);
+
+/* Close the session and its files. After the return, another function can use the learning file. Null has no effect. */
+LimeResult lime_ld_close(LimeLd *session);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -44,6 +44,8 @@ struct Path {
     start: usize,
     prior: usize,
     text: Rc<[u16]>,
+    /// The user removed this text. It can still be the start of a longer result.
+    blocked: bool,
 }
 
 /// A word that can continue the paths of its start position.
@@ -298,7 +300,7 @@ impl Search {
                 if !self.phrases.contains_key(&first) {
                     let rows = db.scan(&[], &first)?.into_iter().filter(|(word, entry)| {
                         let known = entry.base > -100.0 || entry.uses != 0 || entry.order != 0;
-                        known && count(word) <= LONGEST_PHRASE
+                        known && count(word) <= LONGEST_PHRASE && !db.blocked(word)
                     });
                     let rows = rows.map(|(word, entry)| (word.into(), base(entry))).collect();
                     self.phrases.insert(first.clone(), rows);
@@ -360,6 +362,7 @@ impl Search {
         }
         let keys = self.active(0..end, &out.boundaries);
         out.rows = codes.direct(&keys)?;
+        out.rows.retain(|(word, _)| !db.blocked(word));
         // Two divisions of the keys can give the same phrase.
         let mut seen = HashSet::new();
         out.partials.retain(|p| seen.insert((p.start, p.word.clone(), p.offset)));
@@ -524,6 +527,7 @@ impl Search {
                         cuts: edge.cuts,
                         start: edge.start,
                         prior: joined.prior,
+                        blocked: db.blocked(&whole),
                         text: whole,
                     });
                 }
@@ -594,11 +598,16 @@ impl Search {
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
     /// phrases from parts. If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
-        self.list(PHRASES_FIRST, CHARACTERS_FIRST)
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST, FULL_RESULTS)
     }
 
-    /// The same list with other limits, for the measurements.
-    pub(crate) fn list(&self, phrases_first: usize, characters_first: usize) -> Vec<Candidate> {
+    /// The same list without phrases from parts
+    pub fn known_candidates(&self) -> Vec<Candidate> {
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST, 0)
+    }
+
+    /// The same list with other limits
+    pub(crate) fn list(&self, phrases_first: usize, characters_first: usize, full_results: usize) -> Vec<Candidate> {
         let last = self.positions.len() - 1;
         let (end, _) = self.results();
         let ends = || (1..=last).rev().filter(|&end| end == last || self.positions[end + 1].starts);
@@ -626,8 +635,8 @@ impl Search {
             phrases.extend(words.into_iter().map(|(word, keys, _)| phrase(word, cuts(keys))));
             // A phrase that the model knows as a whole is before each phrase from parts.
             if position == end {
-                let joined = here.paths.iter().filter(|path| count(&path.text) > 1 && !known(&path.text));
-                let joined = joined.take(FULL_RESULTS);
+                let joined = here.paths.iter().filter(|path| count(&path.text) > 1 && !path.blocked && !known(&path.text));
+                let joined = joined.take(full_results);
                 phrases.extend(joined.map(|path| phrase(&path.text, self.path_cuts(position, path))));
             }
         }
