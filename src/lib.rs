@@ -47,7 +47,7 @@ mod phrases;
 mod phrases_ffi;
 #[cfg(feature = "backup")]
 mod progress;
-#[cfg(feature = "backup")]
+#[cfg(any(windows, feature = "backup"))]
 mod renew;
 #[cfg(windows)]
 mod selection;

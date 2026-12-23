@@ -26,6 +26,7 @@ fn with_hook<T>(hook: impl FnMut(&str) + 'static, work: impl FnOnce() -> T) -> T
     result
 }
 
+#[cfg(feature = "backup")]
 const LEARN: &str = "INSERT INTO ngram(context,word,userscore) VALUES('','丙',1),('','晚',1) ON CONFLICT DO UPDATE SET userscore=userscore+1";
 
 struct Files {
@@ -62,7 +63,7 @@ impl Files {
             "INSERT INTO ngram VALUES('','甲',-1,0,NULL),('','乙',-2.5,0,NULL),('','丙',-1.5,0,NULL),('','丁',-0.5,0,NULL)",
             "INSERT INTO ngram VALUES('','新詞',-5,0,NULL),('','更新',-6,0,NULL),('~甲','新詞',-7,0,NULL),('龘','末',-8,0,NULL)",
             "DELETE FROM related",
-            "INSERT INTO related(pword,cword,basescore) VALUES('他','們',900),('你','好',800),('大','家',700)",
+            "INSERT INTO related(_id,pword,cword,basescore) VALUES(1,'他','們',900),(2,'你','好',800),(3,'大','家',700)",
             "UPDATE metadata SET value='3' WHERE key='related_rows'",
         ] {
             run(&open(&new), sql).unwrap();
@@ -75,6 +76,11 @@ impl Files {
     }
 
     fn check(&self) {
+        self.check_ngram();
+        self.check_pairs();
+    }
+
+    fn check_ngram(&self) {
         let db = open(&self.old);
         assert_eq!(rows(&db, "PRAGMA integrity_check"), ["ok"]);
         let supplied = "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL ORDER BY 1,2";
@@ -87,13 +93,24 @@ impl Files {
             rows(&db, "SELECT word,userscore,customorder FROM ngram WHERE basescore IS NOT NULL AND (userscore<>0 OR customorder IS NOT NULL) ORDER BY word"),
             ["丁|0|6", "丙|4|~", "新詞|2|~"]
         );
+        assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key IN ('generation','model','ngram_data','ngram_schema') ORDER BY key"), ["4", "3", "2", "3"]);
+        assert_eq!(db.number(c"PRAGMA user_version"), Ok(105));
+    }
+
+    /// A build without `backup` leaves the pairs of a user for a later build, with their old number.
+    fn check_pairs(&self) {
+        let db = open(&self.old);
+        if cfg!(not(feature = "backup")) {
+            assert_eq!(rows(&db, "SELECT cword,score FROM related ORDER BY _id"), ["好|3", "們|0", "己|2"]);
+            assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key IN ('related_data','related_rows') ORDER BY key"), ["0", "2"]);
+            return;
+        }
         // 我們 was supplied and not used.
         assert_eq!(
             rows(&db, "SELECT _id,pword,cword,score,basescore FROM related ORDER BY _id"),
             ["1|他|們|0|900", "2|你|好|3|800", "3|大|家|0|700", "4|自|己|2|0"]
         );
         assert_eq!(rows(&db, "SELECT value FROM metadata ORDER BY key"), ["4", "3", "2", "3", "3"]);
-        assert_eq!(db.number(c"PRAGMA user_version"), Ok(105));
     }
 }
 
@@ -103,14 +120,96 @@ fn new_model_rows_replace_the_old_ones_and_the_data_of_the_user_stays() {
         let files = Files::new();
         let renewal = files.renew(part).unwrap().unwrap();
         files.check();
-        let words: Vec<_> = renewal.lines.iter().map(|l| (l.table.as_str(), l.changed, l.words())).collect();
         // Seven rows are new or changed. 戊 goes away. Four other rows of the old model have data of the user.
-        assert_eq!(words[0], ("ngram", 7, ("replaced", "removed=1 kept-for-user=4".to_string())), "part {part}");
-        assert_eq!(words[1].0, "related");
+        assert_eq!((renewal.changed, renewal.removed, renewal.kept, renewal.pairs), (7, 1, 4, None), "part {part}");
+        #[cfg(feature = "backup")]
+        {
+            let lines = renewal.lines();
+            assert_eq!(lines[0].words(), ("replaced", "removed=1 kept-for-user=4".to_string()));
+            assert_eq!(lines[1].table, "related");
+        }
         let before = fs::read(&files.old).unwrap();
         assert!(files.renew(part).unwrap().is_none());
         assert!(fs::read(&files.old).unwrap() == before);
     }
+}
+
+/// The user has no learned pairs.
+fn only_supplied_pairs(files: &Files) {
+    run(&open(&files.old), "DELETE FROM related WHERE _id>2").unwrap();
+    run(&open(&files.old), "UPDATE related SET score=0").unwrap();
+}
+
+/// Each build can replace such pairs.
+#[test]
+fn supplied_pairs_without_data_of_the_user_need_no_list() {
+    for part in [1, 100] {
+        let files = Files::new();
+        only_supplied_pairs(&files);
+        assert_eq!(files.renew(part).unwrap().unwrap().pairs, Some(3));
+        let db = open(&files.old);
+        assert_eq!(rows(&db, "related"), rows(&open(&files.new), "related"));
+        assert_eq!(rows(&db, "SELECT key,value FROM metadata WHERE key LIKE 'related%'"), ["related_rows|3"]);
+        assert!(!common::exists(&db, "main", "lime_related_base").unwrap());
+        drop(db);
+        assert!(files.renew(part).unwrap().is_none());
+        // The next model has equal pairs. Then this table does not change.
+        run(&open(&files.new), "UPDATE metadata SET value='9' WHERE key='ngram_data'").unwrap();
+        assert_eq!(files.renew(part).unwrap().unwrap().pairs, None);
+        assert_eq!(number(&open(&files.old), "main", "ngram_data"), Ok(9));
+        // Only the score of the last pair is different.
+        run(&open(&files.new), "UPDATE metadata SET value='10' WHERE key='ngram_data'").unwrap();
+        run(&open(&files.new), "UPDATE related SET basescore=701 WHERE _id=3").unwrap();
+        assert_eq!(files.renew(part).unwrap().unwrap().pairs, Some(3));
+        assert_eq!(rows(&open(&files.old), "related"), rows(&open(&files.new), "related"));
+        // The new model has fewer pairs.
+        run(&open(&files.new), "UPDATE metadata SET value='11' WHERE key='ngram_data'").unwrap();
+        run(&open(&files.new), "UPDATE metadata SET value='2' WHERE key='related_rows'").unwrap();
+        run(&open(&files.new), "DELETE FROM related WHERE _id=3").unwrap();
+        assert_eq!(files.renew(part).unwrap().unwrap().pairs, Some(2));
+        assert_eq!(rows(&open(&files.old), "related"), rows(&open(&files.new), "related"));
+    }
+}
+
+/// In each case, a row can belong to the user.
+#[cfg(not(feature = "backup"))]
+#[test]
+fn uncertain_pairs_stay_without_the_list() {
+    for sql in [
+        "CREATE TABLE lime_related_base(x)",
+        "DELETE FROM metadata WHERE key='related_rows'",
+        "INSERT INTO related(pword,cword,score) VALUES('自','己',0)",
+        "UPDATE related SET score=-1 WHERE _id=2",
+    ] {
+        let files = Files::new();
+        only_supplied_pairs(&files);
+        run(&open(&files.old), sql).unwrap();
+        let pairs = rows(&open(&files.old), "related");
+        files.renew(2).unwrap().unwrap();
+        files.check_ngram();
+        let db = open(&files.old);
+        assert_eq!(rows(&db, "related"), pairs, "{sql}");
+        assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key='related_data'"), ["0"], "{sql}");
+    }
+}
+
+/// A build without `backup` was first. Then a build with it finds the pairs that stayed.
+#[test]
+fn a_later_build_replaces_the_pairs_that_stayed() {
+    let files = Files::new();
+    run(&open(&files.old), "UPDATE metadata SET value='2' WHERE key='ngram_data'").unwrap();
+    run(&open(&files.old), "INSERT INTO metadata VALUES('related_data','0')").unwrap();
+    let ngram = rows(&open(&files.old), "ngram");
+    assert_eq!(needed(&files.old, &files.new), Ok(cfg!(feature = "backup")));
+    assert_eq!(files.renew(2).unwrap().is_some(), cfg!(feature = "backup"));
+    files.check_pairs();
+    assert_eq!(rows(&open(&files.old), "ngram"), ngram);
+    assert_eq!(needed(&files.old, &files.new), Ok(false));
+    // The number of the pairs stays if they stay again.
+    run(&open(&files.new), "UPDATE metadata SET value='5' WHERE key='ngram_data'").unwrap();
+    files.renew(2).unwrap().unwrap();
+    let left = rows(&open(&files.old), "SELECT value FROM metadata WHERE key='related_data'");
+    assert_eq!(left, if cfg!(feature = "backup") { vec![] } else { vec!["0".to_string()] });
 }
 
 #[test]
@@ -143,13 +242,14 @@ fn a_supplied_model_without_the_lime_tables() {
         run(&open(&files.new), sql).unwrap();
     }
     let pairs = rows(&open(&files.old), "related");
-    assert_eq!(files.renew(3).unwrap().unwrap().lines.len(), 1);
+    files.renew(3).unwrap().unwrap();
     let db = open(&files.old);
     assert_eq!(rows(&db, "related"), pairs);
     assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key IN ('ngram_data','related_rows') ORDER BY key"), ["2", "2"]);
 }
 
 /// Learning between the read of a part and its write, and during the merge of the pairs
+#[cfg(feature = "backup")]
 #[test]
 fn learning_during_the_step_stays() {
     let files = Files::new();
@@ -208,9 +308,13 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
         return;
     }
     std::thread::scope(|scope| {
-        for stop in ["read 1", "read 2", "part 1", "part 3", "ngram 1", "pairs 1", "related 1", "number 1"] {
+        for stop in ["read 1", "read 2", "part 1", "part 3", "ngram 1", if cfg!(feature = "backup") { "pairs 1" } else { "part 2" }, "related 1", "number 1", "replace 1"] {
             scope.spawn(move || {
                 let files = Files::new();
+                if stop == "replace 1" {
+                    only_supplied_pairs(&files);
+                }
+                let pairs = rows(&open(&files.old), "related");
                 let status = Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "renew::tests::a_stop_at_each_place_leaves_a_usable_database"])
                     .envs([("LIME_RENEW_OLD", files.old.as_str()), ("LIME_RENEW_NEW", &files.new), ("LIME_RENEW_STOP", stop)])
@@ -227,14 +331,24 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
                     AND NOT EXISTS(SELECT 1 FROM new.ngram AS n WHERE n.context=m.context AND n.word=m.word AND n.basescore=m.basescore)";
                 assert_eq!(count(&db, wrong), Ok(0), "{stop}");
                 assert_eq!(rows(&db, "SELECT userscore FROM ngram WHERE userscore>0 ORDER BY 1"), ["2", "3", "4", "5"], "{stop}");
+                if stop == "replace 1" {
+                    assert_eq!(rows(&db, "related"), pairs);
+                    assert_eq!(number(&db, "main", "related_rows"), Ok(2));
+                }
                 drop(db);
                 assert!(files.renew(2).unwrap().is_some());
-                files.check();
+                if stop == "replace 1" {
+                    files.check_ngram();
+                    assert_eq!(rows(&open(&files.old), "related"), rows(&open(&files.new), "related"));
+                } else {
+                    files.check();
+                }
             });
         }
     });
 }
 
+#[cfg(feature = "backup")]
 #[test]
 fn a_cancelled_step_continues_later() {
     unsafe extern "C" fn stop(context: *mut std::ffi::c_void, _: i32, done: u64, _: u64) -> i32 {
@@ -272,13 +386,16 @@ fn the_real_models() {
     }
     let pairs = common::exists(&db, "main", "related").unwrap();
     if pairs {
-        run(&db, "UPDATE related SET score=2 WHERE _id%1000=5").unwrap();
+        if std::env::var("LIME_TEST_PAIRS").is_ok() {
+            run(&db, "UPDATE related SET score=2 WHERE _id%1000=5").unwrap();
+        }
         run(&db, "CREATE TEMP TABLE learned AS SELECT pword,cword FROM related WHERE score>0").unwrap();
     }
     let part = std::env::var("LIME_TEST_PART").map_or(PART, |n| n.parse().unwrap());
     let stop = AtomicBool::new(false);
     // One task reads as a key does, but without a wait. One task writes as the learning does.
-    let (reads, writes, total, renewal) = std::thread::scope(|scope| {
+    let measure = |work: &dyn Fn() -> Option<Renewal>| std::thread::scope(|scope| {
+        stop.store(false, Ordering::Relaxed);
         let measure = |write: bool| {
             let (old, stop) = (&old, &stop);
             scope.spawn(move || {
@@ -289,7 +406,7 @@ fn the_real_models() {
                     let begin = Instant::now();
                     loop {
                         let result = if write {
-                            db.write(|db| run(db, &format!("INSERT INTO ngram(context,word,userscore) VALUES('test','{n}',1)")))
+                            db.write(|db| run(db, &format!("INSERT INTO ngram(context,word,userscore) VALUES('test','{n}',1) ON CONFLICT DO UPDATE SET userscore=userscore+1")))
                         } else {
                             count(&db, "SELECT count(*) FROM (SELECT word FROM ngram WHERE context='' AND word>'一' AND word<'丁')").map(drop)
                         };
@@ -309,27 +426,36 @@ fn the_real_models() {
         };
         let (reads, writes) = (measure(false), measure(true));
         let begin = Instant::now();
-        let renewal = renew_parts(&old, &new, part, PAUSE);
+        let renewal = work();
         let total = begin.elapsed();
         stop.store(true, Ordering::Relaxed);
-        (reads.join().unwrap(), writes.join().unwrap(), total, renewal.unwrap().unwrap())
+        (reads.join().unwrap(), writes.join().unwrap(), total, renewal)
     });
+    let show = |waits: [&Vec<f64>; 2]| {
+        for (name, waits) in ["read", "learning"].iter().zip(waits) {
+            let at = |share: f64| waits[((waits.len() - 1) as f64 * share) as usize];
+            println!("{name}: {} times, median {:.1} ms, 99% {:.1} ms, longest {:.1} ms", waits.len(), at(0.5), at(0.99), at(1.0));
+            println!("  above 30 ms: {}", waits.iter().filter(|w| **w > 30.0).count());
+        }
+    };
+    let (reads, before, _, _) = measure(&|| {
+        std::thread::sleep(Duration::from_secs(5));
+        None
+    });
+    println!("without the step:");
+    show([&reads, &before]);
+    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE).unwrap());
+    let renewal = renewal.unwrap();
     println!("part {part}: total {:.2} s, longest write {:.1} ms", total.as_secs_f64(), renewal.longest.as_secs_f64() * 1000.0);
-    for line in &renewal.lines {
-        println!("{} +{} ~{} {:?}", line.table, line.added, line.changed, line.words());
-    }
-    for (name, waits) in [("read", &reads), ("learning", &writes)] {
-        let at = |share: f64| waits[((waits.len() - 1) as f64 * share) as usize];
-        println!("{name}: {} times, median {:.1} ms, 99% {:.1} ms, longest {:.1} ms", waits.len(), at(0.5), at(0.99), at(1.0));
-        println!("  above 30 ms: {}", waits.iter().filter(|w| **w > 30.0).count());
-    }
+    println!("{renewal:?}");
+    show([&reads, &writes]);
     run(&db, &format!("ATTACH DATABASE '{new}' AS new")).unwrap();
     let none = |sql: &str| assert_eq!(count(&db, &format!("SELECT count(*) FROM ({sql})")), Ok(0), "{sql}");
     none("SELECT context,word,basescore FROM main.ngram WHERE basescore IS NOT NULL EXCEPT SELECT context,word,basescore FROM new.ngram");
     none("SELECT context,word,basescore FROM new.ngram EXCEPT SELECT context,word,basescore FROM main.ngram");
     none("SELECT * FROM temp.user EXCEPT SELECT context,word,userscore,customorder FROM main.ngram");
     none("SELECT 1 FROM main.ngram WHERE basescore IS NULL AND userscore=0 AND customorder IS NULL");
-    assert_eq!(count(&db, "SELECT count(*) FROM ngram WHERE context='test'"), Ok(writes.len() as i32));
+    assert_eq!(count(&db, "SELECT sum(userscore) FROM ngram WHERE context='test'"), Ok((before.len() + writes.len()) as i32));
     if pairs {
         none("SELECT * FROM temp.learned EXCEPT SELECT pword,cword FROM main.related WHERE score=2");
         none("SELECT pword,cword,basescore FROM new.related EXCEPT SELECT pword,cword,basescore FROM main.related");

@@ -67,7 +67,7 @@ A common database has the tables of LIME version 105 and the model of DIME. Its 
 
 `lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. These changes are in one transaction. After a failure, the old database stays, and the host tries again later. Call this function from a worker. With 509,252 model rows and 115,985 `cj` rows, it took 95 to 160 ms on one PC.
 
-Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a larger number, it replaces the supplied rows of `ngram` and `related`. This part needs the feature `backup`. The function `lime_model_renew` in `lime_files.h` does the same for LIME.
+Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a larger number, it replaces the supplied rows of `ngram` and `related`. A build without the feature `backup` does this too. But it leaves `related` if the user learned or changed a pair, or if a restore merged this table. The next call of a build with the feature replaces these rows. If there is nothing to do, the function only reads. If another process does the work, it returns 0 at once. The function `lime_model_renew` in `lime_files.h` does the same for LIME.
 
 - A supplied row has a value in `basescore`. The step never changes `userscore` and `customorder`.
 - A row that the new model does not have goes away. If the user has data for this row, only the value in `basescore` goes away.

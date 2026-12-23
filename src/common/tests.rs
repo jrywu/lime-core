@@ -49,11 +49,8 @@ impl Files {
     }
 }
 
-/// `ngram_data` after the complete upgrade. A build without `backup` only adds the tables.
-const NEW_ROWS: &str = if cfg!(feature = "backup") { "2" } else { "0" };
-
 fn check(live: &str) {
-    check_rows(live, NEW_ROWS);
+    check_rows(live, "2");
 }
 
 fn check_rows(live: &str, ngram_data: &str) {
@@ -181,7 +178,6 @@ fn simultaneous_upgrades_make_one_change() {
 }
 
 /// The second program gets error 5 or finds nothing to do. Both try again until the end.
-#[cfg(feature = "backup")]
 #[test]
 fn each_version_gets_the_new_model_rows() {
     for version in [1, 2, 3, 105] {
@@ -211,6 +207,59 @@ fn each_version_gets_the_new_model_rows() {
         assert_eq!(rows(&open(&files.live), "SELECT basescore,userscore FROM ngram WHERE word='天'"), ["~|7", "-1.0|0"]);
         assert!(!exists(&open(&files.live), "main", "lime_related_base").unwrap());
     }
+}
+
+/// DIME calls the function in each application. Only one of them does the work, and the others do not wait.
+#[test]
+fn other_processes_skip_the_work_at_once() {
+    let files = Files::new(3);
+    let folder = Path::new(&files.live).parent().unwrap();
+    let held = maintenance::lock(folder, Duration::ZERO).unwrap().unwrap();
+    let before = fs::read(&files.live).unwrap();
+    let call = |_| {
+        let begin = std::time::Instant::now();
+        assert_eq!(files.upgrade(), Err(5));
+        begin.elapsed()
+    };
+    // With a wait of 30 ms, no call can be faster. A slow PC has at least one fast call.
+    let fastest = (0..20).map(call).min().unwrap();
+    assert!(fastest < Duration::from_millis(30), "{fastest:?}");
+    assert!(fs::read(&files.live).unwrap() == before);
+    drop(held);
+    assert_eq!(files.upgrade(), Ok(true));
+    // Without work, a call does not need the lock. So it cannot stop another task.
+    let _held = maintenance::lock(folder, Duration::ZERO).unwrap().unwrap();
+    assert_eq!(files.upgrade(), Ok(false));
+    fs::remove_file(&files.seed).unwrap();
+    assert_eq!(files.upgrade(), Ok(false));
+}
+
+/// A process that can only read the database, as in an app container
+#[test]
+fn a_process_without_write_access_changes_nothing() {
+    let files = Files::new(3);
+    let set = |readonly| {
+        let mut mode = fs::metadata(&files.live).unwrap().permissions();
+        mode.set_readonly(readonly);
+        fs::set_permissions(&files.live, mode).unwrap();
+    };
+    for common in [false, true] {
+        if common {
+            assert_eq!(files.upgrade(), Ok(true));
+            run(&open(&files.seed), "UPDATE metadata SET value='3' WHERE key='ngram_data'").unwrap();
+            run(&open(&files.seed), "UPDATE ngram SET basescore=-2.5 WHERE word='天氣'").unwrap();
+        }
+        let before = fs::read(&files.live).unwrap();
+        set(true);
+        let result = files.upgrade();
+        set(false);
+        assert_eq!(result.map_err(|e| e & 255), Err(8));
+        assert!(fs::read(&files.live).unwrap() == before);
+    }
+    assert_eq!(files.upgrade(), Ok(true));
+    check_rows(&files.live, "3");
+    // The upgrade noted the number of the supplied pairs, so no pair stays for another build.
+    assert_eq!(rows(&open(&files.live), "SELECT key FROM metadata WHERE key LIKE 'related%'"), ["related_rows"]);
 }
 
 #[test]

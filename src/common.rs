@@ -96,13 +96,19 @@ pub(crate) fn current(db: &mut Connection, expected: i32) -> Result<()> {
     Ok(())
 }
 
+/// Attach a database file. A transaction cannot do this.
+pub(crate) fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
+    let path: Vec<_> = path.encode_utf16().collect();
+    let sql = CString::new(format!("ATTACH DATABASE ? AS {name}")).map_err(|_| 1)?;
+    db.execute(&sql, &[&path])
+}
+
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
 }
 
 /// Run one statement and return the number of changed rows.
-#[cfg(feature = "backup")]
 pub(crate) fn changed(db: &Connection, sql: &str) -> Result<i32> {
     run(db, sql)?;
     db.number(c"SELECT changes()")
@@ -122,7 +128,6 @@ fn number(db: &Connection, sql: &CStr) -> Result<i32> {
 
 /// The number of supplied rows in `related`. They are the first rows of the table. Released LIME has no
 /// such value. A LIME version with new rows writes it into `lime_core`.
-#[cfg(feature = "backup")]
 pub(crate) fn related_rows(db: &Connection, schema: &str) -> Result<Option<i32>> {
     for table in ["metadata", "lime_core"] {
         let sql = format!("SELECT CAST(value AS INTEGER) FROM {schema}.{table} WHERE key='related_rows'");
@@ -207,13 +212,11 @@ pub(crate) fn exists(db: &Connection, schema: &str, table: &str) -> Result<bool>
 }
 
 /// The table exists and has a row.
-#[cfg(feature = "backup")]
 pub(crate) fn filled(db: &Connection, schema: &str, table: &str) -> Result<bool> {
     Ok(exists(db, schema, table)? && count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.[{table}])"))? != 0)
 }
 
 /// The columns of this list that the table has. A missing table has none.
-#[cfg(feature = "backup")]
 pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[&'a str]) -> Result<Vec<&'a str>> {
     let mut found = Vec::new();
     let sql = CString::new(format!("SELECT lower(name) FROM pragma_table_info('{table}','{schema}')")).map_err(|_| 1)?;
@@ -254,13 +257,16 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// thread that handles keys.
 #[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
+    // Many processes call this function. If there is nothing to do, they must not stop each other.
+    let ready = Connection::open(path, true).and_then(|db| is_common(&db));
+    if ready == Ok(true) && (!Path::new(seed).is_file() || !crate::renew::needed(path, seed)?) {
+        return Ok(false);
+    }
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
-    let Ok(Some(_lock)) = maintenance::lock(folder, Duration::from_millis(30)) else {
+    let Ok(Some(_lock)) = maintenance::lock(folder, Duration::ZERO) else {
         return Err(5);
     };
     let tables = upgrade_private(path, seed);
-    // A build without this feature has no code for the pairs of `related`.
-    #[cfg(feature = "backup")]
     if (tables.is_ok() || tables == Err(14)) && Path::new(seed).is_file() {
         // A supplied database without the LIME tables can have a newer model too.
         let rows = crate::renew::renew(path, seed)?.is_some();

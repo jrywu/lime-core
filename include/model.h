@@ -19,7 +19,11 @@ Model* lime_model_open(Text file, Text seed, int readOnly, int firstUse);
 // The second part has many short transactions and needs about 6 seconds for a new model. A key can read and learn
 // during this time. A failure or a stop leaves a usable database with old and new scores, and the next call
 // continues. So call this function at each start and after each restore, from a worker. Open models can stay open.
-// Only one process works. The others get 0 and try again later. The second part needs the Cargo feature "backup".
+// Only one process works. The others get 0 at once and try again later. If there is nothing to do, the function only
+// reads. A process that cannot write, for example in an app container, gets 0 and must not call it.
+// `related` can have learned or changed pairs, or a restore can have merged it. Then only a build with the Cargo
+// feature "backup" can replace its supplied rows. Another build leaves this table and returns 2 or 1. The next call
+// of a build with the feature replaces them.
 int lime_model_upgrade(Text file, Text seed);
 void lime_model_close(Model*);
 int lime_model_valid(Model*);

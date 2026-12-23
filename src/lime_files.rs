@@ -325,7 +325,7 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     check::check_pages(&mut db)?;
     db.close()?;
     match renew::renew(text(database)?, text(supplied)?) {
-        Ok(renewal) => renewal.iter().flat_map(|renewal| &renewal.lines).for_each(|line| report.line(line, "")),
+        Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),
     }

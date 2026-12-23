@@ -7,9 +7,13 @@
 //! lock. Then it writes the differences of this part in one short transaction. A stop leaves a mix of old and new
 //! scores, which each reader can use. `ngram_data` gets the new number at the end, so the next call finds the
 //! remaining differences.
-use crate::common::{self, NGRAM_SCHEMA, VERSION, changed, count, run};
+//!
+//! A build without the feature `backup` cannot identify the pairs of the user in `related`, because the list of the
+//! supplied pairs needs a hash. Only a merge makes such a list. If a database has it, this build leaves `related` for a
+//! build with the feature, and `related_data` in `metadata` keeps the old number of these rows.
+use crate::common::{self, NGRAM_SCHEMA, VERSION, attach, changed, count, run};
+#[cfg(feature = "backup")]
 use crate::merge::{self, Line, Outcome};
-use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,13 +25,48 @@ const PART: usize = 4000;
 /// most 10 ms at the start of this time.
 const PAUSE: Duration = Duration::from_millis(15);
 
-/// The result of one step
-#[derive(Debug)]
+/// The result of one step, in rows
+#[derive(Debug, Default)]
+#[cfg_attr(not(any(test, feature = "backup")), allow(dead_code))]
 pub struct Renewal {
-    pub lines: Vec<Line>,
+    /// New rows of `ngram`, and rows with a new score
+    pub changed: i32,
+    /// Old supplied rows of `ngram` that the new model does not have
+    pub removed: i32,
+    /// The same, but with data of the user
+    pub kept: i32,
+    /// All pairs of `related` were supplied pairs. This is the number of the new ones.
+    pub pairs: Option<i32>,
+    /// `related` with pairs of the user
+    #[cfg(feature = "backup")]
+    pub merged: Option<Line>,
     /// The longest write transaction for `ngram`
     #[allow(dead_code)]
     pub longest: Duration,
+}
+
+#[cfg(feature = "backup")]
+impl Renewal {
+    /// The lines for the report
+    pub fn lines(&self) -> Vec<Line> {
+        let mut ngram = Line::new("ngram", Outcome::Replaced);
+        ngram.changed = self.changed;
+        ngram.note(self.removed, "removed");
+        ngram.note(self.kept, "kept-for-user");
+        let pairs = self.pairs.map(|rows| {
+            let mut line = Line::new("related", Outcome::Replaced);
+            line.changed = rows;
+            line
+        });
+        std::iter::once(ngram).chain(pairs).chain(self.merged.clone()).collect()
+    }
+}
+
+/// Tell the host the position in `ngram`. Only a call with a callback can stop.
+fn tell(_done: u64, _total: u64) -> Result<()> {
+    #[cfg(feature = "backup")]
+    crate::progress::tell(crate::progress::Phase::Learning, _done, _total)?;
+    Ok(())
 }
 
 fn number(db: &Connection, schema: &str, key: &str) -> Result<i32> {
@@ -49,6 +88,39 @@ fn has_model(db: &Connection, schema: &str) -> Result<bool> {
     Ok(known && common::columns(db, schema, "ngram", &wanted)?.len() == wanted.len() && common::filled(db, schema, "ngram")?)
 }
 
+/// The work for this database and this seed
+struct Work {
+    new: i32,
+    old: i32,
+    ngram: bool,
+    pairs: bool,
+}
+
+/// Open the database and attach the seed.
+fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
+    // ATTACH would create a missing file.
+    if !Path::new(seed).is_file() {
+        return Err(14);
+    }
+    let db = Connection::open(path, read_only)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    attach(&db, "seed", seed)?;
+    let (new, old) = (number(&db, "seed", "ngram_data")?, number(&db, "main", "ngram_data")?);
+    // An earlier step without the feature `backup` can have left the pairs.
+    let left = count(&db, "SELECT count(*) FROM main.metadata WHERE key='related_data'");
+    let pairs = if left == Ok(1) { number(&db, "main", "related_data")? } else { old };
+    let work = Work { new, old, ngram: new > old, pairs: new > old || cfg!(feature = "backup") && new > pairs };
+    Ok((db, work))
+}
+
+/// The seed has newer rows for this database.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn needed(path: &str, seed: &str) -> Result<bool> {
+    let (_, work) = open(path, seed, true)?;
+    Ok(work.ngram || work.pairs)
+}
+
 /// Replace the supplied rows of `path` if `seed` has a larger `ngram_data`. Return `None` if there is nothing to do.
 /// The caller makes sure that no second maintenance task uses the database. Models can stay open.
 pub fn renew(path: &str, seed: &str) -> Result<Option<Renewal>> {
@@ -56,48 +128,92 @@ pub fn renew(path: &str, seed: &str) -> Result<Option<Renewal>> {
 }
 
 fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) -> Result<Option<Renewal>> {
-    // ATTACH would create a missing file.
-    if !Path::new(seed).is_file() {
-        return Err(14);
+    let (mut db, work) = open(path, seed, false)?;
+    if !work.ngram && !work.pairs {
+        return Ok(None);
     }
-    let mut db = Connection::open(path, false)?;
-    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
-    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
     // Other processes can read until the commit, because no page goes to the file before it.
     db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
+    #[cfg(feature = "backup")]
     db.watch();
-    merge::attach(&db, "seed", seed)?;
-    let new = number(&db, "seed", "ngram_data")?;
-    if new <= number(&db, "main", "ngram_data")? {
-        return Ok(None);
-    }
     if !has_model(&db, "seed")? || !has_model(&db, "main")? {
         return Err(1);
     }
-    let (line, longest) = renew_ngram(&mut db, part, pause)?;
-    let mut lines = vec![line];
-    step("ngram");
-    let mut pairs = false;
+    let mut result = Renewal::default();
+    if work.ngram {
+        renew_ngram(&mut db, part, pause, &mut result)?;
+        step("ngram");
+    }
+    let mut left = false;
     if common::filled(&db, "seed", "related")? && common::exists(&db, "main", "related")? {
-        lines.extend(merge::update_related(path, seed)?);
-        pairs = true;
+        left = !renew_pairs(&mut db, path, seed, part, &mut result)?;
         step("related");
     }
     db.write(|db| {
-        if pairs {
-            run(db, "INSERT OR REPLACE INTO main.metadata(key,value) SELECT key,value FROM seed.metadata WHERE key='related_rows'")?;
+        if left {
+            // The first step that left the pairs wrote the number of these rows.
+            run(db, &format!("INSERT OR IGNORE INTO main.metadata(key,value) VALUES('related_data','{}')", work.old))?;
+        } else {
+            run(db, "DELETE FROM main.metadata WHERE key='related_data'")?;
         }
-        run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_data','{new}')"))?;
+        run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_data','{}')", work.new.max(work.old)))?;
         step("number");
         Ok(())
     })?;
-    Ok(Some(Renewal { lines, longest }))
+    Ok(Some(result))
 }
 
-fn renew_ngram(db: &mut Connection, part: usize, pause: Duration) -> Result<(Line, Duration)> {
-    let mut line = Line::new("ngram", Outcome::Replaced);
-    let mut longest = Duration::ZERO;
+/// The supplied pairs are the first rows of `related`. Return their number if the table has only these rows and no
+/// user changed or used one of them.
+fn supplied_pairs(db: &Connection, schema: &str) -> Result<Option<i32>> {
+    // A merge writes this table before it changes the first row.
+    if common::exists(db, schema, "lime_related_base")? {
+        return Ok(None);
+    }
+    let Some(rows) = common::related_rows(db, schema)? else { return Ok(None) };
+    let other = format!("SELECT EXISTS(SELECT 1 FROM {schema}.related WHERE _id<1 OR _id>{rows} OR score IS NOT 0)");
+    Ok((count(db, &other)? == 0).then_some(rows))
+}
+
+/// Replace the pairs. Return false if this build cannot do it.
+fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, result: &mut Renewal) -> Result<bool> {
+    let (old, new) = (supplied_pairs(db, "main")?, supplied_pairs(db, "seed")?);
+    let (Some(old), Some(new)) = (old, new) else {
+        #[cfg(feature = "backup")]
+        {
+            result.merged = merge::update_related(_path, _seed)?;
+            // The list of the new pairs is in the database now. The number is for a version without it.
+            run(db, "INSERT OR REPLACE INTO main.metadata(key,value) VALUES('related_rows',(SELECT count(*) FROM seed.related))")?;
+        }
+        return Ok(cfg!(feature = "backup"));
+    };
+    // An upgrade can have added the new pairs already.
+    let mut different = old != new;
+    for first in (0..new).step_by(part) {
+        if different {
+            break;
+        }
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM seed.related AS s LEFT JOIN main.related AS m ON m._id=s._id
+            WHERE s._id>{first} AND s._id<={first}+{part} AND (m.pword IS NOT s.pword OR m.cword IS NOT s.cword OR m.basescore IS NOT s.basescore))"
+        );
+        different = count(db, &sql)? != 0;
+    }
+    if different {
+        db.write(|db| {
+            // Only a merge adds other rows, and it needs the lock of the caller.
+            run(db, "DELETE FROM main.related")?;
+            run(db, "INSERT INTO main.related(_id,pword,cword,score,basescore) SELECT _id,pword,cword,0,basescore FROM seed.related ORDER BY _id")?;
+            step("replace");
+            run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('related_rows','{new}')"))
+        })?;
+        result.pairs = Some(new);
+    }
+    Ok(true)
+}
+
+fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut Renewal) -> Result<()> {
     let total = count(db, "SELECT count(*) FROM seed.ngram")? as u64;
     for name in ["put", "gone"] {
         run(db, &format!("CREATE TEMP TABLE {name}(context TEXT, word TEXT, basescore REAL, PRIMARY KEY(context,word)) WITHOUT ROWID"))?;
@@ -105,7 +221,7 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration) -> Result<(Lin
     // No row has an empty word, so each key is after this start.
     let (mut start, mut done) = ([Vec::new(), Vec::new()], 0);
     loop {
-        tell(Phase::Learning, done.min(total), total)?;
+        tell(done.min(total), total)?;
         let limit: Vec<_> = (part - 1).to_string().encode_utf16().collect();
         let end = {
             let mut stmt = db.query(
@@ -154,10 +270,10 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration) -> Result<(Lin
                     AND userscore=0 AND customorder IS NULL")?;
                 Ok(())
             })?;
-            longest = longest.max(begin.elapsed());
-            line.changed += put;
-            line.note(removed, "removed");
-            line.note(gone - removed, "kept-for-user");
+            result.longest = result.longest.max(begin.elapsed());
+            result.changed += put;
+            result.removed += removed;
+            result.kept += gone - removed;
             run(db, "DELETE FROM temp.put")?;
             run(db, "DELETE FROM temp.gone")?;
             step("part");
@@ -169,8 +285,7 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration) -> Result<(Lin
             None => break,
         }
     }
-    tell(Phase::Learning, total, total)?;
-    Ok((line, longest))
+    tell(total, total)
 }
 
 /// The tests stop the process at each of these places.

@@ -3,6 +3,7 @@
 //! supplied `related` rows that the seed of DIME carries.
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
+pub(crate) use crate::common::attach;
 use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
 use crate::phrases;
@@ -116,13 +117,6 @@ fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
 
 const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
-
-/// Attach the database of the package. A transaction cannot do this.
-pub fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
-    let path: Vec<_> = path.encode_utf16().collect();
-    let sql = CString::new(format!("ATTACH DATABASE ? AS {name}")).map_err(|_| 1)?;
-    db.execute(&sql, &[&path])
-}
 
 /// The columns that both tables have, as a list for SQL.
 fn shared(db: &Connection, from: &str, to: &str, wanted: &[&str]) -> Result<String> {
