@@ -610,6 +610,122 @@ fn a_correction_replaces_an_added_phrase_that_all_modes_share() {
     }
 }
 
+/// Zhuyin with the reading shares and scores of real data. 他 is also ㄊㄨㄛ, and 的 is also ㄉㄧˋ.
+struct Readings {
+    model: Model,
+    _folder: Fixture,
+}
+impl Readings {
+    const TABLE: [(&str, &str, &[f64]); 8] = [
+        ("wji", "拖他", &[0.0, -0.92]),
+        ("2u4", "地的", &[-0.12, -1.18]),
+        ("w8", "他", &[-0.05]),
+        ("2k7", "的得", &[-0.33, -0.75]),
+        ("tj/6", "蟲重", &[0.0, -0.48]),
+        ("5j/4", "重眾", &[-0.18, 0.0]),
+        ("fu/4", "慶", &[0.0]),
+        ("d04", "看", &[-0.08]),
+    ];
+    fn new() -> Self {
+        let folder = Fixture::new();
+        let model = Model::open(&folder.database("lime.db"), "", false, false).unwrap();
+        let mut readings = Self { model, _folder: folder };
+        for (context, word, base) in [
+            ("", "拖", "-4.48"), ("", "他", "-2.14"), ("", "地", "-2.79"), ("", "的", "-1.26"), ("", "得", "-2.78"), ("", "看", "-2.69"),
+            ("", "蟲", "-4.2"), ("", "重", "-3.4"), ("", "眾", "-4.1"), ("", "慶", "-4.4"),
+            ("", "他的", "-4.35"), ("", "拖地", "-5.68"), ("", "重慶", "-4.86"), ("", "看得", "-5.15"), ("", "看的", "-5.03"),
+            ("@w8 2k7", "他的", "-4.35"), ("@wji 2u4", "拖地", "-5.68"), ("@tj/6 fu/4", "重慶", "-4.86"),
+            ("@d04 2k7", "看得", "-5.15"), ("@d04 2k7", "看的", "-5.03"), ("他", "的", "-0.82"), ("看", "得", "-1.42"), ("看", "的", "-1.61"),
+        ] {
+            readings.insert(context, word, base, 0, "NULL");
+        }
+        readings
+    }
+    fn insert(&mut self, context: &str, word: &str, base: &str, uses: i32, order: &str) {
+        let sql = format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},{uses},{order})");
+        crate::common::run(&self.model.db, &sql).unwrap();
+    }
+    /// The text for the keys, and the score of a phrase of two characters. `selected` is the choice of the user for a unit.
+    fn read(&mut self, keys: &str, shares: bool, selected: Option<(usize, &str)>, phrase: &str) -> (String, Vec<u64>) {
+        let rows: Vec<_> = keys.split(' ').map(|key| Self::TABLE.iter().find(|row| row.0 == key).unwrap()).collect();
+        let keys: Vec<_> = rows.iter().map(|row| wide(row.0)).collect();
+        let words: Vec<Vec<Word>> = rows.iter().map(|row| row.1.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let units: Vec<_> = (0..rows.len())
+            .map(|i| {
+                let choice = selected.filter(|s| s.0 == i).map(|s| words[i].iter().position(|w| *w == wide(s.1)).unwrap());
+                Unit {
+                    words: words[i].iter().map(|w| &w[..]).collect(), scores: if shares { rows[i].2 } else { &[] }, key: &keys[i],
+                    value: &words[i][choice.unwrap_or(0)], selected: choice.unwrap_or(0) as u32, locked: choice.is_some(), ..Default::default()
+                }
+            })
+            .collect();
+        self.model.begin().unwrap();
+        let mut graph = Graph::default();
+        graph.build(&mut self.model, &[], &units, true).unwrap();
+        self.model.end().unwrap();
+        let mut result: Vec<_> = units.iter().map(|u| u.selected as usize).collect();
+        for choice in graph.choices() {
+            result[choice.position] = choice.selected as usize;
+        }
+        let text = result.iter().zip(&words).map(|(&i, words)| String::from_utf16(&words[i]).unwrap()).collect();
+        let scores = graph.layers.iter().flat_map(|l| &l.paths).filter(|p| p.word == wide(phrase)).map(|p| p.score.to_bits()).collect();
+        (text, scores)
+    }
+    fn best(&mut self, keys: &str) -> String {
+        self.read(keys, true, None, "").0
+    }
+}
+
+#[test]
+fn a_phrase_with_a_rare_reading_gets_the_deductions_of_its_characters() {
+    let mut db = Readings::new();
+    // The other input methods have no shares. There, the more common phrase wins.
+    assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
+    let (text, scores) = db.read("wji 2u4", true, None, "他的");
+    assert_eq!(text, "拖地");
+    // The phrase 他的 gets both shares.
+    assert!((f64::from_bits(scores[0]) - (-4.35 - 0.92 - 1.18)).abs() < 1e-9);
+    // The pair 他 and 的 gets the shares too. Without the phrase, only the pair can give 他的.
+    db.insert("", "他的", "NULL", 0, "NULL");
+    assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
+    assert_eq!(db.best("wji 2u4"), "拖地");
+}
+
+#[test]
+fn a_reading_row_gives_a_phrase_with_a_second_reading() {
+    let mut db = Readings::new();
+    assert_eq!(db.best("w8 2k7"), "他的");
+    let (text, scores) = db.read("tj/6 fu/4", true, None, "重慶");
+    assert_eq!(text, "重慶");
+    // The path of the row has no deduction.
+    assert!(scores.iter().any(|&s| (f64::from_bits(s) - (-4.86 + 0.75)).abs() < 1e-9));
+    // The word list has the phrase only for the other keys.
+    assert_eq!(db.best("5j/4 fu/4"), "重慶");
+}
+
+#[test]
+fn choices_of_the_user_have_no_deduction_for_a_rare_reading() {
+    // A pair that the user taught, an imported phrase, a learned phrase, and a phrase that the user added for these keys.
+    for (context, word, base, uses, order) in [
+        ("他", "的", "-0.82", 1, "NULL"), ("", "他的", "-4.35", 0, "2"), ("", "他的", "-4.35", 1, "NULL"), ("@wji 2u4", "他的", "NULL", 0, "-1"),
+    ] {
+        let mut db = Readings::new();
+        assert_eq!(db.best("wji 2u4"), "拖地");
+        db.insert(context, word, base, uses, order);
+        let (text, scores) = db.read("wji 2u4", true, None, "他的");
+        assert_eq!(text, "他的", "{context} {word} {uses} {order}");
+        if context.is_empty() {
+            assert_eq!(scores, db.read("wji 2u4", false, None, "他的").1);
+        }
+    }
+    // The user selected one character. The phrase gets only the share of the other one.
+    let mut db = Readings::new();
+    let (text, scores) = db.read("wji 2u4", true, Some((0, "他")), "他的");
+    assert_eq!(text, "他的");
+    assert!((f64::from_bits(scores[0]) - (-4.35 - 1.18)).abs() < 1e-9);
+    assert_eq!(db.read("wji 2u4", true, Some((1, "的")), "").0, "他的");
+}
+
 /// 300 random profiles with 6 selections each, half of them with added phrases of the trial version. The number is
 /// the hash of all results and all path scores of the code before the marks (commit 61b4f85).
 #[cfg(feature = "backup")]
