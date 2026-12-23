@@ -246,6 +246,58 @@ fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
     }
 }
 
+/// LIME up to 6.1.38 has the numbers 1 to 725, and the new table of DIME has numbers up to 625,018. An edited pair keeps its
+/// place, and not its number.
+#[test]
+fn an_edited_pair_keeps_its_place_in_a_database_with_another_table() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    let old = [("甲", 40), ("乙", 30), ("丙", 20), ("丁", 10), ("戊", 5)];
+    let first = ["一", "二", "三", "四", "五"];
+    for (word, base) in first.iter().flat_map(|first| old.map(|(second, base)| ((first, second), base))) {
+        sql(&phone, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES('{}','{}',0,{base})", word.0, word.1));
+    }
+    let supplied: Vec<_> = first.iter().flat_map(|first| old.map(|(second, base)| (*first, second, base))).collect();
+    pairs::carry(&phone, &supplied);
+    // To the first place, to the second one, and to the last one. A learned pair that DIME does not have. A pair of the user.
+    sql(&phone, "UPDATE related SET basescore=41 WHERE pword='一' AND cword='丙'");
+    sql(&phone, "UPDATE related SET basescore=35 WHERE pword='二' AND cword='丙'");
+    sql(&phone, "UPDATE related SET basescore=1 WHERE pword='三' AND cword='甲'");
+    sql(&phone, "UPDATE related SET score=6 WHERE pword='四' AND cword='戊'");
+    sql(&phone, "INSERT INTO related(pword,cword,score,basescore) VALUES('五','新',0,25),('五','空',3,0)");
+    sql(&computer, "DELETE FROM related");
+    for (i, first) in first.iter().enumerate() {
+        for (j, (second, base)) in [("乙", 9000), ("甲", 7000), ("丙", 5000), ("丁", 3000)].iter().enumerate() {
+            sql(&computer, &format!("INSERT INTO related(_id,pword,cword,score,basescore) VALUES({},'{first}','{second}',0,{base})", i * 4 + j + 1));
+        }
+    }
+    sql(&computer, "INSERT OR REPLACE INTO metadata(key,value) VALUES('related_rows','20')");
+    let wanted = [
+        "一 丙9001 乙9000 甲7000 丁3000",
+        "二 乙9000 丙7001 甲7000 丁3000",
+        "三 乙9000 丙5000 丁3000 甲2999",
+        "四 乙9000 甲7000 丙5000 丁3000 戊2999",
+        "五 乙9000 甲7000 新5001 丙5000 丁3000 空0",
+    ];
+    // A second restore changes nothing.
+    for _ in 0..2 {
+        into_dime(&computer, &phone);
+        let found = first.map(|first| {
+            let rows = all(&computer, &format!("SELECT cword||basescore FROM related WHERE pword='{first}' ORDER BY basescore DESC,_id"));
+            format!("{first} {}", rows.join(" "))
+        });
+        assert_eq!(found, wanted);
+    }
+
+    // This backup has the table of DIME already, and no list. Its numbers have the correct scale.
+    let same = lime(&folder, "same.db");
+    for (second, base) in [("乙", 9000), ("甲", 7000), ("丙", 6123), ("丁", 3000)] {
+        sql(&same, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES('五','{second}',0,{base})"));
+    }
+    into_dime(&computer, &same);
+    assert_eq!(all(&computer, "SELECT basescore FROM related WHERE pword='五' AND cword='丙'"), ["6123"]);
+}
+
 /// The two-key mode writes the number of shared uses of a replaced phrase into a row with `!`. This row is learning.
 #[test]
 fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {

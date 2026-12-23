@@ -284,7 +284,10 @@ struct Old {
 /// The old pairs of each first word. For duplicate rows, the merge uses the same row.
 fn old_pairs(db: &Connection, base: &Base) -> Result<HashMap<String, Vec<Old>>> {
     let mut scores = HashMap::new();
-    let mut stmt = db.once(c"SELECT _id,score FROM pack.related WHERE typeof(score)='integer' AND score>0")?;
+    // An old package has other names for the scores.
+    let Some([score, _]) = common::pair_scores(db, "pack")? else { return Ok(HashMap::new()) };
+    let sql = format!("SELECT _id,{score} FROM pack.related WHERE typeof({score})='integer' AND {score}>0");
+    let mut stmt = db.once(&CString::new(sql).map_err(|_| 1)?)?;
     while stmt.next()? {
         scores.insert(stmt.int(0), stmt.int(1));
     }
@@ -329,9 +332,43 @@ impl Base {
             return Ok(changes);
         }
         let deleted: HashSet<_> = changes.deleted.iter().copied().collect();
-        for (first, rows) in &old {
-            let group: Vec<_> = new.get(first).into_iter().flatten().filter(|row| !deleted.contains(&row.0)).collect();
-            let supplied = |second: &str| group.iter().find(|row| row.1 == second).map(|row| row.2);
+        new.values_mut().for_each(|rows| rows.retain(|row| !deleted.contains(&row.0)));
+        changes.placed = self.placed(&old, &new, None);
+        Ok(changes)
+    }
+
+    /// The new numbers for the edited pairs of a package, if its table has another scale than the table `own` of the
+    /// database. Without them, a raised pair of the old table (1 to 725) would go behind the pairs of the new one.
+    pub fn places(&self, db: &Connection, own: &Self) -> Result<Vec<(String, String, i64)>> {
+        let (Some(list), Some(target)) = (&self.list, &own.list) else { return Ok(Vec::new()) };
+        if common::columns(db, "pack", "related", &["_id"])?.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Without a list, the package can have the table of this database.
+        let mut equal = [0, 0];
+        pairs(db, "pack", |_, first, second, base| {
+            for (count, list) in equal.iter_mut().zip([list, target]) {
+                *count += usize::from(list.find(&first, &second).iter().any(|entry| entry.1 == base.max(0)));
+            }
+        })?;
+        if list == target || equal[1] > equal[0] {
+            return Ok(Vec::new());
+        }
+        let mut new: HashMap<String, Vec<(i32, String, i64)>> = HashMap::new();
+        pairs(db, "main", |id, first, second, base| new.entry(first).or_default().push((id, second, base)))?;
+        Ok(self.placed(&old_pairs(db, self)?, &new, Some(target)))
+    }
+
+    /// Give each edited pair of the old table a number for its place in the new table. If the new table can have pairs of
+    /// the user, `target` is the list of its supplied pairs.
+    fn placed(&self, old: &HashMap<String, Vec<Old>>, new: &HashMap<String, Vec<(i32, String, i64)>>, target: Option<&List>) -> Vec<(String, String, i64)> {
+        let mut placed = Vec::new();
+        for (first, rows) in old {
+            let group = new.get(first).map_or(&[][..], Vec::as_slice);
+            let supplied = |second: &str| match target {
+                Some(list) => list.find(first, second).first().map(|entry| entry.1),
+                None => group.iter().find(|row| row.1 == second).map(|row| row.2),
+            };
             let edited = |row: &&Old| row.base > 0 && (row.kind != Kind::Supplied || row.score > 0 && supplied(&row.second).is_none());
             let edits: Vec<_> = rows.iter().filter(edited).collect();
             if edits.is_empty() {
@@ -346,14 +383,16 @@ impl Base {
                 .map(|row| Edit { old: row.base, lowered: lowered(row), supplied: supplied(&row.second) })
                 .collect();
             let names: HashSet<_> = edits.iter().map(|row| row.second.as_str()).collect();
-            let others: Vec<_> = group.iter().filter(|row| !names.contains(row.1.as_str())).map(|row| row.2).collect();
+            // A pair of the user with the value 0 has no place. A second restore finds such pairs of the first one.
+            let counts = |row: &&(i32, String, i64)| !names.contains(row.1.as_str()) && (row.2 > 0 || supplied(&row.1).is_some());
+            let others: Vec<_> = group.iter().filter(counts).map(|row| row.2).collect();
             // A pair of the user with the value 0 keeps it, so it stays behind all others without a count.
             let numbers: Vec<_> = rows.iter().filter(|row| row.base > 0 || row.kind == Kind::Supplied).map(|row| row.base).collect();
             for (row, value) in edits.iter().zip(new_places(&values, &numbers, &others)) {
-                changes.placed.push((first.clone(), row.second.clone(), value));
+                placed.push((first.clone(), row.second.clone(), value));
             }
         }
-        Ok(changes)
+        placed
     }
 
     /// Find the new rows whose pair was in the old supplied table and is not in the old table now.
