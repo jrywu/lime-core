@@ -1,0 +1,54 @@
+--- a/scripts/build_phrase_db.py
++++ b/scripts/build_phrase_db.py
+@@ -4,6 +4,7 @@
+ from io import BytesIO
+ from math import log10
+ from pathlib import Path
++from statistics import linear_regression
+ import hashlib
+ import re
+ import sqlite3
+@@ -52,12 +53,24 @@
+                if (p := line.split("\t"))[0].isdigit()]
+ 
+ 
++def phrase_scores(lexicon):
++    # 小麥注音的詞頻換算成詞庫的分數。以兩份資料都有的詞計算換算式。
++    # 國教院詞頻未收錄這些詞，所以再減 0.5。這個值以 UD 開發集選出，再用測試集驗證。
++    data = download("McBopomofo counts", "https://raw.githubusercontent.com/openvanilla/McBopomofo/154a5537b6e2/Source/Data/phrase.occ",
++                    "a16fb2136770b8430d338573b528c63c8798bbf21373dfd6c8f9ea88ad6d0ca3")
++    counts = {f[0]: float(f[-1]) for line in data.decode("utf-8").splitlines() if len(f := line.split()) > 1}
++    shared = sorted(w for w in counts if len(w) > 1 and counts[w] > 0 and w in lexicon)
++    slope, start = linear_regression([log10(counts[w]) for w in shared], [lexicon[w] for w in shared])
++    return {w: max(-7.5, start - 0.5 + slope * log10(n)) for w, n in counts.items() if n > 0 and w not in lexicon}
++
++
+ def add_readings(db, lexicon):
+     url = "https://raw.githubusercontent.com/openvanilla/McBopomofo/154a5537b6e2/Source/Data/BPMFMappings.txt"
+     data = download("McBopomofo", url, "ce9336fa2a7ecc766ce294752c3843639b293be183f443f25a1ad0ea2ad6fea9")
+     table = (ROOT / "installer/bpmf-ext.cin").read_text("utf-16")
+     keys = {v: k for k, v in re.findall(r'^"([^"]+)"\s+"(.)"', table.split("%keyname end")[0], re.M)}
+     rows = {}
++    scores = phrase_scores(lexicon)
+     for line in data.decode("utf-8-sig").splitlines():
+         fields = line.split()
+         if not fields or not HAN.fullmatch(fields[0]):
+@@ -66,12 +79,16 @@
+         if len(word) != len(sounds) or any(c not in keys for sound in sounds for c in sound):
+             continue
+         query = "@" + " ".join("".join(keys[c] for c in sound) for sound in sounds)
+-        rows[query, word] = lexicon.get(word, -7.5)
++        rows[query, word] = lexicon.get(word, scores.get(word, -7.5))
+     if len(rows) < 50000:
+         raise ValueError("注音對照表不完整")
+     db.executemany("INSERT INTO ngram(context,word,basescore) VALUES(?,?,?)",
+                    ((a, b, rows[a, b]) for a, b in sorted(rows)))
+-    print("readings", len(rows))
++    # 只有讀音的詞也要有空白前文的資料列。其他輸入法依第一個字查詞，沒有注音。
++    plain = {word: score for (_, word), score in sorted(rows.items()) if word not in lexicon}
++    db.executemany("INSERT INTO ngram(context,word,basescore) VALUES('',?,?)", sorted(plain.items()))
++    print("readings", len(rows), "phrases without a word count", len(plain),
++          "with a phrase count", sum(word in scores for word in plain))
+ 
+ 
+ def count_neighbors(tokens, neighbors):

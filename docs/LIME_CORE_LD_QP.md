@@ -1,6 +1,6 @@
 ﻿# LD and QP in lime-core: plan for discussion
 
-This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. **It is a discussion of architecture and feasibility. The core has no LD or QP code.**
+This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. It started as a discussion of architecture and feasibility. **The owner approved the start of the engine work on 2026-12-23** (decision 14 in section 12).
 
 - [LD_QP.md](LD_QP.md) records the behavior of LIME today, the platform differences, the bugs, and the reference cases. This document refers to those bugs by number.
 - [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) defines the behavior and the data of Dayi 二碼模式.
@@ -112,7 +112,7 @@ On a touch keyboard, users usually do not type an end key for each code. The goa
 | Learning and its transaction | Threads and the time of each write |
 | QP codes and QP search | iOS file access, locks, and synchronization |
 
-**Out of scope:** engine code in this phase, changes to 智慧選字, English words, emoji, 繁簡轉換, sounds, and new training of the language model.
+**Out of scope:** changes to 智慧選字, English words, emoji, 繁簡轉換, sounds, and new training of the language model.
 
 ## 3. Rules for the core
 
@@ -819,7 +819,7 @@ The owner decided for design B. **Recommendations for the details (proposal):**
 
 ## 11. Steps
 
-These steps apply only after the owner approves the start of engine work. Phonetic comes first (accepted). Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
+The owner approved the start of the engine work (decision 14). Phonetic comes first. Each step is one branch with its own test. One part is already approved: the Dayi table gets its values in `code3r`. The worker for the Dayi table does it.
 
 | Step | Content | Test | Depends on | Waits for the LIME fixes |
 |---|---|---|---|---|
@@ -853,7 +853,7 @@ These steps are not in the current order. They start only after a new decision o
 
 ### Decided by the owner
 
-All decisions are from 2026-12-22.
+Decisions 1 to 13 are from 2026-12-22. Decisions 14 and 15 are from 2026-12-23.
 
 | No. | Decision |
 |---|---|
@@ -867,9 +867,11 @@ All decisions are from 2026-12-22.
 | 8 | 快拼 is for phonetic only at first. |
 | 9 | Array keeps its short codes. It gets no first-and-last-key rule. |
 | 10 | LIME fixes its bugs first. lime-core then copies the fixed behavior. |
-| 11 | For LD, QP, and 二碼模式, this phase is design and measurement only, without engine code. The values in `code3r` of the Dayi table are approved work. |
+| 11 | **Replaced by decision 14.** For LD, QP, and 二碼模式, this phase was design and measurement only, without engine code. The values in `code3r` of the Dayi table were approved work. |
 | 12 | On Android, the keyboard decides the mode: 連打快拼 with a touch keyboard, and the choice of the user with a physical keyboard. |
 | 13 | On Windows, DIME does not change to 連打快拼 automatically on touch for now. The user can select 連打快拼 by hand in 重碼選字方式. This replaces the earlier decision for an automatic change. A touch keyboard of DIME is not decided. |
+| 14 | The engine work for LD and QP starts. There is one LD engine for all input methods. Phonetic is first, and QP is only for phonetic. Dayi, Array, and Cangjie (倉頡, new in DIME) need only LD. They come later on the same engine. So the common part contains no rule of phonetic. |
+| 15 | The candidate list has a fixed order for LD: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. LIME uses the same order. |
 
 ### Proposals that the owner accepted
 
