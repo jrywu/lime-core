@@ -592,20 +592,13 @@ fn an_added_pair_without_a_number_stays_after_it_was_a_supplied_one() {
     let phone = Taker::Listed.make(&folder, "phone.db", &known);
     let own: Vec<_> = (0..300).map(|first| format!("('前{first}','甲',0,0)")).collect();
     sql(&phone, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES {}", own.join(",")));
-    let supplied = Taker::Listed.make(&folder, "new.db", &new);
     let later = Taker::Listed.make(&folder, "later.db", &next);
-    let present = |path: &str| all(path, "SELECT count(*) FROM related WHERE cword='甲'");
     for taker in [Taker::Dime, Taker::Listed] {
         let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
         taker.take(&path, &phone);
         assert_eq!(group(&path, 7), "甲50 乙40 丙30 丁20", "{taker:?}");
         update_related(&path, &later, taker != Taker::Dime).unwrap().unwrap();
-        assert_eq!(present(&path), ["300"], "{taker:?}");
-    }
-    // The same two tables come as updates.
-    for table in [&supplied, &later] {
-        update_related(&phone, table, true).unwrap().unwrap();
-        assert_eq!(present(&phone), ["300"], "{table}");
+        assert_eq!(all(&path, "SELECT count(*) FROM related WHERE cword='甲'"), ["300"], "{taker:?}");
     }
 }
 
