@@ -450,7 +450,7 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 | `related` | Take the larger `score` for each pair. Add each unknown pair that has a score. Also add a pair of the user with `score` 0. For duplicate pairs, `basescore` comes from the row with the largest `score`. |
 | Later tables for 行列 | Copy them completely if the target has none. See section 12.2. |
 | A table that lime-core does not know, or a table without a necessary column | Leave it out, name it in the report, and continue. |
-| `ngram` | Take only learned rows and phrases of the user. Take the larger `userscore`. Keep `basescore` of the target. Add the `customorder` rows of the package after the rows of the target. |
+| `ngram` | Take only learned rows and phrases of the user. Take the larger `userscore`. Keep `basescore` of the target. Add the import order of the package after the rows of the target. A phrase that the user added on one side is an added phrase in the result. See section 8.6. |
 | `dictionary`, `emoji_user` | Take rows with use. Take the larger count and the newer time. LIME fills its own words and emoji first. |
 | Settings | Take none until the mapping table exists. An unknown key does not stop the restore. |
 | `keyboard`, sync tables of iOS, `generation`, `emoji_data`, `emoji_fts` | Never take them. |
@@ -529,6 +529,62 @@ A DIME backup that DIME restores contains both tables.
 | DIME trial backup to new DIME | Everything, after the upgrade. This also applies to a safety backup that the trial version makes from a common database. | Nothing | |
 
 A user can still make a ZIP file by hand from the DIME file `lime.db`. Released LIME then accepts it and replaces its data. Only a LIME update can prevent this.
+
+### 8.6 Phrases that the user adds
+
+A user can add a phrase in 智慧選字. DIME and LIME use the same functions of lime-core for it: add, remove, tell the state, and list. The headers are `include/model.h` for DIME and `include/lime_phrases.h` for LIME.
+
+**The row.** One phrase is one row of `ngram`. It has 2 to 8 characters, and each has its key. This limit does not depend on the limit of the automatic learning. The context is `@` and the keys, with one space between them. A key of Dayi starts with `#d/`, of 行列 with `#a/`, of 二碼模式 with `#e/`, and of another table with `#g/`. A phonetic key has no prefix.
+
+**The mark is a negative number in `customorder`.** No new column is necessary.
+
+| `customorder` | In a row with the context `@...` | In a row with an empty context |
+|---|---|---|
+| NULL | Not added | Not from Phrase.cin |
+| 1 or more | Added by a DIME 2.0 trial version | The import order of Phrase.cin |
+| -1 | Added | Not used |
+| -2 | Reserved for a blocked phrase | Not used |
+
+- The graph tests only if the number is 0. Thus -1 gives the same score and the same order as the old mark 1.
+- Add returns the old state. For an undo, the application removes the phrase only if the old state was "not added".
+- Remove takes back the mark. `basescore` and `userscore` stay. It deletes the row only if both are empty.
+- Add has an option that also counts one use of the text, in the row with the empty context. It is off by default. The undo with the same option takes back this one use. LIME uses the option. The owner has not decided this for DIME.
+- The synchronization of Phrase.cin and `clear` do not change an added phrase. In 二碼模式, a correction can reset its learning, but the phrase stays.
+- A read-only database and a different generation refuse add and remove.
+- The merge does not change the order numbers of Phrase.cin into marks. It leaves out a mark that it does not know, and the report says `unknown-mark`.
+
+**Effect of a correction in 二碼模式.** An added phrase gets the score -1.5. A correction of the same keys counts as a use in the row with the empty context. In a generated example, the other phrase was first only after 106 corrections. Before this version, the first correction deleted the added phrase. In the other modes, a correction of the same phrase gets -0.6, so one correction is sufficient (read in the code).
+
+**Removal of a phrase that has uses.** The row stays with its `userscore`, so the phrase can still be first. A separate function "forget this phrase" must do more than remove:
+
+- It sets `userscore` to 0 in the rows of the text with the contexts empty, `@`, `*`, and `+` for the same keys. It deletes the rows that are then empty.
+- It decides about the pairs that contain the text. A pair does not show if it came from this phrase.
+- It cannot be undone without a copy of the old scores.
+- A phrase with a supplied score can still be a candidate.
+
+**Blocked phrases (decided for LIME, a later step).** A removed phrase is blocked. The search and the automatic learning skip it, and only a new add brings it back. The block applies to the text, in all input methods. The code does not block phrases yet.
+
+**Proposal for the block and for a phrase without keys:**
+
+1. A row keeps the keys if they are known. A row for the text only has the context `@` without keys. A block is one such row with the mark -2.
+2. The block has priority over each added row with the same text.
+3. A new add deletes this row and returns the state "blocked". An undo of the add writes the row again.
+4. The search reads all blocked texts one time and keeps them in memory. It reads them again after a change of `data_version` or of the generation. One key then needs no additional query.
+5. The index `imported` on `customorder` finds the marks. It exists in the DIME seed, and lime-core makes it in a new learning file of LIME. A new index and a second row for each added phrase are not necessary.
+6. The synchronization of Phrase.cin changes only rows with an empty context, so it cannot remove a block. The phrase stays in the import, and the search skips it.
+7. In a merge, blocked is the result if one side has the block. The rows have no time, so the merge cannot know the last action. After a block on one device and a later add on the other device, the user must add the phrase again.
+8. A DIME version that does not know -2 handles the row as follows: it never searches the context `@`, so the row has no effect.
+
+| Query on the DIME seed with 509,252 rows (measured, one PC, SQLite 3.51.2) | Time |
+|---|---:|
+| State of one text, row with the context `@` | 0.03 ms |
+| State of one text with the index, 300 marks | 0.06 ms |
+| The same with 50,000 rows of Phrase.cin | 0.06 ms |
+| State of one text without the index, all rows with `@` | 19 ms |
+| List of all added phrases, as in the code now | 17 ms |
+| A new index on `word` | 285 ms and 8.9 MB |
+
+The condition `customorder<0` is important. With `customorder IS NOT NULL`, the query also reads each row of Phrase.cin (2.1 ms). A row of a trial version has the mark 1, so an upgrade must first change 1 to -1 in the rows with keys.
 
 ## 9. Converter for old LIME learning
 
@@ -717,7 +773,17 @@ DIME must do this work:
 - Show the new code `ReadOnly`.
 - Build the installed `lime.db` with `scripts/build_common_seed.py`, and add the notices.
 
-LIME must call the converter and the merge through bindings for Java and Swift. These bindings do not exist.
+**The C interface for LIME exists on the same branch.** `include/lime_files.h` has the conversion, the merge, and the package writer. `include/lime_phrases.h` has the phrases of the user. Both headers are plain C with UTF-8.
+
+- LIME gives the paths of private copies. lime-core closes each file, in the journal mode DELETE.
+- A callback gives the progress and can stop the work. The result codes do not change later.
+- iOS uses the system library of SQLite. Android uses a copy in lime-core, because API 25 has no UPSERT.
+- lime-core sets foreign keys off, because its own copy of SQLite has them on by default. `emoji_user` can have rows without their row in `emoji_data`.
+- The system library of Apple keeps the WAL file after the last connection closes. lime-core changes this setting before it changes the journal mode.
+- The workflow runs the tests on Linux and macOS. It compiles and links four Android and three iOS targets. No device ran the code.
+- The functions of `lime_phrases.h` open the live learning file. On Android, only lime-core can have this file open.
+
+The Java and Swift parts, the AAR, and the XCFramework do not exist.
 
 ### 12.2 Next steps
 
@@ -782,11 +848,12 @@ Additional tests for the common database:
 20. A second backup adds its new rows. A changed table replaces the old one. The learning of a deleted table arrives.
 21. A journal in a package has no effect on the database and on other files.
 22. Backups of LIME up to 6.1.15, a damaged search index, and unusual columns do not stop the restore.
+23. An added phrase keeps its mark after the synchronization of Phrase.cin, `clear`, a correction, and a merge. Undo gives the same rows as before, with a new row and with an older row.
 
 ### 12.4 Not tested
 
 - Real learned data of a LIME or DIME user, and the effect of LIME counts on 智慧選字
-- Windows 10, Android, and iOS
+- Windows 10, and Android and iOS devices
 - The Rust code with the real `DIME.dll` and with real applications
 - An MSI with the common seed
 - A package exchange between real versions of DIME and LIME
