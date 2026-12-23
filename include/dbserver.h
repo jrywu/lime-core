@@ -58,6 +58,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 // Write a new safety backup and restore. A DIME backup replaces the database. A LIME backup is merged into
 // it, and each table has a line with Part::Rows. The detail is a list of words with a space between them:
 //   added, merged, replaced, partial, not-in-package, converted-before, other-columns, unknown-table: the result
+//   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
+//   is Failed.
 //   unused: DIME only keeps the table for LIME.
 //   <reason>=<rows>, a warning: the rows that the table did not take. The status is Partial.
 //     other-table: the package has a different table for this input method.
@@ -66,6 +68,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     only-in-tables: learning in the tables of LIME that is not in its model, for example after a downgrade.
 //     unknown-mark: a later version gave the phrase a state that this version does not know.
 //     not-usable, wrong-type: the rows have wrong data.
+//     unknown-table=<rows>: only for "related". The package has pairs of a table that the library does not know, and no list.
+//       These pairs have another basescore, but the user probably did not edit them. They take the supplied basescore.
 //   <reason>=<rows>, information: a complete merge can have these numbers too, so the status stays Done.
 //     only-in-lime-table: the rows are in lime_cj, lime_cj5, or lime_dayi, and not in the table of DIME.
 //     windows-table: the rows are from the Windows Dayi table.

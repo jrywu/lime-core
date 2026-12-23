@@ -88,7 +88,7 @@ impl Reporter {
     fn line(&self, line: &Line, more: &str) {
         let (word, detail) = line.words();
         let status = match line.outcome {
-            Outcome::Failed => FAILED,
+            Outcome::Failed | Outcome::Newer => FAILED,
             Outcome::Ignored => IGNORED,
             Outcome::Kept | Outcome::Converted => KEPT,
             Outcome::Missing => ABSENT,
@@ -299,16 +299,26 @@ fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()>
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
+    check_list(&db)?;
     db.close()?;
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
+    // The rows of `supplied` count as supplied, so a pair of the user in it would lose its protection.
+    if merge::pairs::is_supplied(&db, "main").map(|ours| !ours)? {
+        return fail(Code::Argument, "no-list");
+    }
     db.close()?;
-    let Some(line) = merge::update_related(text(lime)?, text(supplied)?)? else {
+    let Some(line) = merge::update_related(text(lime)?, text(supplied)?, true)? else {
         return fail(Code::OtherSchema, "related");
     };
     report.line(&line, "");
     Ok(())
+}
+
+/// A later version wrote the list of the supplied pairs, so this version changes nothing.
+fn check_list(db: &Connection) -> Result<()> {
+    if merge::pairs::is_newer(db, "main")? { fail(Code::Newer, merge::pairs::TABLE) } else { Ok(()) }
 }
 
 fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
@@ -319,12 +329,13 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
+    check_list(&db)?;
     db.close()?;
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
-    match renew::renew(text(database)?, text(supplied)?) {
+    match renew::renew_lime(text(database)?, text(supplied)?) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),
