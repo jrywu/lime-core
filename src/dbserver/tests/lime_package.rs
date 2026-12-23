@@ -64,7 +64,7 @@ fn a_backup_of_released_lime() {
             "Rows Done ngram merged phrases=1 pairs=1 characters=4 long=0 signs=0",
             "Rows Done cj merged",
             "Rows Done lime_cj added unused",
-            "Rows Partial dayi partial only-in-lime-table=1",
+            "Rows Done dayi merged only-in-lime-table=1",
             "Rows Done lime_dayi added unused",
             "Rows Done phonetic added unused",
             "Rows Done related merged",
@@ -232,6 +232,70 @@ fn a_stop_at_each_step_of_the_merge() {
             });
         }
     });
+}
+
+/// LIME copied its files during a change. The journal repairs the copy.
+#[test]
+fn a_backup_from_an_interrupted_change_is_repaired() {
+    for change in [
+        "UPDATE ez SET score=77",
+        "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<3000) INSERT INTO hs(code,word,score) SELECT 'c'||n,'字',0 FROM c",
+    ] {
+        let folder = Folder::new();
+        let source = folder.join("source.db");
+        lime(&source);
+        let db = open(&source);
+        for text in [
+            "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<5000) INSERT INTO ez(code,word,score) SELECT 'c'||n,'字',1 FROM c",
+            "PRAGMA cache_size=1", "BEGIN IMMEDIATE", change,
+        ] {
+            common::run(&db, text).unwrap();
+        }
+        let mut data = fs::read(&source).unwrap();
+        let journal = fs::read(files::append(&source, "-journal")).unwrap();
+        drop(db);
+        let file = folder.join("backup.zip");
+        build(&file, &[("databases/lime.db", &data), ("databases/lime.db-journal", &journal)]);
+        let computer = upgraded(&[("天氣", 40)]);
+        let (result, lines) = computer.restore(&file);
+        result.unwrap();
+        check_result(&computer);
+        let live = open(&computer.path("data/lime.db"));
+        assert_eq!(rows(&live, "SELECT score,count(*) FROM ez GROUP BY 1"), ["1|5000"]);
+        assert_eq!(common::count(&live, "SELECT count(*) FROM hs"), Ok(0));
+        drop(live);
+        assert!(lines.contains(&"Package Done lime.db-journal repaired".to_string()), "{lines:?}");
+
+        // The error names the journal, also if SQLite got it.
+        let end = data.len() - 4096;
+        data[4096..end].fill(0x55);
+        let before = computer.state();
+        for (journal, detail) in [(&journal[..], "repaired"), (&journal[..600], "repaired"), (&JOURNAL_START[..], "interrupted-change")] {
+            build(&file, &[("databases/lime.db", &data), ("databases/lime.db-journal", journal)]);
+            let Err(error) = Prepared::open(computer.profile(), &file) else { panic!("{detail}") };
+            assert!(error.detail.ends_with(&format!(" databases/lime.db-journal {detail}")), "{}", error.detail);
+            assert_eq!(computer.state(), before);
+        }
+    }
+}
+
+/// The header of a journal has the size of the repaired database. SQLite makes the file as large as this number.
+#[test]
+fn a_journal_cannot_make_a_large_file() {
+    let folder = Folder::new();
+    let source = folder.join("source.db");
+    lime(&source);
+    let mut journal = vec![0; 1024];
+    journal[..8].copy_from_slice(&JOURNAL_START);
+    for (at, value) in [(16, 500_000u32), (20, 512), (24, 4096)] {
+        journal[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    }
+    let file = folder.join("backup.zip");
+    build(&file, &[("databases/lime.db", &fs::read(&source).unwrap()), ("databases/lime.db-journal", &journal)]);
+    let computer = upgraded(&[("天氣", 40)]);
+    let prepared = Prepared::open(computer.profile(), &file).unwrap();
+    assert!(fs::metadata(prepared.staging.file(PREPARED)).unwrap().len() < 10 << 20);
+    assert_eq!(prepared.ignored, [("databases/lime.db-journal".to_string(), INTERRUPTED)]);
 }
 
 /// The journal of a real interrupted change. Its end has the name of a file that SQLite deletes after the

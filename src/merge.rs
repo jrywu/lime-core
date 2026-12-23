@@ -30,6 +30,8 @@ pub enum Outcome {
     Replaced,
     /// The package has no rows for this table. The target keeps its table.
     Kept,
+    /// The learning file has the converted learning of this database already.
+    Converted,
     /// The package has learning for a table that the target does not have.
     Missing,
     /// The table lacks a necessary column. The target did not change.
@@ -49,13 +51,16 @@ pub struct Line {
     pub changed: i32,
     /// The rows that the target did not take, with the reason. The header lists the reasons.
     pub left: Vec<(i32, &'static str)>,
+    /// Numbers that a complete merge can have too, for example the supplied rows of the other product. They are
+    /// information, so the result stays complete.
+    pub notes: Vec<(i32, &'static str)>,
 }
 
 pub type Lines = Vec<Line>;
 
 impl Line {
     pub fn new(table: &str, outcome: Outcome) -> Self {
-        Self { table: table.to_string(), outcome, unused: false, added: 0, changed: 0, left: Vec::new() }
+        Self { table: table.to_string(), outcome, unused: false, added: 0, changed: 0, left: Vec::new(), notes: Vec::new() }
     }
 
     /// The result and the details for the report. The header explains the words.
@@ -64,13 +69,14 @@ impl Line {
             Outcome::Failed => "other-columns",
             Outcome::Ignored => "unknown-table",
             Outcome::Kept => "not-in-package",
+            Outcome::Converted => "converted-before",
             Outcome::Missing => "",
             _ if !self.left.is_empty() => "partial",
             Outcome::Added => "added",
             Outcome::Merged => "merged",
             Outcome::Replaced => "replaced",
         };
-        let mut words: Vec<_> = self.left.iter().map(|(rows, reason)| format!("{reason}={rows}")).collect();
+        let mut words: Vec<_> = self.left.iter().chain(&self.notes).map(|(rows, reason)| format!("{reason}={rows}")).collect();
         if self.unused {
             words.insert(0, "unused".to_string());
         }
@@ -79,9 +85,29 @@ impl Line {
 
     /// Add rows that the target did not take.
     pub fn leave(&mut self, rows: i32, reason: &'static str) {
-        if rows != 0 {
-            self.left.push((rows, reason));
-        }
+        add(&mut self.left, rows, reason);
+    }
+
+    /// Add a number that is only information.
+    pub fn note(&mut self, rows: i32, reason: &'static str) {
+        add(&mut self.notes, rows, reason);
+    }
+
+    /// Add the numbers of a second table that goes into the same target.
+    fn join(&mut self, second: Self) {
+        self.added += second.added;
+        self.changed += second.changed;
+        second.left.into_iter().for_each(|(rows, reason)| self.leave(rows, reason));
+        second.notes.into_iter().for_each(|(rows, reason)| self.note(rows, reason));
+    }
+}
+
+/// Each reason occurs one time.
+fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
+    match list.iter_mut().find(|entry| entry.1 == reason) {
+        Some(entry) => entry.0 += rows,
+        None if rows != 0 => list.push((rows, reason)),
+        None => {}
     }
 }
 
@@ -153,7 +179,7 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,customorder)
-            SELECT context,word,{mark} FROM {from}.ngram AS p
+            SELECT context,word,CASE customorder WHEN -3 THEN -3 ELSE {mark} END FROM {from}.ngram AS p
             WHERE {added} AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
                 WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
@@ -219,11 +245,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             let second = if dime { take_scores(db, table)? } else { from_dime(db, table, line.is_some() || copy.is_some())? };
             match (dime, &mut line, second) {
                 // LIME has one table, and both tables of the package go into it.
-                (false, Some(line), Some(second)) => {
-                    line.added += second.added;
-                    line.changed += second.changed;
-                    line.left.extend(second.left);
-                }
+                (false, Some(line), Some(second)) => line.join(second),
                 (false, None, second) => line = second,
                 (_, _, second) => lines.extend(second),
             }
@@ -351,6 +373,7 @@ fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<
         // Only the package changed this row, so its score is right, also if it is lower.
         let same = new == old && new == Known::Listed && (shared || equal_bases(db)?);
         line.changed = raise(db, to, same.then_some("base_t"))?;
+        line.note(larger(db, to)?, LARGER);
     } else {
         learned(db, "pack", from, None)?;
         let other = format!(
@@ -426,6 +449,7 @@ fn merge_copy(db: &mut Connection, from: &str, to: &str) -> Result<Option<Line>>
     line.outcome = Outcome::Merged;
     learned(db, "pack", &from, None)?;
     line.changed = raise(db, &to, None)?;
+    line.note(larger(db, &to)?, LARGER);
     line.added = add_rows(db, &from, &to, true, true)?;
     number_rows(db, &to)?;
     Ok(Some(line))
@@ -447,11 +471,12 @@ fn take_scores(db: &mut Connection, table: &str) -> Result<Option<Line>> {
     let listed = scores::find(db, "pack", from, "base_p")? == Known::Listed;
     learned(db, "pack", from, listed.then_some("base_p"))?;
     line.changed = raise(db, table, None)?;
+    line.note(larger(db, table)?, LARGER);
     // DIME makes its Dayi table from the Windows file again, so it takes no other row.
     if table != "dayi" {
         line.added = add_rows(db, from, table, false, true)?;
     }
-    line.leave(missing(db, from, table)?, if windows(db, from)? { "windows-table" } else { "only-in-lime-table" });
+    line.note(missing(db, from, table)?, if windows(db, from)? { "windows-table" } else { "only-in-lime-table" });
     Ok(Some(line))
 }
 
@@ -469,6 +494,7 @@ fn from_dime(db: &mut Connection, table: &str, other: bool) -> Result<Option<Lin
     let rows = learned(db, "pack", table, None)?;
     if own {
         line.changed = raise(db, table, None)?;
+        line.note(larger(db, table)?, LARGER);
         if table != "dayi" {
             line.added = add_rows(db, table, table, false, true)?;
         }
@@ -479,7 +505,14 @@ fn from_dime(db: &mut Connection, table: &str, other: bool) -> Result<Option<Lin
         line.outcome = Outcome::Missing;
     }
     let left = if own { missing(db, table, table)? } else { rows };
-    line.leave(left, if table == "dayi" { "windows-table" } else { "other-table" });
+    if table == "dayi" && own {
+        // The supplied rows of Windows are not a loss. A learned row without a place in the LIME table is one.
+        let lost = count(db, &format!("SELECT count(*) FROM temp.learned AS l WHERE NOT EXISTS(SELECT 1 FROM main.[{table}] AS t WHERE {SAME})"))?;
+        line.leave(lost, "other-table");
+        line.note(left - lost, "windows-table");
+    } else {
+        line.leave(left, if table == "dayi" { "windows-table" } else { "other-table" });
+    }
     Ok(Some(line))
 }
 
@@ -592,6 +625,14 @@ fn raise(db: &Connection, to: &str, base: Option<&str>) -> Result<i32> {
     )
 }
 
+/// The reason for a row that keeps the larger score of the target
+const LARGER: &str = "larger-score";
+
+/// After `raise`: the number of rows that did not take the lower score of `temp.learned`.
+fn larger(db: &Connection, to: &str) -> Result<i32> {
+    count(db, &format!("SELECT count(*) FROM main.[{to}] AS t JOIN temp.learned AS l ON {SAME} WHERE l.score<coalesce(t.score,0)"))
+}
+
 /// Find the pairs of code and word that the target does not have. NULL is equal to NULL here.
 fn find_missing(db: &Connection, from: &str, to: &str) -> Result<()> {
     run(db, "DROP TABLE IF EXISTS temp.missing")?;
@@ -678,7 +719,7 @@ fn merge_related(db: &Connection) -> Result<Line> {
             FROM temp.pairs WHERE score>0 OR row>{last} ORDER BY row"
         ),
     )?;
-    line.leave(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
+    line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
     db.execute(c"DROP TABLE temp.pairs", &[])?;
     Ok(line)
 }

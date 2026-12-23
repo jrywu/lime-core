@@ -7,12 +7,14 @@
 use crate::common::current;
 use crate::sqlite::{Connection, Result};
 
-/// The mark that this version writes. The number -2 is reserved for a blocked phrase.
+/// The mark that this version writes. The number -2 is reserved for a blocked phrase. The number -3 is an added
+/// phrase that a newer correction of the same keys replaced. The model reads such a row without its mark, and
+/// it hides the row until the user selects the phrase again.
 pub const ADDED: i32 = -1;
 /// The conditions for a row of `ngram`: a phrase that the user added, and a row with any mark.
 #[cfg(feature = "backup")]
 pub const IS_ADDED: &str =
-    "(substr(context,1,1)='@' AND typeof(customorder)='integer' AND (customorder>0 OR customorder=-1))";
+    "(substr(context,1,1)='@' AND typeof(customorder)='integer' AND (customorder>0 OR customorder IN (-1,-3)))";
 #[cfg(feature = "backup")]
 pub const ANY_MARK: &str = "(substr(context,1,1)='@' AND customorder IS NOT NULL)";
 
@@ -21,12 +23,13 @@ pub const MISUSE: i32 = 21;
 /// The number of characters in an added phrase. The automatic learning has its own limit.
 const LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
 
-/// The state of a phrase. The values are a part of the C interface. The value 2 is reserved for a blocked
-/// phrase.
+/// The state of a phrase. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
     None = 0,
     Added,
+    /// A later version gave the phrase a mark, for example for a blocked phrase.
+    Reserved,
 }
 
 /// The input method of a key. The values are a part of the C interface.
@@ -52,6 +55,11 @@ impl Method {
         PREFIXES.iter().find(|(_, prefix)| key.starts_with(prefix)).map_or(Self::Phonetic, |p| p.0)
     }
 
+    /// The key of the input method without the prefix
+    fn code(key: &str) -> &str {
+        PREFIXES.iter().find_map(|(_, prefix)| key.strip_prefix(prefix)).unwrap_or(key)
+    }
+
     fn prefix(self) -> &'static str {
         PREFIXES.iter().find(|p| p.0 == self).map_or("", |p| p.1)
     }
@@ -69,7 +77,8 @@ const COUNT_USE: i32 = 1;
 
 #[derive(Debug, PartialEq)]
 pub struct Phrase {
-    context: Vec<u16>,
+    /// The context of the row. A stored phrase can have a second possible context.
+    contexts: Vec<Vec<u16>>,
     word: Vec<u16>,
 }
 
@@ -85,36 +94,70 @@ fn ideograph(ch: char) -> bool {
     matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
 }
 
+/// Join the keys. A key with a prefix keeps it.
+fn join(method: Method, units: &[(String, String)]) -> Vec<u16> {
+    let mut context = String::new();
+    for (key, _) in units {
+        context.push(if context.is_empty() { '@' } else { ' ' });
+        if Method::of(key) == Method::Phonetic {
+            context.push_str(method.prefix());
+        }
+        context.push_str(&key.to_ascii_lowercase());
+    }
+    context.encode_utf16().collect()
+}
+
 impl Phrase {
-    /// Join the units: a key and one character for each. A key with a prefix keeps it. Return None if the
-    /// units cannot be a phrase.
+    /// A new phrase: a key and one Chinese character for each unit. Return None if the units cannot be a phrase.
     pub fn new(method: Method, units: &[(String, String)]) -> Option<Self> {
         if !LENGTH.contains(&units.len()) {
             return None;
         }
-        let (mut context, mut word) = (String::new(), String::new());
         for (key, character) in units {
             let mut chars = character.chars();
             let single = chars.next().is_some_and(ideograph) && chars.next().is_none();
-            if !single || key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            if !single || Method::code(key).is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
                 return None;
             }
-            context.push(if context.is_empty() { '@' } else { ' ' });
-            if Method::of(key) == Method::Phonetic {
-                context.push_str(method.prefix());
-            }
-            context.push_str(&key.to_ascii_lowercase());
-            word.push_str(character);
         }
-        Some(Self { context: context.encode_utf16().collect(), word: word.encode_utf16().collect() })
+        let word = units.iter().flat_map(|u| u.1.encode_utf16()).collect();
+        Some(Self { contexts: vec![join(method, units)], word })
+    }
+
+    /// A phrase that can be in the file. It accepts each phrase of the list, also a phrase of an earlier version
+    /// that `new` refuses. The units of the list have the exact text of the row.
+    pub fn stored(method: Method, units: &[(String, String)]) -> Option<Self> {
+        let word: Vec<_> = units.iter().flat_map(|u| u.1.encode_utf16()).collect();
+        let first = units.first()?;
+        let mut contexts = vec![join(method, units)];
+        if Method::of(&first.0) == method {
+            let keys: Vec<_> = units.iter().map(|u| u.0.as_str()).collect();
+            contexts.insert(0, format!("@{}", keys.join(" ")).encode_utf16().collect());
+            contexts.dedup();
+        }
+        (!word.is_empty()).then_some(Self { contexts, word })
     }
 
     pub fn state(&self, db: &mut Connection) -> Result<State> {
-        state(db, &self.context, &self.word)
+        Ok(self.find(db)?.1)
+    }
+
+    /// The context of the row with a mark, and its state.
+    fn find(&self, db: &mut Connection) -> Result<(&[u16], State)> {
+        let mut result = (&self.contexts[0][..], State::None);
+        for context in &self.contexts {
+            let state = state(db, context, &self.word)?;
+            if state != State::None {
+                result = (context, state);
+                break;
+            }
+        }
+        Ok(result)
     }
 
     /// Add or remove the phrase in one transaction. Return the state before the change.
-    /// `options` has only the bit COUNT_USE. The use counts only if the state changes.
+    /// `options` has only the bit COUNT_USE. The use counts only if the state changes. The caller makes the phrase
+    /// with `new` for an add.
     pub fn change(&self, db: &mut Connection, change: Change, options: i32, expected: i32) -> Result<State> {
         if options & !COUNT_USE != 0 {
             return Err(MISUSE);
@@ -123,11 +166,11 @@ impl Phrase {
         db.write(|db| {
             current(db, expected)?;
             before = match change {
-                Change::Add => add(db, &self.context, &self.word)?,
+                Change::Add => add(db, &self.contexts[0], &self.word)?,
                 Change::Remove => self.remove(db)?,
             };
             match (change, before) {
-                (Change::Add, State::None) if options == COUNT_USE => self.count_use(db),
+                (Change::Add, State::None | State::Reserved) if options == COUNT_USE => self.count_use(db),
                 (Change::Remove, State::Added) if options == COUNT_USE => self.take_use(db),
                 _ => Ok(()),
             }
@@ -154,11 +197,11 @@ impl Phrase {
 
     /// Take back the mark. The scores stay. Delete the row only if it has no other data.
     fn remove(&self, db: &mut Connection) -> Result<State> {
-        let before = self.state(db)?;
-        let row: &[&[u16]] = &[&self.context, &self.word];
+        let (context, before) = self.find(db)?;
+        let row: &[&[u16]] = &[context, &self.word];
         // This statement runs in each case, so a read-only database always gives an error.
         db.execute(
-            c"UPDATE ngram SET customorder=NULL WHERE context=? AND word=? AND (customorder>0 OR customorder=-1)",
+            c"UPDATE ngram SET customorder=NULL WHERE context=? AND word=? AND (customorder>0 OR customorder IN (-1,-3))",
             row,
         )?;
         if before == State::Added {
@@ -170,10 +213,14 @@ impl Phrase {
 
 fn state(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> {
     let mut stmt = db.query(
-        c"SELECT 1 FROM ngram WHERE context=? AND word=? AND (customorder>0 OR customorder=-1)",
+        c"SELECT customorder>0 OR customorder IN (-1,-3) FROM ngram WHERE context=? AND word=? AND customorder<>0",
         &[context, word],
     )?;
-    Ok(if stmt.next()? { State::Added } else { State::None })
+    Ok(match stmt.next()?.then(|| stmt.int(0)) {
+        None => State::None,
+        Some(0) => State::Reserved,
+        Some(_) => State::Added,
+    })
 }
 
 /// Mark a phrase. The caller owns the transaction. The scores stay.
@@ -188,23 +235,30 @@ pub fn add(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> 
     Ok(before)
 }
 
-/// All added phrases, sorted by their keys. A row without one key for each character is not a phrase.
+/// The largest number of units that the C interface takes.
+pub const UNITS: usize = 64;
+
+/// All added phrases, sorted by their keys. A row without one key for each character is one unit with all its
+/// keys and its complete text. `Phrase::stored` accepts each phrase of the list.
 pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
     let mut stmt = db.query(
-        c"SELECT context,word FROM ngram WHERE context>='@' AND context<'A' AND (customorder>0 OR customorder=-1)
+        c"SELECT context,word FROM ngram WHERE context>='@' AND context<'A' AND (customorder>0 OR customorder IN (-1,-3))
         ORDER BY context,word",
         &[],
     )?;
     let mut result = Vec::new();
     while stmt.next()? {
         let (context, word) = (String::from_utf16_lossy(&stmt.text(0)?), String::from_utf16_lossy(&stmt.text(1)?));
-        let keys: Vec<_> = context[1..].split(' ').collect();
-        if keys.len() == word.chars().count() && LENGTH.contains(&keys.len()) {
-            result.push(Listed {
-                method: Method::of(keys[0]),
-                units: keys.iter().map(|k| k.to_string()).zip(word.chars().map(String::from)).collect(),
-            });
+        if word.is_empty() {
+            continue;
         }
+        let keys: Vec<_> = context[1..].split(' ').map(String::from).collect();
+        let units = if keys.len() == word.chars().count() && keys.len() <= UNITS {
+            keys.into_iter().zip(word.chars().map(String::from)).collect()
+        } else {
+            vec![(context[1..].to_string(), word)]
+        };
+        result.push(Listed { method: Method::of(&context[1..]), units });
     }
     Ok(result)
 }

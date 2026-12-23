@@ -87,35 +87,36 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     if profile.exists() { Ok(()) } else { Err(error) }
 }
 
+// The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
+// mark, and does not see it at all without a score.
 const EXACT: &std::ffi::CStr =
-    c"SELECT basescore,userscore,customorder FROM ngram WHERE context=? AND word=?";
+    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?";
 const FOLLOWING: &std::ffi::CStr =
-    c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context=?";
+    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
+    AND (customorder IS NOT -3 OR userscore>0 OR basescore IS NOT NULL)";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 pub(crate) const FORGET_ANY: u16 = b'?' as u16;
 
-/// Remove the learned words of these keys that are different from the selection of the user. A phrase that
-/// the user added loses only its learning.
+/// Remove the learned words of these keys that are different from the selection of the user. The row of a phrase
+/// that the user added stays with the mark -3, so the selection wins and the list still has the phrase.
 fn forget(db: &mut Connection, keys: &[u16], pattern: &[u16]) -> Result<()> {
     for prefix in [b'@', b'*', b'+'].map(u16::from) {
         let context = [&[prefix], keys].concat();
         let mut words = Vec::new();
         {
-            let mut stmt = db.query(FOLLOWING, &[&context])?;
+            let mut stmt = db.query(c"SELECT word FROM ngram WHERE context=? AND basescore IS NULL", &[&context])?;
             while stmt.next()? {
                 words.push(stmt.text(0)?);
             }
         }
         for word in words.iter().filter(|word| !matches(pattern, word)) {
+            db.query(c"DELETE FROM ngram WHERE context=? AND word=? AND customorder IS NULL", &[&context, word])?.finish()?;
+            // A mark of a later version stays.
             db.query(
-                c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL AND customorder IS NULL",
-                &[&context, word],
-            )?
-            .finish()?;
-            db.query(
-                c"UPDATE ngram SET userscore=0 WHERE context=? AND word=? AND customorder IS NOT NULL",
+                c"UPDATE ngram SET userscore=0,customorder=CASE WHEN customorder>0 OR customorder=-1 THEN -3 ELSE customorder END
+                WHERE context=? AND word=?",
                 &[&context, word],
             )?
             .finish()?;

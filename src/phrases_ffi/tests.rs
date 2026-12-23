@@ -43,10 +43,22 @@ fn the_functions_of_the_c_interface() {
         assert_eq!(seen.0, ["1 1 #d/a1=天 #d/b;=氣"]);
         assert_eq!(rows(&live, "PRAGMA journal_mode"), ["wal"]);
 
+        // An earlier version stored these phrases. The functions accept the units of the list, but not for an add.
+        for (key, character) in [("", "，"), ("#d/", "一"), ("a", "〇")] {
+            crate::common::run(&live, &format!("INSERT INTO ngram VALUES('@{key}','{character}',NULL,0,1)")).unwrap();
+            let one = [Unit { key: Utf8::view(key), character: Utf8::view(character) }];
+            let method = i32::from(!key.is_empty() && key != "a");
+            assert_eq!(lime_phrase_add(file, method, one.as_ptr(), 1, 0, -1, &mut state).code, 18);
+            assert_eq!(lime_phrase_state(file, method, one.as_ptr(), 1, &mut state), OK);
+            assert_eq!(state, 1);
+            assert_eq!(lime_phrase_remove(file, method, one.as_ptr(), 1, 0, -1, &mut state), OK);
+            assert_eq!(state, 1);
+        }
+
         // A wrong call changes nothing.
-        let long = units(&[("a", "天"), ("b", "天氣")]);
+        let long = units(&[("a", "天"), ("b", "")]);
         for (method, list, count, generation, code) in [
-            (1, two.as_ptr(), 1, -1, 18), (5, two.as_ptr(), 2, -1, 18), (1, std::ptr::null(), 2, -1, 18),
+            (1, two.as_ptr(), 0, -1, 18), (5, two.as_ptr(), 2, -1, 18), (1, std::ptr::null(), 2, -1, 18),
             (1, two.as_ptr(), usize::MAX, -1, 18), (1, long.as_ptr(), 2, -1, 18), (1, two.as_ptr(), 2, 3, 20),
         ] {
             state = 9;

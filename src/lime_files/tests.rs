@@ -150,7 +150,7 @@ fn convert_makes_the_learning_file_one_time() {
     sql_run(&f.open("lime.db"), "UPDATE ez SET score=8 WHERE code='ab'").unwrap();
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
-    assert_eq!(seen.lines, ["5 2 ngram 0/0/1 not-in-package only-in-tables=1"]);
+    assert_eq!(seen.lines, ["5 2 ngram 0/0/1 converted-before only-in-tables=1"]);
     // The callbacks are not necessary.
     let result = f.call(&mut seen, |p, _| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), None, None, std::ptr::null_mut()) });
     assert_eq!(result, OK);
@@ -163,7 +163,7 @@ fn merge_a_backup_of_dime() {
     let mut seen = Seen::default();
     assert_eq!(f.merge(&mut seen), OK);
     let wanted = [
-        "5 0 ngram 1/0/0 merged",
+        "5 0 ngram 3/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0",
         "5 0 cj 2/0/0 added",
         "5 6 ez 0/1/1 partial other-table=1",
         "5 0 related 0/0/0 merged",
@@ -171,7 +171,7 @@ fn merge_a_backup_of_dime() {
     ];
     assert_eq!(seen.lines, wanted);
     assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
-    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 1);
+    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 3);
     for phase in 0..3 {
         let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
         assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
@@ -183,6 +183,57 @@ fn merge_a_backup_of_dime() {
     assert_eq!(f.merge(&mut seen), OK);
     assert!(seen.lines.iter().all(|l| !l.starts_with("5 ") || l.contains(" 0/0/")), "{:?}", seen.lines);
     assert_eq!(fs::read(f.path("lime.db")).unwrap().len(), before);
+}
+
+/// The user of another phone deleted a phrase after its conversion. DIME has the row of the table with its score.
+#[test]
+fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
+    let mut results = Vec::new();
+    for calls in [["convert", "merge"], ["merge", "convert"]] {
+        let f = Fixture::new();
+        f.package();
+        let db = f.open("dime.db");
+        sql_run(&db, "INSERT INTO phonetic(code,word,score) VALUES('x','刪掉',5)").unwrap();
+        drop(db);
+        f.write_package("dime.db", "DIME");
+        for call in calls {
+            let mut seen = Seen::default();
+            assert_eq!(if call == "merge" { f.merge(&mut seen) } else { f.convert(&mut seen) }, OK);
+        }
+        assert_eq!(f.count("lime.db", "SELECT score FROM phonetic WHERE word='刪掉'"), 5);
+        assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word='刪掉'"), 0, "{calls:?}");
+        // The learning of this phone is in the file in both orders.
+        results.push(crate::fixture::rows(&f.open("learning.db"), "ngram"));
+    }
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0].len(), 3);
+}
+
+/// The callback of the first call starts a second call with other files.
+#[test]
+fn a_nested_call_keeps_the_callback_of_the_first_call() {
+    struct Outer(Fixture, usize);
+    unsafe extern "C" fn nested(context: *mut c_void, _: i32, _: u64, _: u64) -> i32 {
+        let outer = unsafe { &mut *context.cast::<Outer>() };
+        outer.1 += 1;
+        if outer.1 == 1 {
+            let (lime, learning) = (outer.0.path("lime.db"), outer.0.path("learning.db"));
+            let mut stopped = Seen { stop_after: Some(0), ..Default::default() };
+            for (callback, code) in [(None, 0), (Some(on_progress as Callback), 17)] {
+                let context = (&mut stopped as *mut Seen).cast();
+                let result = unsafe { lime_convert_files(Utf8::view(&lime), Utf8::view(&learning), callback, None, context) };
+                assert_eq!(result.code, code);
+            }
+        }
+        0
+    }
+    let f = Fixture::new();
+    let mut outer = Outer(Fixture::new(), 0);
+    let (lime, learning) = (f.path("lime.db"), f.path("learning.db"));
+    let context = (&mut outer as *mut Outer).cast();
+    let result = unsafe { lime_convert_files(Utf8::view(&lime), Utf8::view(&learning), Some(nested), None, context) };
+    assert_eq!(result, OK);
+    assert!(outer.1 >= 2, "{}", outer.1);
 }
 
 #[test]

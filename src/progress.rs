@@ -29,20 +29,20 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-/// The callback is active while this value exists.
-pub struct Active;
+/// The callback is active while this value exists. A callback can start a second call of the library with its own
+/// callback. Then the end of the second call makes the first callback active again.
+pub struct Active(Option<State>);
 
 impl Active {
     pub fn new(callback: Option<Callback>, context: *mut c_void) -> Self {
         let state = callback.map(|callback| State { callback, context, last: (Phase::Package, 0, 0), stopped: false });
-        STATE.replace(state);
-        Self
+        Self(STATE.replace(state))
     }
 }
 
 impl Drop for Active {
     fn drop(&mut self) {
-        STATE.take();
+        STATE.replace(self.0.take());
     }
 }
 

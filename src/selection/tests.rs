@@ -1,6 +1,7 @@
 ﻿use super::*;
 use crate::model::Model;
 use crate::model::tests::Fixture;
+use crate::phrases;
 
 /// Unigrams and pairs in memory. The first text is the context.
 struct Words(BTreeMap<(Word, Word), f64>);
@@ -365,12 +366,106 @@ fn an_added_phrase_has_the_same_score_with_each_mark() {
 }
 
 #[test]
-fn a_correction_keeps_the_added_phrase() {
-    let mut db = Learning::new();
-    db.model.add(&wide("@#e/k1 #e/k2"), &wide("乙丁"), crate::model::ANY_GENERATION).unwrap();
-    db.select("甲丙", 0);
-    // The score of an added phrase does not change, so one correction is not sufficient to replace it.
-    assert_eq!((db.best(true).as_str(), db.best(false).as_str()), ("乙丁", "乙丁"));
-    assert_eq!(db.rows(), ["*#e/k1 #e/k2=甲丙:1", "@#e/k1=甲:1"]);
-    assert_eq!(db.model.scan(&wide("@#e/k1 #e/k2"), &[]).unwrap()[0].1.order, -1);
+fn a_newer_correction_wins_and_the_added_phrase_stays_in_the_list() {
+    for mark in ["-1", "1"] {
+        let mut db = Learning::new();
+        let context = wide("@#e/k1 #e/k2");
+        db.model.add(&context, &wide("乙丁"), crate::model::ANY_GENERATION).unwrap();
+        db.model.db.execute(c"UPDATE ngram SET customorder=CAST(? AS INTEGER) WHERE customorder=-1", &[&wide(mark)]).unwrap();
+        assert_eq!((db.best(true).as_str(), db.best(false).as_str()), ("乙丁", "乙丁"));
+        db.select("甲丙", 0);
+        assert_eq!((db.best(true).as_str(), db.best(false).as_str()), ("甲丙", "甲丙"));
+        assert_eq!(db.rows(), ["*#e/k1 #e/k2=甲丙:1", "@#e/k1=甲:1"]);
+        // The graph does not see the row. The user can still find and delete the phrase.
+        assert_eq!(db.model.scan(&context, &[]).unwrap(), []);
+        assert_eq!(db.model.lookup(&context, &wide("乙丁")).unwrap(), Default::default());
+        let listed = phrases::list(&mut db.model.db).unwrap();
+        assert_eq!(listed.len(), 1);
+        let phrase = phrases::Phrase::stored(listed[0].method, &listed[0].units).unwrap();
+        assert_eq!(phrase.state(&mut db.model.db), Ok(phrases::State::Added));
+        // A new add makes it active again.
+        db.model.add(&context, &wide("乙丁"), crate::model::ANY_GENERATION).unwrap();
+        assert_eq!(db.model.scan(&context, &[]).unwrap()[0].1.order, -1);
+        db.select("甲丙", 0);
+        // A new selection of the phrase counts as for a phrase without a mark. The next correction removes this count.
+        db.model.learn(&[(&context, &wide("乙丁"))], 0, crate::model::ANY_GENERATION).unwrap();
+        let row = db.model.scan(&context, &[]).unwrap();
+        assert_eq!((row[0].1.uses, row[0].1.order), (1, 0));
+        db.select("甲丙", 0);
+        assert_eq!(db.model.scan(&context, &[]).unwrap(), []);
+        assert_eq!(phrase.change(&mut db.model.db, phrases::Change::Remove, 0, crate::model::ANY_GENERATION), Ok(phrases::State::Added));
+        assert_eq!(phrases::list(&mut db.model.db).unwrap(), []);
+        assert_eq!(db.model.db.number(c"SELECT count(*) FROM ngram WHERE word='乙丁'"), Ok(0));
+    }
+}
+
+/// 300 random profiles with 6 corrections each, half of them with added phrases of the trial version. The number is
+/// the hash of all results and all path scores of the code before the marks (commit 88aaa4e).
+#[cfg(feature = "backup")]
+#[test]
+fn corrections_give_the_order_of_the_trial_version() {
+    use sha2::{Digest, Sha256};
+    struct Random(u64);
+    impl Random {
+        fn next(&mut self, limit: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % limit
+        }
+    }
+    let profile = |marks: bool, seed: u64| {
+        let mut random = Random(seed * 7919 + 1);
+        let mut db = Learning::new();
+        // The test makes many small changes, and no other process reads them.
+        db.model.db.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
+        db.model.db.query(c"PRAGMA journal_mode=MEMORY", &[]).unwrap().finish().unwrap();
+        let texts = ["甲", "乙", "丙", "丁", "甲丙", "甲丁", "乙丙", "乙丁"];
+        for context in ["", "@#e/k1 #e/k2", "*#e/k1 #e/k2", "+#e/k1 #e/k2", "@#e/k1", "@#e/k2", "甲", "乙"] {
+            for text in texts {
+                let other_length = context.starts_with(['@', '*', '+']) && text.chars().count() != context.split(' ').count();
+                if random.next(4) != 0 || other_length {
+                    continue;
+                }
+                let base = if random.next(3) == 0 { "NULL".into() } else { format!("-{}.{}", 1 + random.next(7), random.next(10)) };
+                let order = if marks && context.starts_with('@') && random.next(2) == 0 {
+                    "1".to_string()
+                } else if context.is_empty() && random.next(3) == 0 {
+                    (1 + random.next(9)).to_string()
+                } else {
+                    "NULL".into()
+                };
+                let sql = format!("INSERT OR IGNORE INTO ngram VALUES('{context}','{text}',{base},{},{order})", random.next(4));
+                db.model.db.execute(&std::ffi::CString::new(sql).unwrap(), &[]).unwrap();
+            }
+        }
+        let mut line = format!("{marks} {seed}");
+        for _ in 0..6 {
+            line += &format!(" {}{}", db.best(true), db.best(false));
+            let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+            let keys = KEYS.map(wide);
+            let units: Vec<_> = (0..2)
+                .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), value: &words[i][0], key: &keys[i], two_key: true, ..Default::default() })
+                .collect();
+            let mut graph = Graph::default();
+            graph.build(&mut db.model, &[], &units, false).unwrap();
+            for path in graph.layers.iter().flat_map(|layer| &layer.paths) {
+                line += &format!(",{:x}", path.score.to_bits());
+            }
+            db.select(texts[4 + random.next(4)], random.next(2));
+        }
+        line + "\n"
+    };
+    // Four threads share the profiles. The hash uses their order.
+    let mut lines: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|part| scope.spawn(move || (part..300).step_by(4).map(|n| (n, profile(n >= 150, n % 150))).collect::<Vec<_>>()))
+            .collect();
+        threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
+    });
+    lines.sort_unstable();
+    let mut hash = Sha256::new();
+    for (_, line) in &lines {
+        hash.update(line);
+    }
+    let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hash, "00062cd45ea4b99486d56a032f2e4a2e07f604f4c208c03c2378117a2f1a6d6a");
 }

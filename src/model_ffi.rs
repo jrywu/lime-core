@@ -279,15 +279,18 @@ unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16
         .collect()
 }
 
-unsafe fn phrase(method: i32, units: *const Pair, count: usize) -> Result<Phrase> {
-    if units.is_null() || count > 64 {
+/// A new phrase, or a phrase that can be in the file.
+type Make = fn(Method, &[(String, String)]) -> Option<Phrase>;
+
+unsafe fn phrase(make: Make, method: i32, units: *const Pair, count: usize) -> Result<Phrase> {
+    if units.is_null() || count > phrases::UNITS {
         return Err(phrases::MISUSE);
     }
     let units: Vec<_> = unsafe { pairs(units, count) }
         .iter()
         .map(|(key, ch)| (String::from_utf16_lossy(key), String::from_utf16_lossy(ch)))
         .collect();
-    Method::from_number(method).and_then(|m| Phrase::new(m, &units)).ok_or(phrases::MISUSE)
+    Method::from_number(method).and_then(|m| make(m, &units)).ok_or(phrases::MISUSE)
 }
 
 fn phrase_state(ptr: *mut Model, work: impl FnOnce(&mut Model) -> Result<phrases::State>) -> i32 {
@@ -308,7 +311,7 @@ unsafe extern "C" fn lime_model_phrase_add(
     options: i32,
     generation: i32,
 ) -> i32 {
-    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(method, units, count) }?, Change::Add, options, generation))
+    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(Phrase::new, method, units, count) }?, Change::Add, options, generation))
 }
 
 #[unsafe(no_mangle)]
@@ -320,12 +323,12 @@ unsafe extern "C" fn lime_model_phrase_remove(
     options: i32,
     generation: i32,
 ) -> i32 {
-    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(method, units, count) }?, Change::Remove, options, generation))
+    phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(Phrase::stored, method, units, count) }?, Change::Remove, options, generation))
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_phrase_state(ptr: *mut Model, method: i32, units: *const Pair, count: usize) -> i32 {
-    phrase_state(ptr, |m| unsafe { phrase(method, units, count) }?.state(&mut m.db))
+    phrase_state(ptr, |m| unsafe { phrase(Phrase::stored, method, units, count) }?.state(&mut m.db))
 }
 
 type PhraseVisit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, i32, *const Pair, usize);

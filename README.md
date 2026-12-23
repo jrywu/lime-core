@@ -91,19 +91,19 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 - `<table>_user` has the learning of a table that the user deleted. DIME keeps it.
 - Settings of LIME have no effect.
 - A second restore of the same package changes nothing.
-- SQLite never gets a journal from the package. Each database of a package is alone in a new folder.
+- Each database of a package is alone in a new folder. If LIME copied its files during a change, the package has a rollback journal. SQLite gets this journal only after a check, and only for the private copy. A journal is refused if its end can have the name of another file, or if its header makes the database too large. The report names the journal.
 
-The report has a line with `Part::Rows` for each table. It says "merged" only if the table took all rows. If not, the status is `Partial`, and the detail has the numbers and the reasons. `dbserver.h` lists them. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
+The report has a line with `Part::Rows` for each table. It says "merged" only if the table took all rows. If not, the status is `Partial`, and the detail has the numbers and the reasons. Other numbers are only information, for example the supplied pairs of LIME, and the status stays `Done`. `dbserver.h` lists both kinds. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
 
 ### Files of LIME
 
-LIME gives the paths of private copies to the functions of [lime_files.h](include/lime_files.h). The functions work in the calling thread and close each file. The databases then have the journal mode DELETE, and no other file is next to them. After an error, LIME deletes the copies. A callback gets the progress and can stop the work, also in a long SQL statement. `merge_into_lime` and `convert` do the work.
+LIME gives the paths of private copies to the functions of [lime_files.h](include/lime_files.h). The functions work in the calling thread and close each file. The databases then have the journal mode DELETE, and no other file is next to them. After an error, LIME deletes the copies. A callback gets the progress and can stop the work, also in a long SQL statement. `merge_into_lime` and `convert` do the work. LIME converts first. `lime_merge_files` also converts first if the learning file is not converted, so the wrong order cannot bring back deleted phrases.
 
 ### Phrases of the user
 
-A phrase has 2 to 8 characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. DIME 2.0 trial versions wrote 1 there, and such a row is also an added phrase. The import order of Phrase.cin is only in rows with an empty context.
+A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. DIME 2.0 trial versions wrote 1 there, and such a row is also an added phrase. The import order of Phrase.cin is only in rows with an empty context.
 
-`lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. A correction in the two-key mode can reset the learning of an added phrase, but the phrase stays. A merge keeps a phrase that was added on one side.
+`lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. These functions accept each phrase of the list, also a phrase of an earlier version with one character or with punctuation. In the two-key mode, one newer correction of the same keys wins against an added phrase. The row then has the mark -3. The list still has the phrase, but the graph does not see it until the user selects or adds it again. A merge keeps a phrase that was added on one side.
 
 ### Safety backups
 

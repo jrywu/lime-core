@@ -253,12 +253,13 @@ fn added_phrases_keep_their_mark() {
     model.sync(&wide("天"), &[&wide("晴"), &wide("氣")]).unwrap();
     model.sync(&wide("天"), &[]).unwrap();
     assert_eq!(phrase.state(&mut model.db), Ok(State::Added));
-    // A correction in the two-key mode removes other learned words, but only the learning of the phrase.
+    // A correction in the two-key mode removes other learned words. The row of the phrase stays, but the model does
+    // not see it.
     model.learn(&[(&keys, &wide("甜器")), (&keys, &wide("天氣"))], 0, ANY_GENERATION).unwrap();
     assert_eq!(model.scan(&keys, &[]).unwrap()[0].1.uses, 1);
     model.learn(&[(&wide("-#e/ab #e/cd"), &wide("甲?"))], 0, ANY_GENERATION).unwrap();
-    let left = model.scan(&keys, &[]).unwrap();
-    assert_eq!(left, [(wide("天氣"), Entry { base: -100.0, uses: 0, order: -1 })]);
+    assert_eq!(model.scan(&keys, &[]).unwrap(), []);
+    assert_eq!(model.db.number(c"SELECT customorder*100+userscore FROM ngram WHERE context<>'' AND word='天氣'"), Ok(-300));
     #[cfg(feature = "model-tests")]
     model.clear().unwrap();
     assert_eq!(phrase.state(&mut model.db), Ok(State::Added));

@@ -14,6 +14,9 @@ const LAST: &str = "\u{fffd}probe";
 /// The supplied database has no word with this private character.
 const LEARNED: &str = "\u{e000}";
 const ROWS: usize = 400;
+/// The other processes read and learn without a pause. On a slow computer with 4 processors, 24 of 558 runs had a
+/// restore that waited more than 3 seconds, and each further second made such a wait three times less frequent.
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Give the probe rows at three places of the database file one value.
 fn mark(path: &Path, value: i32) {
@@ -123,27 +126,55 @@ fn random(limit: f64) -> f64 {
     value as f64 / u64::MAX as f64 * limit
 }
 
-/// Start a restore and wait until it reaches the step. Return its standard output too.
-fn start(computer: &Computer, file: &Path, step: &str) -> (Child, BufReader<std::process::ChildStdout>) {
+/// A restore in a separate process, with its output.
+struct Restore {
+    child: Child,
+    output: BufReader<std::process::ChildStdout>,
+    /// The file with the text of an error
+    errors: PathBuf,
+}
+
+/// Start a restore and wait until it reaches the step.
+fn start(computer: &Computer, file: &Path, step: &str) -> Restore {
+    let errors = computer.path("restore-errors.txt");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "dbserver::tests::child_process", "--nocapture"])
         .env("LIME_RESTORE_CHILD", file)
         .env("LIME_RESTORE_ROOT", &computer.root.0)
         .env("LIME_SIGNAL_AT", step)
+        .env("LIME_BUSY_WAIT", WAIT.as_secs().to_string())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(File::create(&errors).unwrap())
         .spawn()
         .unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
-    wait(&mut output, step);
-    (child, output)
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let mut restore = Restore { child, output, errors };
+    restore.wait(step);
+    restore
 }
 
-fn wait(output: &mut impl BufRead, step: &str) {
-    let mut line = String::new();
-    while !line.contains(&format!("step {step}.")) {
-        line.clear();
-        assert_ne!(output.read_line(&mut line).unwrap(), 0, "the restore ended before {step}");
+impl Restore {
+    fn wait(&mut self, step: &str) {
+        let mut line = String::new();
+        while !line.contains(&format!("step {step}.")) {
+            line.clear();
+            if self.output.read_line(&mut line).unwrap() == 0 {
+                self.fail(&format!("the restore ended before {step}"));
+            }
+        }
+    }
+
+    /// Wait for the end of a complete restore.
+    fn finish(mut self) {
+        io::copy(&mut self.output, &mut io::sink()).unwrap();
+        if !self.child.wait().unwrap().success() {
+            self.fail("the restore failed");
+        }
+    }
+
+    fn fail(&mut self, text: &str) -> ! {
+        let status = self.child.wait().unwrap();
+        panic!("{text}: {status}\n{}", fs::read_to_string(&self.errors).unwrap_or_default());
     }
 }
 
@@ -189,7 +220,7 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
     std::thread::sleep(Duration::from_millis(300));
     let mut model = Model::open(live.to_str().unwrap(), "", false, false).unwrap();
     let mut inspect = || {
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + WAIT;
         let (generation, value, problem) = loop {
             match look(&mut model) {
                 Err(5) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
@@ -199,7 +230,7 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
         assert_eq!(problem, None);
         let mut db = open(&live);
         // The other processes continue to write.
-        db.execute(c"PRAGMA busy_timeout=5000", &[]).unwrap();
+        db.execute(c"PRAGMA busy_timeout=60000", &[]).unwrap();
         assert!(intact(&mut db).unwrap());
         (generation, value)
     };
@@ -207,12 +238,11 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
     let (mut all, mut write) = (Vec::new(), Vec::new());
     for i in 0..complete {
         let begin = Instant::now();
-        let (mut child, mut output) = start(&computer, &files[i % 2], "generation-staged");
+        let mut restore = start(&computer, &files[i % 2], "generation-staged");
         let change = Instant::now();
-        wait(&mut output, "database-restored");
+        restore.wait("database-restored");
         write.push(change.elapsed().as_secs_f64() * 1000.0);
-        io::copy(&mut output, &mut io::sink()).unwrap();
-        assert!(child.wait().unwrap().success());
+        restore.finish();
         all.push(begin.elapsed().as_secs_f64() * 1000.0);
         let next = inspect();
         assert_eq!(next, (state.0 + 1, i as i32 % 2 + 1));
@@ -227,10 +257,10 @@ fn scenario(seed: Option<&Path>, complete: usize, stopped: usize) {
         } else {
             ("generation-staged", shortest(&write) * 1.2)
         };
-        let (mut child, _output) = start(&computer, &files[i % 2], step);
+        let mut restore = start(&computer, &files[i % 2], step);
         std::thread::sleep(Duration::from_secs_f64(random(limit) / 1000.0));
-        let _ = child.kill();
-        child.wait().unwrap();
+        let _ = restore.child.kill();
+        restore.child.wait().unwrap();
         journals += usize::from(fs::metadata(live.with_extension("db-journal")).is_ok_and(|m| m.len() > 0));
         let next = inspect();
         if next == state {

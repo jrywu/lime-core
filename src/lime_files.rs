@@ -42,6 +42,10 @@ impl Utf8 {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+
     pub(crate) fn path(&self) -> Result<PathBuf> {
         Ok(self.text("path")?.into())
     }
@@ -85,7 +89,7 @@ impl Reporter {
         let status = match line.outcome {
             Outcome::Failed => FAILED,
             Outcome::Ignored => IGNORED,
-            Outcome::Kept => KEPT,
+            Outcome::Kept | Outcome::Converted => KEPT,
             Outcome::Missing => ABSENT,
             _ if !line.left.is_empty() => PARTIAL,
             _ => DONE,
@@ -223,7 +227,7 @@ fn convert(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
             counts.words()
         }
         None => {
-            line.outcome = Outcome::Kept;
+            line.outcome = Outcome::Converted;
             line.leave(Learning::read(&files.lime)?.behind(&mut files.learning)?, "only-in-tables");
             String::new()
         }
@@ -265,10 +269,19 @@ fn merge(lime: &Path, learning: &Path, package: &Path, temp: &Path, report: &Rep
     }
     db.close()?;
     let mut files = Files::open(lime, learning)?;
-    let lines = merge::merge_into_lime(&mut files.lime, &mut files.learning, text(&pack)?)?;
+    // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
+    // bring back deleted phrases. Thus the conversion always comes first.
+    let converted = converter::convert(&mut files.lime, &mut files.learning)?;
+    let mut lines = merge::merge_into_lime(&mut files.lime, &mut files.learning, text(&pack)?)?;
     files.close()?;
+    let mut counts = String::new();
+    if let (Some((found, added, changed)), Some(line)) = (converted, lines.first_mut()) {
+        line.added += added;
+        line.changed += changed;
+        counts = found.words();
+    }
     for line in &lines {
-        report.line(line, "");
+        report.line(line, if line.table == "ngram" { &counts } else { "" });
     }
     // The settings and the table files of DIME have no use in LIME.
     for file in manifest.files.iter().filter(|f| f.path != manifest.database) {

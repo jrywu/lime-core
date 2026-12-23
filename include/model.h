@@ -29,12 +29,15 @@ void lime_model_free_rows(Batch*);
 int lime_model_generation(Model*);
 // The write fails if the database has a different generation. The value -1 accepts each generation.
 int lime_model_add(Model*, Text reading, Text word, int generation);
-// The phrases that the user adds. Each Pair holds the key and the character of one unit. A phrase has 2 to 8
-// units. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/"). A key that has a prefix
+// The phrases that the user adds. Each Pair holds the key and the character of one unit. A new phrase has 2 to 8
+// units with one Chinese character each, without punctuation. Remove and state accept each phrase of the list, also
+// a phrase of an earlier version with one unit or with punctuation. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/"). A key that has a prefix
 // keeps it. The host checks first if the field permits learning.
 enum class PhraseMethod : int { Phonetic, Dayi, Array, DayiTwoKey, Other };
-// The value 2 is reserved for a blocked phrase. Handle another value as a phrase that is not added.
-enum class PhraseState : int { Failed = -1, None, Added };
+// Reserved: a later version gave the phrase a mark, for example for a blocked phrase. Handle other values as Reserved.
+// In the two-key mode, a newer correction of the same keys replaces an added phrase. The phrase then has no effect
+// until the user selects or adds it again. Its state stays Added, and the list has it.
+enum class PhraseState : int { Failed = -1, None, Added, Reserved };
 // Add and remove return the state before the change. Failed: a read-only database, a different generation,
 // wrong units, or an error of SQLite. For the undo of an add, remove the phrase only if the old state was None.
 // CountUse also counts one use of the text, as the automatic learning does. It counts only if the phrase was not
@@ -45,7 +48,8 @@ PhraseState lime_model_phrase_add(Model*, PhraseMethod, const Pair* units, size_
 PhraseState lime_model_phrase_remove(Model*, PhraseMethod, const Pair* units, size_t count, PhraseOption,
     int generation);
 PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, size_t count);
-// List the added phrases, sorted by their keys. The keys have their prefixes, and the other functions accept
+// List all added phrases, sorted by their keys. If the number of keys and characters differs, the phrase is one unit
+// with all keys and the complete text. The keys have their prefixes, and the other functions accept
 // these units again. The method is that of the first unit. Returns 0 after a failure. The visitor must not throw.
 typedef void (*PhraseVisit)(void* context, PhraseMethod, PhraseState, const Pair* units, size_t count);
 int lime_model_phrase_list(Model*, PhraseVisit, void* context);

@@ -8,7 +8,7 @@ fn units(text: &[(&str, &str)]) -> Vec<(String, String)> {
 
 fn phrase(method: Method, text: &[(&str, &str)]) -> Option<(String, String)> {
     let found = Phrase::new(method, &units(text))?;
-    Some((String::from_utf16(&found.context).unwrap(), String::from_utf16(&found.word).unwrap()))
+    Some((String::from_utf16(&found.contexts[0]).unwrap(), String::from_utf16(&found.word).unwrap()))
 }
 
 fn weather() -> Phrase {
@@ -38,7 +38,8 @@ fn units_become_one_context_and_one_word() {
     assert_eq!(phrase(Method::Phonetic, &stored), phrase(Method::Dayi, &stored));
     // A character outside the first plane is one character.
     assert!(phrase(Method::Dayi, &[("a", "𠀀"), ("b", "㐀")]).is_some());
-    for (key, ch) in [("", "天"), ("a b", "天"), ("a\t", "天"), ("a", ""), ("a", "天氣"), ("a", "，"), ("a", "x"), ("a", "ㄅ")] {
+    for (key, ch) in [("", "天"), ("a b", "天"), ("a\t", "天"), ("a", ""), ("a", "天氣"), ("a", "，"), ("a", "x"), ("a", "ㄅ"), ("#d/", "天"), ("#e/", "天"),
+        ("a", "〇")] {
         assert_eq!(phrase(Method::Dayi, &[("a", "天"), (key, ch)]), None, "{key} {ch}");
     }
     for (count, good) in [(0, false), (1, false), (2, true), (8, true), (9, false)] {
@@ -93,7 +94,7 @@ fn rows_of_trial_versions_are_added_phrases() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));
     db.execute(c"INSERT INTO ngram VALUES('@#d/ab #d/c','天氣',NULL,2,1),('@#e/ab #e/c','甲乙',NULL,0,1),('@wu0 fu4','天氣',-1,0,1),
-        ('','句子',NULL,0,1),('@x y','三個字',NULL,0,1),('@one','字',NULL,5,NULL),('@a b','學習',NULL,5,NULL),('@c d','未知',NULL,0,-2)", &[]).unwrap();
+        ('','句子',NULL,0,1),('@one','字',NULL,5,NULL),('@a b','學習',NULL,5,NULL),('@c d','未知',NULL,0,-2)", &[]).unwrap();
     let found = list(&mut db).unwrap();
     let wanted = [
         (Method::DayiTwoKey, [("#e/ab", "甲"), ("#e/c", "乙")]),
@@ -116,6 +117,58 @@ fn rows_of_trial_versions_are_added_phrases() {
     let left = "SELECT context,word,userscore FROM ngram WHERE context IN('@#d/ab #d/c','@#e/ab #e/c','@wu0 fu4') ORDER BY 1";
     assert_eq!(rows(&db, left), ["@#d/ab #d/c|天氣|2", "@wu0 fu4|天氣|0"]);
     assert_eq!(rows(&db, "SELECT customorder FROM ngram WHERE word='句子'"), ["1"]);
+}
+
+/// `lime_model_add` of earlier versions has no check, so the file can have each of these rows.
+#[test]
+fn state_and_remove_accept_each_listed_phrase() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    let before = rows(&db, "ngram");
+    let nine = ("@a b c d e f g h i", "一二三四五六七八九");
+    let stored = [
+        ("@a b", "一二"), ("@a b", "二〇"), ("@#e/a #e/, #e/b", "你，好"), ("@a", "一"), ("@#d/a", "，"), ("@#g/A #g/b", "大小"),
+        ("@x y", "三個字"), ("@#d/ #d/b", "空鍵"), ("@", "無"), ("@a  b", "雙空格"), ("@g #d/a", "混合"), nine,
+    ];
+    let long = (format!("@{}", ["k"; 70].join(" ")), "長".repeat(70));
+    let stored: Vec<_> = stored.into_iter().chain([(long.0.as_str(), long.1.as_str())]).collect();
+    for mark in [-1, -3, 1] {
+        for (context, word) in &stored {
+            crate::common::run(&db, &format!("INSERT INTO ngram VALUES('{context}','{word}',NULL,0,{mark})")).unwrap();
+        }
+        let found = list(&mut db).unwrap();
+        assert_eq!(found.len(), stored.len());
+        for (i, listed) in found.iter().enumerate() {
+            assert!(listed.units.len() <= UNITS);
+            let phrase = Phrase::stored(listed.method, &listed.units).unwrap();
+            assert_eq!(phrase.state(&mut db), Ok(State::Added), "{listed:?}");
+            assert_eq!(change(&mut db, &phrase, Change::Remove), State::Added);
+            assert_eq!(phrase.state(&mut db), Ok(State::None));
+            assert_eq!(list(&mut db).unwrap().len(), found.len() - i - 1);
+        }
+        assert_eq!(rows(&db, "ngram"), before);
+    }
+    // The units of the host have no prefix, and a wrong method finds no row.
+    change(&mut db, &Phrase::new(Method::Dayi, &units(&[("A", "天"), ("b", "氣")])).unwrap(), Change::Add);
+    let same = units(&[("A", "天"), ("b", "氣")]);
+    assert_eq!(Phrase::stored(Method::Dayi, &same).unwrap().state(&mut db), Ok(State::Added));
+    assert_eq!(Phrase::stored(Method::Phonetic, &same).unwrap().state(&mut db), Ok(State::None));
+    assert_eq!((Phrase::stored(Method::Dayi, &[]), Phrase::stored(Method::Dayi, &units(&[("a", "")]))), (None, None));
+}
+
+/// The host makes an undo only after the state None. Thus the undo does not delete a mark of a later version.
+#[test]
+fn a_mark_of_a_later_version_has_its_own_state() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    db.execute(c"INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2)", &[]).unwrap();
+    let row = "SELECT customorder FROM ngram WHERE context='@wu0 fu4'";
+    assert_eq!(weather().state(&mut db), Ok(State::Reserved));
+    assert_eq!(list(&mut db).unwrap(), []);
+    assert_eq!(change(&mut db, &weather(), Change::Remove), State::Reserved);
+    assert_eq!(rows(&db, row), ["-2"]);
+    assert_eq!(change(&mut db, &weather(), Change::Add), State::Reserved);
+    assert_eq!(rows(&db, row), ["-1"]);
 }
 
 #[test]

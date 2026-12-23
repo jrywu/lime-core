@@ -33,16 +33,21 @@ fn open(path: Utf8, read_only: bool) -> Result<Connection> {
     Ok(db)
 }
 
-unsafe fn phrase(method: i32, units: *const Unit, count: usize) -> Result<Phrase> {
+/// A new phrase, or a phrase that can be in the file.
+type Make = fn(Method, &[(String, String)]) -> Option<Phrase>;
+
+unsafe fn phrase(make: Make, method: i32, units: *const Unit, count: usize) -> Result<Phrase> {
     let read = || {
-        // The largest phrase is much shorter. The limit protects the read of the array.
-        if units.is_null() || count > 64 {
+        // The limit protects the read of the array.
+        if units.is_null() || count > phrases::UNITS {
             return None;
         }
         let units = unsafe { std::slice::from_raw_parts(units, count) };
+        // An old row can have an empty key.
+        let key = |key: &Utf8| if key.is_empty() { Ok(String::new()) } else { key.text("key").map(String::from) };
         let units: Result<Vec<_>> =
-            units.iter().map(|u| Ok((u.key.text("key")?.to_string(), u.character.text("character")?.to_string()))).collect();
-        Phrase::new(Method::from_number(method)?, &units.ok()?)
+            units.iter().map(|u| Ok((key(&u.key)?, u.character.text("character")?.to_string()))).collect();
+        make(Method::from_number(method)?, &units.ok()?)
     };
     read().map_or_else(|| fail(Code::Argument, "phrase"), Ok)
 }
@@ -57,7 +62,8 @@ unsafe fn change(
     learning: Utf8, method: i32, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
 ) -> FileResult {
     run(|| {
-        let phrase = unsafe { phrase(method, units, count) }?;
+        let make = if change == Change::Add { Phrase::new } else { Phrase::stored };
+        let phrase = unsafe { phrase(make, method, units, count) }?;
         let mut db = open(learning, false)?;
         let state = phrase.change(&mut db, change, options, generation)?;
         db.close()?;
@@ -85,7 +91,7 @@ unsafe extern "C" fn lime_phrase_state(
     learning: Utf8, method: i32, units: *const Unit, count: usize, state: *mut i32,
 ) -> FileResult {
     run(|| {
-        let phrase = unsafe { phrase(method, units, count) }?;
+        let phrase = unsafe { phrase(Phrase::stored, method, units, count) }?;
         let found = phrase.state(&mut open(learning, true)?)?;
         unsafe { write(state, found as i32) };
         Ok(())

@@ -73,6 +73,11 @@ fn left(lines: &Lines, table: &str) -> Vec<(i32, &'static str)> {
     lines.iter().find(|l| l.table == table).unwrap_or_else(|| panic!("{table} {lines:?}")).left.clone()
 }
 
+/// The numbers that are only information
+fn notes(lines: &Lines, table: &str) -> Vec<(i32, &'static str)> {
+    lines.iter().find(|l| l.table == table).unwrap_or_else(|| panic!("{table} {lines:?}")).notes.clone()
+}
+
 #[test]
 fn a_lime_table_goes_through_dime_to_a_new_phone() {
     let folder = Fixture::new();
@@ -131,8 +136,16 @@ fn the_windows_dayi_table_never_goes_to_lime() {
     // LIME has its own table. It gets the larger scores and no other row.
     let second = lime(&folder, "second.db");
     sql(&second, "INSERT INTO dayi(code,word,score) VALUES('1f','詩',9),('1g','訪',1)");
-    into_lime(&second, &model, &computer);
+    let lines = into_lime(&second, &model, &computer);
     assert_eq!(all(&second, "SELECT code,word,score FROM dayi"), ["1f|詩|9", "1g|訪|6"]);
+    // The learned row that LIME does not have is a loss.
+    assert_eq!((left(&lines, "dayi"), notes(&lines, "dayi")), (vec![(1, "other-table")], vec![]));
+    sql(&second, "INSERT INTO dayi(code,word,score) VALUES('own','自訂',0)");
+    sql(&computer, "INSERT INTO dayi(code,word,score) VALUES('only','只有',0)");
+    let lines = into_lime(&second, &model, &computer);
+    assert_eq!((left(&lines, "dayi"), notes(&lines, "dayi")), (vec![], vec![(1, "windows-table")]));
+    sql(&second, "DELETE FROM dayi WHERE code='own'");
+    sql(&computer, "DELETE FROM dayi WHERE code='only'");
 
     // LIME to DIME: both Dayi tables get the score. A code that Windows does not have stays in lime_dayi.
     sql(&second, "INSERT INTO dayi(code,word,score) VALUES('zz','特',8)");
@@ -160,7 +173,11 @@ fn filled_tables_take_the_larger_score_and_rows_of_the_user() {
     sql(&phone, "INSERT INTO im(code,title,desc) VALUES('cj','version','old')");
     sql(&phone, "CREATE TABLE cj_user AS SELECT * FROM cj");
     let lines = into_dime(&computer, &phone);
-    assert_eq!((line(&lines, "cj"), left(&lines, "cj")), (Some((Outcome::Merged, false)), vec![(2, "only-in-lime-table")]));
+    assert_eq!((line(&lines, "cj"), left(&lines, "cj")), (Some((Outcome::Merged, false)), vec![]));
+    // DIME has the score 5 for 日, and the package has 3.
+    assert_eq!(notes(&lines, "cj"), [(1, "larger-score"), (2, "only-in-lime-table")]);
+    let cj = lines.iter().find(|l| l.table == "cj").unwrap();
+    assert_eq!(cj.words(), ("merged", "larger-score=1 only-in-lime-table=2".to_string()));
     assert_eq!((line(&lines, "lime_cj"), left(&lines, "lime_cj")), (Some((Outcome::Added, true)), vec![]));
     let query = "SELECT code,word,score,basescore FROM cj ORDER BY _id";
     let wanted = ["a|日|5|900", "ab|明|4|700", "ab|冐|0|0", "xx|日|6|1", "zz|我的詞|2|~"];
@@ -187,7 +204,8 @@ fn related_pairs() {
     let wanted = ["他|們|1|0", "你|好|4|90", "學|習|9|51", "我|們|0|80", "我|家|0|33"];
     assert_eq!(all(&computer, query), wanted);
     assert_eq!((line(&lines, "related"), left(&lines, "related")),
-        (Some((Outcome::Merged, false)), vec![(1, "wrong-type"), (1, "supplied-pairs")]));
+        (Some((Outcome::Merged, false)), vec![(1, "wrong-type")]));
+    assert_eq!(notes(&lines, "related"), [(1, "supplied-pairs")]);
     assert_eq!(all(&computer, "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY word"),
         ["他|們|1", "你|好|4", "學|習|9"]);
 
@@ -221,7 +239,8 @@ fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
     let folder = Fixture::new();
     let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
     sql(&computer, "INSERT INTO ngram VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
-        ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('','匯入',NULL,0,7)");
+        ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('','匯入',NULL,0,7),
+        ('@m n','更正',NULL,0,-3)");
     sql(&model, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
     let query = "SELECT * FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
     for _ in 0..2 {
@@ -229,13 +248,13 @@ fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
         // The import order has its own numbers. A state of a later version stays out.
         assert_eq!(left(&lines, "ngram"), [(1, "unknown-mark")]);
         assert_eq!(all(&model, query), ["|先有|~|0|3", "|匯入|~|0|4", "@a b|新的|~|0|-1", "@c d|試用|~|3|-1",
-            "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@k l|目標|~|0|-1"]);
+            "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@k l|目標|~|0|-1", "@m n|更正|~|0|-3"]);
     }
     // The way back
     let mut db = open(&computer);
     attach(&db, "pack", &model).unwrap();
     db.write(|db| merge_model(db, "pack").map(drop)).unwrap();
-    assert_eq!(crate::phrases::list(&mut db).unwrap().len(), 5);
+    assert_eq!(crate::phrases::list(&mut db).unwrap().len(), 6);
 }
 
 #[test]
@@ -436,6 +455,26 @@ fn the_list_of_changed_rows_decides_for_scj() {
             assert_eq!(all(&new, changed), all(&computer, changed));
             assert_eq!(all(&new, "lime_score_mark"), ["scj"]);
         }
+    }
+}
+
+/// The phone changes two scores two times, and DIME takes a backup after each time.
+#[test]
+fn the_report_says_that_larger_scores_stayed() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    fill_scj(&phone, &[500, 500, 500]);
+    fill_scj(&computer, &[500, 500, 500]);
+    list(&computer, &[]);
+    for (scores, wanted, stayed) in [([509, 493], ["509", "493", "500"], 0), ([491, 471], ["509", "493", "500"], 2)] {
+        for (i, score) in scores.iter().enumerate() {
+            sql(&phone, &format!("UPDATE scj SET score={score} WHERE code='c{i}'"));
+        }
+        list(&phone, &[0, 1]);
+        let lines = into_dime(&computer, &phone);
+        assert_eq!(all(&computer, "SELECT score FROM scj ORDER BY _id"), wanted);
+        assert_eq!(left(&lines, "scj"), []);
+        assert_eq!(notes(&lines, "scj"), if stayed == 0 { vec![] } else { vec![(stayed, "larger-score")] });
     }
 }
 

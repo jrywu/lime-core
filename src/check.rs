@@ -4,7 +4,7 @@ use crate::failure::{Code, Failure, Result, fail};
 use crate::package::{self, Manifest, Reader};
 use crate::sqlite::Connection;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -70,6 +70,31 @@ pub fn check(reader: &Reader, file: &package::Item, output: &mut dyn io::Write) 
 /// The first bytes of a rollback journal with content
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const JOURNAL_START: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+
+/// Tell if SQLite can repair the private copy of a package with this rollback journal.
+///
+/// The end of a journal can have the name of a super-journal. SQLite then reads and deletes files with this name,
+/// and it can be the name of any file. Thus a journal with such an end is refused. SQLite tests the same 8 bytes.
+/// The other parts of a journal have no name. They change only pages of the database. The header has the size of
+/// the repaired database, and SQLite makes the file as large as this number. A page that the interrupted change cut
+/// off is in the journal, so a correct number is not larger than both files.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn safe_journal(path: &Path, database: &Path) -> Result<bool> {
+    let mut file = File::open(path)?;
+    let mut header = [0; 28];
+    let size = file.metadata()?.len();
+    if size < header.len() as u64 {
+        return Ok(false);
+    }
+    file.read_exact(&mut header)?;
+    let mut end = [0; 8];
+    file.seek(SeekFrom::End(-8))?;
+    file.read_exact(&mut end)?;
+    let number = |at: usize| u64::from(u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]));
+    // The number 0 means the page size of the database, which is at most 65,536.
+    let page = if number(24) == 0 { 65_536 } else { number(24) };
+    Ok(header[..8] == JOURNAL_START && end != JOURNAL_START && number(16) * page <= fs::metadata(database)?.len() + size + page)
+}
 
 pub fn unpack(reader: &Reader, file: &package::Item, path: &Path) -> Result<()> {
     if let Some(folder) = path.parent() {

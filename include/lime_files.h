@@ -60,7 +60,7 @@ enum {
     LIME_PART_ROWS = 5         /* A table, or "ngram" for the learning. */
 };
 enum {
-    LIME_STATUS_DONE = 0,      /* No row stayed out. */
+    LIME_STATUS_DONE = 0,      /* No row stayed out. `detail` can have numbers that are only information. */
     LIME_STATUS_FAILED = 1,
     LIME_STATUS_KEPT = 2,      /* The package has no rows for this table. For "ngram": converted before. */
     LIME_STATUS_IGNORED = 3,   /* This version does not use the file or the table. */
@@ -68,16 +68,23 @@ enum {
     LIME_STATUS_PARTIAL = 6    /* Some rows stayed out: `skipped` rows, with the reasons in `detail`. */
 };
 /* `added`, `changed`, and `skipped` are numbers of rows. `detail` has words with one space between them, and
- * <reason>=<rows>. dbserver.h explains the words. The library sends the lines of a merge or a conversion
+ * <reason>=<rows>. dbserver.h explains the words. `skipped` does not count the information of a complete merge,
+ * for example "windows-table" or "larger-score". The library sends the lines of a merge or a conversion
  * after it closed the files. */
 typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8 name, uint64_t added,
                            uint64_t changed, uint64_t skipped, LimeUtf8 detail);
 
 /* Convert the learning of old tables in lime.db into `learning`. If `learning` does not exist, the function
- * makes it. The rows of the tables stay. A second call changes nothing. */
+ * makes it. The rows of the tables stay. A second call changes nothing. Its line has LIME_STATUS_KEPT and
+ * "converted-before".
+ *
+ * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
+ * and again after a full restore of an old backup. */
 LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
 
-/* Merge a backup of DIME. `temp` is an existing folder. The function makes its own folder there and deletes
+/* Merge a backup of DIME. If the learning file is not converted, the function converts first, as
+ * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
+ * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
  * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it. */
 LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);

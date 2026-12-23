@@ -84,6 +84,15 @@ const SAFETY_BACKUPS: usize = 5;
 const LOCK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 const BUSY_WAIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
+/// The time for other tasks to release a database. A test can select a longer time for its child process.
+fn busy_wait() -> Duration {
+    #[cfg(test)]
+    if let Ok(seconds) = std::env::var("LIME_BUSY_WAIT") {
+        return Duration::from_secs(seconds.parse().unwrap());
+    }
+    BUSY_WAIT
+}
+
 /// The tests stop the process at each of these places.
 fn step(_name: &str) {
     #[cfg(test)]
@@ -195,7 +204,7 @@ impl Drop for Staging {
 
 /// Copy all pages in one transaction. Try again for a limited time if a file is busy.
 fn copy_database(from: &Connection, to: &mut Connection) -> Result<()> {
-    let end = Instant::now() + BUSY_WAIT;
+    let end = Instant::now() + busy_wait();
     let mut copy = DbCopy::new(from, to)?;
     loop {
         match copy.run() {
@@ -242,7 +251,7 @@ impl Seized {
 
     /// Open a file only if no application can write it.
     fn hold(path: &Path) -> Result<File> {
-        let end = Instant::now() + BUSY_WAIT;
+        let end = Instant::now() + busy_wait();
         loop {
             // FILE_SHARE_READ and FILE_SHARE_DELETE. The second one permits a new name.
             match OpenOptions::new().read(true).share_mode(5).open(path) {
@@ -547,7 +556,7 @@ pub struct Prepared {
     staging: Staging,
     /// The index in `profile.items` and the unpacked file.
     items: Vec<(usize, PathBuf)>,
-    /// The files that the restore does not use, with a detail
+    /// The files that the restore does not write to the profile, with a detail
     ignored: Vec<(String, &'static str)>,
     /// The learning of a LIME package. The restore then merges the package.
     learned: Option<Learned>,
@@ -584,9 +593,37 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
 }
 
 /// Each database of a package gets its own new folder. SQLite uses files next to a database, and a rollback
-/// journal can contain the path of any file. Thus no other file of a package goes into these folders.
+/// journal can contain the path of any file. Thus the only other file of a package that goes into these folders
+/// is a rollback journal without such a path.
 const PREPARED: &str = "package/prepared.db";
 const LEARNING: &str = "learning/learning.db";
+/// The details for a rollback journal with content: SQLite used it to repair the copy of the package, or it did not
+/// get the journal.
+const REPAIRED: &str = "repaired";
+const INTERRUPTED: &str = "interrupted-change";
+
+/// The status of a file in `Prepared::ignored`
+fn file_status(detail: &str) -> Status {
+    if detail == REPAIRED { Status::Done } else { Status::Ignored }
+}
+
+/// The rollback journal of a package before the check
+const JOURNAL: &str = "journal";
+
+/// Give the rollback journal to SQLite if it is safe, or delete it. Return the detail for the report.
+fn give_journal(staging: &Staging) -> Result<&'static str> {
+    let path = staging.file(JOURNAL);
+    let mut start = Vec::new();
+    File::open(&path)?.take(8).read_to_end(&mut start)?;
+    if safe_journal(&path, &staging.file(PREPARED))? {
+        fs::rename(&path, files::append(&staging.file(PREPARED), "-journal"))?;
+        return Ok(REPAIRED);
+    }
+    fs::remove_file(path)?;
+    // A journal without content belongs to a complete database.
+    Ok(if start == JOURNAL_START { INTERRUPTED } else { "" })
+}
+
 /// Check the files of a LIME package and read their learning.
 fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
     let mut db = Connection::open(text(&staging.file(PREPARED))?, false)?;
@@ -635,6 +672,7 @@ impl Prepared {
         tidy(&profile, Some(input));
         let staging = Staging::new(profile.folder())?;
         let (mut items, mut ignored) = (Vec::new(), Vec::new());
+        let mut journal = None;
         for (i, file) in manifest.files.iter().enumerate() {
             if file.path == manifest.database {
                 unpack(&reader, file, &staging.file(PREPARED))?;
@@ -645,13 +683,9 @@ impl Prepared {
                 continue;
             }
             if lime && file.role == package::JOURNAL {
-                // SQLite must never see this file. The report says if LIME did not complete a change.
-                let path = staging.file("journal");
-                check(&reader, file, &mut File::create_new(&path)?)?;
-                let mut start = Vec::new();
-                File::open(&path)?.take(8).read_to_end(&mut start)?;
-                fs::remove_file(path)?;
-                ignored.push((file.path.clone(), if start == JOURNAL_START { "interrupted-change" } else { "" }));
+                // SQLite sees this file only after a check. The report says if LIME did not complete a change.
+                check(&reader, file, &mut File::create_new(staging.file(JOURNAL))?)?;
+                journal = Some(file.path.clone());
                 continue;
             }
             // The role selects the live file. The path in the package has no effect.
@@ -665,8 +699,18 @@ impl Prepared {
             check(&reader, file, &mut File::create_new(&target)?)?;
             items.push((index, target));
         }
+        if let Some(name) = &journal {
+            ignored.push((name.clone(), give_journal(&staging)?));
+        }
         let learned = if lime {
-            Some(prepare_lime(&staging, &manifest)?)
+            let result = prepare_lime(&staging, &manifest);
+            // Without this text, the user cannot see that LIME did not complete a change.
+            Some(result.map_err(|mut e| {
+                if let Some((name, detail)) = ignored.iter().find(|i| journal.as_ref() == Some(&i.0) && !i.1.is_empty()) {
+                    e.detail = format!("{} {name} {detail}", e.detail);
+                }
+                e
+            })?)
         } else {
             prepare_database(&staging.file(PREPARED), &manifest, &profile.seed)?;
             None
@@ -693,7 +737,7 @@ impl Prepared {
             report(item.part, Status::Done, &item.name, "");
         }
         for (name, detail) in &self.ignored {
-            report(Part::Package, Status::Ignored, name, detail);
+            report(Part::Package, file_status(detail), name, detail);
         }
     }
 
@@ -795,7 +839,7 @@ impl Prepared {
             }
         }
         for (name, detail) in &self.ignored {
-            report(Part::Package, Status::Ignored, name, detail);
+            report(Part::Package, file_status(detail), name, detail);
         }
         if complete {
             self.delete_old_safety(safety.as_deref());
@@ -816,7 +860,7 @@ impl Prepared {
                 &profile.database
             }
         };
-        let end = Instant::now() + BUSY_WAIT;
+        let end = Instant::now() + busy_wait();
         let busy = |e: &i32| matches!(e & 255, 5 | 6) && Instant::now() < end;
         loop {
             match common::upgrade_private(text(live)?, text(&profile.seed)?) {
@@ -868,7 +912,7 @@ impl Prepared {
             let status = match line.outcome {
                 Outcome::Failed => Status::Failed,
                 Outcome::Ignored => Status::Ignored,
-                Outcome::Kept => Status::Kept,
+                Outcome::Kept | Outcome::Converted => Status::Kept,
                 Outcome::Missing => Status::Absent,
                 _ if !line.left.is_empty() => Status::Partial,
                 _ => Status::Done,
@@ -907,7 +951,7 @@ impl Prepared {
         db.execute(c"PRAGMA busy_timeout=1000", &[])?;
         #[cfg(test)]
         tests::limit(&db);
-        let end = Instant::now() + BUSY_WAIT;
+        let end = Instant::now() + busy_wait();
         let old = loop {
             match model::generation(&mut db) {
                 Err(5 | 6) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
