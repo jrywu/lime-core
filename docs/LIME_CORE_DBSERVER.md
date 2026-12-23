@@ -513,8 +513,8 @@ The rules use names, codes, and words. They do not use `_id` as an identity. Two
 - **`<table>_user`** is a copy of learned records that LIME makes when the user deletes a table. It can be the only copy. Its counts can be old, and it can contain phrases that the user deleted later.
 - **Learning after a downgrade:** if both converter identities agree, the converter does not run. The report gives the number of rows with more learning in the tables than in the model. They stay in the kept tables.
 - **Pairs of the user and edited pairs in `related`:** LIME changes only `score` when it learns. The edit page of Android writes only `basescore` (read in the code of LIME). lime-core compares each row with the supplied rows. A row with the same words and the same `basescore` is an unchanged supplied row. The number `_id` has no effect.
-  - The library contains a list for the table of released LIME: 64,325 pairs in 217 KB. It has a part of a hash and the base score for each pair, and no text. All releases with `basescore` have the same table (compared in the Git history of LIME).
-  - A database with other supplied rows carries its own list in the table `lime_related_base`. For 93,301 rows it has 362 KB. `lime_related_update` writes it. DIME writes it before the first merge, from the number `related_rows` of its seed.
+  - The library contains a list for each known supplied table: LIME up to 6.1.38 (64,325 pairs, 217 KB), and the table of `d9466e7` (93,301 pairs, 362 KB, CC BY 4.0). A list has a part of a hash and the base score for each pair, and no text. All releases up to 6.1.38 with `basescore` have the same table (compared in the Git history of LIME).
+  - A database carries the list of its supplied rows in the table `lime_related_base`. Section 8.7 has the format, and the rules for a database without a good list. LIME 6 does not write this table (decided). `lime_related_update` writes it. DIME writes it before the first merge, from the number `related_rows` of its seed.
   - A pair of the user with an empty `basescore` and without a score counts. If the database has no list of its own, the pair counts only if its number is above 64,326. LIME before 2015 had other supplied rows, and none of them had a score.
 - **Order for `emoji_user`:** its `value` refers to a row of `emoji_data`. DIME has no such rows, so it keeps the usage rows for LIME.
 - **Transactions:** DIME has one file, so all database changes of one restore are in one transaction. LIME has two files. It writes `learning.db` first and `lime.db` second. Each step can run again with the same result.
@@ -545,7 +545,7 @@ The copy uses the same loop as the other merges, so the additional work is small
 | Supplied pair that the user deleted, or whose words the user changed | It stays out. The list of supplied rows has it, and the old table does not. |
 
 - LIME calls the function for a new installation too, before the user can edit a pair, and after each restore of a backup. The first call uses the file that the database started from. It writes the list of the supplied rows, also without other work. A second call changes nothing. `lime_model_renew` has the same rule.
-- **Limit:** a database that started from the common seed has the number of its supplied rows, but no list. If the first call already has a newer file, the function cannot see earlier edits and deletions.
+- **Limit:** a database that started from a table that the library does not know has the number of its supplied rows, but no list. If the first call already has a newer file, the function cannot see earlier edits and deletions.
 - **Only the edit page of Android writes `basescore`** (0 to 9,999). The page of iOS writes `score`.
 - **An edited pair keeps its place, and not its number (decided by LIME).** The old supplied values are 1 to 725, and the new values go up to 625,018.
   - Raised, or without an old supplied number: the same number of pairs stays before it.
@@ -699,6 +699,65 @@ The version before the marks (`88aaa4e`) deleted the row. A test compares both v
 | A new index on `word` | 285 ms and 8.9 MB |
 
 The condition `customorder<0` is important. With `customorder IS NOT NULL`, the query also reads each row of Phrase.cin (2.1 ms). A row of a trial version has the mark 1, so an upgrade must first change 1 to -1 in the rows with keys.
+
+### 8.7 The table `lime_related_base`
+
+The table has the list of the supplied pairs, and marks for the pairs that the user changed. Only lime-core writes it. An operation that copies or replaces `related` must copy or delete this table in the same transaction. lime-core also finds the case where this did not occur.
+
+```sql
+CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)
+```
+
+**Parts.** The list and the marks are two streams of bytes. The parts 0, 1, and so on have the list. The parts 1,000,000, 1,000,001, and so on have the marks. A stream is the content of its parts, in the order of `part`. A part has at most 200,000 bytes. Without marks, there is no part from 1,000,000. The table has exactly these two columns. If it has others, lime-core makes it again.
+
+**Start of each stream, version 1.**
+
+| Bytes | Content |
+|---:|---|
+| 3 | `LRB` in ASCII |
+| 1 | The version: 1 |
+| 32 | SHA-256 of the 4 bytes before it and of all bytes after it |
+| Others | The packed data: raw DEFLATE, without a zlib header |
+
+**Numbers.** The unpacked data has only LEB128 numbers without a sign: 7 bits in each byte, the lowest bits first, and the bit 128 if more bytes follow.
+
+- **List:** the number of rows `n`. Then `n` places from the smallest to the largest, each as the difference to the place before. Then `n` base scores in the same order. A negative or empty base score is 0.
+- **Place of a pair:** `hash * n * 65536 >> 64`, calculated with 128 bits. The hash is the first 8 bytes, big-endian, of the SHA-256 of the first word, one zero byte, and the second word, in UTF-8.
+- **Marks:** four numbers for each mark: `rows`, the place, the note, and the value. They are sorted.
+  - Notes: 0 raised, 1 lowered, 2 learned pair with a number for its old place, 3 deleted.
+  - For a deleted pair, `rows` is the number of rows of the list that had it, and the value is 0. For the other notes, `rows` is 4,294,967,296, and the value is the number that the update wrote.
+- **Limits:** a list has 1 to 4,000,000 rows. A stream has at most 64 MiB of unpacked data.
+
+The same rows always give the same unpacked data. The packed bytes can change with another version of the DEFLATE library, so compare the unpacked data.
+
+**What the start tells.**
+
+| Start | Result |
+|---|---|
+| Version 1, correct sum | The stream is used. |
+| `LRB`, but a wrong sum or the version 0 | The stream is damaged. A damaged list has the effect of no list. Damaged marks have the effect of no marks. |
+| Higher version, correct sum | `lime_related_update` and `lime_model_renew` change nothing and return `LIME_NEWER` with the detail `lime_related_base`. A merge leaves `related`, reports `newer-list`, and merges the other tables. DIME renews its model and leaves `related`. |
+| No `LRB` | The format of `d21a50a`: only the packed data. lime-core reads it. The next `lime_related_update` writes it with the start. |
+
+A later version must keep the first 36 bytes, so that an old version can recognise it. The sum includes the version, so a changed bit in the version is damage. A version before this format takes the new format for a damaged list.
+
+**A database without a good list.** This can occur after LIME 6, after a restore, or after an import that replaced only `related`. The rules are the same for a list that is missing, is damaged, or does not describe the rows.
+
+1. A list describes the rows if at least half of its pairs are present, and 9 of 10 of these have the number of the list or of a mark. A list with fewer than 1000 rows always describes them. Such a list is the only origin of the rows.
+2. In the other cases, lime-core compares the rows with the list in the database, the known tables, and the new table. The table with the most equal rows is the best one.
+3. A pair with the number that one of these tables gives it is a supplied pair. A pair with another number is an edit of the user.
+4. A missing pair of the best table was deleted by the user. The limit of 1 in 20 rows stays. The same rule is used for the pairs that only a second table has, if at least 95 of 100 of them are present.
+5. A pair can be in several tables with different scales. The 32 rows before it and after it show which table gave the numbers there. Only an edit with the scale of another table gets a new number.
+6. If `related_rows` tells the number of supplied rows and no known table with this number of rows describes them, the first rows are the supplied ones.
+
+Limits:
+
+- An edit that has by chance the number of a known table is lost. In a test with real tables, this occurred for 5 of 400 edits, all with the lowest number 1.
+- If an import brings a deleted pair back, no data shows the deletion.
+
+**A later supplied table.** Make its list with `scripts/build_related_base.py`, and add one line to `KNOWN` in `src/merge/pairs.rs`. This is necessary only if a program without lime-core supplies the table. Add the license of the table to `THIRD_PARTY_NOTICES.md`.
+
+**DIME.** A restore in DIME uses the same rules. A DIME of `fd38e9f` knows only the released table and its own seed. If its seed is later than the table in a backup of LIME 6, it takes supplied pairs for edits. In a test with an invented later table, 84,757 of 87,770 pairs got the number of the old table, and 7,151 old pairs came in. With the same seed as the backup, the result was correct. DIME must therefore use this version of lime-core before it gets a later table.
 
 ## 9. Converter for old LIME learning
 
