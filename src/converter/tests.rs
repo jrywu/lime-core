@@ -196,3 +196,151 @@ fn converted_rows_have_no_keys() {
     assert_eq!(count(&learning, keys), before);
     assert_eq!(rows(&learning, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
 }
+
+#[test]
+fn the_state_has_the_same_content_after_a_write_and_a_read() {
+    let mut rows = Learning::default();
+    for n in 0..3000 {
+        rows.raise(&[], &format!("詞{n}").encode_utf16().collect::<Vec<_>>(), n * n % LIMIT + 1);
+    }
+    let mut state = State::default();
+    state.raise(&rows);
+    let text = state.text();
+    assert_eq!(state.0.len(), 3000);
+    assert!(State::parse(&text).unwrap() == state);
+    assert!(State::parse(STATE).unwrap() == State::default());
+    // Damaged data gives no state, so no missing word comes back.
+    for wrong in ["", "2:", "1:0", "1:80", "1:05", "1:0x01", "1:字", "1:ffffffffffffffffffff01"] {
+        assert!(State::parse(wrong).is_none(), "{wrong}");
+    }
+    assert!(State::parse(&text[..text.len() - 1]).is_none());
+}
+
+#[test]
+fn words_that_come_into_the_tables_later() {
+    let folder = Fixture::new();
+    let (mut lime, mut learning) = files(&folder);
+    let list = [("a", "同樣", 4), ("b", "增加", 4), ("c", "刪除", 4), ("d", "刪除又用", 4), ("e", "新引擎", 4), ("f", "歸零", 4)];
+    add(&lime, "cj", &list);
+    run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',3),('我','們',3)").unwrap();
+    convert(&mut lime, &mut learning).unwrap().unwrap();
+    let text = "SELECT value FROM lime_core WHERE key='lime_scores'";
+    let first = rows(&lime, text);
+    let call = |lime: &mut Connection, learning: &mut Connection| {
+        let found = update(lime, learning).unwrap();
+        (found.added, found.changed, found.left)
+    };
+    assert_eq!(call(&mut lime, &mut learning), (0, 0, 0));
+    assert_eq!(rows(&lime, text), first);
+
+    for sql in [
+        // The user removed two words and a pair. The new search counted its own uses.
+        "DELETE FROM ngram WHERE word IN ('刪除','刪除又用') OR context='我'",
+        "UPDATE ngram SET userscore=9 WHERE word='新引擎'",
+        "UPDATE ngram SET userscore=0 WHERE word='歸零'",
+        // Blocked, replaced, and added phrases, with and without a use
+        "INSERT INTO ngram VALUES('@a b','封鎖',NULL,0,-2),('@a b','取代',NULL,0,-3),('@a b','自加',NULL,0,-1),('','封鎖',NULL,2,NULL)",
+        // The order of an imported phrase, and a word without a use
+        "INSERT INTO ngram VALUES('','匯入',NULL,0,7),('','無用',NULL,0,NULL)",
+    ] {
+        run(&learning, sql).unwrap();
+    }
+    for sql in [
+        "UPDATE cj SET score=6 WHERE word IN ('增加','刪除又用','新引擎','歸零')",
+        "UPDATE related SET score=8",
+        "INSERT INTO related(pword,cword,score) VALUES('他','們',2)",
+    ] {
+        run(&lime, sql).unwrap();
+    }
+    // An imported table
+    add(&lime, "dayi", &[("1", "新詞", 5), ("2", "封鎖", 5), ("3", "取代", 5), ("4", "自加", 5), ("5", "匯入", 5), ("6", "無用", 5), ("7", "字", 5)]);
+    let before = rows(&lime, "dayi");
+    // 新詞, 自加, and 他們 are new. 增加, 你好, and 匯入 change.
+    let left = 7; // 刪除, 刪除又用, 我們, 歸零, 封鎖, 取代, 無用
+    assert_eq!(call(&mut lime, &mut learning), (3, 3, left));
+    let wanted = ["|封鎖|2", "|同樣|4", "|匯入|5", "|新詞|5", "|自加|5", "|增加|6", "|新引擎|9", "他|們|2", "你|好|8"];
+    assert_eq!(rows(&learning, LEARNED), wanted);
+    let marks = "SELECT context,word,userscore,customorder FROM ngram WHERE customorder IS NOT NULL ORDER BY word";
+    assert_eq!(rows(&learning, marks).len(), 4);
+    assert_eq!(rows(&lime, "dayi"), before);
+
+    // Again, and after a new removal
+    assert_eq!(call(&mut lime, &mut learning), (0, 0, left));
+    assert_eq!(rows(&learning, LEARNED), wanted);
+    run(&learning, "DELETE FROM ngram WHERE word='新詞'").unwrap();
+    assert_eq!(call(&mut lime, &mut learning), (0, 0, left + 1));
+    // The import of a table with lower scores, and then uses below the largest score that was known
+    run(&lime, "UPDATE dayi SET score=1").unwrap();
+    assert_eq!(call(&mut lime, &mut learning).0, 0);
+    run(&lime, "UPDATE dayi SET score=4").unwrap();
+    assert_eq!((call(&mut lime, &mut learning).0, rows(&learning, LEARNED).contains(&"|自加|5".to_string())), (0, true));
+}
+
+/// A database that lime-core 0.2.0 converted has no scores.
+#[test]
+fn without_a_state_no_missing_word_comes_back() {
+    let folder = Fixture::new();
+    let (mut lime, mut learning) = files(&folder);
+    add(&lime, "cj", &[("a", "留下", 4), ("b", "刪除", 4)]);
+    convert(&mut lime, &mut learning).unwrap().unwrap();
+    run(&lime, "DELETE FROM lime_core WHERE key='lime_scores'").unwrap();
+    run(&learning, "DELETE FROM ngram WHERE word='刪除'").unwrap();
+    run(&lime, "UPDATE cj SET score=5").unwrap();
+    add(&lime, "cj", &[("c", "不明", 4)]);
+    let found = update(&mut lime, &mut learning).unwrap();
+    assert_eq!((found.added, found.changed, found.left), (0, 1, 2));
+    assert_eq!(rows(&learning, LEARNED), ["|留下|5"]);
+    // From now on, the state is complete.
+    add(&lime, "cj", &[("d", "後來", 3)]);
+    let found = update(&mut lime, &mut learning).unwrap();
+    assert_eq!((found.added, found.changed, found.left), (1, 0, 2));
+}
+
+/// Random learning, removals, and calls. The model has one score for each word and each side.
+#[test]
+fn random_updates_keep_the_rules() {
+    let folder = Fixture::new();
+    let (mut lime, mut learning) = files(&folder);
+    let words: Vec<_> = (0..40).map(|n| format!("詞{n}")).collect();
+    let values: Vec<_> = words.iter().map(|word| format!("('x','{word}',0)")).collect();
+    run(&lime, &format!("INSERT INTO cj(code,word,score) VALUES {}", values.join(","))).unwrap();
+    convert(&mut lime, &mut learning).unwrap().unwrap();
+    // The table, the state, and the learning file. `None` is a word without a row.
+    let mut wanted = vec![(0, 0, None::<i32>); words.len()];
+    let mut seed = 7_u64;
+    let mut random = |limit: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % limit
+    };
+    for _ in 0..1500 {
+        let n = random(words.len() as u64) as usize;
+        let (word, row) = (&words[n], &mut wanted[n]);
+        match random(8) {
+            0..3 => {
+                row.0 += 1;
+                run(&lime, &format!("UPDATE cj SET score=score+1 WHERE word='{word}'")).unwrap();
+            }
+            3..5 => {
+                row.2 = Some(row.2.unwrap_or(0) + 1);
+                run(&learning, &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{word}',1)
+                    ON CONFLICT(context,word) DO UPDATE SET userscore=userscore+1")).unwrap();
+            }
+            5 => {
+                row.2 = None;
+                run(&learning, &format!("DELETE FROM ngram WHERE word='{word}'")).unwrap();
+            }
+            _ => {
+                update(&mut lime, &mut learning).unwrap();
+                for row in &mut wanted {
+                    if row.0 > row.1 && (row.2.is_some() || row.1 == 0) {
+                        row.2 = row.2.max(Some(row.0));
+                    }
+                    row.1 = row.1.max(row.0);
+                }
+            }
+        }
+        let now: HashMap<_, _> = rows(&learning, "SELECT word,userscore FROM ngram WHERE word LIKE '詞%'").into_iter()
+            .map(|text| text.split_once('|').map(|(word, uses)| (word.to_string(), uses.parse::<i32>().unwrap())).unwrap()).collect();
+        assert!(words.iter().zip(&wanted).all(|(word, row)| now.get(word).copied() == row.2));
+    }
+}

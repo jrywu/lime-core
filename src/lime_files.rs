@@ -218,6 +218,25 @@ impl Files {
     }
 }
 
+fn update_learning(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
+    let files = Files::open(lime, learning)?;
+    let ready = converter::converted(&files.lime, &files.learning)?;
+    files.close()?;
+    if !ready {
+        return convert(lime, learning, report);
+    }
+    tell(Phase::Learning, 0, 1)?;
+    let mut files = Files::open(lime, learning)?;
+    let found = converter::update(&mut files.lime, &mut files.learning)?;
+    let mut line = Line::new("ngram", Outcome::Merged);
+    (line.added, line.changed) = (found.added, found.changed);
+    line.leave(found.left, "only-in-tables");
+    tell(Phase::Learning, 1, 1)?;
+    files.close()?;
+    report.line(&line, "");
+    Ok(())
+}
+
 fn convert(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
     tell(Phase::Learning, 0, 1)?;
     let mut files = Files::open(lime, learning)?;
@@ -419,6 +438,17 @@ unsafe extern "C" fn lime_convert_files(
     context: *mut c_void,
 ) -> FileResult {
     run(report, progress, context, |report| convert(&lime.path()?, &learning.path()?, report))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learning_update(
+    lime: Utf8,
+    learning: Utf8,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| update_learning(&lime.path()?, &learning.path()?, report))
 }
 
 #[unsafe(no_mangle)]

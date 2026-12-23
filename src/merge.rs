@@ -977,7 +977,12 @@ pub fn merge_into_lime(lime: &mut Connection, model: &mut Connection, pack: &str
     #[cfg(test)]
     tests::step("model");
     let mut lines = vec![first];
-    lines.extend(with_package(lime, pack, |db| merge_tables(db, Target::Lime))?);
+    lines.extend(with_package(lime, pack, |db| {
+        let before = Learning::read(db)?;
+        let lines = merge_tables(db, Target::Lime)?;
+        converter::State::after_merge(&before, db)?;
+        Ok(lines)
+    })?);
     tell(Phase::Tables, TABLES.len() as u64 + 1, TABLES.len() as u64 + 1)?;
     Ok(lines)
 }

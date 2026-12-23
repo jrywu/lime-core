@@ -274,6 +274,46 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
     assert_eq!(results[0].len(), 3);
 }
 
+/// The words of a DIME backup are in the tables and in the learning file, so they are not new later.
+#[test]
+fn learned_words_of_the_tables_after_the_conversion() {
+    let update = |f: &Fixture, seen: &mut Seen| f.call(seen, |p, c| unsafe {
+        lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c)
+    });
+    let f = Fixture::new();
+    // The first call converts.
+    let mut seen = Seen::default();
+    assert_eq!(update(&f, &mut seen), OK);
+    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 2);
+    let copy = |name: &str| fs::read(f.path(name)).unwrap();
+    let files = (copy("lime.db"), copy("learning.db"));
+    let mut seen = Seen::default();
+    assert_eq!(update(&f, &mut seen), OK);
+    assert_eq!(seen.lines, ["5 0 ngram 0/0/0 merged"]);
+    assert!((copy("lime.db"), copy("learning.db")) == files);
+
+    // A word of the old search before the merge, and the words of the package
+    sql_run(&f.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('q','等待',2)").unwrap();
+    f.package();
+    let db = f.open("dime.db");
+    sql_run(&db, "INSERT INTO ez(code,word,score) VALUES('r','來自備份',9)").unwrap();
+    sql_run(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','來自備份',9)").unwrap();
+    drop(db);
+    f.write_package("dime.db", "DIME");
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!(f.count("lime.db", "SELECT max(score) FROM ez WHERE word='來自備份'"), 9);
+    sql_run(&f.open("learning.db"), "DELETE FROM ngram WHERE word='來自備份'").unwrap();
+    for (added, status) in [(1, 6), (0, 6)] {
+        let mut seen = Seen::default();
+        assert_eq!(update(&f, &mut seen), OK);
+        assert_eq!(seen.lines, [format!("5 {status} ngram {added}/0/1 partial only-in-tables=1")]);
+        assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word='來自備份'"), 0);
+        assert_eq!(f.count("learning.db", "SELECT userscore FROM ngram WHERE word='等待'"), 2);
+    }
+    let mut seen = Seen { stop_after: Some(0), ..Default::default() };
+    assert_eq!(update(&f, &mut seen).code, Code::Cancelled as i32);
+}
+
 /// The callback of the first call starts a second call with other files.
 #[test]
 fn a_nested_call_keeps_the_callback_of_the_first_call() {
@@ -605,6 +645,7 @@ fn an_old_sqlite_stops_each_function() {
     assert_eq!(f.convert(seen), old);
     assert_eq!(f.merge(seen), old);
     assert_eq!(f.update(seen, "new.db"), old);
+    assert_eq!(f.call(seen, |p, c| unsafe { lime_learning_update(p("lime.db"), p("learning.db"), None, None, c) }), old);
     let none = || Utf8 { data: std::ptr::null(), size: 0 };
     unsafe {
         assert_eq!(f.call(seen, |p, c| lime_model_renew(p("lime.db"), Utf8::view(&model), Some(on_progress), Some(on_report), c)), old);

@@ -3,10 +3,12 @@
 //!
 //! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
 //! run changes no count. It would bring back a phrase that the user deleted, so an identity in both
-//! files prevents it.
+//! files prevents it. For words that come into the tables later, `lime.db` also has the scores at the last run. See
+//! `State`.
 use crate::common::{self, TABLES};
 use crate::sqlite::{Connection, Result};
-use std::collections::HashMap;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -222,7 +224,8 @@ pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Optio
         return Ok(None);
     }
     let rows = Learning::read(lime)?;
-    let identity = new_identity();
+    let (identity, mut state) = (new_identity(), State::default());
+    state.raise(&rows);
     let mut written = (0, 0);
     learning.write(|db| {
         written = rows.write(db)?;
@@ -231,10 +234,163 @@ pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Optio
     #[cfg(test)]
     tests::step("learning");
     lime.write(|db| {
-        db.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
+        state.write(db)?;
         db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
     })?;
     Ok(Some((rows.counts(), written.0, written.1)))
+}
+
+/// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.
+/// Without this state, a word that the user removed from the learning file looks like a new word.
+///
+/// `lime_core` has it as text: the version `1:`, and pairs of LEB128 numbers in hexadecimal digits, sorted. The first
+/// number is the difference to the hash before, and the second one is the score. It has no word of the user.
+#[derive(Clone, Default, PartialEq)]
+pub struct State(BTreeMap<u64, i32>);
+
+const STATE: &str = "1:";
+
+fn hash((context, word): &Key) -> u64 {
+    let text = |text: &[u16]| String::from_utf16_lossy(text);
+    let hash = Sha256::new().chain_update(text(context)).chain_update([0]).chain_update(text(word)).finalize();
+    hash[..8].iter().fold(0, |value, byte| value << 8 | u64::from(*byte))
+}
+
+impl State {
+    /// Return `None` for a database without a state, for example after a conversion by lime-core 0.2.0, and for damaged data.
+    pub fn read(lime: &Connection) -> Result<Option<Self>> {
+        if !common::exists(lime, "main", LIME_TABLE)? {
+            return Ok(None);
+        }
+        let mut stmt = lime.once(c"SELECT value FROM main.lime_core WHERE key='lime_scores' AND typeof(value)='text'")?;
+        Ok(if stmt.next()? { Self::parse(&String::from_utf16_lossy(&stmt.text(0)?)) } else { None })
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix(STATE)?.as_bytes();
+        let mut data = digits.chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).peekable();
+        let (mut result, mut last) = (BTreeMap::new(), 0_u64);
+        while data.peek().is_some() {
+            let mut next = || {
+                let mut value = 0_u64;
+                for shift in (0..64).step_by(7) {
+                    let byte = data.next()??;
+                    value |= u64::from(byte & 127) << shift;
+                    if byte < 128 {
+                        return Some(value);
+                    }
+                }
+                None
+            };
+            last = last.checked_add(next()?)?;
+            result.insert(last, i32::try_from(next()?).ok()?);
+        }
+        (digits.len() % 2 == 0).then_some(Self(result))
+    }
+
+    fn text(&self) -> String {
+        let (mut text, mut last) = (STATE.to_string(), 0);
+        for (hash, score) in &self.0 {
+            for mut value in [hash - last, *score as u64] {
+                while value > 127 {
+                    text += &format!("{:02x}", value as u8 | 128);
+                    value >>= 7;
+                }
+                text += &format!("{value:02x}");
+            }
+            last = *hash;
+        }
+        text
+    }
+
+    /// The caller owns the transaction.
+    fn write(&self, lime: &mut Connection) -> Result<()> {
+        lime.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
+        let text: Vec<_> = self.text().encode_utf16().collect();
+        lime.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_scores',?)", &[&text])
+    }
+
+    fn score(&self, key: &Key) -> Option<i32> {
+        self.0.get(&hash(key)).copied()
+    }
+
+    fn raise(&mut self, rows: &Learning) {
+        for (key, score) in &rows.rows {
+            let value = self.0.entry(hash(key)).or_default();
+            *value = (*value).max(*score);
+        }
+    }
+
+    /// A merge wrote its scores into the tables and also into the learning file, so they are not new. A row that was
+    /// new before the merge stays new. The caller owns the transaction.
+    pub fn after_merge(before: &Learning, lime: &mut Connection) -> Result<()> {
+        let Some(mut state) = Self::read(lime)? else { return Ok(()) };
+        let mut rows = Learning::read(lime)?;
+        rows.rows.retain(|key, _| before.rows.get(key).is_none_or(|score| state.score(key).is_some_and(|old| *score <= old)));
+        let old = state.clone();
+        state.raise(&rows);
+        if state == old { Ok(()) } else { state.write(lime) }
+    }
+}
+
+/// The words with the mark of a blocked phrase or of a replaced phrase
+fn removed(learning: &Connection) -> Result<HashSet<Vec<u16>>> {
+    let mut words = HashSet::new();
+    let mut stmt = learning.once(c"SELECT word FROM main.ngram WHERE context>='@' AND context<'A' AND customorder IN (-2,-3)")?;
+    while stmt.next()? {
+        words.insert(stmt.text(0)?);
+    }
+    Ok(words)
+}
+
+/// The numbers of an update: new rows, changed rows, and rows that are only in the tables
+pub struct Update {
+    pub added: i32,
+    pub changed: i32,
+    pub left: i32,
+}
+
+/// Take the words that came into the tables after the conversion. Both files must be converted. The learning file gets
+/// the larger score, because one use can be in both places. A word that the user removed stays out:
+/// - A word of the state without a use in the learning file was there before.
+/// - A word can have a mark, or a row without a use. A row with an import order or a base score says nothing.
+///
+/// Without a state, no missing word is certain, so all of them stay out.
+pub fn update(lime: &mut Connection, learning: &mut Connection) -> Result<Update> {
+    let (rows, state) = (Learning::read(lime)?, State::read(lime)?);
+    let mut next = state.clone().unwrap_or_default();
+    next.raise(&rows);
+    let removed = removed(learning)?;
+    let mut new = Learning::default();
+    for (key, score) in &rows.rows {
+        let before = state.as_ref().and_then(|state| state.score(key));
+        if before.is_some_and(|before| *score <= before) || key.0.is_empty() && removed.contains(&key.1) {
+            continue;
+        }
+        let mut stmt = learning.query(
+            c"SELECT userscore,customorder>0 OR basescore IS NOT NULL FROM main.ngram WHERE context=? AND word=?",
+            &[&key.0, &key.1],
+        )?;
+        let take = match stmt.next()?.then(|| (stmt.int(0), stmt.int(1) != 0)) {
+            Some((uses, _)) if uses > 0 => uses < *score,
+            Some((_, other)) => other && before.is_none() && state.is_some(),
+            None => before.is_none() && state.is_some(),
+        };
+        if take {
+            new.rows.insert(key.clone(), *score);
+        }
+    }
+    let mut written = (0, 0);
+    if !new.rows.is_empty() {
+        learning.write(|db| {
+            written = new.write(db)?;
+            Ok(())
+        })?;
+    }
+    if state.as_ref() != Some(&next) {
+        lime.write(|db| next.write(db))?;
+    }
+    Ok(Update { added: written.0, changed: written.1, left: rows.behind(learning)? })
 }
 
 #[cfg(test)]

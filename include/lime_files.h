@@ -88,6 +88,21 @@ typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8
  * and again after a full restore of an old backup. */
 LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
 
+/* Take learned words that came into the tables of `lime` after the conversion: from an import of a table, or from the old
+ * search. If the files are not converted, the function converts them as lime_convert_files does. Call it after each import
+ * of a table, and one time before the new search is in use. A second call changes nothing.
+ * - Only a word with a larger score than at the last call is new. `lime` has these scores in the table lime_core, as hashes.
+ *   A score of `learning` never goes down. It becomes the larger one of the two scores, because one use can be in both files.
+ * - A word that the user removed stays out: a word that was in the tables before and has no use in `learning` now, a word
+ *   with a row without a use, and a word with the mark -2 or -3 for some keys. A row with an import order only is no
+ *   removal.
+ * - One removal leaves no trace: the user added a phrase in the new search and removed it, and no call saw it in a table.
+ *   If a table has it later, it looks like a new word, so it comes.
+ * - lime-core 0.2.0 did not write the scores. The first call then only raises words that `learning` still uses. A missing
+ *   word stays out, because nothing shows if the user removed it.
+ * The line of "ngram" has the words that stay out ("only-in-tables"). The status is LIME_STATUS_PARTIAL then. */
+LimeResult lime_learning_update(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
+
 /* Merge a backup of DIME. If the learning file is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
