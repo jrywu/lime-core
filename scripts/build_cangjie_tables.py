@@ -1,7 +1,8 @@
 # Purpose: make the rows of the LIME tables cj (version 3) and cj5 (version 5) from the files in data/.
 #   DIME and LIME use these rows. The same input gives the same output, byte for byte.
-# Use: python scripts/build_cangjie_tables.py <output folder> [--database <file>]
+# Use: python scripts/build_cangjie_tables.py <output folder> [--set small] [--database <file>]
 #   The folder gets cj.tsv, cj5.tsv, and im.tsv. An empty field is NULL.
+#   --set small keeps the first Unicode plane and the characters of HKSCS. The default is the full set.
 #   --database also writes the rows into a SQLite file. It creates missing tables and refuses filled ones.
 # data/README.md explains the sources, the rules, and the scale of basescore.
 import argparse
@@ -13,7 +14,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
 # Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 1
+RULES = 2
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
 TABLES = {
@@ -62,6 +63,17 @@ def block_name(word):
 
 def private(word):
     return 0xE000 <= ord(word) <= 0xF8FF or ord(word) >= 0xF0000
+
+
+def in_small_set(word):
+    """The first Unicode plane and the characters of HKSCS-2004. The codec of Python supplies this list."""
+    if ord(word) < 0x10000:
+        return True
+    try:
+        word.encode('big5hkscs')
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def big5_level(word):
@@ -116,7 +128,7 @@ def old_codes(table):
             yield code, word
 
 
-def build(table):
+def build(table, small=False):
     """Return the sorted rows and a report with the number of rows for each rule."""
     source = list(source_pairs(table))
     pairs = set(source)
@@ -129,6 +141,9 @@ def build(table):
 
     remove('private-use characters', lambda code, word: private(word))
     remove('codes that start with z', lambda code, word: code[0] == 'z')
+    # A few rare characters have only a code with a z inside. Keep such a code only for them.
+    without_z = {word for code, word in pairs if 'z' not in code}
+    remove('second codes with a z inside', lambda code, word: 'z' in code and word in without_z)
     if table == 'cj5':
         # An x code repeats a plain code for a character that shares it with another character.
         # It has at most five letters, so it can contain only the start of the plain code.
@@ -141,6 +156,8 @@ def build(table):
     before = len(pairs)
     pairs.update(old_codes(table))
     report['additional codes'] = len(pairs) - before
+    if small:
+        remove('characters outside the small set', lambda code, word: not in_small_set(word))
     report['rows'] = len(pairs)
     count = counts()
 
@@ -152,11 +169,11 @@ def build(table):
     return rows, report
 
 
-def metadata(table, amount):
+def metadata(table, amount, small=False):
     """The rows for the LIME table im: code, title, desc."""
     info = TABLES[table]
     values = {
-        'version': f'lime-core-{table}-{RULES}-{info["commit"][:10]}',
+        'version': f'lime-core-{table}{"-small" if small else ""}-{RULES}-{info["commit"][:10]}',
         'source': info['source'],
         'name': info['name'],
         'amount': str(amount),
@@ -190,14 +207,16 @@ def store(path, tables):
 def main():
     parser = argparse.ArgumentParser(description='Make the rows of the tables cj and cj5.')
     parser.add_argument('folder', type=Path)
+    parser.add_argument('--set', choices=('full', 'small'), default='full')
     parser.add_argument('--database', type=Path)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     args.folder.mkdir(parents=True, exist_ok=True)
     tables = {}
+    small = args.set == 'small'
     for table in TABLES:
-        rows, report = build(table)
-        tables[table] = rows, metadata(table, len(rows))
+        rows, report = build(table, small)
+        tables[table] = rows, metadata(table, len(rows), small)
         content = tsv(COLUMNS, rows)
         (args.folder / f'{table}.tsv').write_bytes(content)
         print(table, hashlib.sha256(content).hexdigest(), ', '.join(f'{k}: {v}' for k, v in report.items()))
