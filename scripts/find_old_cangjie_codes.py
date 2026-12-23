@@ -1,5 +1,6 @@
 # Purpose: find the codes of the old LIME tables that the new tables cj and cj5 do not have.
-#   It writes data/old_cangjie_codes.tsv with each lost code that libcangjie (public domain) also has.
+#   It writes data/old_cangjie_codes.tsv with lost codes that libcangjie (public domain) also has.
+#   The character must be common, or it must have a frequency (a basescore above 0) in the old LIME table.
 #   It prints all lost codes of the common characters, and the number of all lost codes. The old LIME tables have no stated source, so no other code is copied from them.
 # Use: python -I scripts/find_old_cangjie_codes.py <cj.db> <cj5.db> <libcangjie table.txt> <Properties.zip> <MapingTables.zip>
 #   cj.db and cj5.db: from the LIME table packages. The two ZIP files: from CNS11643. They give the 10,576 common characters.
@@ -46,7 +47,9 @@ def main():
         new = {(row[0], row[2]) for row in cangjie.build(table)[0]}
         value = dict(db.execute(f'SELECT word,max(basescore) FROM {table} WHERE code IS NOT NULL AND length(word)=1 GROUP BY word'))
         lost = sorted(((c, w) for c, w in old - new if w in common), key=lambda p: (-count.get(p[1], 0), p[1], p[0]))
-        added = [(c, w) for c, w in lost if (c, w) in known[table] and c[0] not in 'xz']
+        frequent = sorted(((c, w) for c, w in old - new if w not in common and value[w] > 0),
+                          key=lambda p: (-value[p[1]], p[1], p[0]))
+        added = [(c, w) for c, w in lost + frequent if (c, w) in known[table] and c[0] not in 'xz']
         column = 12 if table == 'cj' else 13
         result += [f'{table}\t{w}\t{c}\tlibcangjie 1.4.0 data/table.txt, column {column}' for c, w in added]
         left = [pair for pair in lost if pair not in added]
@@ -56,7 +59,8 @@ def main():
         print(f'\n{table}: {len(complete)} lost codes of all characters after the addition, '
               f'{sum(value[w] > 0 for _, w in complete)} of characters with a frequency')
         print(f'{len(nothing)} characters have only new codes, {sum(value[w] > 0 for w in nothing)} with a frequency')
-        print(f'{table}: {len(lost)} lost codes of {len({w for _, w in lost})} characters, {len(added)} added')
+        print(f'{table}: {len(lost)} lost codes of {len({w for _, w in lost})} common characters')
+        print(f'{len(added)} added, {sum(w in common for _, w in added)} of common characters')
         for title, part in (('added', added), ('lost, x or z code', [p for p in left if p[0][0] in 'xz']),
                             ('lost, other', [p for p in left if p[0][0] not in 'xz'])):
             print(f'{title} ({len(part)}):', ' '.join(f'{w} {c}' for c, w in part))

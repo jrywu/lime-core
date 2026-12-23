@@ -14,7 +14,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
 # Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 2
+RULES = 3
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
 TABLES = {
@@ -154,7 +154,8 @@ def build(table, small=False):
         remove('x codes', lambda code, word: code[0] == 'x'
                and any(c.startswith(code.lstrip('x')) for c in plain.get(word, [])))
     before = len(pairs)
-    pairs.update(old_codes(table))
+    old = set(old_codes(table)) - pairs
+    pairs.update(old)
     report['additional codes'] = len(pairs) - before
     if small:
         remove('characters outside the small set', lambda code, word: not in_small_set(word))
@@ -163,7 +164,8 @@ def build(table, small=False):
 
     def order(pair):
         code, word = pair
-        return code, -count.get(word, 0), big5_level(word), block(word), ord(word)
+        # For equal values and the same Big5 level, an additional code comes after the codes of the source.
+        return code, -basescore(word, count.get(word, 0)), big5_level(word), pair in old, block(word), ord(word)
 
     rows = [(code, None, word, None, 0, basescore(word, count.get(word, 0))) for code, word in sorted(pairs, key=order)]
     return rows, report
