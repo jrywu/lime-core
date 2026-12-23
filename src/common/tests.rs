@@ -86,6 +86,21 @@ fn each_model_version_gets_the_tables() {
 }
 
 #[test]
+fn another_version_of_the_table_cj_comes_without_a_new_model() {
+    let files = Files::new(3);
+    run(&open(&files.seed), "UPDATE im SET desc='lime-core-cj-5-a' WHERE title='version'").unwrap();
+    assert_eq!(files.upgrade(), Ok(true));
+    run(&open(&files.live), "UPDATE cj SET score=3 WHERE word='冐'").unwrap();
+    for sql in ["UPDATE cj SET basescore=5 WHERE word='日'", "UPDATE im SET desc='lime-core-cj-5-a-b' WHERE title='version'"] {
+        run(&open(&files.seed), sql).unwrap();
+    }
+    assert_eq!(files.upgrade(), Ok(true));
+    let values = rows(&open(&files.live), "SELECT word,score,basescore FROM cj ORDER BY _id");
+    assert_eq!(values, ["日|0|5", "明|0|700", "冐|3|0"]);
+    assert_eq!(files.upgrade(), Ok(false));
+}
+
+#[test]
 fn the_dayi_table_of_the_user_stays() {
     let files = Files::new(3);
     let mut model = Model::open(&files.live, "", false, false).unwrap();

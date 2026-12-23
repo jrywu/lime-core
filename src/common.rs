@@ -273,7 +273,8 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 }
 
 /// Upgrade a personal database: add the missing tables, and then replace the supplied model rows if the seed has a
-/// larger `ngram_data`. Return false if there was nothing to do.
+/// larger `ngram_data`, and the supplied values of `cj` if the seed has another version of it. Return false if there was
+/// nothing to do.
 ///
 /// The tables come in one transaction, and `renew` explains the second part. After a failure or a stop, the
 /// database is usable, and the caller tries again later. Error 5 means that another maintenance task is active. Do not
@@ -282,7 +283,7 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
-    if ready == Ok(true) && (!Path::new(seed).is_file() || !crate::renew::needed(path, seed)?) {
+    if ready == Ok(true) && (!Path::new(seed).is_file() || !crate::renew::needed(path, seed)? && !crate::renew::table::needed(path, seed)?) {
         return Ok(false);
     }
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
@@ -294,7 +295,8 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     let tables = upgrade_private(path, seed);
     if (tables.is_ok() || tables == Err(14)) && Path::new(seed).is_file() {
         // A supplied database without the LIME tables can have a newer model too.
-        let rows = crate::renew::renew(path, seed)?.is_some();
+        let model = crate::renew::renew(path, seed)?.is_some();
+        let rows = crate::renew::table::renew(path, seed)? || model;
         // Such a database cannot give the tables. If its model is in use already, there is nothing to do.
         let ready = tables == Err(14) && !rows && crate::renew::usable(path, seed)?;
         return if rows || ready { Ok(rows) } else { tables };
