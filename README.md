@@ -4,7 +4,7 @@ lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) 
 
 DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME does not use the core yet.
 
-The folder [data](data/README.md) contains the sources of the 倉頡 tables and the counts for their order. The repository contains no language model and no generated table.
+The folder [data](data/README.md) contains the sources of the 倉頡 and 注音 tables and the counts for their order. The repository contains no language model and no generated table.
 
 ## Contents
 
@@ -22,8 +22,13 @@ The folder [data](data/README.md) contains the sources of the 倉頡 tables and 
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs) | The unit tests for the store and the `dayi` table |
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
-| [data/](data/README.md) | The sources, licenses, and rules of the tables `cj` and `cj5` |
+| [data/](data/README.md) | The sources, licenses, and rules of the tables `cj`, `cj5`, `phonetic`, `phoneticcomplete`, and `related` |
 | [scripts/build_cangjie_tables.py](scripts/build_cangjie_tables.py) | The script that makes the rows of `cj` and `cj5` |
+| [scripts/build_phonetic_tables.py](scripts/build_phonetic_tables.py) | The script that makes the rows of `phonetic` and `phoneticcomplete` |
+| [scripts/build_related_table.py](scripts/build_related_table.py) | The script that makes the rows of `related` from a language model |
+| [scripts/pack_lime_tables.py](scripts/pack_lime_tables.py) | The script that makes the download files of LIME |
+| [scripts/compare_lime_packages.py](scripts/compare_lime_packages.py) | The script that compares these files with the present files of LIME |
+| [tests/test_lime_packages.py](tests/test_lime_packages.py) | The tests for the 注音 rows, `related`, and the download files |
 | [tests/test_cangjie_tables.py](tests/test_cangjie_tables.py) | The tests for these rows and for the license texts |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
@@ -125,6 +130,7 @@ The tests for the 倉頡 tables need Python 3.9 or later.
 
 ```powershell
 python tests\test_cangjie_tables.py
+python tests\test_lime_packages.py
 ```
 
 The ARM targets compile only. The script does not run their tests.
@@ -175,7 +181,7 @@ These documents record the completed work and the plan for the remaining work.
 
 [src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notices of the crates in a build with the feature `backup`.
 
-The 倉頡 tables come from Cangjie3-Plus and Cangjie5, and their order comes from McBopomofo. These projects use the MIT license. A product that contains the tables must include [data/NOTICE.txt](data/NOTICE.txt).
+The 倉頡 tables come from Cangjie3-Plus and Cangjie5, and their order comes from McBopomofo. These projects use the MIT license. The 注音 tables come from McBopomofo and OpenVanilla (public domain). A product that contains the tables must include [data/NOTICE.txt](data/NOTICE.txt).
 
 A source distribution must keep these notices. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 

@@ -1,6 +1,13 @@
 ﻿# Table data
 
-DIME and LIME use the rows that [build_cangjie_tables.py](../scripts/build_cangjie_tables.py) makes from these files. The generated tables are not in the repository.
+DIME and LIME use the rows that these scripts make. The generated tables are not in the repository.
+
+| Script | Result | Source of the rows | License |
+|---|---|---|---|
+| [build_cangjie_tables.py](../scripts/build_cangjie_tables.py) | `cj`, `cj5` | The files in this folder | MIT, public domain |
+| [build_phonetic_tables.py](../scripts/build_phonetic_tables.py) | `phonetic`, `phoneticcomplete` | The files in this folder | MIT, public domain |
+| [build_related_table.py](../scripts/build_related_table.py) | `related` | The language model of DIME, an input of the script | The license of the model: CC BY-SA 4.0 |
+| [pack_lime_tables.py](../scripts/pack_lime_tables.py) | The download files of LIME | All of the above | See each table |
 
 ## Sources
 
@@ -13,9 +20,12 @@ The files and the license files are unchanged. Each license file comes from the 
 | [cangjie5/Cangjie5_TC.txt](cangjie5/Cangjie5_TC.txt) | [Cangjie5](https://github.com/Jackchows/Cangjie5) | `c9b64e77951cba48bdfa5de8eaedd1a908666b9b` | 2026-10-18 | `ff0d00ebc91a569fdca04e93cd1239778f143a37a9a4d5d63ed523c88f372fbb` |
 | [cangjie5/LICENSE](cangjie5/LICENSE) | The same | The same | The same | `cf2746abe0b37ba14fb0e735eb868d418e4d335b9040887f579da958f95ffa77` |
 | [mcbopomofo/phrase.occ](mcbopomofo/phrase.occ) | [McBopomofo](https://github.com/openvanilla/McBopomofo), `Source/Data/phrase.occ` | `40785d152caab61977729654fcd8ce254ff3e8c2` | 2026-12-22 | `00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc` |
+| [mcbopomofo/BPMFBase.txt](mcbopomofo/BPMFBase.txt) | McBopomofo, `Source/Data/BPMFBase.txt` | The same | The same | `0acea11158afb2d4bf6e81729b427c3807c377c9656f6438221ac510ccae29bd` |
+| [mcbopomofo/BPMFMappings.txt](mcbopomofo/BPMFMappings.txt) | McBopomofo, `Source/Data/BPMFMappings.txt` | The same | The same | `3343217d7ee9a679d59455d67408fd6a7eb60dbdb70e115f07591c7979fe43d4` |
 | [mcbopomofo/LICENSE.txt](mcbopomofo/LICENSE.txt) | The same | The same | The same | `72ed32193b0c629def66df63791b2fb125946b593a3251380e6b949488f47b72` |
+| [openvanilla/bpmf-ext.cin](openvanilla/bpmf-ext.cin) | [OpenVanilla](https://github.com/openvanilla/openvanilla), `DataTables/bpmf-ext.cin` | `4a5ccb74df46db6872353456acd6dae8de73651b` | 2026-11-26 | `5242c6e813cf42710c82378376aa59df14047db2f13fd446ffe2e64f636dae1f` |
 
-All three projects use the MIT license. A product that contains the tables must include [NOTICE.txt](NOTICE.txt).
+Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf-ext.cin` says "License：Public Domain". A product that contains the tables must include [NOTICE.txt](NOTICE.txt).
 
 [old_cangjie_codes.tsv](old_cangjie_codes.tsv) contains the additional codes. Their source is `data/table.txt` of [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie), version 1.4.0, commit `98241ed512cc10e33b4b023b3022780efc49182c`. Its file `data/README.table.md` says: "The data in the ``table.txt`` file is hereby placed under the Public Domain, in the hope that is is useful." The program code of libcangjie has the LGPL, but the tables here contain no program code. The [Debian copy](https://deb.debian.org/debian/pool/main/libc/libcangjie/libcangjie_1.4.0.really.1.4.0.orig.tar.bz2) has the same `table.txt`. The SHA-256 value of `table.txt` is `a8921c7ece9e1445b4f19aa514b0b0c7545a8d53201d17ad4ab6e1e416f133f7`.
 
@@ -173,6 +183,52 @@ The numbers are for `cj`. They use the 3,734 codes that have two or more charact
 | The higher count of the two forms as the first key | 50 | 82 |
 
 The second rule changes 99 codes. It helps with rare characters and does not change `ol` and `yrf`. For users who write Traditional Chinese, 京 before 点 is a useful order. The last rule fits users who write simplified forms, but it puts 观 before 沉.
+
+## Rules for `phonetic` and `phoneticcomplete`
+
+`phonetic` has 87,451 rows and 70,670 characters. `phoneticcomplete` has the same rows and then 91,230 rows with phrases.
+
+- **Characters:** all pairs of `bpmf-ext.cin` and `BPMFBase.txt`, without private-use characters. DIME 2.0 uses the same pairs of `bpmf-ext.cin`.
+- **Phrases:** the readings of `BPMFMappings.txt`. A phrase has two to four characters and a count of 10 or more in `phrase.occ`. A lower limit makes the table larger than each present LIME table.
+- **Two codes for each reading of a phrase:** all keys without tones (你好 `sucl`), and the first key of each character (`sc`). LIME removes the tones before it looks for a phrase.
+- **`code`:** the keys of the standard keyboard with the tone. **`code3r`:** the same keys without the tone. For a phrase, both columns have the same value.
+- **`basescore`:** the same scale as `cj` and `cj5`. No row comes from the language model.
+
+## Rules for `related`
+
+The rows come from the word probabilities of the model file. Give the model to the script. The script prints the SHA-256 value of the model.
+
+- **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. The last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
+- **Amount:** 64,326 rows, the same number as the present LIME table. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions.
+- **`basescore`:** the probability of the pair multiplied by 100,000,000, as an integer of 1 or more. The highest value of the present model is 625,018. `score` is 0.
+- **License:** the rows are adapted from the model, so they have its license, CC BY-SA 4.0. Keep them in their own file. Do not add them to a file with the other tables. Do not commit them here.
+
+## Download files of LIME
+
+[pack_lime_tables.py](../scripts/pack_lime_tables.py) makes files that released LIME can import. Each `.limedb` file is a ZIP file with one SQLite file. LIME decides the names and the publication.
+
+| File | Contents |
+|---|---|
+| `cj3plus`, `cj5plus` | The small set |
+| `cj3plus-full`, `cj5plus-full` | The full set |
+| `cj3plus-big5`, `cj5plus-big5` | Only characters of Big5 |
+| `cj3plus-hkscs`, `cj5plus-hkscs` | Only characters of Big5 and HKSCS |
+| `phonetic-ov`, `-full`, `-big5` | The same sets of `phonetic` |
+| `phoneticcomplete-mcb`, `-full`, `-big5` | The same sets of `phoneticcomplete`. The phrases have the value 0, as in the present file. |
+| The same names with `-frequency` | The phrases have a value |
+| `related` | Only with `--model`. The script also writes `related-LICENSE.txt` with the license file of the model and a statement of the changes. |
+
+**The packages have some different rows from the tables above:**
+
+- Each word that LIME has keeps its present `basescore`. The script reads these values from the present LIME files. The repository does not contain them.
+- A new word with a count gets the count multiplied by 0.467, and at least 2. This number is the median of present value / count.
+- `cj` also has the short codes of punctuation marks, for example `,` for 、 and ，. They come from column 14 of `table.txt` in libcangjie: [cj_punctuation.tsv](cj_punctuation.tsv).
+- `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
+- A phrase that LIME has stays, whatever its count, if `BPMFMappings.txt` has a reading for it.
+
+**Columns of `related`:** the order is `_id`, `pword`, `cword`, `score`, `basescore`. Android 6.1.38 copies the rows by position, so a file with another order exchanges the two values.
+
+[compare_lime_packages.py](../scripts/compare_lime_packages.py) compares the new files with the present ones. It uses the search query of LIME 6.1.38.
 
 ## Version
 

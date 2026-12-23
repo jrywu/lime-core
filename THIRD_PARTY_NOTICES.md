@@ -87,7 +87,7 @@ SOFTWARE.
 
 ## Cangjie tables and character counts
 
-The folder [data](data/README.md) contains unchanged files of three projects with the MIT license. The script [build_cangjie_tables.py](scripts/build_cangjie_tables.py) changes the format and the order, removes codes, and adds codes from `data/table.txt` of [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie) 1.4.0, commit `98241ed512cc10e33b4b023b3022780efc49182c`. The authors placed this file under the public domain. A product that contains the generated tables must include the text of [data/NOTICE.txt](data/NOTICE.txt). The authors of these projects did not make, examine, or approve lime-core, DIME, or LIME.
+The folder [data](data/README.md) contains unchanged files of three projects with the MIT license. The script [build_cangjie_tables.py](scripts/build_cangjie_tables.py) changes the format and the order, removes codes, and adds codes from `data/table.txt` of [libcangjie](https://gitlab.freedesktop.org/cangjie/libcangjie) 1.4.0, commit `98241ed512cc10e33b4b023b3022780efc49182c`. The authors placed this file under the public domain. The script [build_phonetic_tables.py](scripts/build_phonetic_tables.py) makes the 注音 tables from McBopomofo and from `DataTables/bpmf-ext.cin` of [OpenVanilla](https://github.com/openvanilla/openvanilla), commit `4a5ccb74df46db6872353456acd6dae8de73651b`. The header of that file says "License：Public Domain". A product that contains the generated tables must include the text of [data/NOTICE.txt](data/NOTICE.txt). The authors of these projects did not make, examine, or approve lime-core, DIME, or LIME.
 
 ### Cangjie3-Plus
 
@@ -147,7 +147,7 @@ SOFTWARE.
 
 ### McBopomofo
 
-[McBopomofo](https://github.com/openvanilla/McBopomofo) supplies the counts for the order of the candidates.
+[McBopomofo](https://github.com/openvanilla/McBopomofo) supplies the counts for the order of the candidates, and readings of characters and phrases.
 
 ```text
 MIT License

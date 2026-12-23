@@ -1,6 +1,6 @@
-﻿THIRD-PARTY DATA: CANGJIE TABLES AND CHARACTER ORDER
+﻿THIRD-PARTY DATA: CANGJIE AND BOPOMOFO TABLES, AND CHARACTER ORDER
 
-This product contains data from the three projects below. We changed the data:
+This product contains data from the projects below. We changed the data:
 - The format is a database table.
 - The candidates have a new order. It comes from the counts of McBopomofo.
 - Codes for symbols and repeated codes that start with x are not included.
@@ -10,6 +10,13 @@ This product contains data from the three projects below. We changed the data:
   https://gitlab.freedesktop.org/cangjie/libcangjie
   Its authors say: "The data in the table.txt file is hereby placed under the
   Public Domain".
+- Characters and readings of the table 注音 come from the file
+  DataTables/bpmf-ext.cin of OpenVanilla, commit
+  4a5ccb74df46db6872353456acd6dae8de73651b,
+  https://github.com/openvanilla/openvanilla
+  The file says: "License：Public Domain".
+- The phrases and more readings of the table 注音 come from McBopomofo.
+  The readings are converted to the keys of the standard keyboard.
 
 The authors of these projects did not make, examine, or approve this product.
 
