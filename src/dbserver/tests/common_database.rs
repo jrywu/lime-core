@@ -2,18 +2,18 @@
 use super::*;
 use crate::common::tests::{make_common, rows};
 
-fn sql(path: &Path, text: &str) {
+pub fn sql(path: &Path, text: &str) {
     common::run(&open(path), text).unwrap();
 }
 
 /// A computer with a new installation. The live database is still a model only.
-fn new_release(words: &[(&str, i32)]) -> Computer {
+pub fn new_release(words: &[(&str, i32)]) -> Computer {
     let computer = Computer::new(words);
     make_common(computer.path("installed/lime.db").to_str().unwrap());
     computer
 }
 
-fn upgraded(words: &[(&str, i32)]) -> Computer {
+pub fn upgraded(words: &[(&str, i32)]) -> Computer {
     let computer = new_release(words);
     let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p));
     assert_eq!(common::upgrade(live.to_str().unwrap(), seed.to_str().unwrap()), Ok(true));

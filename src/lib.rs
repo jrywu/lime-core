@@ -24,6 +24,8 @@ mod dbserver_ffi;
 mod files;
 #[cfg(windows)]
 mod maintenance;
+#[cfg(all(windows, feature = "backup"))]
+mod merge;
 #[cfg(windows)]
 mod model;
 #[cfg(windows)]

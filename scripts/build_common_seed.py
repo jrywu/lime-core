@@ -149,6 +149,8 @@ def build(output, model, keyboards, cangjie, date, related=None, cj5=False):
         for sql in late:
             db.execute(sql)
         db.execute("INSERT INTO metadata VALUES('ngram_schema','3')")
+        # The merge identifies the pairs of the user with this number.
+        db.execute("INSERT INTO metadata SELECT 'related_rows',count(*) FROM related")
         db.execute(f'PRAGMA user_version={VERSION}')
         db.execute('COMMIT')
         if one(db, 'PRAGMA integrity_check') != 'ok' or one(db, 'SELECT count(*) FROM dayi'):

@@ -101,8 +101,8 @@ impl Learning {
         for table in TABLES {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
             let user = format!("{table}_user");
-            let name = if common::filled(db, table)? { table } else { &user };
-            if common::columns(db, name, &["code", "word", "score"])?.len() < 3 {
+            let name = if common::filled(db, "main", table)? { table } else { &user };
+            if common::columns(db, "main", name, &["code", "word", "score"])?.len() < 3 {
                 continue;
             }
             // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
@@ -116,7 +116,7 @@ impl Learning {
                 result.phrase(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
         }
-        if common::columns(db, "related", &["pword", "cword", "score"])?.len() == 3 {
+        if common::columns(db, "main", "related", &["pword", "cword", "score"])?.len() == 3 {
             let mut stmt = db.once(
                 c"SELECT pword,cword,min(score,1000000) FROM main.related
                 WHERE typeof(score)='integer' AND score>0 AND typeof(pword)='text' AND typeof(cword)='text'",
@@ -149,13 +149,19 @@ impl Learning {
 }
 
 fn read_identity(db: &Connection, table: &str) -> Result<Option<Vec<u16>>> {
-    if !common::exists(db, table)? {
+    if !common::exists(db, "main", table)? {
         return Ok(None);
     }
     let sql = format!("SELECT value FROM main.{table} WHERE key='lime_learning' AND value IS NOT NULL");
     let sql = CString::new(sql).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
+}
+
+/// The learning file has the learning of this LIME database.
+pub fn converted(lime: &Connection, learning: &Connection) -> Result<bool> {
+    let found = read_identity(lime, LIME_TABLE)?;
+    Ok(found.is_some() && found == read_identity(learning, "metadata")?)
 }
 
 /// The identity of the conversion in a database with `ngram`.
@@ -182,8 +188,7 @@ const LIME_TABLE: &str = "lime_core";
 /// Return None if both files have the same identity. DIME has one file and does not use this function.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Option<Counts>> {
-    let found = read_identity(lime, LIME_TABLE)?;
-    if found.is_some() && found == read_identity(learning, "metadata")? {
+    if converted(lime, learning)? {
         return Ok(None);
     }
     let rows = Learning::read(lime)?;

@@ -86,7 +86,7 @@ fn a_stop_between_the_files_repeats_the_work() {
     STOP.set(false);
     assert!(stopped.is_err());
     assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
-    assert!(!common::exists(&lime, LIME_TABLE).unwrap());
+    assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
     assert_eq!(convert(&mut lime, &mut learning).unwrap().unwrap().phrases, 1);
     assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
     assert_eq!(convert(&mut lime, &mut learning), Ok(None));
@@ -100,7 +100,7 @@ fn a_failed_write_leaves_no_rows_and_no_identity() {
     run(&learning, "CREATE TRIGGER stop BEFORE INSERT ON metadata BEGIN SELECT raise(ABORT,'x'); END").unwrap();
     assert!(convert(&mut lime, &mut learning).is_err());
     assert_eq!(rows(&learning, LEARNED).len(), 0);
-    assert!(!common::exists(&lime, LIME_TABLE).unwrap());
+    assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
 }
 
 #[test]

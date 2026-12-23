@@ -1,8 +1,10 @@
 ﻿//! Backup and restore of a profile. A restore writes into the live database through SQLite and
 //! never replaces the file. The host supplies all paths, so a package cannot select a live file.
 use crate::common;
+use crate::converter;
 use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock};
+use crate::merge::{self, Learned, Outcome, Target};
 use crate::model::{self, Model};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::sqlite::{Connection, DbCopy};
@@ -90,6 +92,8 @@ pub enum Part {
     /// The automatic backup before a restore.
     Safety,
     Package,
+    /// A LIME table in the database, or the learned rows `ngram`, after a merge.
+    Rows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -582,7 +586,7 @@ fn write_package(
         schema_version: version,
         ngram_schema: if common { common::NGRAM_SCHEMA } else { version },
         model: true,
-        converter: String::new(),
+        converter: if good { converter::identity(&Connection::open(text(&database)?, true)?)? } else { String::new() },
         tables,
         files,
     };
@@ -610,7 +614,7 @@ fn describe_tables(path: &Path) -> Result<Vec<package::Table>> {
     let mut db = Connection::open(text(path)?, true)?;
     let mut result = Vec::new();
     for name in common::TABLES.into_iter().chain([common::LIME_DAYI, "related"]) {
-        let rows = if common::exists(&db, name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
+        let rows = if common::exists(&db, "main", name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
         if rows == 0 {
             continue;
         }
@@ -671,12 +675,15 @@ pub struct Prepared {
     /// The index in `profile.items` and the unpacked file.
     items: Vec<(usize, PathBuf)>,
     ignored: Vec<String>,
+    /// The learning of a LIME package. The restore then merges the package.
+    learned: Option<Learned>,
     /// The selected file. A restore never deletes it.
     input: Identity,
     pub manifest: Manifest,
 }
 
 const PREPARED: &str = "prepared.db";
+const LEARNING: &str = "learning.db";
 
 /// Check a database from a package and upgrade an older version.
 fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()> {
@@ -705,8 +712,40 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
     Ok(())
 }
 
-/// Check that a restore accepts this database. Return the schema version. This changes no data.
-fn inspect(db: &mut Connection) -> Result<i32> {
+/// Check the files of a LIME package and read their learning.
+fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
+    let mut db = Connection::open(text(&staging.file(PREPARED))?, false)?;
+    check_file(&mut db)?;
+    db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
+    let version = db.number(c"PRAGMA user_version")?;
+    if version > common::VERSION {
+        return fail(Code::Newer, "database");
+    }
+    // A package of released LIME has no version outside the database.
+    if manifest.schema != package::LIME_SCHEMA && version != manifest.schema_version {
+        return fail(Code::Damaged, "version");
+    }
+    let mut known = 0;
+    for table in common::TABLES.into_iter().chain(["related"]) {
+        known += i32::from(common::exists(&db, "main", table)?);
+    }
+    if known == 0 {
+        return fail(Code::OtherSchema, "tables");
+    }
+    let path = staging.file(LEARNING);
+    let path = if path.is_file() { Some(text(&path)?) } else { None };
+    if let Some(path) = path {
+        let mut model = Connection::open(path, false)?;
+        model.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
+        if inspect(&mut model)? < common::NGRAM_SCHEMA {
+            return fail(Code::OtherSchema, "learning");
+        }
+    }
+    Ok(Learned::read(&db, path)?)
+}
+
+/// Check the pages, the encoding, and the kinds of objects. SQL in a package must not run.
+fn check_file(db: &mut Connection) -> Result<()> {
     // SQL in the schema must not call functions with side effects.
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     if !intact(db)? {
@@ -714,11 +753,21 @@ fn inspect(db: &mut Connection) -> Result<i32> {
     }
     let other = db.number(
         c"SELECT count(*) FROM sqlite_master WHERE type NOT IN ('table','index') OR (sql LIKE 'CREATE VIRTUAL%'
-            AND NOT (name='emoji_fts' AND (sql LIKE '% USING fts4(%' OR sql LIKE '% USING fts5(%')))",
+            AND NOT (name='emoji_fts' AND (sql LIKE '% USING fts4%' OR sql LIKE '% USING fts5%')))",
     )?;
-    let utf8 = {
-        let mut stmt = db.query(c"PRAGMA encoding", &[])?;
-        stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?) == "UTF-8"
+    let mut stmt = db.query(c"PRAGMA encoding", &[])?;
+    if other != 0 || !stmt.next()? || String::from_utf16_lossy(&stmt.text(0)?) != "UTF-8" {
+        return fail(Code::OtherSchema, "tables");
+    }
+    Ok(())
+}
+
+/// Check that a restore accepts this database. Return the schema version. This changes no data.
+fn inspect(db: &mut Connection) -> Result<i32> {
+    let objects = match check_file(db) {
+        // A newer version can have other objects. Its number has priority.
+        Err(e) if e.code == Code::OtherSchema => Err(e),
+        result => Ok(result?),
     };
     let tables = db.number(
         c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('ngram','metadata')",
@@ -728,7 +777,8 @@ fn inspect(db: &mut Connection) -> Result<i32> {
     if version > common::NGRAM_SCHEMA && !common || common && common::ngram_schema(db)? > common::NGRAM_SCHEMA {
         return fail(Code::Newer, "database");
     }
-    if other != 0 || !utf8 || tables != 2 || version < 1 || common && !common::is_common(db)? {
+    objects?;
+    if tables != 2 || version < 1 || common && !common::is_common(db)? {
         return fail(Code::OtherSchema, "tables");
     }
     let columns = db
@@ -748,10 +798,15 @@ impl Prepared {
         let file = File::open(input)?;
         let input = files::identity(&file)?;
         let reader = Reader::open(file)?;
-        let manifest = Manifest::read(&reader)?;
+        let manifest = match Manifest::of_released_lime(&reader)? {
+            Some(manifest) => manifest,
+            None => Manifest::read(&reader)?,
+        };
+        let lime = manifest.product == package::LIME;
         let last = match manifest.schema.as_str() {
             SCHEMA => common::VERSION,
-            MODEL_SCHEMA => common::NGRAM_SCHEMA,
+            MODEL_SCHEMA if !lime => common::NGRAM_SCHEMA,
+            package::LIME_SCHEMA if lime => common::VERSION,
             _ => return fail(Code::OtherSchema, "schema"),
         };
         if manifest.schema_version > last || manifest.ngram_schema > common::NGRAM_SCHEMA {
@@ -765,6 +820,16 @@ impl Prepared {
                 check(&reader, file, &mut File::create_new(staging.file(PREPARED))?)?;
                 continue;
             }
+            let extra = match file.role.as_str() {
+                package::LEARNING if lime => Some(LEARNING.to_string()),
+                // SQLite needs the journal of an interrupted write next to the database.
+                package::JOURNAL if lime && file.size != 0 => Some(format!("{PREPARED}-journal")),
+                _ => None,
+            };
+            if let Some(name) = extra {
+                check(&reader, file, &mut File::create_new(staging.file(&name))?)?;
+                continue;
+            }
             // The role selects the live file. The path in the package has no effect.
             let known = profile.items.iter().position(|item| item.role == file.role);
             let Some(index) = known.filter(|_| file.size <= MAX_FILE) else {
@@ -776,13 +841,19 @@ impl Prepared {
             check(&reader, file, &mut File::create_new(&target)?)?;
             items.push((index, target));
         }
-        prepare_database(&staging.file(PREPARED), &manifest, &profile.seed)?;
+        let learned = if lime {
+            Some(prepare_lime(&staging, &manifest)?)
+        } else {
+            prepare_database(&staging.file(PREPARED), &manifest, &profile.seed)?;
+            None
+        };
         step("restore-prepared");
         Ok(Self {
             profile,
             staging,
             items,
             ignored,
+            learned,
             input,
             manifest,
         })
@@ -853,6 +924,9 @@ impl Prepared {
         };
         step("safety-written");
         match &seized {
+            None if self.learned.is_some() => self.merge_database(report)?,
+            // The damaged database has no learning that a merge can keep. A DIME backup can replace it.
+            Some(_) if self.learned.is_some() => return fail(Code::LiveDatabase, "live database"),
             None => self.restore_database(profile.live())?,
             Some(files) => {
                 let moved = files.move_away(&self.staging)?;
@@ -865,7 +939,7 @@ impl Prepared {
             }
         }
         drop(seized);
-        report(Part::Database, Status::Done, DATABASE, "");
+        report(Part::Database, Status::Done, &self.manifest.database, "");
         step("database-restored");
         let mut complete = true;
         // An error in one file does not cancel the others.
@@ -901,6 +975,78 @@ impl Prepared {
         }
         if complete {
             self.delete_old_safety(safety.as_deref());
+        }
+        Ok(())
+    }
+
+    /// Merge a LIME package into the live database in one transaction. The generation stays, because the
+    /// learning of an open composition stays correct.
+    fn merge_database(&self, report: Report) -> Result<()> {
+        let (profile, Some(learned)) = (&self.profile, &self.learned) else {
+            return Ok(());
+        };
+        let live = match profile.live() {
+            Some(live) => live,
+            None => {
+                model::initialize(&profile.database, &profile.seed)?;
+                &profile.database
+            }
+        };
+        let end = Instant::now() + BUSY_WAIT;
+        let busy = |e: &i32| matches!(e & 255, 5 | 6) && Instant::now() < end;
+        loop {
+            match common::upgrade_private(text(live)?, text(&profile.seed)?) {
+                Err(e) if busy(&e) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) if matches!(e & 255, 5 | 6 | 13) => return Err(e.into()),
+                Err(_) => return fail(Code::Upgrade, "live database"),
+                Ok(_) => break,
+            }
+        }
+        let mut db = Connection::open(text(live)?, false)?;
+        db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
+        // Applications can read until the commit.
+        db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
+        #[cfg(test)]
+        tests::limit(&db);
+        merge::attach(&db, "pack", text(&self.staging.file(PREPARED))?)?;
+        if let Some(path) = &learned.model {
+            merge::attach(&db, "model", path)?;
+        }
+        let lines = loop {
+            let mut lines = Vec::new();
+            let result = db.write(|db| {
+                if learned.model.is_some() {
+                    merge::merge_model(db, "model")?;
+                }
+                if let Some(rows) = &learned.rows {
+                    rows.write(db)?;
+                }
+                step("learning-merged");
+                // DIME has no supplied file of `scj`.
+                lines = merge::merge_tables(db, Target::Dime, false)?;
+                step("tables-merged");
+                Ok(())
+            });
+            match result {
+                Err(e) if busy(&e) => std::thread::sleep(Duration::from_millis(5)),
+                result => break result.map(|_| lines)?,
+            }
+        };
+        let counts = learned.rows.as_ref().map(|rows| rows.counts()).unwrap_or_default();
+        let detail = format!(
+            "phrases={} pairs={} characters={} long={} signs={}",
+            counts.phrases, counts.pairs, counts.characters, counts.long, counts.signs
+        );
+        report(Part::Rows, Status::Done, "ngram", &detail);
+        for (table, outcome, detail) in &lines {
+            let (status, word) = match outcome {
+                Outcome::Added => (Status::Done, "added"),
+                Outcome::Merged => (Status::Done, "merged"),
+                Outcome::Kept => (Status::Kept, ""),
+                Outcome::Missing => (Status::Absent, ""),
+            };
+            report(Part::Rows, status, table, format!("{word} {detail}").trim());
         }
         Ok(())
     }

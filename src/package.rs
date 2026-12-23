@@ -16,6 +16,10 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 pub const FORMAT: u64 = 2;
 pub const KIND: &str = "full-backup";
 pub const MANIFEST: &str = "manifest.json";
+/// The product name in a package of LIME.
+pub const LIME: &str = "LIME";
+/// The schema name for a database of released LIME. The version in the database is the only one.
+pub const LIME_SCHEMA: &str = "lime";
 /// Stay below 2^32, because the package has no ZIP64 data.
 pub const MAX_TOTAL: u64 = 2 << 30;
 pub const MAX_FILES: usize = 256;
@@ -174,6 +178,14 @@ fn safe(name: &str) -> bool {
             .all(|part| !part.is_empty() && !part.ends_with(['.', ' ']) && !part.starts_with(' '))
 }
 
+/// Old LIME versions wrote these names with a slash in front. Each other name of this form is unsafe.
+fn plain(name: &str) -> &str {
+    match name.strip_prefix('/') {
+        Some(rest) if matches!(rest, "databases/lime.db" | "databases/lime.db-journal" | "shared_prefs.bak") => rest,
+        _ => name,
+    }
+}
+
 pub struct Entry {
     pub name: String,
     pub size: u64,
@@ -252,9 +264,10 @@ impl Reader {
             data.long()?;
             let mode = data.long()? >> 16;
             let local = u64::from(data.long()?);
-            let Ok(name) = std::str::from_utf8(data.take(name.into())?) else {
+            let Ok(stored) = std::str::from_utf8(data.take(name.into())?) else {
                 return fail(Code::Unsafe, "name");
             };
+            let name = plain(stored);
             data.take(usize::from(extra) + usize::from(comment))?;
             // Unix systems store the type of the file. Permit a normal file only.
             let link = system == 3 && !matches!(mode & 0xf000, 0 | 0x8000);
@@ -268,7 +281,7 @@ impl Reader {
             if total > MAX_TOTAL {
                 return fail(Code::TooLarge, name);
             }
-            entries.push((local, name.to_string(), method, crc, packed, size));
+            entries.push((local, name.to_string(), stored.to_string(), method, crc, packed, size));
         }
         if !data.0.is_empty() {
             return fail(Code::Damaged, "ZIP directory");
@@ -277,7 +290,7 @@ impl Reader {
         entries.sort();
         let mut free = 0;
         let mut result = Vec::new();
-        for (local, name, method, crc, packed, size) in entries {
+        for (local, name, stored, method, crc, packed, size) in entries {
             let mut head = [0; 30];
             file.seek(SeekFrom::Start(local))?;
             if local < free || local + 30 > offset {
@@ -294,7 +307,7 @@ impl Reader {
             file.read_exact(&mut found)?;
             let start = local + 30 + u64::from(length) + u64::from(extra);
             free = start + packed;
-            if signature != LOCAL || !same || found != name.as_bytes() || free > offset {
+            if signature != LOCAL || !same || found != stored.as_bytes() || free > offset {
                 return fail(Code::Damaged, &name);
             }
             result.push(Entry {
@@ -370,7 +383,53 @@ pub struct Manifest {
     pub files: Vec<Item>,
 }
 
+/// The role of the learning file in a LIME package.
+pub const LEARNING: &str = "learning";
+/// The role of the rollback journal in a package of released LIME.
+pub const JOURNAL: &str = "database-journal";
+
 impl Manifest {
+    /// Describe a package of released LIME, which has no manifest. Return None for another file.
+    pub fn of_released_lime(package: &Reader) -> Result<Option<Self>> {
+        let find = |name: &str| package.entries.iter().find(|e| e.name.rsplit('/').next() == Some(name));
+        if package.entries.iter().any(|e| e.name == MANIFEST) {
+            return Ok(None);
+        }
+        let (Some(database), journal) = (find("lime.db"), find("lime.db-journal")) else {
+            return Ok(None);
+        };
+        let mut files = Vec::new();
+        for entry in &package.entries {
+            let role = if std::ptr::eq(entry, database) {
+                "database"
+            } else if journal.is_some_and(|j| std::ptr::eq(entry, j)) {
+                JOURNAL
+            } else {
+                &entry.name
+            };
+            files.push(Item {
+                path: entry.name.clone(),
+                role: role.to_string(),
+                size: entry.size,
+                sha256: package.extract(entry, &mut io::sink())?,
+            });
+        }
+        Ok(Some(Self {
+            product: LIME.to_string(),
+            platform: String::new(),
+            version: String::new(),
+            created: String::new(),
+            database: database.name.clone(),
+            schema: LIME_SCHEMA.to_string(),
+            schema_version: 0,
+            ngram_schema: 0,
+            model: false,
+            converter: String::new(),
+            tables: Vec::new(),
+            files,
+        }))
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let files: Vec<_> = self
             .files

@@ -6,6 +6,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::process::{Child, Command, Stdio};
 
 mod common_database;
+mod lime_package;
 mod regression;
 mod safety;
 
@@ -64,7 +65,7 @@ fn database(path: &Path, version: i32, words: &[(&str, i32)]) {
     let mut db = Connection::create(path.to_str().unwrap()).unwrap();
     db.execute(c"CREATE TABLE ngram(context TEXT NOT NULL,word TEXT NOT NULL,basescore REAL,userscore INTEGER NOT NULL DEFAULT 0,customorder INTEGER,PRIMARY KEY(context,word)) WITHOUT ROWID", &[]).unwrap();
     db.execute(c"CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)", &[]).unwrap();
-    db.execute(c"CREATE TABLE dayi(_id INTEGER primary key autoincrement,code text,word text)", &[]).unwrap();
+    db.execute(c"CREATE TABLE dayi(_id INTEGER primary key autoincrement,code text,code3r text,word text,related text,score integer,basescore integer)", &[]).unwrap();
     db.execute(c"INSERT INTO dayi(code,word) VALUES('a','日'),('b','月')", &[]).unwrap();
     let version = version.to_string();
     db.execute(c"INSERT INTO metadata VALUES('model',?)", &[&wide(&version)]).unwrap();

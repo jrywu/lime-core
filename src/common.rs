@@ -58,6 +58,20 @@ fn number(db: &Connection, sql: &CStr) -> Result<i32> {
     }
 }
 
+/// The number of supplied rows in `related`. They are the first rows of the table. Released LIME has no
+/// such value. A LIME version with new rows writes it into `lime_core`.
+#[cfg(feature = "backup")]
+pub(crate) fn related_rows(db: &Connection, schema: &str) -> Result<Option<i32>> {
+    for table in ["metadata", "lime_core"] {
+        let sql = format!("SELECT CAST(value AS INTEGER) FROM {schema}.{table} WHERE key='related_rows'");
+        match count(db, &sql) {
+            Err(1) => {} // The table or the row does not exist.
+            result => return result.map(Some),
+        }
+    }
+    Ok(None)
+}
+
 /// The version of the model tables, or 0 for a database without this value.
 pub fn ngram_schema(db: &Connection) -> Result<i32> {
     number(db, c"SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='ngram_schema'")
@@ -105,22 +119,22 @@ fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Resu
     Ok(())
 }
 
-pub(crate) fn exists(db: &Connection, table: &str) -> Result<bool> {
-    let sql = format!("SELECT count(*) FROM main.sqlite_master WHERE type='table' AND name='{table}'");
+pub(crate) fn exists(db: &Connection, schema: &str, table: &str) -> Result<bool> {
+    let sql = format!("SELECT count(*) FROM {schema}.sqlite_master WHERE type='table' AND name='{table}'");
     Ok(count(db, &sql)? != 0)
 }
 
 /// The table exists and has a row.
 #[cfg(feature = "backup")]
-pub(crate) fn filled(db: &Connection, table: &str) -> Result<bool> {
-    Ok(exists(db, table)? && count(db, &format!("SELECT EXISTS(SELECT 1 FROM main.[{table}])"))? != 0)
+pub(crate) fn filled(db: &Connection, schema: &str, table: &str) -> Result<bool> {
+    Ok(exists(db, schema, table)? && count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.[{table}])"))? != 0)
 }
 
 /// The columns of this list that the table has. A missing table has none.
 #[cfg(feature = "backup")]
-pub(crate) fn columns<'a>(db: &Connection, table: &str, wanted: &[&'a str]) -> Result<Vec<&'a str>> {
+pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[&'a str]) -> Result<Vec<&'a str>> {
     let mut found = Vec::new();
-    let sql = CString::new(format!("SELECT lower(name) FROM pragma_table_info('{table}','main')")).map_err(|_| 1)?;
+    let sql = CString::new(format!("SELECT lower(name) FROM pragma_table_info('{table}','{schema}')")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
     while stmt.next()? {
         found.push(String::from_utf16_lossy(&stmt.text(0)?));
@@ -184,10 +198,11 @@ fn change(db: &mut Connection) -> Result<()> {
         _ => return Err(1), // a LIME database without a model, or an unknown database
     }
     step("model");
+    db.execute(c"CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)", &[])?;
     let mut new = Vec::new();
     for table in TABLES.into_iter().chain(["related", "keyboard"]) {
         // The Dayi table comes from the Windows file of the user only.
-        if table != "dayi" && !exists(db, table)? {
+        if table != "dayi" && !exists(db, "main", table)? {
             new.push(table);
         }
     }
@@ -199,6 +214,9 @@ fn change(db: &mut Connection) -> Result<()> {
                 _ => ROWS,
             };
             run(db, &format!("INSERT INTO main.[{table}]({columns}) SELECT {columns} FROM seed.[{table}] ORDER BY _id"))?;
+            if table == "related" {
+                db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) SELECT key,value FROM seed.metadata WHERE key='related_rows'", &[])?;
+            }
             if columns == ROWS {
                 run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
                 run(db, &format!("INSERT INTO main.im({INFO}) SELECT {INFO} FROM seed.im WHERE code='{table}' ORDER BY _id"))?;
@@ -206,7 +224,6 @@ fn change(db: &mut Connection) -> Result<()> {
         }
         Ok(())
     })?;
-    db.execute(c"CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)", &[])?;
     db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_schema','3')", &[])?;
     step("schema");
     db.number(c"SELECT count(*) FROM (SELECT context,word,basescore,userscore,customorder FROM main.ngram LIMIT 1)")?;

@@ -7,7 +7,11 @@ namespace LimeStore
 {
 struct Restore;
 
-enum class Part { Database, Table, Settings, Safety, Package };
+enum class Part
+{
+    Database, Table, Settings, Safety, Package,
+    Rows       // After a restore of a LIME backup: a table in the database, or "ngram" for the learning.
+};
 enum class Status
 {
     Done,
@@ -46,10 +50,11 @@ extern "C" {
 Code lime_backup_create(const Profile*, Text output, Report, void* context);
 // Check a package and list its content. The live data does not change. Returns null after an error.
 Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Code* code);
-// Write a new safety backup and restore. After an error, the live database has its old data. If the
-// result is Code::Ok, the report contains the result for each table and each settings file. The name
-// of the safety backup is the path of the new file. The detail "damaged" means that a restore refuses
-// it. Only a restore without a failed file deletes old safety backups.
+// Write a new safety backup and restore. A DIME backup replaces the database. A LIME backup is merged into
+// it, and each table has a line with Part::Rows. The detail "unused" means that DIME only keeps the table.
+// After an error, the live database has its old data. If the result is Code::Ok, the report contains the
+// result for each table and each settings file. The name of the safety backup is the path of the new
+// file. The detail "damaged" means that a restore refuses it. Only a restore without a failed file deletes old safety backups.
 Code lime_restore_apply(Restore*, Report, void* context);
 void lime_restore_close(Restore*);
 }

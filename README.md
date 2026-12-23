@@ -24,6 +24,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
+| [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
 
@@ -72,6 +73,19 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 `lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. The manifest has format 2. A restore also reads format 1 with `databases/dime.db`.
 
 `lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
+
+**A LIME backup is merged.** A restore also accepts the backup of released LIME, which has no manifest, and the LIME format with `databases/learning.sqlite`. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
+
+- Learned phrases and pairs of old LIME tables become rows of `ngram`. The largest score of a phrase counts.
+- An empty table gets the table of the package with its `im` rows. A filled table keeps its rows and takes the larger scores and the rows of the user.
+- The Dayi table of LIME becomes `lime_dayi`. DIME does not use it, but each DIME backup contains it.
+- `scj` stays if both products have it, because DIME does not have the supplied file for the comparison.
+- Settings of LIME have no effect.
+- A second restore of the same package changes nothing.
+
+The report has a line with `Part::Rows` for each table. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
+
+`merge_into_lime` and `convert` do the work for the two files of LIME. No C function exports them yet.
 
 Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
 
