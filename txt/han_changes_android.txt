@@ -1,13 +1,14 @@
 ﻿# The characters whose conversion changes in LIME for Android with the new 繁簡 table. The owner accepted both lists on
 # 2026-12-24. src/han/tests.rs reads this file. Each pair has the character and its new result. Two equal characters mean
 # that the character does not change now. For 繁 to 簡, the list is also correct for DIME.
+# Version 0.6.1 took 23 characters out of the first list, because they have the result of the old table again. It also
+# changed the result of 讌 and 艸. In the second list, it took out 凄, and it added the seven characters of the last line.
+# src/han/corrections.txt has the reasons.
 
 [繁 to 簡]
-衹衹 纔才 郃郃 攷攷 檔档 炤炤 傚傚 糢糢 伕伕 揹揹 訢䜣 闇暗 俬私 瘉瘉 阯阯 迺迺 瀋沈 拚拼 珮珮 餬糊
-煖煖 搧扇 讌䜩 琍琍 醣糖 祐祐 鵰雕 琱雕 婬婬 薰薰 剎刹 疊叠 捱挨 泝溯 吶呐 殭僵 踰逾 扞捍 槃槃 篠筿
-頫頫 矽矽 郤郤 甦甦 朮术 颺飏 骯肮 艸艸 傌㐷 儸㑩 勦勦 煇煇 磐磐 甯甯 睪睾 玆玆 爿爿 糸糸 彊彊 蔘参
-搵揾 迆迆 啣啣 啗啗 弒弑 槤梿 凈净 佘佘 痾疴 冑胄 扡扡 薴苧 遶绕 喎㖞 奼姹 醯醯 襬摆 涗涚 穭穞 偑㐽
-鎌镰 嘓啯 潚㴋 濔濔 椲㭏 螘螘 縳䌸 嬾嬾 玨玨 鉲鉲 儅儅 酇酂 哢哢 羢羢
+纔才 郃郃 檔档 炤炤 訢䜣 闇暗 俬私 阯阯 迺迺 瀋沈 拚拼 珮珮 餬糊 搧扇 讌宴 琍琍 醣糖 祐祐 鵰雕 琱雕 薰薰 剎刹 疊叠 捱挨 泝溯
+吶呐 殭僵 踰逾 槃槃 頫頫 矽矽 郤郤 朮术 颺飏 骯肮 艸草 傌㐷 儸㑩 煇煇 磐磐 甯甯 睪睾 爿爿 糸糸 蔘参 搵揾 弒弑 槤梿 凈净 佘佘
+痾疴 冑胄 扡扡 薴苧 遶绕 喎㖞 奼姹 醯醯 襬摆 涗涚 偑㐽 鎌镰 嘓啯 潚㴋 濔濔 椲㭏 縳䌸 鉲鉲 儅儅 酇酂 哢哢
 
 [簡 to 繁]
 个個 出出 只只 家家 台台 发發 面面 系系 回回 球球 别別 管管 表表 合合 考考 并並 向向 强強 参參 修修
@@ -17,9 +18,10 @@
 宁寧 托托 奶奶 佩佩 冬冬 溪溪 旋旋 毁毀 耀耀 审審 藤藤 旗旗 尝嘗 污污 炮炮 酸酸 谷谷 咱咱 径徑 弦弦
 蒙蒙 鉴鑑 暖暖 症症 挡擋 叹嘆 抵抵 迹跡 扣扣 吊吊 凌凌 梁梁 夹夾 弥彌 喂喂 炉爐 燕燕 溜溜 璃璃 搜搜
 坛壇 坑坑 昆昆 泛泛 彷彷 仿仿 佑佑 御御 卜卜 札札 澄澄 汇匯 戚戚 刮刮 雕雕 炼煉 殷殷 扎扎 驳駁 淫淫
-奸奸 凄悽 岩岩 熏燻 唇唇 吁籲 伞傘 沾沾 迭迭 栗栗 挽挽 噪噪 艳艷 璇璇 妆妝 狸狸 焰焰 姜姜 堤堤 拐拐
+奸奸 岩岩 熏燻 唇唇 吁籲 伞傘 沾沾 迭迭 栗栗 挽挽 噪噪 艳艷 璇璇 妆妝 狸狸 焰焰 姜姜 堤堤 拐拐
 窥窺 敛斂 菱菱 筱筱 芸芸 哄哄 饥飢 捣搗 眺眺 俯俯 锤錘 仑侖 硅硅 郄郄 蔑蔑 焊焊 绒絨 卤滷 恤恤 袅嫋
 冢冢 咽咽 榨榨 艹艹 墉墉 漓漓 剿剿 磷磷 侄侄 庵庵 攒攢 琅琅 捻捻 捆捆 蓑蓑 丬丬 浚浚 瓮甕 纟糹 腭顎
 棹棹 绁紲 愍愍 刨刨 沓沓 鳌鰲 迤迤 啖啖 橹櫓 蜷蜷 鬃鬃 畲畲 扦扦 襁襁 谥諡 酰酰 冱冱 勖勖 绦絛 沵沵
 鹇鷳 吣吣 珏珏 锎鐦 咔咔 咴咴 垆壚 垧垧 埯埯 屃屓 岙岙 岽崬 嵛嵛 幞幞 桊桊 棰棰 煅煅 疬癧 瘘瘻 癯癯
 箬箬 舄舄 莜莜 镅鎇 镎鎿 鞴鞴 鹍鵾 鹚鷀 鼗鼗 齄齄
+占占 凶凶 伙伙 岳岳 虱虱 哗嘩 祢祢

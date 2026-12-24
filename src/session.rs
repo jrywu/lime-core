@@ -243,20 +243,21 @@ impl State {
         self.reset_graph = 1;
         true
     }
+    /// The size of the first phrase, if the host can send it alone. The insertion point keeps its place in the text.
+    /// With NONE, nothing changes. include/session.h tells the host what to do then.
     fn release(&mut self, units: &[Cell], segment: usize) -> usize {
         let count = if segment == 0 {
             units.iter().position(|u| u.end != 0).map_or(1, |i| i + 1)
         } else {
             segment
         };
-        if count >= units.len() {
+        // The number of units before the insertion point. Only the two-key mode has a place before the first unit, so only
+        // this mode can send a phrase that ends at the insertion point.
+        let place = self.cursor.wrapping_add(1);
+        if count >= units.len() || place < count + usize::from(self.front == 0) {
             return NONE;
         }
-        self.cursor = if self.front != 0 && self.cursor.wrapping_add(1) <= count {
-            NONE
-        } else {
-            self.cursor.saturating_sub(count)
-        };
+        self.cursor = self.cursor.wrapping_sub(count);
         self.anchor = NONE;
         self.reset_graph = 1;
         self.clear_menu = 1;
@@ -397,6 +398,8 @@ extern "C" fn lime_session_finish(pending: &mut u64, id: u64, accepted: i32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The largest buffer, as in include/session.h. The library itself has no limit.
+    const MAXIMUM: usize = 64;
     /// Edit a text of `count` units. The result is the return value and the new cursor.
     fn edit(front: i32, cursor: usize, cells: &mut [Cell], op: u32, arg: usize) -> (usize, usize) {
         let mut request = Request {
@@ -497,9 +500,100 @@ mod tests {
     fn the_first_part_leaves_the_cursor_in_place() {
         let c = &mut cells(4);
         assert_eq!(edit(1, 3, c, 6, 2), (2, 1));
-        assert_eq!(edit(1, 1, c, 6, 2), (2, NONE));
-        assert_eq!(edit(1, NONE, c, 6, 2), (2, NONE));
-        assert_eq!(edit(0, 1, c, 6, 2), (2, 0));
+        assert_eq!(edit(1, 1, c, 6, 2), (2, NONE)); // The new first place is before the first unit.
+        assert_eq!(edit(0, 3, c, 6, 2), (2, 1));
+        assert_eq!(edit(0, 2, c, 6, 2), (2, 0));
+        // The first phrase stays with a cursor inside it, and 智慧選字 has no place before the first unit.
+        assert_eq!(edit(1, 0, c, 6, 2), (NONE, 0));
+        assert_eq!(edit(1, NONE, c, 6, 2), (NONE, NONE));
+        assert_eq!(edit(0, 1, c, 6, 2), (NONE, 1));
+        assert_eq!(edit(0, 0, c, 6, 2), (NONE, 0));
+        assert_eq!(edit(0, 0, c, 6, 1), (NONE, 0));
+        // Without a size, the first phrase ends at the first unit with the mark. The complete text is no first part.
+        c[0].end = 0;
+        assert_eq!(edit(0, 1, c, 6, 0), (NONE, 1));
+        assert_eq!(edit(0, 2, c, 6, 0), (2, 0));
+        assert_eq!(edit(0, 3, c, 6, 4), (NONE, 3));
+    }
+
+    /// A host as include/session.h describes it, with the text of the document around the buffer. A number is a unit.
+    struct Host {
+        front: i32,
+        accepts: bool,
+        before: Vec<usize>,
+        units: Vec<usize>,
+        after: Vec<usize>,
+        cursor: usize,
+    }
+    impl Host {
+        /// Type a unit. `first` is the size of the first phrase.
+        fn insert(&mut self, unit: usize, limit: usize, first: usize) {
+            let c = &mut cells(self.units.len());
+            if self.units.len() >= limit {
+                let (count, cursor) = edit(self.front, self.cursor, c, 6, first);
+                if count != NONE && self.accepts {
+                    self.before.extend(self.units.drain(..count));
+                    c.truncate(self.units.len());
+                    self.cursor = cursor;
+                }
+            }
+            let (place, cursor) = edit(self.front, self.cursor, c, 1, 0);
+            self.units.insert(place, unit);
+            self.cursor = cursor;
+            // The buffer had the largest size, so the complete text goes out after the insertion.
+            if self.units.len() > MAXIMUM {
+                let rest = self.units.split_off(cursor + 1);
+                self.before.append(&mut self.units);
+                self.after.splice(..0, rest);
+                self.cursor = if self.front == 0 { 0 } else { NONE };
+            }
+        }
+        fn document(&self) -> Vec<usize> {
+            [&self.before[..], &self.units, &self.after].concat()
+        }
+    }
+
+    #[test]
+    fn a_refused_first_part_changes_nothing() {
+        let c = &mut cells(4);
+        let mut request = Request {
+            state: State { cursor: 1, anchor: 2, phonetic: 0, reset_graph: 0, clear_menu: 0, front: 0 },
+            cells: c.as_mut_ptr(),
+            count: 4,
+            menu: std::ptr::null(),
+            menu_count: 0,
+        };
+        assert_eq!(unsafe { lime_session_edit(&mut request, 6, 2) }, NONE);
+        let state = &request.state;
+        assert_eq!((state.cursor, state.anchor, state.reset_graph, state.clear_menu), (1, 2, 0, 0));
+    }
+
+    #[test]
+    fn a_full_buffer_gets_the_unit_at_the_cursor() {
+        assert!(include_str!("../include/session.h").contains(&format!("MaximumUnits = {MAXIMUM};")));
+        for (front, accepts, size) in [0, 1].into_iter().flat_map(|front| {
+            [(front, true, 8), (front, false, 8), (front, true, MAXIMUM), (front, false, MAXIMUM)]
+        }) {
+            // In 智慧選字, the cursor is always after a unit. In the two-key mode, it can be before the first unit.
+            for place in usize::from(front == 0)..=size {
+                for first in 1..=size {
+                    let mut host = Host {
+                        front,
+                        accepts,
+                        before: vec![],
+                        units: (0..size).collect(),
+                        after: vec![],
+                        cursor: place.wrapping_sub(1),
+                    };
+                    let mut wanted = host.units.clone();
+                    for i in 0..3 {
+                        host.insert(size + i, 8, first);
+                        wanted.insert(place + i, size + i);
+                        assert_eq!(host.document(), wanted, "{front} {accepts} {size}, place {place}, first phrase {first}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
