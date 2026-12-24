@@ -94,10 +94,32 @@ fn next_words_come_first_after_a_selected_word() {
     // The result of the longest end comes first. 國 as a completion of 中華民 has no row.
     assert_eq!(texts(&mut db, "中華", 0, &[]), ["民國", "電信", "人", "山"]);
     assert_eq!(texts(&mut db, "中華", 1, &[]), ["民國", "電信", "人", "山"]);
-    assert_eq!(texts(&mut db, "中華", 2, &[]), ["電信", "民國", "人", "山"]);
-    // Only the end that is equal to the commit is a selected word.
-    assert_eq!(texts(&mut db, "大中華", 3, &[]), ["民國", "電信", "人", "山"]);
-    assert_eq!(texts(&mut db, "大中華", 2, &[]), ["電信", "民國", "人", "山"]);
+    // 華 is a part of the selected word. So 華人 comes last.
+    assert_eq!(texts(&mut db, "中華", 2, &[]), ["電信", "民國", "山", "人"]);
+    assert_eq!(texts(&mut db, "大中華", 3, &[]), ["電信", "民國", "山", "人"]);
+    assert_eq!(texts(&mut db, "大中華", 2, &[]), ["電信", "民國", "山", "人"]);
+}
+
+/// The user chose 天氣, 天下, and 天空 before. After the word 今天, they come after all other results.
+#[test]
+fn a_learned_completion_inside_the_selected_word_comes_last() {
+    let mut db = Memory::default();
+    for (context, word, base, uses, order) in [
+        ("", "今天", -3.0, 9, 0), ("今天", "下午", -1.0, 0, 0), ("今天", "是", -1.5, 0, 0), ("", "今天下", -5.0, 1, 0),
+        ("", "天", -3.0, 0, 0), ("", "天氣", -3.5, 3, 0), ("", "天下", -3.6, 2, 0), ("", "天空", -3.4, 0, 0), ("", "天台", -100.0, 0, -1),
+        ("天", "氣", -1.0, 0, 0), ("天", "的", -0.5, 0, 0), ("天", "後", -2.0, 4, 0),
+    ] {
+        db.row(context, word, base, uses, order);
+    }
+    // 下 completes the selected word itself, so its use counts. 氣 is also a next word of 天 in the model. The use of 天氣 stays in its
+    // kind and gives it no better place.
+    let wanted = [
+        ("下", 2, LEARNED | COMPLETION), ("後", 1, LEARNED | FOLLOWING), ("下午", 2, FOLLOWING), ("是", 2, FOLLOWING),
+        ("的", 1, FOLLOWING), ("氣", 1, LEARNED | COMPLETION | FOLLOWING), ("台", 1, OWN | COMPLETION), ("空", 1, COMPLETION),
+    ];
+    assert_eq!(list(&mut db, "今天", 2, &[]), wanted.map(|(text, before, kind)| (text.to_string(), before, kind)));
+    // Single characters: nobody knows the word, so the learned results come first.
+    assert_eq!(texts(&mut db, "今天", 1, &[])[..5], ["下", "後", "氣", "台", "下午"]);
 }
 
 #[test]
@@ -151,7 +173,7 @@ fn a_longer_end_comes_first_in_each_group() {
     // The model has 電信 after 中華, but the user used it after 華. The best place counts.
     let wanted = [
         ("隊", 2, LEARNED | FOLLOWING), ("航", 1, LEARNED | FOLLOWING), ("僑", 1, LEARNED | FOLLOWING),
-        ("電信", 1, LEARNED | FOLLOWING), ("民國", 2, COMPLETION | FOLLOWING), ("人", 1, COMPLETION), ("山", 1, FOLLOWING),
+        ("電信", 1, LEARNED | FOLLOWING), ("民國", 2, COMPLETION | FOLLOWING), ("山", 1, FOLLOWING), ("人", 1, COMPLETION),
     ];
     assert_eq!(found, wanted);
 }
@@ -214,8 +236,9 @@ fn simple(db: &Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String> {
             let following = known(&end, &word);
             let place = pairs.iter().position(|one| one.before == before && narrow(&one.word) == word);
             let uses = [completion.map(|e| e.uses), following.map(|e| e.uses), pairs.iter().filter(|one| one.before == before && narrow(&one.word) == word).map(|one| one.uses).max()];
-            let uses = uses.into_iter().flatten().max().unwrap_or(0);
-            let order = completion.map_or(0, |e| e.order);
+            let next = uses[1..].iter().flatten().max().copied();
+            let mut uses = uses.into_iter().flatten().max().unwrap_or(0);
+            let mut order = completion.map_or(0, |e| e.order);
             let score = |e: Option<Entry>| e.filter(|e| e.base > -100.0);
             if uses == 0 && order == 0 && place.is_none() && score(completion).is_none() && score(following).is_none() {
                 continue;
@@ -224,7 +247,13 @@ fn simple(db: &Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String> {
             let b = score(following).map_or(0.0, |e| p(e) * whole / family);
             let base = |e: Option<Entry>| e.map_or(-100.0, |e| e.base);
             let (mut value, mut best) = (a.max(b), base(completion).max(base(following)));
-            let (group, step, number) = if uses > 0 {
+            let inside = last >= 2 && before < last;
+            // A next word is a row that has a score or a use, or a pair of the host.
+            let follows = place.is_some() || following.is_some_and(|e| e.base > -100.0 || e.uses > 0);
+            if inside && follows {
+                (uses, order) = (next.unwrap_or(0), 0);
+            }
+            let (mut group, step, number) = if uses > 0 {
                 (0, 0, -i64::from(uses))
             } else if let Some(place) = place {
                 (1, 0, place as i64)
@@ -232,7 +261,7 @@ fn simple(db: &Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String> {
                 (1, 1, i64::from(order))
             } else if order < 0 {
                 (1, 2, 0)
-            } else if last == before && last >= 2 {
+            } else if last >= before && last >= 2 {
                 if score(following).is_some() {
                     (value, best) = (b, base(following));
                 }
@@ -240,6 +269,9 @@ fn simple(db: &Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String> {
             } else {
                 (2, 0, 0)
             };
+            if inside && !follows {
+                group += 3;
+            }
             let removed = (1..=text.len().min(8)).any(|n| db.blocked.contains(&format!("{}{word}", text[text.len() - n..].iter().collect::<String>())));
             if !removed && !db.blocked.contains(&word) {
                 all.push((group, -(before as i32), step, number, -value, -best, word));

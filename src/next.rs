@@ -33,12 +33,25 @@ pub struct Next {
 struct Known {
     kind: i32,
     uses: i32,
+    /// The uses as a next word only
+    next_uses: i32,
     /// The place in the list of the host
     pair: Option<usize>,
     order: i32,
     /// The share of all words that start with this end, and the score in the model
     completion: Option<(f64, f64)>,
     following: Option<(f64, f64)>,
+}
+
+/// The committed word and one end of the text
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// The user committed exactly this end as a word.
+    Word,
+    /// The end starts inside the committed word.
+    Inside,
+    /// The end is longer, or the user committed one character.
+    Other,
 }
 
 /// The place of a result. The smallest one comes first.
@@ -54,21 +67,31 @@ impl Known {
     fn add(&mut self, kind: i32, entry: Entry) {
         self.kind |= kind;
         self.uses = self.uses.max(entry.uses);
+        if kind == FOLLOWING {
+            self.next_uses = self.next_uses.max(entry.uses);
+        }
         self.order = if self.order == 0 { entry.order } else { self.order };
     }
 
-    /// `after_word`: the user committed exactly this end as a word.
-    fn place(&self, after_word: bool) -> Place {
+    fn place(&self, part: Part) -> Place {
         let of = |part: Option<(f64, f64)>| part.unwrap_or((0.0, -100.0));
         let ((a, a_base), (b, b_base)) = (of(self.completion), of(self.following));
         let (value, base) = (a.max(b), a_base.max(b_base));
         let place = |group, step, number| Place { group, step, number, value, base };
-        match (self.uses, self.pair, self.order) {
-            (1.., ..) => place(0, 0, -i64::from(self.uses)),
+        // The user finished the word, so the last characters of it seldom start another word. Such a completion comes after all
+        // other results. A use of the completion gives the next word no better place.
+        let (uses, order, late) = match (part, self.kind & FOLLOWING != 0) {
+            (Part::Inside, true) => (self.next_uses, 0, 0),
+            (Part::Inside, false) => (self.uses, self.order, 3),
+            _ => (self.uses, self.order, 0),
+        };
+        let place = |group: u8, step, number| place(group + late, step, number);
+        match (uses, self.pair, order) {
+            (1.., ..) => place(0, 0, -i64::from(uses)),
             (_, Some(pair), _) => place(1, 0, pair as i64),
             (_, _, order @ 1..) => place(1, 1, i64::from(order)),
             (_, _, ..=-1) => place(1, 2, 0),
-            _ if !after_word => place(2, 0, 0),
+            _ if part == Part::Other => place(2, 0, 0),
             _ if self.following.is_some() => Place { value: b, base: b_base, ..place(2, 0, 0) },
             _ => place(2, 1, 0),
         }
@@ -139,8 +162,13 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
                 one.following = Some((whole / all * probability(entry), entry.base));
             }
         }
-        let after_word = last > 1 && last == before;
-        places.extend(known.into_iter().map(|(word, known)| (known.place(after_word), i, word, known.kind())));
+        let part = match last {
+            0 | 1 => Part::Other,
+            _ if before == last => Part::Word,
+            _ if before < last => Part::Inside,
+            _ => Part::Other,
+        };
+        places.extend(known.into_iter().map(|(word, known)| (known.place(part), i, word, known.kind())));
     }
     places.sort_by(|(a, i, a_word, _), (b, j, b_word, _)| {
         (a.group, i, a.step, a.number)

@@ -62,7 +62,7 @@ lime-core never opens the live `lime.db` of LIME, because another SQLite library
 
 **The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, the list is empty, and also the own pairs have no effect. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
 
-**Three groups.** The groups come in this order:
+**Three groups.** The groups come in this order. After a selected word, some completions come after all groups (see "After a word").
 
 | Group | Content | Order in the group |
 |---|---|---|
@@ -79,7 +79,15 @@ lime-core never opens the live `lime.db` of LIME, because another SQLite library
 
 The larger value comes first. So the list after 電 starts with completions, because 電 is seldom a complete word. The list after 的 starts with next words. The rule has no constant that somebody must tune.
 
-**After a word.** If the last commit has two or more characters, the user has selected a word. For the end of the text that is equal to this commit, the next words then come before the completions. The other ends of the text use the rule above. A host that does not know the last commit gives 0, and the rule above counts for all ends.
+**After a word.** If the last commit has two or more characters, the user has selected a word. The rule then depends on the end of the text:
+
+| End of the text | Example after the commit 今天 | Rule |
+|---|---|---|
+| Longer than the commit | 我今天 | The groups and the rule above |
+| Equal to the commit | 今天 | The same groups. In group 3, the next words come before the completions. |
+| Shorter than the commit | 天 | The next words stay in their groups. In group 3, only the value of the pair counts. The completions come after all other results, in the order of their groups. |
+
+The last row has a reason. The user finished the word 今天, so 天 seldom starts another word. Without this row, each word with 天 that the user used before, for example 天氣 and 天空, comes before the words after 今天. For the same reason, a use of 天氣 gives the next word 氣 no better place there. The kind of the result still shows the use. A host that does not know the last commit gives 0, and the rule above counts for all ends.
 
 **Equal values.** The order is then: the better score, and then the text. So the same input always gives the same list.
 
@@ -91,6 +99,16 @@ The larger value comes first. So the list after 電 starts with completions, bec
 | The user commits a word of two or more characters | Next words first. The rule above was in the second place. |
 | Text before the cursor, or only the last commit | The text was better in all three texts. After single characters, the difference was large. |
 | Shorter ends of the text after the longest one | They helped a little, and they did no damage. |
+
+These texts had no learning file. Another simulation had a user who already wrote 60,000 characters. It used three public texts of offices in Taiwan, with 806 to 932 commits of words in each. The table shows how often the next text of the author was in the first 5 results. Each cell has the three texts in the same order:
+
+| Learning | Completions of shorter ends in their groups | Completions of shorter ends last |
+|---|---|---|
+| None | 15.8 %, 11.0 %, 17.9 % | 16.4 %, 11.4 %, 19.3 % |
+| Words | 7.2 %, 6.5 %, 9.4 % | 14.1 %, 11.3 %, 19.3 % |
+| Words and pairs | 21.5 %, 16.3 %, 22.3 % | 22.3 %, 17.4 %, 23.4 % |
+
+The first 10 results were better in all nine cases too. The first result was equal or better in eight cases. In one case it was 0.1 percentage points lower.
 
 A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better than the rule.
 

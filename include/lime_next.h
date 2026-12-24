@@ -58,7 +58,8 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
  *   Chinese character. The size can be 0.
  *   Give the original text, before lime_han_convert or lime_han_convert_words changes it for the application.
  * - `last` is the number of characters (not bytes) of the last commit. After a word of two or more characters, the words that follow it come
- *   before the completions. 0: not known.
+ *   before the completions. The completions of only a part of this word come last, also if the user used them before.
+ *   0: not known.
  * - `pairs` are the pairs of LIME for the end of this text, at most 10,000. It can be null if `count` is 0.
  * - `limit` is 1 to 1,000. A list with a larger limit starts with the same results.
  * - No result makes a phrase that the user removed.
