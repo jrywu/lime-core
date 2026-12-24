@@ -4,8 +4,8 @@
 //! of the rows. During the work, the table is in `unfinished_tables`, and a program uses its own copy of the rows. Each
 //! part is one short transaction. After a stop, the next call continues.
 //!
-//! An earlier restore can have put `array` and `phonetic` of a LIME user into the database. Such a table does not have the
-//! version of a supplier. It gets the name `lime_array` or `lime_phonetic`, and no row changes.
+//! An earlier restore can have put the tables of a LIME user into the database. Such a table does not have the version of a
+//! supplier. It gets its second name from `KEPT_INPUT`, for example `lime_array`, and no row changes.
 use super::{PART, PAUSE, check_seed, step};
 use crate::common::{self, KEPT_INPUT, attach_read_only, run};
 use crate::sqlite::{Connection, Result};
@@ -105,7 +105,7 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
                 keep(db, table, kept_name(db, table)?.ok_or(5)?)?;
             }
             if common::exists(db, "main", table)? && !common::has_columns(db, table)? {
-                // An earlier version of this program copied `array_special` without its places from a package.
+                // An empty table of an earlier version of this program lacks a column, for example `position`.
                 run(db, &format!("DROP TABLE main.[{table}]"))?;
             }
             common::create_for(db, table, false)?;
@@ -130,7 +130,7 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
 fn keep(db: &Connection, table: &str, kept: &str) -> Result<()> {
     run(db, &format!("DROP TABLE IF EXISTS main.[{kept}]"))?;
     // SQLite does not rename an index with its table. The new table needs these names.
-    for index in ["code", "code3r"] {
+    for index in ["code", "code3r", "word"] {
         run(db, &format!("DROP INDEX IF EXISTS main.[{table}_idx_{index}]"))?;
     }
     run(db, &format!("ALTER TABLE main.[{table}] RENAME TO [{kept}]"))?;

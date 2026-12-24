@@ -373,10 +373,16 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     }
     tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
     for table in EXTRA {
-        if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
+        let kept = KEPT_INPUT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let (from, to) = match (target, kept) {
+            (Target::Dime, Some(kept)) => (table, kept),
+            (Target::Lime, Some(kept)) if exists(db, "pack", kept)? => (kept, table),
+            _ => (table, table),
+        };
+        if common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
             continue;
         }
-        if let Some(mut line) = merge_extra(db, table, dime)? {
+        if let Some(mut line) = merge_extra(db, table, from, to)? {
             line.unused = true;
             lines.push(line);
         }
@@ -763,36 +769,42 @@ fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
     )
 }
 
-/// Keep a table for a later version. All its rows stay, also rows without a word.
-fn merge_extra(db: &Connection, table: &str, dime: bool) -> Result<Option<Line>> {
-    if !filled(db, "pack", table)? {
+/// Keep a table for a later version. All its rows stay, also rows without a word. DIME keeps `table` under its second name.
+fn merge_extra(db: &Connection, table: &str, from: &str, to: &str) -> Result<Option<Line>> {
+    if !filled(db, "pack", from)? {
         return Ok(None);
     }
-    let old = !has(db, "pack", table, &["position"])?;
-    if !has(db, "pack", table, &["_id", "code", "word"])? || old && table != "array_special" {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    let old = !has(db, "pack", from, &["position"])?;
+    if !has(db, "pack", from, &["_id", "code", "word"])? || old && table != "array_special" {
+        return Ok(Some(Line::new(to, Outcome::Failed)));
     }
-    if !filled(db, "main", table)? && !common::has_columns(db, table)? {
-        run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
-        common::create_for(db, table, false)?;
-        common::create_for(db, table, true)?;
+    let complete = || has(db, "main", to, &["code", "position", "word"]);
+    if !filled(db, "main", to)? && !complete()? {
+        run(db, &format!("DROP TABLE IF EXISTS main.{to}"))?;
+        if to == table {
+            common::create_for(db, table, false)?;
+            common::create_for(db, table, true)?;
+        } else {
+            run(db, &format!("CREATE TABLE main.{to}(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)"))?;
+            run(db, &format!("CREATE INDEX IF NOT EXISTS main.{to}_idx_code ON {to}(code)"))?;
+        }
     }
     // The old form of `array_special` has no places. The order of its rows gives them.
-    let names = if old || !common::has_columns(db, table)? { "code,word" } else { "code,position,word" };
-    let mut line = Line::new(table, Outcome::Merged);
-    if filled(db, "main", table)? {
-        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{table} EXCEPT SELECT {names} FROM main.{table})");
+    let names = if old || !complete()? { "code,word" } else { "code,position,word" };
+    let mut line = Line::new(to, Outcome::Merged);
+    if filled(db, "main", to)? {
+        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{from} EXCEPT SELECT {names} FROM main.{to})");
         line.leave(count(db, &rows)?, "other-table");
     } else {
         line.outcome = Outcome::Added;
-        let place = if old { "(SELECT count(*) FROM pack.array_special AS b WHERE b.code IS a.code AND b._id<=a._id)" } else { "position" };
-        // Two rows with one place are an error in the package.
-        let sql = format!("INSERT OR IGNORE INTO main.{table}(code,position,word) SELECT code,{place},word FROM pack.{table} AS a ORDER BY _id");
+        let place = if old { format!("(SELECT count(*) FROM pack.{from} AS b WHERE b.code IS a.code AND b._id<=a._id)") } else { "position".into() };
+        // Two rows with one place are an error in the package. Only the table with the second name can keep both.
+        let sql = format!("INSERT OR IGNORE INTO main.{to}(code,position,word) SELECT code,{place},word FROM pack.{from} AS a ORDER BY _id");
         line.added = changed(db, &sql)?;
-        line.leave(count(db, &format!("SELECT count(*) FROM pack.{table}"))? - line.added, "not-usable");
+        line.leave(count(db, &format!("SELECT count(*) FROM pack.{from}"))? - line.added, "not-usable");
         // LIME shows each code of `im` as an input method.
-        if dime {
-            add_info(db, table, table)?;
+        if to != table {
+            add_info(db, from, to)?;
         }
     }
     Ok(Some(line))

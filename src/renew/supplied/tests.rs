@@ -207,6 +207,32 @@ fn the_tables_of_a_lime_user_stay_under_another_name() {
     assert_eq!(rows(&db, "SELECT word FROM array"), ["一"]);
 }
 
+/// The tables of the desktop programs have the same names, and a package can have rows of its user there.
+#[test]
+fn the_special_codes_of_a_package_stay_under_another_name() {
+    let files = Files::new();
+    let db = open_file(&files.live);
+    for (table, index) in [("array_shortcode", false), ("array_special", false), ("array_shortcode", true), ("array_special", true)] {
+        common::create_for(&db, table, index).unwrap();
+    }
+    for sql in [
+        "INSERT INTO array_shortcode(code,position,word) VALUES('x',2,'他'),('x',5,'她')",
+        "INSERT INTO array_special(code,position,word) VALUES('y',1,'它')",
+        "INSERT INTO im(code,title,desc) VALUES('array_shortcode','version','2020')",
+    ] {
+        run(&db, sql).unwrap();
+    }
+    assert_eq!(files.renew(), Ok(true));
+    files.check();
+    assert_eq!(rows(&db, "SELECT code,position,word FROM lime_array_shortcode"), ["x|2|他", "x|5|她"]);
+    assert_eq!(rows(&db, "SELECT code,position,word FROM lime_array_special"), ["y|1|它"]);
+    assert_eq!(rows(&db, "SELECT desc FROM im WHERE code='lime_array_shortcode'"), ["2020"]);
+    // The new tables have all their indexes.
+    let indexes = "SELECT name FROM sqlite_master WHERE tbl_name='array_special' AND type='index' ORDER BY name";
+    assert_eq!(rows(&db, indexes), ["array_special_idx_code", "array_special_idx_word"]);
+    assert_eq!(needed(&files.live, &files.seed), Ok(false));
+}
+
 #[test]
 fn a_removed_table_and_an_old_form() {
     let files = Files::new();
@@ -224,6 +250,7 @@ fn a_removed_table_and_an_old_form() {
     assert_eq!(common::filled(&db, "main", "array_phrase"), Ok(false));
     assert_eq!(common::filled(&db, "main", "array40"), Ok(false));
     assert_eq!(rows(&db, "SELECT code,position,word FROM array_special"), ["a|1|一", "a|2|二", "a|3|三"]);
+    assert_eq!(rows(&db, "SELECT code,word FROM lime_array_special"), ["a|一"]);
     assert_eq!(needed(&files.live, &files.seed), Ok(false));
     run(&db, "DELETE FROM metadata WHERE key='removed_tables'").unwrap();
     assert_eq!(files.renew(), Ok(true));

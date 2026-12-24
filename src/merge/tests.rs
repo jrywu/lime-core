@@ -1244,18 +1244,28 @@ fn later_tables_of_array_stay_complete() {
     let lines = into_lime(&new, &computer);
     let back = dime(&folder, "back.db");
     into_dime(&back, &new);
-    for table in ["array_shortcode", "array_special"] {
+    // DIME fills these tables, so the table of the user gets a second name there. LIME takes it back under its own name.
+    let again = live(&folder, "again.db");
+    into_lime(&again, &back);
+    for (table, kept) in [("array_shortcode", "lime_array_shortcode"), ("array_special", "lime_array_special")] {
         assert_eq!(line(&lines, table), Some((Outcome::Added, true)));
+        assert_eq!(all(&back, table), Vec::<String>::new());
+        let expected = if table == "array_special" { ["1|x|1|三", "2|y|1|五", "3|x|2|四"].map(String::from).to_vec() } else { all(&computer, table) };
+        for (path, name) in [(&new, table), (&back, kept), (&again, table)] {
+            assert_eq!(all(path, name), expected, "{name}");
+        }
     }
-    assert_eq!(all(&back, "array_shortcode"), all(&computer, "array_shortcode"));
-    assert_eq!(all(&back, "array_special"), ["1|x|1|三", "2|y|1|五", "3|x|2|四"]);
-    // The old form again, and two rows with one place
-    assert_eq!(left(&into_dime(&back, &computer), "array_special"), []);
-    sql(&back, "DELETE FROM array_shortcode");
+    let lines = into_dime(&back, &new);
+    assert_eq!((line(&lines, "lime_array_special"), left(&lines, "lime_array_special")), (Some((Outcome::Merged, true)), vec![]));
+    // The old form again
+    assert_eq!(left(&into_dime(&back, &computer), "lime_array_special"), []);
+    // Two rows with one place: DIME keeps both, and LIME reports the second one.
+    sql(&back, "DELETE FROM lime_array_shortcode");
     sql(&computer, "DROP INDEX array_shortcode_idx_code");
     sql(&computer, "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'六')");
-    assert_eq!(left(&into_dime(&back, &computer), "array_shortcode"), [(1, "not-usable")]);
-    assert_eq!(left(&into_dime(&back, &new), "array_special"), []);
+    assert_eq!(left(&into_dime(&back, &computer), "lime_array_shortcode"), []);
+    let last = live(&folder, "last.db");
+    assert_eq!(left(&into_lime(&last, &back), "array_shortcode"), [(1, "not-usable")]);
 }
 
 /// Set LIME_TEST_SCJ to the unpacked database of `scj.limedb`.
