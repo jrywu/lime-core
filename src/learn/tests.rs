@@ -1104,6 +1104,59 @@ fn a_new_file_of_the_app_gets_the_times_from_the_keyboard() {
     }
 }
 
+/// A phrase can have the keys of two tables. A new file of the app gets both marks.
+#[test]
+fn a_new_file_of_the_app_gets_all_keys_of_a_phrase() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let marks = |path: &str| read(&open_file(path), "SELECT context FROM ngram WHERE word='你好' AND customorder=-1 ORDER BY context");
+    send(&keyboard, &app);
+    for keys in ["@su3 cl3", "@xz yz"] {
+        let change = Change { context: &wide(keys), word: &wide("你好"), block: false, count_use: false, side: Side::Keyboard, generation: -1 };
+        change.write(&mut open_file(&keyboard)).unwrap();
+    }
+    send(&keyboard, &app);
+    assert_eq!(marks(&app), ["@su3 cl3", "@xz yz"]);
+    std::fs::remove_file(&app).unwrap();
+    file(&folder, "app.db");
+    send(&keyboard, &app);
+    assert_eq!(marks(&app), ["@su3 cl3", "@xz yz"]);
+    bring(&folder, &app, &keyboard);
+    assert_eq!(marks(&keyboard), ["@su3 cl3", "@xz yz"]);
+}
+
+/// The app removed a phrase, and the keyboard added it later. Then an older file of the app comes back. The later decision wins,
+/// if both times are known.
+#[test]
+fn an_older_file_of_the_app_does_not_undo_a_later_decision() {
+    for (app_time, keyboard_time, blocked) in [(1000, 2000, false), (2000, 1000, true), (0, 2000, true), (1000, 0, true)] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        send(&keyboard, &app);
+        TIME.set(Some(app_time.max(1)));
+        change(&app, "天氣", true, Side::App);
+        if app_time == 0 {
+            sql(&app, "DELETE FROM phrase_time");
+        }
+        bring(&folder, &app, &keyboard);
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        change(&keyboard, "天氣", false, Side::Keyboard);
+        send(&keyboard, &app);
+        assert!(!blocks(&app, "天氣"));
+        // The keyboard keeps a later time than the one that it had. So write the time of the case.
+        sql(&keyboard, "DELETE FROM phrase_time");
+        if keyboard_time > 0 {
+            sql(&keyboard, &format!("INSERT INTO phrase_time VALUES('天氣',{keyboard_time})"));
+        }
+        std::fs::copy(&old, &app).unwrap();
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        TIME.set(None);
+        assert_eq!([&app, &keyboard].map(|path| blocks(path, "天氣")), [blocked; 2], "{app_time} {keyboard_time}");
+    }
+}
+
 /// The app takes a change of the keyboard late. The change has the time of the user, so a later decision in DIME wins.
 #[test]
 fn a_change_of_the_keyboard_keeps_its_own_time() {

@@ -1448,7 +1448,8 @@ A second rare case is also a restored phone. The restored file has more than 10,
 
 - If the app has the other decision from a backup, and this decision has a later time, the entry has no effect. The next take brings the decision of the app to the keyboard. A merge changes no revision, so only the times show this case.
 - For a change of the user in the app, the rule with the revision decides, as before.
-- A new file of the app gets each mark with its time. A mark with a later time also replaces the other decision from a backup, but never a change of the user in the new file.
+- A new file or an older file of the app gets each mark with its time. A mark with a later time also replaces the other decision in this file. If this decision is a change of the user in the app, the function replaces it only if both times are known.
+- A phrase can have the keys of more than one table. The file of the app then gets all of these marks.
 - A take brings each mark with its time.
 - After a take of a reset or of a restore, a phrase without a mark has no time in the keyboard.
 
@@ -1610,6 +1611,18 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 ### 15.6 Later work, and open questions
 
 **Later: 復原.** LIME will have a button that takes back "remember this word" and "remove this word". It needs the old state of the phrase: blocked or not, and the number of uses. `lime_phrase_add` replaces the mark -2, and no function brings it back today. So a later version needs a function that gives this state and one that restores it. The waiting list then needs a kind for "restore". The table `learn_waiting` has a kind for each entry, so this needs no new table.
+
+**Later, for version 0.8.0: two decisions without a transfer between them.** An example has these steps:
+
+1. The user removes a phrase in the app. The keyboard makes no transfer and no take.
+2. The user adds the same phrase in the keyboard later.
+3. The next transfer refuses the addition, because the app has a later revision than the one that the keyboard saw. The next take then removes the phrase in the keyboard too.
+
+The rule with the revision is from the time before `phrase_time`. The times can now decide such a case: if both sides have a time, the later decision wins. Without a time, the rule with the revision stays. This changes a decided rule, so it needs these points first:
+
+- The decision in the app gets a new revision, or another keyboard file does not see that it changed.
+- Tests with two versions show the result if only one side has the new rule.
+- A test shows the result of a wrong clock. Today a wrong clock has an effect only on the merge of a backup and on a new or older file of the app.
 
 **Later: a phrase without codes.** `lime_phrase_add` needs the codes of the phrase, and part 2 saves only the text. One common rule is necessary before LIME builds the button.
 
