@@ -90,6 +90,47 @@ fn the_list_and_the_pick_belong_to_the_same_keys() {
     ld.close();
 }
 
+/// The last tone of a syllable counts. A pick takes all of its typed keys, and Backspace removes one typed key.
+#[test]
+fn several_tones_in_the_session() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    desk.rows.extend([("cl6", "豪"), ("cl", "蒿")].map(|(code, word)| (code.into(), "cl".into(), word.into(), 0)));
+    let ld = desk.open(&model, &learning, true);
+    let texts = || ld.results().unwrap().0.into_iter().map(|one| one.text).collect::<Vec<_>>();
+    // One key at a time, and at once
+    ld.key("cl6").unwrap();
+    assert_eq!(texts(), ld.texts("cl6"));
+    ld.key("3").unwrap();
+    assert_eq!((texts(), texts()[0].as_str()), (ld.texts("cl3"), "好"));
+    assert_eq!(texts(), ld.texts("cl63"));
+    ld.backspace().unwrap();
+    assert_eq!((texts(), texts()[0].as_str()), (ld.texts("cl6"), "豪"));
+    ld.key(" 3").unwrap();
+    assert_eq!(texts(), ld.texts("cl3"));
+    let edit = ld.choose("好");
+    assert_eq!((edit.keys, edit.rest), (5, 0));
+    // The rest of a pick keeps its typed keys, so the next pick takes all of them.
+    ld.key("su3cl63").unwrap();
+    let edit = ld.choose("你");
+    assert_eq!((edit.keys, edit.rest, ld.typing(|typing| typing.keys().to_string())), (3, 4, "cl63".into()));
+    let edit = ld.choose("好");
+    assert_eq!((edit.keys, edit.rest, ld.learned()), (4, 0, vec!["你好".to_string()]));
+    ld.key("cl 3").unwrap();
+    assert_eq!((texts(), ld.choose("好").keys), (ld.texts("cl3"), 4));
+    // The Space after the last tone goes with the pick.
+    ld.key("cl63 su3").unwrap();
+    let edit = ld.choose("好");
+    assert_eq!((edit.keys, edit.rest), (5, 3));
+    ld.end();
+    // The rule needs no request of its own.
+    assert_eq!(ld.changed(), OK);
+    desk.requests.clear();
+    ld.search("su63cl6 3wu0").unwrap();
+    assert_eq!(desk.requests.len(), 1, "{:?}", desk.requests);
+    ld.close();
+}
+
 /// LIME writes the score of a character during the input, and then it calls lime_ld_table_changed.
 #[test]
 fn a_change_of_the_table_keeps_the_keys_and_the_phrase() {

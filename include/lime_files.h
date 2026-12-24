@@ -235,7 +235,10 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
- * `output` must not exist. The package is not encrypted. */
+ * `output` must not exist. The package is not encrypted.
+ * iOS has two learning files (lime_learn.h). Always give the file of the app as `learning`. A restore replaces the file of the
+ * app, and the keyboard then follows it. A backup of the file of the keyboard would lose the changes of the app that the
+ * keyboard did not take yet. */
 LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,
                               LimeProgress, LimeReport, void *context);
 

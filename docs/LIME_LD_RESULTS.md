@@ -31,7 +31,7 @@ A case counts as different if one of its inputs is different. Four of the 27 cas
 | 12 | A phrase from parts is before the single character. | `clwu0` after the pick of 你: 好天, in LIME 好 | Open | 好天 takes all keys. |
 | 13 | The first keys do not find a phrase. | `sc`: no 你好 | Not compared | This is 快拼, a later step. |
 
-After `cl6` and then `3`, this search shows the characters of `cl6`: 號 and 豪. The second tone key has no effect. LIME shows 蒿, and the selection engine of DIME shows 好. The owner decides this case later.
+After `cl6` and then `3`, this search shows the list of `cl3` with 好 first. The last tone counts (rule 41 of the design). The selection engine of DIME also shows 好. The measurements in this document have no input with two tones after one syllable, so they are the same as before.
 
 **Three earlier differences are gone.** The numbers 4, 5, and 9 are free now.
 

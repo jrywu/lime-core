@@ -2,7 +2,7 @@
 //! rolls back, and after a commit it leaves the later work undone, as a stopped process does.
 use super::*;
 use crate::fixture::{Fixture, rows as read};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::process::Command;
 use std::time::Instant;
 
@@ -11,6 +11,21 @@ type Hook = Box<dyn FnMut(&str) -> Result<()>>;
 thread_local! {
     static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static RUN: RefCell<Option<String>> = const { RefCell::new(None) };
+    static LIMITS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
+    static TIME: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+mod random;
+
+pub fn small_limits() -> Option<(usize, i32, i32)> {
+    LIMITS.get()
+}
+
+/// Each call is one second later.
+pub fn pretended_time() -> Option<i32> {
+    let time = TIME.get()?;
+    TIME.set(Some(time + 1));
+    Some(time)
 }
 
 const STOP: i32 = 9999;
@@ -246,7 +261,6 @@ fn two_sides(folder: &Fixture, generation: i32) -> Vec<String> {
     send(keyboard, app);
     if generation > 0 {
         reset(app).unwrap();
-        assert_eq!(number(app, "SELECT value FROM metadata WHERE key='generation'"), generation);
     }
     let many = (300..PART + 400).map(|i| format!("('','{}',9)", word(i))).collect::<Vec<_>>().join(",");
     sql(app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many} ON CONFLICT(context,word) DO UPDATE SET userscore=9"));
@@ -406,8 +420,8 @@ fn an_entry_of_a_forgotten_run_counts() {
     // This process did not end, and the app still knows it.
     learn(&keyboard, &["天氣"]);
     send(&keyboard, &app);
-    let known = |run: &str| number(&app, &format!("SELECT count(*) FROM learn_taken WHERE run='{run}'"));
-    assert_eq!((uses(&app, "天氣"), known("old"), known("r1")), (2, 1, 1));
+    let known = |run: &str| number(&app, &format!("SELECT count(*) FROM learn_taken WHERE run LIKE '{run}'"));
+    assert_eq!((uses(&app, "天氣"), known("old%"), known("r1")), (2, 1, 1));
     process("new");
     learn(&keyboard, &["天氣"]);
     // The entry waits while many other runs come.
@@ -454,7 +468,7 @@ fn a_list_of_ten_thousand_entries_is_joined() {
     // One entry for each phrase, and 甲乙 has a use, a removal, an addition, and two uses.
     let db = open_file(keyboard);
     assert_eq!(read(&db, "SELECT kind,uses FROM learn_waiting WHERE word='甲乙' ORDER BY number"), ["1|1", "3|0", "2|0", "1|2"]);
-    assert_eq!(read(&db, "SELECT count(*),count(DISTINCT run),max(run) FROM learn_waiting"), ["705|1|two"]);
+    assert_eq!(read(&db, "SELECT count(*),count(DISTINCT run),substr(max(run),1,3) FROM learn_waiting"), ["705|1|two"]);
     assert_eq!(read(&db, &format!("SELECT min(number)>{last},total(uses) FROM learn_waiting")), [format!("1|{}.0", LONGEST_LIST - 1)]);
     drop(db);
     let own = state(keyboard);
@@ -582,8 +596,10 @@ fn a_reset_and_a_restore_make_the_old_entries_invalid() {
     send(&keyboard, &app);
     assert_eq!((uses(&app, "新的"), uses(&app, "舊的")), (1, 0));
     // The restore of the backup has a generation that neither file had.
+    let generation = |path: &str| number(path, "SELECT value FROM metadata WHERE key='generation'");
+    let before = generation(&app);
     restored(&backup, &app).unwrap();
-    assert_eq!(number(&backup, "SELECT value FROM metadata WHERE key='generation'"), 2);
+    assert!(generation(&backup) > before);
     std::fs::copy(&backup, &app).unwrap();
     bring(&folder, &app, &keyboard);
     assert_eq!((uses(&keyboard, "天氣"), uses(&keyboard, "新的")), (1, 0));
@@ -594,6 +610,367 @@ fn a_reset_and_a_restore_make_the_old_entries_invalid() {
     restored(&backup, &folder.path("missing.db")).unwrap();
     assert!(number(&backup, "SELECT value FROM metadata WHERE key='generation'") > 1000);
     assert!(!Path::new(&folder.path("missing.db")).exists());
+}
+
+/// Finding 1 of the review: a take after a reset stops, or it waits for its next call. A transfer then sent the old words back.
+#[test]
+fn a_transfer_waits_for_the_end_of_a_take_after_a_reset() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["舊詞"]);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    let copy = folder.path("copy.db");
+    std::fs::copy(&app, &copy).unwrap();
+    assert_eq!((take(&copy, &keyboard), uses(&keyboard, "舊詞")), (Ok(true), 1));
+    learn(&keyboard, &["新詞"]);
+    assert_eq!(transfer(&keyboard, &app), Ok(false));
+    assert_eq!((state(&app).len(), number(&keyboard, "SELECT count(*) FROM learn_waiting")), (0, 1));
+    // A newer copy can finish the work.
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','後來',2)");
+    bring(&folder, &app, &keyboard);
+    send(&keyboard, &app);
+    assert_eq!((state(&app), state(&keyboard)), (vec!["|後來|2|~".into(), "|新詞|1|~".into()], state(&app)));
+}
+
+/// Finding 2: the app wrote its copy before a transfer. The copy must not undo the decision of the user in the keyboard.
+#[test]
+fn an_older_copy_does_not_undo_a_decision() {
+    for block in [true, false] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        change(&app, "天氣", !block, Side::App);
+        bring(&folder, &app, &keyboard);
+        // The app also changes another phrase. The copy has this change, and the keyboard did not see it yet.
+        change(&app, "別的", true, Side::App);
+        let copy = folder.path("copy.db");
+        std::fs::copy(&app, &copy).unwrap();
+        change(&keyboard, "天氣", block, Side::Keyboard);
+        // The keyboard stops after the app has the change. The next call finishes the transfer.
+        let stopped = hooked(|name| if name == "received" { Err(STOP) } else { Ok(()) }, || all(|| transfer(&keyboard, &app)));
+        assert_eq!(stopped, Err(STOP));
+        send(&keyboard, &app);
+        assert_eq!(blocks(&app, "天氣"), block);
+        all(|| take(&copy, &keyboard)).unwrap();
+        assert_eq!((blocks(&keyboard, "天氣"), blocks(&keyboard, "別的")), (block, true));
+        learn(&keyboard, &["天氣"]);
+        send(&keyboard, &app);
+        assert_eq!(uses(&app, "天氣"), i32::from(!block));
+        // A new copy has the decision, and a later change in the app counts again.
+        bring(&folder, &app, &keyboard);
+        assert_eq!((blocks(&keyboard, "天氣"), number(&keyboard, "SELECT count(*) FROM learn_decided")), (block, 0));
+        change(&app, "天氣", !block, Side::App);
+        bring(&folder, &app, &keyboard);
+        assert_eq!(blocks(&keyboard, "天氣"), !block);
+    }
+}
+
+/// The app changed the phrase later than the keyboard, so the transfer has no effect. An older copy with the change counts.
+#[test]
+fn a_decision_that_the_app_refused_does_not_stay() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    change(&keyboard, "天氣", true, Side::Keyboard);
+    change(&keyboard, "你好", true, Side::Keyboard);
+    change(&app, "天氣", false, Side::App);
+    let copy = folder.path("copy.db");
+    std::fs::copy(&app, &copy).unwrap();
+    send(&keyboard, &app);
+    all(|| take(&copy, &keyboard)).unwrap();
+    for path in [&app, &keyboard] {
+        assert_eq!((blocks(path, "天氣"), blocks(path, "你好")), (false, true));
+    }
+}
+
+/// Finding 4: LIME puts a damaged file aside. The numbers of the new file start at 1 in the same process.
+#[test]
+fn a_new_file_of_the_keyboard_in_the_same_process_loses_nothing() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    process("one");
+    for _ in 0..10 {
+        learn(&keyboard, &["天氣"]);
+    }
+    send(&keyboard, &app);
+    std::fs::remove_file(&keyboard).unwrap();
+    file(&folder, "keyboard.db");
+    for _ in 0..6 {
+        learn(&keyboard, &["新詞"]);
+    }
+    send(&keyboard, &app);
+    assert_eq!((uses(&app, "天氣"), uses(&app, "新詞")), (10, 6));
+}
+
+/// Finding 5: the app has a new file with the generation 0, and the keyboard knows a larger one.
+#[test]
+fn a_new_file_of_the_app_gets_the_learning_of_the_keyboard() {
+    for take_first in [false, true] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        learn(&keyboard, &["舊詞"]);
+        send(&keyboard, &app);
+        reset(&app).unwrap();
+        bring(&folder, &app, &keyboard);
+        learn(&keyboard, &["天氣", "新詞"]);
+        change(&keyboard, "移除", true, Side::Keyboard);
+        send(&keyboard, &app);
+        learn(&keyboard, &["天氣"]);
+        let own = state(&keyboard);
+        std::fs::remove_file(&app).unwrap();
+        file(&folder, "app.db");
+        if take_first {
+            bring(&folder, &app, &keyboard);
+            assert_eq!(state(&keyboard), own);
+        }
+        send(&keyboard, &app);
+        assert_eq!(state(&app), own);
+        bring(&folder, &app, &keyboard);
+        assert_eq!(state(&keyboard), own);
+        // The user resets a new file before the keyboard sees it. The keyboard must follow the reset.
+        std::fs::remove_file(&app).unwrap();
+        file(&folder, "app.db");
+        reset(&app).unwrap();
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        assert_eq!((state(&app).len(), state(&keyboard).len()), (0, 0));
+    }
+}
+
+/// The app has a new file, and no reset came before, so both generations are 0. The revision of the lost file is high. A change
+/// of the user in the new file must still win against an older entry of the keyboard.
+#[test]
+fn the_revisions_of_a_lost_file_do_not_count() {
+    for take_first in [false, true] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        for word in ["你好", "公園", "朋友"] {
+            change(&app, word, true, Side::App);
+        }
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        change(&keyboard, "天氣", false, Side::Keyboard);
+        change(&keyboard, "別的", true, Side::Keyboard);
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        std::fs::remove_file(&app).unwrap();
+        file(&folder, "app.db");
+        change(&app, "天氣", true, Side::App);
+        if take_first {
+            bring(&folder, &app, &keyboard);
+            // The keyboard did not send its change yet, so it keeps it.
+            assert!(!blocks(&keyboard, "天氣"));
+        }
+        send(&keyboard, &app);
+        // A copy of the lost file has no effect on the changes.
+        change(&keyboard, "你好", false, Side::Keyboard);
+        all(|| take(&old, &keyboard)).unwrap();
+        assert!(!blocks(&keyboard, "你好"));
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        for path in [&app, &keyboard] {
+            assert_eq!(["天氣", "別的", "公園", "你好"].map(|word| blocks(path, word)), [true, true, true, false], "{path}");
+        }
+    }
+}
+
+/// The keyboard has a waiting removal, and a later addition in the app replaced it. The new file must not get this removal.
+#[test]
+fn a_new_file_gets_no_replaced_change() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    change(&keyboard, "天氣", true, Side::Keyboard);
+    change(&keyboard, "別的", true, Side::Keyboard);
+    change(&app, "天氣", false, Side::App);
+    bring(&folder, &app, &keyboard);
+    std::fs::remove_file(&app).unwrap();
+    file(&folder, "app.db");
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    for path in [&app, &keyboard] {
+        assert_eq!((blocks(path, "天氣"), blocks(path, "別的")), (false, true), "{path}");
+    }
+}
+
+/// The app lost its file after a reset. Its last copy has a larger generation than the new file. The copy is no restore.
+#[test]
+fn the_copy_of_a_lost_file_is_no_restore() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    learn(&keyboard, &["新詞"]);
+    change(&keyboard, "移除", true, Side::Keyboard);
+    send(&keyboard, &app);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    std::fs::remove_file(&app).unwrap();
+    file(&folder, "app.db");
+    send(&keyboard, &app);
+    learn(&keyboard, &["新詞"]);
+    change(&keyboard, "移除", false, Side::Keyboard);
+    send(&keyboard, &app);
+    let before = state(&keyboard);
+    all(|| take(&old, &keyboard)).unwrap();
+    assert_eq!((state(&keyboard), uses(&keyboard, "新詞"), blocks(&keyboard, "移除")), (before, 2, false));
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    assert_eq!(state(&keyboard), state(&app));
+    // A new keyboard gets the words of this copy.
+    let other = file(&folder, "other.db");
+    all(|| take(&old, &other)).unwrap();
+    assert_eq!(uses(&other, "新詞"), 1);
+}
+
+/// A restored file keeps the changes of the user with their revisions. A change in the keyboard after the restore is later.
+#[test]
+fn a_change_after_a_restore_is_later_than_the_backup() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    change(&app, "天氣", true, Side::App);
+    let backup = folder.path("backup.db");
+    std::fs::copy(&app, &backup).unwrap();
+    send(&keyboard, &app);
+    restored(&backup, &app).unwrap();
+    std::fs::copy(&backup, &app).unwrap();
+    bring(&folder, &app, &keyboard);
+    change(&keyboard, "天氣", false, Side::Keyboard);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    assert_eq!((blocks(&app, "天氣"), blocks(&keyboard, "天氣")), (false, false));
+}
+
+/// The app has an older state of the same file. The keyboard saw later changes there, and these are gone.
+#[test]
+fn the_revision_of_the_keyboard_follows_an_older_app() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    change(&app, "公園", true, Side::App);
+    send(&keyboard, &app);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    for _ in 0..5 {
+        change(&app, "公園", true, Side::App);
+    }
+    bring(&folder, &app, &keyboard);
+    std::fs::copy(&old, &app).unwrap();
+    change(&keyboard, "天氣", false, Side::Keyboard);
+    send(&keyboard, &app);
+    change(&keyboard, "天氣", false, Side::Keyboard);
+    change(&app, "天氣", true, Side::App);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    assert_eq!((blocks(&app, "天氣"), blocks(&keyboard, "天氣")), (true, true));
+}
+
+/// The app has a new file, and the user resets it at once. This reset must not have the number of an earlier one.
+#[test]
+fn a_reset_of_a_new_file_is_a_new_generation() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    TIME.set(Some(1000));
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    learn(&keyboard, &["新詞"]);
+    send(&keyboard, &app);
+    std::fs::remove_file(&app).unwrap();
+    file(&folder, "app.db");
+    reset(&app).unwrap();
+    TIME.set(None);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    send(&keyboard, &app);
+    assert_eq!((state(&app).len(), state(&keyboard).len()), (0, 0));
+}
+
+/// Finding 6: the user removes a phrase while the keyboard takes a copy. The copy has an earlier change of the phrase.
+#[test]
+fn a_decision_during_a_take_is_later_than_the_copy() {
+    for after_reset in [true, false] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        if after_reset {
+            reset(&app).unwrap();
+        }
+        let many = (0..PART).map(|i| format!("('','{}',1)", word(i))).collect::<Vec<_>>().join(",");
+        sql(&app, &format!("INSERT INTO ngram(context,word,userscore) VALUES{many}"));
+        change(&app, "天氣", false, Side::App);
+        let copy = folder.path("copy.db");
+        std::fs::copy(&app, &copy).unwrap();
+        assert_eq!(take(&copy, &keyboard), Ok(true));
+        change(&keyboard, "天氣", true, Side::Keyboard);
+        all(|| take(&copy, &keyboard)).unwrap();
+        send(&keyboard, &app);
+        assert_eq!((blocks(&keyboard, "天氣"), blocks(&app, "天氣")), (true, true));
+    }
+}
+
+/// Finding 7: a restored phone has an older file of the app than of the keyboard.
+#[test]
+fn an_older_file_of_the_app_gets_the_missing_uses() {
+    let prepare = |folder: &Fixture| {
+        let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+        process("one");
+        learn(&keyboard, &["天氣", "天氣", "天氣"]);
+        send(&keyboard, &app);
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        learn(&keyboard, &["天氣", "天氣", "天氣", "天氣", "新詞"]);
+        send(&keyboard, &app);
+        std::fs::copy(&old, &app).unwrap();
+        process("two");
+        learn(&keyboard, &["天氣"]);
+        vec![keyboard, app]
+    };
+    let names = stop_everywhere(prepare, |_, files| all(|| transfer(&files[0], &files[1])));
+    assert!(names.contains(&"forgotten".into()) && names.contains(&"again".into()), "{names:?}");
+    let folder = Fixture::new();
+    let files = prepare(&folder);
+    send(&files[0], &files[1]);
+    assert_eq!((uses(&files[1], "天氣"), uses(&files[1], "新詞")), (8, 1));
+}
+
+/// Finding 8: the join read all earlier entries of the same phrase for each entry. This took seconds for one phrase.
+#[test]
+fn a_join_of_one_phrase_is_fast() {
+    let folder = Fixture::new();
+    let keyboard = file(&folder, "keyboard.db");
+    learn(&keyboard, &["天氣"]);
+    let name = random();
+    sql(&keyboard, &format!("WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<{LONGEST_LIST})
+        INSERT INTO learn_waiting SELECT i,'{name}',1,'','天氣',1,0,-1 FROM n"));
+    sql(&keyboard, &format!("UPDATE lime_core SET value={LONGEST_LIST} WHERE key='learning_counter'"));
+    let start = Instant::now();
+    learn(&keyboard, &["天氣"]);
+    let time = start.elapsed().as_secs_f64();
+    assert_eq!(read(&open_file(&keyboard), "SELECT kind,uses FROM learn_waiting"), [format!("1|{}", LONGEST_LIST + 1)]);
+    // The old query needed about 4 seconds in a release build.
+    assert!(time < 1.0, "{time}");
+}
+
+/// Finding 9: after a reset, the file of the keyboard has no text of the user, also not in its free pages.
+#[test]
+fn the_keyboard_keeps_no_text_after_a_reset() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let words: Vec<_> = (0..300).map(word).collect();
+    learn(&keyboard, &words.iter().map(String::as_str).collect::<Vec<_>>());
+    change(&keyboard, &words[0], true, Side::Keyboard);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    for path in [&keyboard, &app] {
+        let bytes = std::fs::read(path).unwrap();
+        let left = words.iter().filter(|word| bytes.windows(6).any(|part| part == word.as_bytes())).count();
+        assert_eq!((left, state(path).len()), (0, 0), "{path}");
+    }
 }
 
 /// 10,000 rows of the app. The parts are small, so each write is short.

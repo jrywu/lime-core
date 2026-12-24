@@ -123,6 +123,11 @@ impl Typing {
         (std::mem::take(&mut self.ended), std::mem::take(&mut self.lost))
     }
 
+    /// The session read this generation of the learning file.
+    pub fn saw(&mut self, generation: i32) {
+        self.generation = generation;
+    }
+
     pub fn generation(&self) -> i32 {
         self.generation
     }

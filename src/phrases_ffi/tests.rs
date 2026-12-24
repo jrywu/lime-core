@@ -170,6 +170,58 @@ fn a_file_without_write_access_refuses_a_change() {
     assert_eq!(state, 0);
 }
 
+/// The row `sc` for 你好 does not show the keys of the two characters, so LIME has no keys for the removal.
+#[test]
+fn a_removal_needs_no_keys() {
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    let (db, file) = (open_file(&path), Utf8::view(&path));
+    let keys = units(&[("su3", "你"), ("cl3", "好")]);
+    let none = units(&[("", "你"), ("", "好")]);
+    let some = units(&[("su3", "你"), ("", "好")]);
+    let marks = || rows(&db, "SELECT customorder FROM ngram WHERE word='你好' AND context<>''");
+    let mut state = 9;
+    for table in ["phonetic", "array"] {
+        let table = Utf8::view(table);
+        unsafe {
+            for units in [&none, &some] {
+                assert_eq!(lime_phrase_add(file, table, keys.as_ptr(), 2, 0, -1, std::ptr::null_mut()), OK);
+                // The removal also takes back the mark with the keys.
+                assert_eq!(lime_phrase_block(file, table, units.as_ptr(), 2, 0, -1, &mut state), OK);
+                assert_eq!(marks(), ["-2"]);
+                // The same empty keys give the state. An add needs the keys.
+                assert_eq!((lime_phrase_state(file, table, units.as_ptr(), 2, &mut state), state), (OK, State::Reserved as i32));
+                assert_eq!(lime_phrase_add(file, table, units.as_ptr(), 2, 0, -1, &mut state).code, Code::Argument as i32);
+                let mut seen = Seen::default();
+                assert_eq!(lime_phrase_list(file, Some(on_phrase), (&raw mut seen).cast()), OK);
+                assert!(!seen.0.iter().any(|line| line.contains('好')), "{:?}", seen.0);
+            }
+            assert_eq!(lime_phrase_add(file, table, keys.as_ptr(), 2, 0, -1, &mut state), OK);
+            assert_eq!(marks(), ["-1"]);
+        }
+    }
+    // The other rules for the units stay.
+    for wrong in [units(&[("", "你")]), units(&[("", "你"), ("", "好嗎")]), units(&[("", "你"), ("", "，")]), units(&[("", "你"), (" ", "好")])] {
+        assert_eq!(unsafe { lime_phrase_block(file, Utf8::view("phonetic"), wrong.as_ptr(), wrong.len(), 0, -1, &mut state) }.code, Code::Argument as i32);
+    }
+}
+
+/// Finding 9 of the review: a removed row leaves no text in the free pages.
+#[test]
+fn a_change_leaves_no_deleted_text() {
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    let (file, table) = (Utf8::view(&path), Utf8::view("phonetic"));
+    let two = units(&[("su3", "罕"), ("cl3", "僻")]);
+    let has = || std::fs::read(&path).unwrap().windows(6).any(|part| part == "罕僻".as_bytes());
+    unsafe {
+        assert_eq!(lime_phrase_add(file, table, two.as_ptr(), 2, 0, -1, std::ptr::null_mut()), OK);
+        assert!(has());
+        assert_eq!(lime_phrase_remove(file, table, two.as_ptr(), 2, 0, -1, std::ptr::null_mut()), OK);
+        assert!(!has());
+    }
+}
+
 /// The options for the two files of iOS, and a removal that stays
 #[test]
 fn a_removed_phrase_and_the_two_files() {

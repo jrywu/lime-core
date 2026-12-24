@@ -162,7 +162,10 @@ type Known = (Rc<[u16]>, f64, bool);
 
 /// The search for one input. Drop it at the end of the input.
 pub struct Search {
+    /// The keys that count. All positions here belong to them.
     keys: Word,
+    /// The number of typed keys for each number of keys that count. Only the results have it.
+    typed: Vec<usize>,
     /// The position after each key. The first position is before the first key.
     positions: Vec<Position>,
     /// The version of the data. Another version starts the search again.
@@ -231,6 +234,7 @@ impl Search {
     pub fn new(bonus: f64) -> Self {
         Self {
             keys: Word::new(),
+            typed: vec![0],
             positions: vec![Position::default()],
             version: Vec::new(),
             bonus,
@@ -262,7 +266,17 @@ impl Search {
         }
         self.completed.clear();
         let keys = &keys[..keys.len().min(LONGEST_INPUT)];
-        let same = self.keys.iter().zip(keys).take_while(|(a, b)| a == b).count();
+        // A tone that a later tone replaces is like a key that the user took back.
+        let counting = match codes.counting(keys) {
+            Ok(counting) => counting,
+            Err(error) => {
+                self.clear();
+                return Err(error);
+            }
+        };
+        self.typed = [0].into_iter().chain(counting.iter().map(|&key| key + 1)).collect();
+        let keys: Word = counting.iter().map(|&key| keys[key]).collect();
+        let same = self.keys.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
         self.positions.truncate(same + 1);
         let result = self.add_keys(db, codes, &keys[same..]);
@@ -270,6 +284,18 @@ impl Search {
             self.clear();
         }
         result
+    }
+
+    /// The result with the numbers of the typed keys
+    fn with_typed_keys(&self, mut one: Candidate) -> Candidate {
+        let mut before = 0;
+        for cut in &mut one.cuts {
+            let after = before + *cut;
+            *cut = self.typed[after] - self.typed[before];
+            before = after;
+        }
+        one.keys = self.typed[one.keys];
+        one
     }
 
     /// These keys are the last input with more or fewer keys at its end.
@@ -863,7 +889,7 @@ impl Search {
             [phrases, near, middle, rest, toned, early, more, late, others, far, contrary]
         };
         let mut seen = HashSet::new();
-        groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).collect()
+        groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).map(|c| self.with_typed_keys(c)).collect()
     }
 }
 

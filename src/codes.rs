@@ -119,6 +119,10 @@ pub trait Codes {
     fn starts(&self, _key: u16) -> bool {
         true
     }
+    /// The places of the keys that count. The other keys belong to the next one that counts.
+    fn counting(&mut self, keys: &[u16]) -> Result<Vec<usize>> {
+        Ok((0..keys.len()).collect())
+    }
     /// Has the last of these keys no effect? The answer depends only on these keys, so it stays the same
     /// when other keys follow.
     fn idle(&mut self, _keys: &[u16]) -> Result<bool> {
@@ -210,6 +214,27 @@ fn grade(row: &Row, body: &[u16], typed: Option<u16>) -> Match {
     }
 }
 
+impl<T: Table> Phonetic<T> {
+    /// Can these keys end with a syllable that has a character with this tone? `keys` has no tone. The keys before the
+    /// syllable must be complete syllables, as in the search.
+    fn takes(&mut self, keys: &[u16], tone: u16) -> Result<bool> {
+        let mut ends = vec![true];
+        for end in 1..keys.len() {
+            let mut complete = false;
+            for start in (0..end).filter(|&start| ends[start]) {
+                complete = complete || !self.piece(&keys[start..end])?.is_empty();
+            }
+            ends.push(complete);
+        }
+        for start in (0..keys.len()).filter(|&start| ends[start]) {
+            if self.piece(&[&keys[start..], &[tone]].concat())?.iter().any(|(_, grade)| *grade == Match::Exact) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 impl<T: Table> Codes for Phonetic<T> {
     fn longest(&self) -> usize {
         self.0.longest(Column::Code3r) + 1
@@ -217,6 +242,25 @@ impl<T: Table> Codes for Phonetic<T> {
 
     fn starts(&self, key: u16) -> bool {
         !tone(key)
+    }
+
+    /// If the user types several tones after a syllable, the last one counts. The table must have a character of the
+    /// syllable with this tone. Otherwise all keys count as typed, and `idle` decides. The owner decided this rule.
+    /// A Space directly after the syllable is its first tone. A later Space is no tone.
+    fn counting(&mut self, keys: &[u16]) -> Result<Vec<usize>> {
+        let mut counting = Vec::with_capacity(keys.len());
+        let mut start = 0;
+        while start < keys.len() {
+            let body = start + keys[start..].iter().take_while(|&&key| !tone(key)).count();
+            let end = body + keys[body..].iter().take_while(|&&key| tone(key)).count();
+            counting.extend(start..body);
+            let last = keys[body..end].iter().rposition(|&key| key != SPACE).map_or(body, |place| body + place);
+            // Without a key between the syllable and the last tone, nothing changes.
+            let replaced = last > body && self.takes(&keys[start..body], keys[last])?;
+            counting.extend(if replaced { last } else { body }..end);
+            start = end;
+        }
+        Ok(counting)
     }
 
     /// Space is the first tone of the syllable before it only if the user typed the tone or Space of each

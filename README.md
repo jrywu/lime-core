@@ -58,7 +58,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_learning_settle`, `lime_learning_update`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
-| [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
+| [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
 
@@ -197,6 +197,13 @@ Run the Rust unit tests for each target. The second command includes the test fu
 ```powershell
 cargo test --target x86_64-pc-windows-msvc
 cargo test --all-features --target x86_64-pc-windows-msvc
+```
+
+One test does random work with the two learning files of iOS. For a long run, set the number of sequences, and the start value of the first one:
+
+```powershell
+$env:LIME_LEARN_SEQUENCES = 4500; $env:LIME_LEARN_START = 1
+cargo test --all-features random_work -- --nocapture
 ```
 
 The safety test with a complete database is not in the default run. Set `LIME_TEST_SEED` to a copy of a `lime.db` file that the test can read. `LIME_TEST_RESTORES` and `LIME_TEST_STOPS` set the number of complete and stopped restores.

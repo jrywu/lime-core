@@ -29,8 +29,9 @@ fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
 
 /// Open the live learning file. Its journal mode stays.
 fn open(path: Utf8, read_only: bool) -> Result<Connection> {
-    let db = Connection::open(text(&path.path()?)?, read_only)?;
+    let mut db = Connection::open(text(&path.path()?)?, read_only)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    common::erase_deleted(&mut db)?;
     Ok(db)
 }
 
@@ -80,7 +81,8 @@ unsafe fn mark(
         if block && count_use {
             return fail(Code::Argument, "options");
         }
-        let phrase = unsafe { phrase(|table, units| Phrase::new_in(table?, units), table, units, count) }?;
+        let make: Make = if block { |table, units| Phrase::removed_in(table?, units) } else { |table, units| Phrase::new_in(table?, units) };
+        let phrase = unsafe { phrase(make, table, units, count) }?;
         let mut db = open(learning, false)?;
         let (context, word) = phrase.row();
         let state = learn::Change { context, word, block, count_use, side, generation }.write(&mut db)?;
