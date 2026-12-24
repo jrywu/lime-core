@@ -11,6 +11,7 @@
 //! time of its own. Its time is in this table of the keyboard. If more entries wait for one phrase, only the last one counts.
 use crate::common::{self, attach, count, exists, run, uri};
 use crate::converter;
+use crate::forget::{self, Markers};
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
@@ -35,6 +36,8 @@ fn limits() -> (usize, i32, i32) {
     (PART, LONGEST_LIST, RUNS)
 }
 
+/// The code of SQLite for a file that another connection changes. A second call is safe.
+const BUSY: i32 = 5;
 /// The generation of the app in an entry of a keyboard that has no app yet
 const NO_APP: i32 = -1;
 
@@ -631,6 +634,8 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let generation = common::generation(&mut app)?;
     let there = app_name(&mut app)?;
     let last = if exists(&app, "main", "lime_core")? { get_number(&mut app, REVISION)? } else { 0 };
+    let theirs = forget::markers(&app, "main")?;
+    let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
     keyboard.write(|db| {
         prepare(db, &KEYBOARD_TABLES)?;
@@ -656,6 +661,9 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
         if old != NO_APP && old != generation {
             db.execute(c"DELETE FROM main.learn_waiting WHERE generation<>CAST(? AS INTEGER)", &[&wide(generation)])?;
             unset(db, SENT)?;
+        } else {
+            forget::follow(db, &theirs)?;
+            own = forget::markers(db, "main")?;
         }
         step("name")
     })?;
@@ -663,8 +671,17 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     if waits || old != NO_APP && old != generation {
         return Ok(false);
     }
+    if own != theirs {
+        app.write(|db| {
+            common::current(db, generation)?;
+            prepare(db, &[CORE])?;
+            forget::follow(db, &own)?;
+            step("follow")
+        })?;
+        step("followed")?;
+    }
     send_again(&mut keyboard, &mut app, &name)?;
-    if !send_rows(&mut keyboard, &mut app, &name, generation)? {
+    if !send_rows(&mut keyboard, &mut app, &name, generation, &own)? {
         return Ok(true);
     }
     // The mark and the read are one transaction. Otherwise another process can join the entries between them.
@@ -691,6 +708,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let Some(last) = part.last() else { return Ok(false) };
     let (mut revision, mut decided) = (0, Vec::new());
     app.write(|db| {
+        same_markers(db, &own)?;
         (revision, decided) = receive(db, &part)?;
         step("receive")
     })?;
@@ -719,8 +737,14 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     Ok(left)
 }
 
+/// If the user deletes the places of a table in the app during a transfer, the rows of the keyboard are from before it. The
+/// transfer then stops as for a busy file, and the next one begins with the new marker.
+fn same_markers(db: &Connection, own: &Markers) -> Result<()> {
+    if forget::markers(db, "main")? == *own { Ok(()) } else { Err(BUSY) }
+}
+
 /// Send all learned rows one time to an app that does not know this keyboard. Return true if they are complete.
-fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], generation: i32) -> Result<bool> {
+fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], generation: i32, own: &Markers) -> Result<bool> {
     let mut place = [Vec::new(), Vec::new()];
     if exists(app, "main", "learn_files")? {
         let mut stmt = app.query(c"SELECT context,word,complete FROM main.learn_files WHERE name=?", &[name])?;
@@ -753,6 +777,7 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
     let complete = part.len() < limits().0;
     app.write(|db| {
         common::current(db, generation)?;
+        same_markers(db, own)?;
         prepare(db, &APP_TABLES)?;
         self::name(db)?;
         for row in &part {
@@ -896,6 +921,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         false => None,
     };
+    let theirs = forget::markers(&db, "app")?;
     let id = wide(format!("{generation}-{revision}-{id}"));
     let mut more = false;
     db.write(|db| {
@@ -925,9 +951,14 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             }
             // The tables of the keyboard have the uses from before it.
             converter::forget(db)?;
-        } else if old == NO_APP {
-            link(db, generation)?;
+            forget::replace(db, &theirs)?;
+        } else {
+            if old == NO_APP {
+                link(db, generation)?;
+            }
+            forget::follow(db, &theirs)?;
         }
+        let own = forget::markers(db, "main")?;
         let known = if old == generation { get(db, APP_NAME)? } else { None };
         // `transfer` did not see this new file of the app yet. The revisions of the two files
         // cannot be compared, so each change of the user in this keyboard stays.
@@ -957,7 +988,12 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         let part = rows(db, if second { "main" } else { "app" }, &place)?;
         for row in &part {
-            if second { drop_old(db, row)? } else { merge(db, row, reset, revision)? }
+            // The copy can be from before a deletion of the places of a table.
+            if second {
+                drop_old(db, row)?;
+            } else if !forget::is_old(&row.context, &theirs, &own) {
+                merge(db, row, reset, revision)?;
+            }
         }
         let full = part.len() == limits().0;
         let last = part.into_iter().last().map(|row| [row.context, row.word]).unwrap_or(place);
@@ -1096,6 +1132,20 @@ pub fn reset(path: &str) -> Result<()> {
         restart(db, 0)?;
         converter::forget(db)?;
         step("reset")
+    })
+}
+
+/// Delete the learned places of one table. The other learning stays, and also the generation.
+pub fn forget_table(path: &str, table: &str) -> Result<()> {
+    let mut db = open(path)?;
+    db.write(|db| {
+        // A file without the learning tables has nothing to delete, and the host must convert it first.
+        if !exists(db, "main", "ngram")? {
+            return Err(1);
+        }
+        prepare(db, &[CORE])?;
+        forget::forget(db, table)?;
+        step("forget table")
     })
 }
 

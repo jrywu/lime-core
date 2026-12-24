@@ -138,4 +138,11 @@ After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` fr
 
 The move itself needs no new call. `lime_convert_files` and `lime_learning_update` write the rows from the old scores. DIME copies the numbers of its table `cj` one time at the upgrade, see `src/cj.rs`. No other list of DIME uses such numbers.
 
-A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6. If the user imports a table without the old learning, the host must delete the rows of this table. No call does that yet.
+A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6.
+
+**Delete the learned rows of one table.** `lime_learning_forget_table` deletes the rows `@#table/code` of one table. LIME calls it if the user removes an input method without its learned words, or imports a table with 還原已學習記錄 off. If the user keeps the learned words, LIME does not call it, and the rows stay while the table is away.
+- The common counts of phrases, the rows with keys, the pairs and all other tables stay.
+- `lime_core` gets a marker for the table with the time of the deletion. On iOS, the file with the smaller marker deletes its rows and its waiting uses of this table. So the larger count of the other file does not come back. This is the way of the reset, for one table.
+- A use after the deletion counts from zero, and the exchange keeps it. A use in the keyboard before it knows the deletion is lost, as after a reset.
+- A package or a restored backup can bring its rows back, also from DIME 2.0. The user starts both on purpose, so the marker has no effect on them.
+- `include/lime_learn.h` has the statements for a deletion in the transaction of an import.

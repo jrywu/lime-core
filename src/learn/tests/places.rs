@@ -1,0 +1,180 @@
+﻿//! The deletion of the learned places of one table, see src/forget.rs
+use super::*;
+
+/// The learned rows of tables whose names have the same start, and the other kinds of rows
+const ROWS: &str = "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#array/a','日',5,NULL),('@#array/ab','明日',7,NULL),
+    ('@#array//x','左',2,NULL),('@#array10/a','日',3,NULL),('@#array40/a','日',4,NULL),('@#arra/a','日',1,NULL),('@#array_b/a','日',6,NULL),
+    ('@#a/x','日',8,NULL),('@#a/x #a/y','明日',9,NULL),('@array','明日',0,-1),('','明日',12,NULL),('明','日',2,NULL)";
+
+fn places(path: &str) -> Vec<String> {
+    read(&open_file(path), "SELECT context,word,userscore FROM ngram WHERE context GLOB '@#array/*' ORDER BY context,word")
+}
+
+/// The user takes a character in the keyboard, not the first one.
+fn pick(path: &str, table: &str, word: &str) {
+    let generation = common::generation(&mut open_file(path)).unwrap();
+    let one = Use { context: uses::order(table, &wide("a")), word: wide(word), generation, known: true, rejected: None };
+    assert_eq!(apply(path, &[one], true, Switches::ON), Ok(true));
+}
+
+/// The two files know each other and have the same places. More uses wait in the keyboard.
+fn two_files(folder: &Fixture) -> Vec<String> {
+    let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+    sql(&keyboard, ROWS);
+    process("one");
+    send(&keyboard, &app);
+    bring(folder, &app, &keyboard);
+    assert_eq!(places(&app).len(), 3);
+    std::fs::copy(&app, folder.path("old.db")).unwrap();
+    pick(&keyboard, "array", "日");
+    pick(&keyboard, "array10", "日");
+    learn(&keyboard, &["天氣"]);
+    vec![keyboard, app]
+}
+
+#[test]
+fn only_the_places_of_one_table_go_away() {
+    let folder = Fixture::new();
+    let (path, other) = (file(&folder, "one.db"), file(&folder, "two.db"));
+    for path in [&path, &other] {
+        sql(path, ROWS);
+    }
+    let kept: Vec<_> = state(&path).into_iter().filter(|row| !row.starts_with("@#array/")).collect();
+    assert_eq!(kept.len(), 9);
+    forget_table(&path, "array").unwrap();
+    assert_eq!(state(&path), kept);
+    // The statements in the header do the same, in the transaction of the host.
+    let header = include_str!("../../../include/lime_learn.h").replace("\n *", "\n");
+    let start = header.find("  CREATE TABLE IF NOT EXISTS lime_core").unwrap();
+    let end = start + header[start..].find("1577836800));").unwrap() + "1577836800));".len();
+    sql(&other, &format!("BEGIN;{}COMMIT", &header[start..end]));
+    assert_eq!(state(&other), kept);
+    let marker = |path: &str| forget::markers(&open_file(path), "main").unwrap()["array"];
+    let first = marker(&path);
+    assert!((first - marker(&other)).abs() < 60, "{first} {}", marker(&other));
+    // The next deletion is later, also in the same second and with a wrong clock.
+    TIME.set(Some(5));
+    forget_table(&path, "array").unwrap();
+    TIME.set(None);
+    assert_eq!(marker(&path), first + 1);
+    let next = marker(&other);
+    sql(&other, &header[start..end]);
+    assert!(marker(&other) > next);
+}
+
+#[test]
+fn a_deletion_in_the_app_reaches_the_keyboard() {
+    // With full access, the keyboard sends first. Without it, only the copy comes.
+    for full in [true, false] {
+        let folder = Fixture::new();
+        let files = two_files(&folder);
+        let (keyboard, app) = (&files[0], &files[1]);
+        forget_table(app, "array").unwrap();
+        // A use in the app after the deletion
+        sql(app, "INSERT INTO ngram(context,word,userscore) VALUES('@#array/a','月',1)");
+        if full {
+            send(keyboard, app);
+        }
+        bring(&folder, app, keyboard);
+        assert_eq!((places(keyboard), places(app)), (vec!["@#array/a|月|1".to_string()], vec!["@#array/a|月|1".to_string()]), "{full}");
+        // The other uses that waited are not lost.
+        let other = "SELECT total(userscore) FROM ngram WHERE context='@#array10/a'";
+        assert_eq!((number(keyboard, other), uses(keyboard, "天氣"), uses(keyboard, "明日")), (4, 1, 12));
+        // A new use counts from zero on both sides, and no old copy brings the rows back.
+        pick(keyboard, "array", "日");
+        all(|| take(&folder.path("old.db"), keyboard)).unwrap();
+        assert_eq!(places(keyboard), ["@#array/a|日|1", "@#array/a|月|1"]);
+        send(keyboard, app);
+        bring(&folder, app, keyboard);
+        assert_eq!(state(keyboard), state(app));
+        assert_eq!(places(app), ["@#array/a|日|1", "@#array/a|月|1"]);
+        assert_eq!((number(app, other), uses(app, "天氣")), (4, 1));
+    }
+}
+
+/// The app has an older state of the same file, for example on a restored phone without lime_learning_restored.
+#[test]
+fn an_older_file_of_the_app_gets_the_deletion() {
+    let folder = Fixture::new();
+    let files = two_files(&folder);
+    let (keyboard, app) = (&files[0], &files[1]);
+    forget_table(app, "array").unwrap();
+    send(keyboard, app);
+    std::fs::copy(folder.path("old.db"), app).unwrap();
+    assert_eq!(places(app).len(), 3);
+    pick(keyboard, "array", "月");
+    send(keyboard, app);
+    assert_eq!((places(app), places(keyboard)), (vec!["@#array/a|月|1".to_string()], vec!["@#array/a|月|1".to_string()]));
+}
+
+/// A backup from before the deletion brings the rows back, because the user restores it on purpose.
+#[test]
+fn a_restore_brings_the_rows_back() {
+    let folder = Fixture::new();
+    let files = two_files(&folder);
+    let (keyboard, app) = (&files[0], &files[1]);
+    forget_table(app, "array").unwrap();
+    bring(&folder, app, keyboard);
+    assert!(places(keyboard).is_empty());
+    let backup = folder.path("old.db");
+    restored(&backup, app).unwrap();
+    std::fs::copy(&backup, app).unwrap();
+    bring(&folder, app, keyboard);
+    assert_eq!((places(keyboard).len(), state(keyboard)), (3, state(app)));
+    // The next deletion works again.
+    forget_table(app, "array").unwrap();
+    bring(&folder, app, keyboard);
+    assert!(places(keyboard).is_empty());
+}
+
+#[test]
+fn a_stop_does_not_bring_the_rows_back() {
+    let prepare = |folder: &Fixture| {
+        let files = two_files(folder);
+        forget_table(&files[1], "array").unwrap();
+        // The keyboard has a deletion that the app does not know.
+        forget_table(&files[0], "array40").unwrap();
+        files
+    };
+    let work = |folder: &Fixture, files: &[String]| {
+        all(|| transfer(&files[0], &files[1]))?;
+        std::fs::copy(&files[1], folder.path("copy.db")).unwrap();
+        all(|| take(&folder.path("copy.db"), &files[0]))
+    };
+    let names = stop_everywhere(prepare, work);
+    for name in ["name", "follow", "followed", "receive", "take"] {
+        assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+    }
+    let folder = Fixture::new();
+    let files = prepare(&folder);
+    work(&folder, &files).unwrap();
+    assert_eq!(state(&files[0]), state(&files[1]));
+    let old = "SELECT count(*) FROM ngram WHERE context GLOB '@#array/*' OR context GLOB '@#array40/*'";
+    assert_eq!((number(&files[0], old), number(&files[1], old)), (0, 0));
+}
+
+/// The user deletes the rows in the app while the keyboard sends.
+#[test]
+fn a_deletion_during_a_transfer() {
+    for name in ["marked", "followed"] {
+        let folder = Fixture::new();
+        let files = two_files(&folder);
+        let (keyboard, app) = (&files[0], files[1].clone());
+        forget_table(keyboard, "array40").unwrap();
+        let mut done = false;
+        let result = hooked(
+            move |step| {
+                if step == name && !std::mem::replace(&mut done, true) {
+                    forget_table(&app, "array")?;
+                }
+                Ok(())
+            },
+            || transfer(keyboard, &files[1]),
+        );
+        assert_eq!(result, Err(BUSY), "{name}");
+        send(keyboard, &files[1]);
+        bring(&folder, &files[1], keyboard);
+        assert_eq!((places(keyboard).len(), places(&files[1]).len()), (0, 0), "{name}");
+        assert_eq!(state(keyboard), state(&files[1]));
+    }
+}

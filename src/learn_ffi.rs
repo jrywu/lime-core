@@ -3,6 +3,7 @@
 //! Safety: the host keeps each input alive until the call returns. It uses a batch in one thread at a time.
 use crate::check::text;
 use crate::failure::{Code, Result, fail};
+use crate::forget;
 use crate::ld_ffi::{Ld, lock, run, session};
 use crate::learn::{self, Use};
 use crate::lime_files::{FileResult, Utf8};
@@ -112,9 +113,8 @@ unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
         let (table, code, word) = (table.text("table")?, code.text("code")?, word.text("word")?);
-        let name = !table.is_empty() && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_');
         let wrong = |text: &str| text.is_empty() || text.contains(char::is_control);
-        if batch.done || !name || wrong(&code) || wrong(&word) {
+        if batch.done || !forget::is_name(&table) || wrong(&code) || wrong(&word) {
             return fail(Code::Argument, "place");
         }
         let context = uses::order(&table, &code.encode_utf16().collect::<Vec<_>>());
@@ -186,6 +186,17 @@ unsafe extern "C" fn lime_learn_take(snapshot: Utf8, keyboard: Utf8, more: *mut 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_learning_reset(database: Utf8) -> FileResult {
     run(|| Ok(learn::reset(text(&file(database)?)?)?))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> FileResult {
+    run(|| {
+        let table = table.text("table")?;
+        if !forget::is_name(&table) {
+            return fail(Code::Argument, "table");
+        }
+        Ok(learn::forget_table(text(&file(database)?)?, &table)?)
+    })
 }
 
 #[unsafe(no_mangle)]

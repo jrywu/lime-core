@@ -135,10 +135,12 @@ impl Learning {
     pub fn read(db: &Connection) -> Result<Self> {
         let mut result = Self::read_all(db)?;
         if let Some(base) = State::read_key(db, BASE)? {
-            result.rows.retain(|key, score| {
+            let later = |key: &Key, score: &mut i32| {
                 *score -= base.score(key).unwrap_or(0);
                 *score > 0
-            });
+            };
+            result.rows.retain(later);
+            result.places.retain(later);
         }
         Ok(result)
     }
@@ -423,6 +425,24 @@ pub fn forget(db: &mut Connection) -> Result<()> {
     let keys = rows.rows.keys().chain(&rows.own);
     State(keys.map(|key| (hash(key), 0)).collect()).write(db)?;
     if converted(db)? { Ok(()) } else { write_identity(db) }
+}
+
+/// The user deleted the places of one table, see `crate::forget`. If the table still has scores, they become the base, so that only
+/// a larger score counts later. The caller owns the transaction.
+pub fn forget_places(db: &mut Connection, table: &str) -> Result<()> {
+    let mut rows = Learning::default();
+    for source in [table, &format!("{table}_user")] {
+        rows.read_table(db, source, table)?;
+    }
+    if rows.places.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
+    for (key, score) in &rows.places {
+        let value = base.0.entry(hash(key)).or_default();
+        *value = (*value).max(*score);
+    }
+    base.write_key(db, BASE)
 }
 
 /// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.

@@ -67,6 +67,9 @@ mod ffi;
 mod files;
 #[cfg(all(test, any(windows, target_vendor = "apple", feature = "backup")))]
 mod fixture;
+#[cfg(feature = "backup")]
+#[cfg_attr(not(feature = "continuous"), allow(dead_code))] // The functions of learn_ffi.rs need the session.
+mod forget;
 mod han;
 #[cfg(feature = "backup")]
 #[cfg_attr(not(feature = "continuous"), allow(dead_code))] // The functions of learn_ffi.rs need the session.

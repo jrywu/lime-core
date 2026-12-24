@@ -410,6 +410,36 @@ fn a_reset_keeps_the_places() {
     assert_eq!(places(&open(&path)), ["@#cj/a|日|3", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
 }
 
+/// The user deleted the learned places of one table. Its old scores do not bring them back.
+#[test]
+fn the_places_of_one_table_stay_away() {
+    let folder = Fixture::new();
+    let mut db = files(&folder);
+    for table in ["array", "array10"] {
+        add(&db, table, &[("a", "日", 3), ("ab", "明日", 5)]);
+    }
+    run(&db, "CREATE TABLE array_user AS SELECT * FROM array").unwrap();
+    convert(&mut db).unwrap().unwrap();
+    let path = folder.path("lime.db");
+    drop(db);
+    crate::learn::forget_table(&path, "array").unwrap();
+    let mut db = open(&path);
+    let places = "SELECT context,word,userscore FROM ngram WHERE context GLOB '@#array*' ORDER BY context,word";
+    let other = ["@#array10/a|日|3", "@#array10/ab|明日|5"];
+    update(&mut db).unwrap();
+    assert_eq!(rows(&db, places), other);
+    // The common count of the phrase stays.
+    assert_eq!(rows(&db, "SELECT userscore FROM ngram WHERE context='' AND word='明日'"), ["5"]);
+    // The table is away. Its old copy does not count either.
+    run(&db, "DELETE FROM array").unwrap();
+    update(&mut db).unwrap();
+    assert_eq!(rows(&db, places), other);
+    // Only a larger score is new.
+    add(&db, "array", &[("a", "日", 4), ("a", "月", 2)]);
+    update(&mut db).unwrap();
+    assert_eq!(rows(&db, places), ["@#array/a|日|1", "@#array/a|月|2", other[0], other[1]]);
+}
+
 /// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.
 #[test]
 fn a_pair_that_the_user_made_without_a_use_is_not_lost() {

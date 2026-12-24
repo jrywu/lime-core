@@ -122,6 +122,29 @@ LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
  * again. A second reset after the transfer works. */
 LimeResult lime_learning_reset(LimeUtf8 database);
 
+/* Delete the learned places of one table: the rows of `ngram` with the context `@#table/code`, see lime_learn_place. Call it if the
+ * user removes an input method without its learned words, or imports a table with the switch 還原已學習記錄 off. If the user
+ * keeps the learned words, do not call it: the rows stay, also while the table is away.
+ * - `table` is the full name of the table, for example "array". The rows of "array10" stay. Another text gives LIME_ARGUMENT.
+ * - The phrases, the pairs, the corrections of 智慧選字, and the rows of all other tables stay. The function does not change the
+ *   table itself. If it still has old scores, lime_learning_update counts only a larger score from now on.
+ * - Later uses count from zero. Write or free the older batches first, because a batch does not know the deletion.
+ * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take, and its
+ *   uses from before that call have no effect. No copy and no waiting use brings the rows back.
+ * - A merge of a package and a restore can bring the rows back, also from DIME 2.0. The user starts them on purpose.
+ * - lime_learn_transfer gives LIME_DATABASE_BUSY if the deletion comes during its work. The next call continues.
+ *
+ * This function opens the file, so inside a transaction of LIME it gives LIME_DATABASE_BUSY. If the import of a table and the
+ * deletion must be one transaction, LIME runs these statements in it. Here the table is `array`. `0` is the character after `/`.
+ *   CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
+ *   DELETE FROM ngram WHERE context>='@#array/' AND context<'@#array0';
+ *   INSERT OR REPLACE INTO lime_core(key,value) VALUES('lime_forgotten/array',
+ *     max(coalesce((SELECT CAST(value AS INTEGER)+1 FROM lime_core WHERE key='lime_forgotten/array'),1),
+ *     CAST(strftime('%s','now') AS INTEGER)-1577836800));
+ * The old rows of the table and of its copy `array_user` must leave in the same transaction, and the new rows have no `score`.
+ * Otherwise lime_learning_update takes their scores. */
+LimeResult lime_learning_forget_table(LimeUtf8 database, LimeUtf8 table);
+
 /* Restore: call it for the restored copy of lime.db, before the copy replaces the live file. Older batches and
  * waiting changes have no effect then. `live` is the present file. It can be missing. Without this call, changes from
  * before the restore come back. The import of a table, a conversion, and a merge do not need it. */

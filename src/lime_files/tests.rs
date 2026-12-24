@@ -459,6 +459,22 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
     assert_eq!(results[0].len(), 6);
 }
 
+/// The user merges a package after the deletion of the learned places. The package can bring them back.
+#[test]
+fn a_package_brings_deleted_places_back() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let places = "SELECT count(*) FROM ngram WHERE context LIKE '@#ez/%' AND userscore>0";
+    assert_eq!(f.count("lime.db", places), 2);
+    crate::learn::forget_table(&f.path("lime.db"), "ez").unwrap();
+    assert_eq!(f.count("lime.db", places), 0);
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO ngram(context,word,userscore) VALUES('@#ez/zz','回來',6)").unwrap();
+    f.write_package("dime.db", "DIME");
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/zz' AND word='回來'"), 6);
+}
+
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {
