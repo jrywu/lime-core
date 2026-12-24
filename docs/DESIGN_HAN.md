@@ -39,7 +39,7 @@ The candidate list shows the original text, as LIME does today. Showing the conv
 
 ### 3.1 Source
 
-The table comes from [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2 (Apache License 2.0) and from 41 corrections. No row comes from an old table of LIME or DIME.
+The table comes from [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2 (Apache License 2.0) and from 87 corrections. No row comes from an old table of LIME or DIME.
 
 ```mermaid
 flowchart LR
@@ -170,7 +170,7 @@ These functions are in `lime_files.h` and not in `lime_text.h`, because `lime_te
 | OpenCC | Its source and its license are clear, and other people maintain it | The old tables of LIME and DIME. They gave some wrong first choices. For example, 发 became 髮 and 个 became 箇 in LIME for Android ([all changes](../txt/han_changes_android.txt)). |
 | One character to one character | Small, fast, no surprise. No change in the vocabulary. | The word lists of OpenCC: some change the words themselves, for example 软件 to 軟體. That is another decision about the product. |
 | The table inside the library | No file, no start, no error at run time | A database, as in LIME today |
-| 41 corrections | Without them, results that are correct today would become worse | OpenCC without a change |
+| 87 corrections | Without them, results that are correct today would become worse | OpenCC without a change |
 | Two calls for the size | The host owns the memory. No free function is necessary. | A text that the library allocates |
 
 ## 8. Limits

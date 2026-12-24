@@ -1,0 +1,185 @@
+﻿# The check of the direction 繁 to 簡 with the official tables of China, for version 0.6.1. This file is a record. No program
+# reads it.
+#
+# "The old table" is the table of DIME before version 2.0. LIME for Android had the same results. "The table of 0.6.0"
+# is the table of lime-core from OpenCC and 41 corrections. The check has the 45 characters that lost their result, and
+# the 887 new rows of the BMP. src/han/corrections.txt has the 37 changes that came out of the check.
+#
+# Sources:
+#   規範表: 通用规范汉字表, State Council of China, 2013. A number is the number of a 規範字 in this table. Appendix 1 has the
+#     繁體字 and the 異體字 of each 規範字. A note is a footnote of appendix 1. Each row that decided a change was compared with
+#     the scan of the printed table.
+#   第一批异体字整理表, 1955, with the later changes of 1956, 1986, and 1988. In its present state, it
+#     has 77 of the characters below, and each has the same result as in appendix 1.
+#   简化字总表, 1986. Its first list has characters that are not simple as a part of another character, such as 条.
+#   Unihan: the Unicode Han Database, version 17. It is not an official table of China.
+#   教育部: 重編國語辭典修訂本 of the Ministry of Education of Taiwan.
+
+[The 45 characters that lost their result: these 21 have a result again]
+# character, the old result, the result of 0.6.1, reason
+甦	苏	苏	異體字 of 苏 0677. Note 19 permits 甦 in names (規範字 7335). Taiwan uses it in 復甦 and 甦醒.
+艸	艹	草	異體字 of 草 1408
+糢	模	模	Not in the official tables. 教育部: 糢糊 is also written 模糊.
+勦	剿	剿	異體字 of 剿 3048
+揹	背	背	異體字 of 背 1467
+玆	兹	兹	Not in the official tables. Unihan: variant of 茲, which becomes 兹.
+衹	只	只	繁體字 of 只 0246
+伕	夫	夫	Not in the official tables. 教育部: 車夫, 馬夫, and 伕 for the same word.
+彊	强	强	異體字 of 强 2802
+婬	淫	淫	異體字 of 淫 2424
+啣	衔	衔	異體字 of 衔 2342
+攷	考	考	異體字 of 考 0358
+瘉	愈	愈	異體字 of 愈 2966
+煖	暖	暖	異體字 of 暖 2906
+傚	效	效	異體字 of 效 2034
+迆	迤	迤	Not in the official tables. Unihan: variant of 迤, 規範字 3949. 逶迆 is 逶迤.
+啗	啖	啖	異體字 of 啖 4848
+螘	蚁	蚁	Not in the official tables. Unihan: variant of 蟻, which becomes 蚁.
+嬾	懒	懒	異體字 of 懒 3380
+玨	珏	珏	Not in the official tables. 教育部: 珏 is another form of 玨. 珏 is 規範字 4084.
+羢	绒	绒	異體字 of 绒 1753
+
+[The 45 characters that lost their result: these 24 do not change]
+# character, the old result, reason
+薰	熏	規範字 6209. It became a character by itself again in 1988.
+珮	佩	Not in the official tables. It is in many names.
+祐	佑	規範字 6905. It is in many names.
+槃	盘	規範字 7697. 涅槃.
+矽	硅	Not in the official tables. China uses the other word 硅 for the element. This is an exchange of words.
+郤	郄	規範字 4275. It is a family name.
+迺	乃	異體字 of 乃 0020. Note 2 permits it in names (規範字 6807). Taiwan uses it in names: 甘迺迪.
+煇	辉	異體字 of 辉 2606. Taiwan uses it in names: 戴國煇.
+磐	盘	規範字 5963. 磐石. It is another word than 盘.
+琍	璃	異體字 of 璃 3051, for 玻璃. Taiwan uses it in names with the sound of 莉: 瑪琍.
+甯	宁	異體字 of 宁 0312. Note 12 permits it in names (規範字 7442). It is a family name.
+爿	丬	規範字 3526
+糸	纟	No source for 纟 as a character. 纟 is only a part of characters.
+炤	照	異體字 of 照 2911. Taiwan uses it only in names: 林碧炤.
+佘	畲	規範字 3737. It is a family name. 畲 is the name of a people.
+扡	扦	No source for 扦.
+阯	址	異體字 of 址 0623. Taiwan uses it only in the name 交阯, which China writes 交趾.
+郃	合	規範字 6707. 郃 is in names (張郃).
+醯	酰	規範字 6376. 酰 is another word of chemistry.
+頫	俯	異體字 of 俯 1966. Note 39 permits it in names as 𫖯 (7399), which is outside the BMP. 趙孟頫.
+濔	沵	No source for 沵.
+鉲	锎	Not in the official tables. China uses the other word 锎 for the element. This is an exchange of words.
+儅	当	No source for 当. Unihan has 𰁸, which is outside the BMP.
+哢	咔	規範字 6982
+
+[The 887 new rows: 664 rows agree with appendix 1 of the 規範表]
+# character, result, the number of the result
+纔才0029 厤历0095 爲为0165 鼕冬0295 滙汇0309 麯曲0424 衕同0427 嵗岁0436 僞伪0476 曏向0480 衆众0491 産产0522 縴纤0591
+壜坛0614 罎坛0614 垻坝0629 殻壳0650 裏里0721 皁皂0787 牀床0831 竈灶0851 啓启0886 鷄鸡0928 翫玩0944 厠厕1047 寀采1172
+骯肮1187 録录1304 綫线1336 衚胡1419 査查1431 麪面1455 竪竖1473 駡骂1505 鈎钩1534 榘矩1540 儁俊1578 奬奖1618 説说1717
+遶绕1755 絶绝1762 檔档1838 覈核1848 峯峰1921 贜赃1927 閲阅2048 綉绣2151 醖酝2236 舘馆2373 鏇旋2393 綳绷2494 緑绿2498
+棊棋2564 銹锈2663 鋭锐2666 踰逾2708 謡谣2796 襬摆2838 闇暗2909 頽颓2950 饃馍2984 泝溯3017 遡溯3017 羣群3035 墻墙3054
+藴蕴3212 殭僵3269 顔颜3285 餬糊3287 琱雕3365 鵰雕3365 繮缰3386 鰐鳄3424 鎌镰3444 訃讣3523 厙厍3586 釔钇3597 傖伧3608
+獁犸3618 鳬凫3620 餳饧3622 紇纥3646 璵玙3649 㩳㧐3658 藶苈3663 莧苋3667 萇苌3669 蓯苁3670 奩奁3687 嚦呖3702 峴岘3715
+釙钋3722 釕钌3723 僉佥3738 餼饩3751 廡庑3756 灃沣3766 漚沤3769 渢沨3777 潙沩3781 慪怄3784 嫗妪3808 嬀妫3812 剄刭3818
+紝纴3823 壚垆3841 擓㧟3848 蔦茑3868 梘枧3878 棖枨3880 樅枞3881 碭砀3887 郟郏3892 蟣虮3910 噝咝3922 巋岿3924 劌刿3930
+嶧峄3935 釺钎3940 釩钒3942 釹钕3943 氂牦3947 糴籴3974 戧戗3976 膞䏝3978 瀘泸4012 濼泺4017 㥮㤘4031 誄诔4039 詿诖4040
+鄆郓4045 詵诜4052 紱绂4076 駙驸4078 駘骀4082 撾挝4095 壋垱4101 撏挦4106 貰贳4111 薺荠4126 藎荩4133 蕒荬4137 葤荮4138
+櫳栊4143 櫨栌4146 酈郦4163 碸砜4170 軲轱4178 蠆虿4183 瞘眍4189 嘵哓4203 噦哕4215 嶢峣4231 貺贶4238 鈈钚4239 鈁钫4245
+鈀钯4246 腖胨4279 颮飑4293 餄饸4300 餎饹4301 癧疬4308 瘲疭4311 秈籼4322 烴烃4330 澮浍4342 潯浔4346 濜浕4347 惲恽4357
+婭娅4382 絝绔4393 絎绗4396 頊顼4403 塒埘4415 贄贽4423 蕕莸4439 蒓莼4446 蓴莼4446 榿桤4454 輅辂4486 躉趸4488 齔龀4489
+鸕鸬4490 嶗崂4520 鉢钵4530 鈰铈4540 鉈铊4542 鉍铋4543 鈮铌4544 鏺䥽4546 獫猃4604 餑饽4609 痾疴4615 癰痈4618 頏颃4624
+閫阃4629 鬮阄4630 誾訚4631 閬阆4632 淶涞4646 潿涠4650 諏诹4668 諑诼4670 嫺娴4693 綆绠4699 縧绦4704 綈绨4705 燾焘4711
+鷙鸷4732 撣掸4737 慤悫4740 槤梿4771 覡觋4773 欞棂4779 硤硖4792 磽硗4793 鴯鸸4797 賚赉4805 蟶蛏4840 幘帻4855 賕赇4862
+銠铑4865 鉺铒4866 銦铟4869 鏵铧4875 銚铫4879 銫铯4882 鉸铰4883 銥铱4884 銣铷4887 鴰鸹4890 籩笾4902 鴴鸻4913 艫舻4916
+餜馃4932 閶阊4948 閽阍4950 閼阏4951 糲粝4953 挱挲4971 皸皲4997 諞谝5009 糶粜5013 緔绱5031 騍骒5032 緄绲5033 綹绺5036
+撳揿5069 壪塆5074 蔞蒌5090 欏椤5098 賫赍5100 齎赍5100 鵓鹁5106 輞辋5118 槧椠5119 蹠跖5135 躒跞5137 螄蛳5145 蠐蛴5149
+嶁嵝5173 賧赕5177 鋙铻5178 鋥锃5181 鋨锇5184 鐧锏5186 鋦锔5189 錒锕5190 嬃媭5218 魨鲀5236 魴鲂5237 熲颎5246 飱飧5247
+餷馇5248 鷳鹇5265 嚳喾5301 褳裢5305 襇裥5307 讜谠5310 謚谥5313 騭骘5319 巰巯5323 翬翚5324 緙缂5328 緗缃5329 緦缌5334
+緱缑5335 縋缒5336 耮耢5339 驁骜5347 韞韫5348 攄摅5354 鶓鹋5374 鎣蓥5390 磧碛5417 磣碜5423 鵪鹌5424 輳辏5425 齙龅5427
+蹕跸5454 躚跹5457 錛锛5483 鍀锝5485 錁锞5486 鍁锨5489 錈锩5490 齶腭5520 鮁鲅5525 鮃鲆5526 鮎鲇5527 鮒鲋5530 鮐鲐5531
+鵮鹐5533 瘮瘆5546 灧滟5566 潷滗5577 澦滪5587 鱟鲎5591 縟缛5612 縭缡5616 縑缣5618 騸骟5619 攖撄5635 鶘鹕5658 櫧槠5669
+釅酽5672 瞜䁖5693 賻赙5728 鍤锸5737 簀箦5743 鱭鲚5770 瘻瘘5783 闞阚5789 鮝鲞5791 糉粽5794 糝糁5795 鶿鹚5797 鷀鹚5797
+譖谮5818 讕谰5825 鶥鹛5829 嬙嫱5831 縲缧5844 驄骢5846 繅缫5848 耬耧5850 攛撺5867 聵聩5869 鞽鞒5873 賾赜5882 檣樯5884
+顒颙5908 顓颛5938 鎸镌5948 鎦镏5950 鎵镓5952 鱺鲡5969 鰹鲣5971 鯀鲧5973 鯇鲩5974 觶觯5977 饊馓5978 齏齑5986 餈糍5992
+讞谳6010 纈缬6021 驏骣6024 櫞橼6064 贋赝6073 鏨錾6079 蟎螨6097 鐯䦃6111 鏝镘6114 鏰镚6115 鏑镝6117 鏐镠6119 氌氇6120
+穡穑6123 鯪鲮6139 鯡鲱6140 鯝鲴6143 鯢鲵6144 鯔鲻6146 贇赟6153 癭瘿6156 顙颡6191 繰缲6193 鷯鹩6219 齲龋6220 鐔镡6245
+鐝镢6246 鐓镦6248 鑹镩6250 鏹镪6251 籪簖6258 羶膻6273 鱝鲼6276 鯷鳀6278 鰉鳇6281 鯿鳊6282 韉鞯6315 䴉鹮6339 鑊镬6344
+鰨鳎6353 鰩鳐6355 躥蹿6389 髕髌6396 鑔镲6397 鰳鳓6403 鱅鳙6407 纘缵6419 鼉鼍6430 臢臜6441 鱖鳜6442 鑱镵6473 趲趱6478
+饢馕6497 訒讱6521 釓钆6536 俔伣6538 閆闫6546 訩讻6550 纊纩6554 剗刬6559 撝㧑6567 榪杩6582 軑轪6585 咼呙6591 覎觃6599
+㑳㑇6602 閌闶6609 澐沄6614 禡祃6624 詖诐6628 屓屃6629 馹驲6639 紵纻6641 紖纼6644 薴苧6660 棡㭎6664 崬岽6682 釤钐6689
+鍆钔6690 鄶郐6706 獮狝6713 飿饳6714 嶨峃6726 鳲鸤6733 駔驵6748 絅䌹6750 騶驺6751 紼绋6753 紿绐6754 韍韨6766 墶垯6768
+薘荙6785 葒荭6796 鳾䴓6806 龑䶮6814 軹轵6815 軤轷6816 轢轹6817 軺轺6818 曨昽6821 鈧钪6849 鈥钬6850 鈄钭6851 倈俫6854
+艤舣6861 鶬鸧6864 颭飐6872 餏饻6874 湞浈6886 溮浉6887 滻浐6895 褘袆6903 絰绖6917 駰骃6918 驫骉6924 薟莶6953 藭䓖6955
+硜硁6972 輈辀6977 輇辁6978 嗊唝6985 幬帱6996 嶮崄7000 贐赆7003 鉕钷7005 魛鱽7034 溳涢7059 窵窎7074 襏袯7079 綌绤7095
+騂骍7096 璡琎7099 聹聍7119 蘀萚7121 勩勚7125 罃䓨7132 檮梼7135 棶梾7138 厴厣7144 䃮鿎7146 磑硙7147 礄硚7148 鴷䴕7152
+齕龁7153 嘽啴7168 鉶铏7176 銪铕7179 鋮铖7181 鋣铘7182 銍铚7183 銱铞7184 鐋铴7186 鵃鸼7205 貙䝙7209 腡脶7210 魢鱾7214
+鵁䴔7224 閿阌7227 褌裈7252 諝谞7256 嫿婳7266 綯绹7277 驌骕7280 縶絷7298 蕆蒇7307 蕢蒉7310 鵐鹀7327 覿觌7337 讋詟7342
+輬辌7344 齗龂7346 䥑鿏7373 鐒铹7374 鋱铽7376 鋝锊7379 鋶锍7380 鐦锎7381 鋟锓7383 頲颋7385 簹筜7389 膕腘7401 䰾鲃7406
+餶馉7411 濚溁7427 漊溇7435 斆敩7441 襝裣7445 毿毵7454 緼缊7458 騤骙7460 鶄䴖7465 赬赪7479 蕷蓣7491 磾䃅7508 輼辒7511
+齠龆7514 鵾鹍7518 賵赗7526 錆锖7528 鍩锘7530 鍈锳7531 鑕锧7532 鍃锪7533 錇锫7535 錟锬7536 穇䅟7540 篔筼7543 鮋鲉7557
+鮓鲊7558 鮊鲌7559 鮣䲟7560 鮍鲏7563 颸飔7566 饁馌7569 癉瘅7573 鶊鹒7575 闒阘7579 灄滠7587 謭谫7608 鷫鹔7609 縗缞7619
+蘞蔹7644 檟槚7649 釃酾7656 鶪䴗7668 鎪锼7680 鍠锽7681 鎄锿7684 鎡镃7685 鐨镄7686 鎇镅7687 籜箨7690 鮚鲒7699 鮞鲕7700
+鮦鲖7702 鰂鲗7703 鮜鲘7704 鱠鲙7705 飀飗7711 瘞瘗7716 鮺鲝7719 瀠潆7724 窶窭7735 鷊鹝7761 螮䗖7772 鏌镆7785 鎛镈7786
+钂镋7787 鎿镎7788 鷉䴘7795 鶲鹟7798 鮶鲪7801 鯒鲬7802 餱糇7807 鷁鹢7810 瀂澛7817 豶豮7853 鹺鹾7857 籛篯7878 鯖鲭7885
+鯫鲰7887 鯴鲺7888 鰺鲹7889 嚲亸7891 鷚鹨7914 蠨蟏7935 㘚㘎7936 鏷镤7938 鑥镥7941 鐠镨7942 鰆䲠7960 鰏鲾7962 鱨鲿7964
+鰛鳁7965 鰃鳂7966 鰁鳈7967 鱂鳉7968 襴襕7972 鬹鬶7983 鸏鹲7991 黶黡7993 酇酂8005 鰧䲢8014 鰟鳑8015 鰜鳒8016 鸌鹱8017
+鸇鹯8018 囅冁8023 鸊䴙8029 鰵鳘8038 䲁鳚8044 鰼鳛8045 彠彟8049 顬颥8055 驦骦8072 鱯鳠8082 鱤鳡8083 鱣鳣8084 鸘鹴8092
+䲘鳤8096
+
+[The 887 new rows: 169 rows agree with Unihan]
+# These characters are not in appendix 1. It has only the characters of the 規範表.
+㑯㑔 㑶㐹 㓨刾 㜄㚯 㜏㛣 㠏㟆 㩜㨫 㩵擜 䁻䀥 䊷䌶 䋙䌺 䋚䌻 䋹䌿 䋻䌾 䎱䎬 䙡䙌 䜀䜧 䝼䞍 䥇䦂 䥱䥾 䦛䦶 䦟䦷 䯀䯅
+䱷䲣 䱽䲝 俁俣 俥伡 倲㑈 偑㐽 凈净 剎刹 劏㓥 劚㔉 叄叁 吶呐 啢唡 喎㖞 嘓啯 噚㖊 嚌哜 埰采 堖垴 壠垅 奼姹 媯妫 媰㛀
+媼媪 孋㛤 嵾㟥 幓㡎 弒弑 弳弪 彲彨 悞悮 愨悫 慺㥪 懤㤽 戩戬 戱戯 挩捝 掆㧏 掗挜 搵揾 擽㧰 梲棁 椲㭏 榲榅 槮椮 槶椢
+樢㭤 樫㭴 樳桪 樿椫 檁檩 櫱蘖 殨㱮 殰㱩 淥渌 溈沩 漵溆 潚㴋 澩泶 澾㳠 濄㳡 濧㳔 瀇㲿 瀦潴 灡㳕 煱㶽 熅煴 燶㶶 獱㺍
+璯㻅 璸瑸 瘂痖 瘺瘘 瞶瞆 碽䂵 磠硵 稏䅉 籔䉤 糹纟 綐䌼 綞缍 緓绬 緶缏 縕缊 縳䌸 繢缋 繸䍁 繿䍀 羋芈 膃腽 萴荝 薀蕰
+薵䓓 虆蔂 螿螀 蠁蚃 覥觍 訁讠 譸诪 譾谫 讅谉 貟贠 賰䞐 躎䟢 轀辒 醟蒏 釒钅 釾䥺 鈒钑 鈳钶 銛铦 鋩铓 錏铔 鎲镋 鎶鿔
+鏍镙 鐥䦅 閈闬 闠阓 闤阛 隯陦 霢霡 鞝绱 頮颒 颻飖 飈飚 飠饣 飣饤 飥饦 餕馂 餖饾 餺馎 騧䯄 魺鲄 鮳鲓 鰒鳆 鰠鳋 鰮鳁
+鵷鹓 鷖鹥 鷽鸴 鸂㶉 鼂鼌 龎厐 鿁䜤 鿓鿒
+
+[The 887 new rows: 4 characters are in appendix 1 and are also 規範字 for a special use]
+# character, the result of 0.6.0, the result of 0.6.1, reason
+劄	札	札	異體字 of 札 3532. Note 50 keeps 劄 only for a term of medicine.
+袷	夹	夹	異體字 of 夹 0402. Note 14 keeps 袷 only for 袷袢, a coat of Central Asia. So 袷 to 夹 is right.
+麽	么	么	繁體字 of 么 0048. Note 4 keeps 麽 only in 幺麽.
+扞	捍	扞	異體字 of 捍 1792. Note 35 keeps 扞 in 扞格. This is its only word in Taiwan, so it does not change now.
+
+[The 887 new rows: 2 characters are 規範字 and have no other form]
+# character, the result of 0.6.0, the result of 0.6.1, reason
+薹	苔	薹	規範字 6205. 薹 is a plant (蒜薹). 苔 1015 is moss.
+薳	䓕	薳	規範字 7838. It is a family name.
+
+[The 887 new rows: 8 characters have another result in appendix 1]
+# character, the result of 0.6.0, the result of 0.6.1, reason
+傌	㐷	㐷	骂 1505 is for the meaning "scold". Taiwan uses 傌 for the piece of 象棋, and the result keeps this form.
+槼	椝	规	異體字 of 规 0952.
+筴	䇲	䇲	策 2683 is for the meaning "plan". Taiwan uses 筴 in 竹筴魚, and the result keeps this form.
+紬	䌷	绸	異體字 of 绸 2495.
+鉋	铇	刨	異體字 of 刨 0821.
+頴	颕	颖	異體字 of 颖 2979.
+騌	骔	鬃	異體字 of 鬃 6313.
+鰌	䲡	鳅	異體字 of 鳅 6280.
+
+[The 887 new rows: 3 characters have another result in Unihan]
+# character, the result of 0.6.0 and 0.6.1, reason
+睪	睾	An accepted correction of 0.6.0.
+钁	镢	Unihan and 简化字总表 have 䦆, which is not in the 規範表. 镢, 規範字 6246, is the same tool.
+韝	鞲	Unihan has 𫖕, which is outside the BMP. 鞲 is 規範字 6369.
+
+[The 887 new rows: 37 characters are in none of these tables]
+# No official table connects 碕 with 埼, so 碕 does not change now.
+碕埼
+# An exchange of the words for chemical elements, so these characters do not change now.
+鉳锫 錼镎 鍅钫
+# Another printed form of the same character. No change.
+卽即 眞真 旣既 冑胄 幷并 彔录 巹卺 畵画 鎭镇 麫面 敎教
+# Another character for the same word in China. No change.
+俬私 拚拼 捱挨 搧扇 擡抬 朮术 蔘参 醣糖 箚札
+# Only a part of the character is simple. No change.
+䍦䍠 儎傤 墰坛 揯搄 敓敚 樧榝 欅榉 涗涚 蒕蒀 襉裥 鈅钥 鈡钟 靝靔
+
+[The 8 rows with another result than the old table: 3 changed]
+# character, the old result, the result of 0.6.0, the result of 0.6.1, reason
+疊	迭	叠	叠	異體字 of 叠 3043. 迭 is another word.
+篠	筱	筿	筱	Unihan: variant of 筱, 規範字 5504. 筿 is not in the 規範表. 条 is not simple as a part (简化字总表).
+颺	扬	飏	飏	異體字 of 扬 0368. Note 13 has 飏 6607 for names.
+訢	欣	䜣	䜣	異體字 of 欣 1158. Note 26 has 䜣 6549 for names.
+儸	罗	㑩	㑩	罗 is not a source for it. 㑩 has the simple part.
+瀋	渖	沈	沈	The 繁體字 of 沈 in 瀋陽. 渖 is not right for it.
+讌	燕	䜩	宴	異體字 of 宴 2101.
+穭	稆	穞	稆	Unihan: 稆, 規範字 7189. 穞 is not in the 規範表.
