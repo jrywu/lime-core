@@ -18,7 +18,6 @@ use crate::sqlite::{Connection, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-#[cfg(any(windows, target_os = "macos"))]
 pub mod table;
 
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.
