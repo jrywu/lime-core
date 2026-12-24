@@ -95,7 +95,8 @@ LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, Li
  * LIME must call this function before each copy of learning.db, when no session of lime_ld.h is open. After LIME_OK, the
  * one file is complete, and no journal or WAL file is next to it. LIME must never delete, rename, or leave out a filled
  * journal. Call the function also when the process starts, before lime_ld_open: a session only reads, so it cannot repair
- * the file, and lime_ld_open gives LIME_READ_ONLY until then. On Apple systems, lime_ld_open repairs the file itself.
+ * the file, and lime_ld_open gives LIME_READ_ONLY until then. On Apple systems, lime_ld_open and
+ * lime_next_open repair the file themselves if the process can write it. They take back only the write that did not end.
  *
  * - It rolls back an incomplete write and deletes an old journal that has no use. It changes nothing else.
  * - Without a journal, it writes nothing and is fast. A second call and a stop of the process are safe.

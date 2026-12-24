@@ -285,6 +285,8 @@ fn settle_the_live_learning_file() {
         let refused = !cfg!(target_vendor = "apple") && old_is_hot(&journal);
         let read = Connection::open(&file, true).unwrap().number(c"SELECT count(*) FROM ngram");
         assert_eq!(read.map(|_| ()).map_err(|error| error & 255), if refused { Err(8) } else { Ok(()) });
+        // The repair takes back only the write that did not end. All complete writes stay.
+        assert!(refused || fs::read(&file).unwrap() == clean, "{kind}");
         for _ in 0..2 {
             assert_eq!(settle(&f), OK, "{kind}");
             assert!(!Path::new(&journal).exists(), "{kind}");

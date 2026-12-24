@@ -581,6 +581,24 @@ fn the_model_can_be_in_a_folder_without_write_access() {
     let _ = learning;
 }
 
+/// iOS ends a process that has a lock on a file in the shared folder when it stops the process.
+#[test]
+fn no_lock_stays_after_a_search() {
+    let (_folder, model, learning) = files();
+    let free = || {
+        let db = open_file(&learning);
+        crate::common::run(&db, "BEGIN EXCLUSIVE").unwrap();
+        crate::common::run(&db, "ROLLBACK").unwrap();
+    };
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    free();
+    assert_eq!(ld.texts("su3cl3")[0], "你好");
+    free();
+    ld.close();
+    free();
+}
+
 #[test]
 fn wrong_options_have_stable_codes() {
     let (folder, model, learning) = files();
