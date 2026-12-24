@@ -2,11 +2,9 @@
 //!
 //! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
 //! version of the model tables. The number alone does not show that a database has a model.
-#[cfg(windows)]
 use crate::{maintenance, model, renew};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
-#[cfg(windows)]
 use std::{path::Path, time::{Duration, Instant}};
 
 /// The number in `user_version` of a common database and of a LIME database.
@@ -25,12 +23,35 @@ pub const TABLES: [&str; 24] = [
     "imtable9", "imtable10",
 ];
 
+/// The 40-key 行列 has the columns of the tables above, but only the desktop programs have it.
+pub const ARRAY40: &str = "array40";
+/// The other input tables of the desktop programs. They have `code`, `position`, and `word`. `desktop.sql` explains them.
+pub const PLACED: [&str; 7] =
+    ["array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase", "phonetic_symbol"];
+
+/// The start of the version in `im` if a program supplied the rows of this table
+pub fn supplier(table: &str) -> Option<&'static str> {
+    Some(match table {
+        "phonetic_symbol" => "lime-core-phonetic-symbol-",
+        "phonetic" => "lime-core-phonetic-",
+        "cj" => "lime-core-cj-",
+        "cj5" => "lime-core-cj5-",
+        "dayi" => WINDOWS_DAYI,
+        "array" | ARRAY40 => "lime-core-array-",
+        _ if PLACED.contains(&table) => "lime-core-array-",
+        _ => return None,
+    })
+}
+
 /// The start of the version in the `im` rows of the Windows Dayi table
 pub const WINDOWS_DAYI: &str = "dime-dayi-";
 
 /// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
 #[cfg(feature = "backup")]
-pub const KEPT: [(&str, &str); 3] = [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi")];
+pub const KEPT: [(&str, &str); 5] =
+    [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1]];
+/// The same for the tables without data of the user in DIME: a selection in a list does not change their order.
+pub const KEPT_INPUT: [(&str, &str); 2] = [("array", "lime_array"), ("phonetic", "lime_phonetic")];
 
 /// Tables for 行列 in a later version, with their columns. A merge keeps them without a change.
 #[cfg(feature = "backup")]
@@ -39,30 +60,23 @@ pub const EXTRA: [(&str, &str); 2] = [
     ("array_special", "code text, word text"),
 ];
 
-#[cfg(any(windows, test))]
 const SCHEMA: &str = include_str!("common/schema.sql");
 
 /// The columns that two databases have in common are the columns of these lists.
-#[cfg(windows)]
 const ROWS: &str = "code,code3r,word,related,score,basescore";
-#[cfg(windows)]
 const INFO: &str = "code,title,desc,keyboard,disable,selkey,endkey,spacestyle";
-#[cfg(windows)]
 const PAIRS: &str = "pword,cword,score,basescore";
-#[cfg(windows)]
 const KEYBOARDS: &str = "_id,code,name,desc,type,image,imkb,imshiftkb,engkb,engshiftkb,symbolkb,symbolshiftkb,
     defaultkb,defaultshiftkb,extendedkb,extendedshiftkb,disable";
 
 /// This value in `metadata` has the names of the tables that an upgrade fills now, with a comma between two names.
 /// Such a table can have only a part of its rows. The number in `user_version` stays old at this time. A table of the
 /// user is never in this list.
-#[cfg(windows)]
 const UNFINISHED: &str = "unfinished_tables";
 
 /// The tests stop the process at each of these places.
-#[cfg(any(windows, test))]
 fn step(_name: &str) {
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     tests::step(_name);
 }
 
@@ -84,7 +98,6 @@ pub(crate) fn generation(db: &mut Connection) -> Result<i32> {
 }
 
 /// The caller makes sure that the live database never had this value.
-#[cfg(windows)]
 pub(crate) fn set_generation(db: &mut Connection, value: i32) -> Result<()> {
     let value: Vec<_> = value.to_string().encode_utf16().collect();
     db.execute(
@@ -114,13 +127,11 @@ pub(crate) fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
 
 /// Attach a database file that SQLite must not write. A usual ATTACH opens it for writes if the process can write it.
 /// Then each write transaction locks this file too, and makes one more journal file.
-#[cfg(any(windows, feature = "backup"))]
 pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Result<()> {
     attach(db, name, &(uri(path) + "?mode=ro"))
 }
 
 /// The name of a file for SQLite, so that options can follow it.
-#[cfg(any(windows, feature = "backup"))]
 pub(crate) fn uri(path: &str) -> String {
     let mut uri = String::from(if path.starts_with("//") { "file://" } else { "file:" });
     for c in path.chars() {
@@ -231,21 +242,18 @@ pub(crate) fn is_common_file(path: &str) -> bool {
 }
 
 /// The attached database `seed` is a common database.
-#[cfg(windows)]
 fn common_seed(db: &Connection) -> Result<bool> {
     let schema = c"SELECT CAST(value AS INTEGER) FROM seed.metadata WHERE key='ngram_schema'";
     Ok(db.number(c"PRAGMA seed.user_version")? == VERSION && number(db, schema)? == NGRAM_SCHEMA)
 }
 
 /// The attached database `seed` has the current model tables.
-#[cfg(windows)]
 pub(crate) fn model_seed(db: &Connection) -> bool {
     db.number(c"PRAGMA seed.user_version") == Ok(NGRAM_SCHEMA) || common_seed(db) == Ok(true)
 }
 
 /// Create the missing tables. `fill` then writes rows, before SQLite makes the indexes.
 /// The caller owns the transaction.
-#[cfg(any(windows, test))]
 pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
     let statements = || SCHEMA.trim_start_matches('\u{feff}').split(';').filter(|s| s.contains("EXISTS"));
     let last = |sql: &str| sql.contains(" INDEX ") || sql.contains(" VIRTUAL ");
@@ -261,6 +269,15 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(any(windows, test))]
+const DESKTOP: &str = include_str!("common/desktop.sql");
+
+/// Create the missing input tables of the desktop programs, without rows. The caller owns the transaction.
+#[cfg(test)]
+pub(crate) fn create_desktop(db: &Connection) -> Result<()> {
+    DESKTOP.trim_start_matches('\u{feff}').split(';').filter(|sql| sql.contains("EXISTS")).try_for_each(|sql| run(db, sql))
 }
 
 pub(crate) fn exists(db: &Connection, schema: &str, table: &str) -> Result<bool> {
@@ -285,7 +302,6 @@ pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[
 }
 
 /// Add the tables of the model and the learning to a database of LIME. Present tables stay. The caller owns the transaction.
-#[cfg(any(windows, feature = "backup"))]
 pub(crate) fn add_ngram(db: &Connection) -> Result<()> {
     for sql in [
         "CREATE TABLE IF NOT EXISTS main.ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
@@ -320,11 +336,11 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// version. `renew` explains the second part. After a failure or a stop, the database is usable, and the caller tries
 /// again later. Error 5 means that another maintenance task is active. Do not
 /// call this function from the thread that handles keys.
-#[cfg(windows)]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
-    if ready == Ok(true) && (!Path::new(seed).is_file() || !crate::renew::needed(path, seed)? && !crate::renew::table::needed(path, seed)?) {
+    let new = || Result::Ok(crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);
+    if ready == Ok(true) && (!Path::new(seed).is_file() || !new()?) {
         return Ok(false);
     }
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
@@ -338,6 +354,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
         // A supplied database without the LIME tables can have a newer model too.
         let model = crate::renew::renew(path, seed)?.is_some();
         let rows = crate::renew::table::renew(path, seed)? || model;
+        let rows = crate::renew::supplied::renew(path, seed)? || rows;
         // Such a database cannot give the tables. If its model is in use already, there is nothing to do.
         let ready = tables == Err(14) && !rows && crate::renew::usable(path, seed)?;
         return if rows || ready { Ok(rows) } else { tables };
@@ -346,13 +363,11 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 }
 
 /// Add the missing tables only. The caller has the lock, or no other process uses the file.
-#[cfg(windows)]
 #[cfg_attr(not(feature = "backup"), allow(dead_code))]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     upgrade_tables(path, seed, renew::PART, Duration::ZERO)
 }
 
-#[cfg(windows)]
 fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Result<bool> {
     let mut db = Connection::open(path, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
@@ -380,17 +395,16 @@ fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Resul
 }
 
 /// The columns of a supplied table
-#[cfg(windows)]
 fn supplied_columns(table: &str) -> &'static str {
     match table {
         "related" => PAIRS,
         "keyboard" => KEYBOARDS,
+        _ if PLACED.contains(&table) => "code,position,word",
         _ => ROWS,
     }
 }
 
 /// The tables that come from the seed: the missing tables, and the tables of an upgrade that did not end.
-#[cfg(windows)]
 fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
     let unfinished = unfinished(db)?;
     let mut new = Vec::new();
@@ -404,20 +418,62 @@ fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
 }
 
 /// An upgrade still fills this table. Its rows are not complete, and the next upgrade can write them again.
-#[cfg(windows)]
 pub(crate) fn is_unfinished(db: &Connection, table: &str) -> Result<bool> {
     Ok(unfinished(db)?.contains(&table))
 }
 
-#[cfg(windows)]
 fn unfinished(db: &Connection) -> Result<Vec<&'static str>> {
     if !exists(db, "main", "metadata")? {
         return Ok(Vec::new());
     }
     let mut stmt = db.once(&CString::new(format!("SELECT value FROM main.metadata WHERE key='{UNFINISHED}'")).map_err(|_| 1)?)?;
     let names = if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() };
-    let known = TABLES.into_iter().chain(["related", "keyboard"]);
+    let known = TABLES.into_iter().chain(["related", "keyboard", ARRAY40]).chain(PLACED);
     Ok(known.filter(|table| *table != "dayi" && names.split(',').any(|name| name == *table)).collect())
+}
+
+/// Write or remove the name of a table that has only a part of its rows.
+pub(crate) fn mark_unfinished(db: &Connection, table: &'static str, mark: bool) -> Result<()> {
+    let mut names = unfinished(db)?;
+    names.retain(|name| *name != table);
+    if mark {
+        names.push(table);
+    }
+    if names.is_empty() {
+        return run(db, &format!("DELETE FROM main.metadata WHERE key='{UNFINISHED}'"));
+    }
+    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{UNFINISHED}','{}')", names.join(",")))
+}
+
+/// The user removed this supplied table, so an upgrade must not bring it back.
+pub(crate) fn is_removed(db: &Connection, table: &str) -> Result<bool> {
+    let mut stmt = db.once(c"SELECT value FROM main.metadata WHERE key='removed_tables'")?;
+    Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?).split(',').any(|name| name == table))
+}
+
+/// Take the supplied input tables out of the copy for a package. Each desktop program has them, and the phones do not
+/// know their names. The next upgrade fills them again.
+#[cfg(all(windows, feature = "backup"))]
+pub(crate) fn remove_supplied(db: &mut Connection) -> Result<()> {
+    db.write(|db| {
+        for table in PLACED.into_iter().chain([ARRAY40, "array", "phonetic"]) {
+            if !exists(db, "main", table)? || !is_supplied(db, "main", table)? {
+                continue;
+            }
+            run(db, &if TABLES.contains(&table) { format!("DELETE FROM main.[{table}]") } else { format!("DROP TABLE main.[{table}]") })?;
+            run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
+        }
+        Ok(())
+    })
+}
+
+/// The version of the table shows that a program supplied its rows.
+#[cfg(feature = "backup")]
+pub(crate) fn is_supplied(db: &Connection, schema: &str, table: &str) -> Result<bool> {
+    let Some(start) = supplier(table) else { return Ok(false) };
+    Ok(exists(db, schema, "im")?
+        && !columns(db, schema, "im", &["title", "desc"])?.is_empty()
+        && count(db, &format!("SELECT count(*) FROM {schema}.im WHERE code='{table}' AND title='version' AND desc GLOB '{start}*' AND desc NOT GLOB '*-lime'"))? != 0)
 }
 
 /// Remove the tables that an upgrade did not complete. A backup calls this function for its copy.
@@ -436,18 +492,16 @@ pub(crate) fn remove_unfinished(db: &mut Connection) -> Result<()> {
 }
 
 /// Run the statements of the schema for one table: `CREATE TABLE` or `CREATE INDEX`.
-#[cfg(windows)]
-fn create_for(db: &Connection, table: &str, index: bool) -> Result<()> {
+pub(crate) fn create_for(db: &Connection, table: &str, index: bool) -> Result<()> {
     let before = if index { " ON " } else { "CREATE TABLE IF NOT EXISTS " };
     let starts = [format!("{before}[{table}]("), format!("{before}{table}(")];
-    for sql in SCHEMA.split(';').filter(|sql| sql.contains(" INDEX ") == index && starts.iter().any(|start| sql.contains(start))) {
+    for sql in SCHEMA.split(';').chain(DESKTOP.split(';')).filter(|sql| sql.contains(" INDEX ") == index && starts.iter().any(|start| sql.contains(start))) {
         run(db, sql)?;
     }
     Ok(())
 }
 
 /// Error 5 means that another process does the same work.
-#[cfg(windows)]
 fn add_tables(db: &mut Connection, part: usize, pause: Duration) -> Result<bool> {
     let version = db.number(c"PRAGMA main.user_version")?;
     if !(1..=NGRAM_SCHEMA).contains(&version) {
@@ -504,8 +558,7 @@ fn add_tables(db: &mut Connection, part: usize, pause: Duration) -> Result<bool>
 }
 
 /// Write one short transaction. Then give the database to the other processes.
-#[cfg(windows)]
-fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {
+pub(crate) fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {
     let begin = Instant::now();
     db.write(work)?;
     // Without a pause, no other process uses the file.
@@ -516,8 +569,7 @@ fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection
 }
 
 /// Copy the rows of one table in parts. After a stop, continue after the last row.
-#[cfg(windows)]
-fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) -> Result<()> {
+pub(crate) fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) -> Result<()> {
     let columns = supplied_columns(table);
     let (mut rows, mut last) = match filled_part(db, table, columns)? {
         Some(place) => place,
@@ -563,14 +615,12 @@ fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) ->
 }
 
 /// Another process can finish the table. Then its rows belong to the user.
-#[cfg(windows)]
 fn require_unfinished(db: &Connection, table: &str) -> Result<()> {
     if is_unfinished(db, table)? { Ok(()) } else { Err(5) }
 }
 
 /// The number of rows in the table and the last `_id` of these rows in the seed. Return `None` if the rows are not equal
 /// to the first rows of the seed.
-#[cfg(windows)]
 fn filled_part(db: &Connection, table: &str, columns: &str) -> Result<Option<(i32, i32)>> {
     let values: Vec<_> = columns.split(',').map(|name| format!("quote({})", name.trim())).collect();
     let select = |schema: &str| {
@@ -590,8 +640,19 @@ fn filled_part(db: &Connection, table: &str, columns: &str) -> Result<Option<(i3
     Ok(Some((rows, last)))
 }
 
+/// Take the `im` rows of the seed.
+pub(crate) fn copy_info(db: &Connection, table: &str) -> Result<()> {
+    run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
+    run(db, &format!("INSERT INTO main.im({INFO}) SELECT {INFO} FROM seed.im WHERE code='{table}' ORDER BY _id"))
+}
+
+/// The table has the columns of a supplied table.
+pub(crate) fn has_columns(db: &Connection, table: &str) -> Result<bool> {
+    let wanted: Vec<_> = supplied_columns(table).split(',').collect();
+    Ok(columns(db, "main", table, &wanted)?.len() == wanted.len())
+}
+
 /// Add the tables without rows and the information about the new tables, and set the version.
-#[cfg(windows)]
 fn finish(db: &mut Connection) -> Result<()> {
     if db.number(c"PRAGMA main.user_version")? != NGRAM_SCHEMA {
         return Err(5);
@@ -608,8 +669,7 @@ fn finish(db: &mut Connection) -> Result<()> {
                 db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) SELECT key,value FROM seed.metadata WHERE key='related_rows'", &[])?;
             }
             if supplied_columns(table) == ROWS {
-                run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
-                run(db, &format!("INSERT INTO main.im({INFO}) SELECT {INFO} FROM seed.im WHERE code='{table}' ORDER BY _id"))?;
+                copy_info(db, table)?;
             }
         }
         Ok(())
@@ -628,5 +688,5 @@ fn finish(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 pub(crate) mod tests;

@@ -1,6 +1,6 @@
 ﻿use super::*;
 use crate::codes::{Column, Phonetic, Plain, Row, Table};
-use crate::entry::Rows;
+use crate::entry::{Entry, Rows};
 use std::collections::BTreeMap;
 
 pub(crate) fn wide(text: &str) -> Word {

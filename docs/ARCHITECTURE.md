@@ -39,7 +39,7 @@ flowchart TB
         emoji["emoji<br/>search for emoji"]
         ffi["ffi<br/>types of the C interface"]
     end
-    subgraph smart["智慧選字 (Windows)"]
+    subgraph smart["智慧選字 (all systems, C functions only on Windows)"]
         session["session<br/>edits of the composition"]
         selection["selection<br/>graph, score, menu"]
         model["model<br/>store of DIME"]
@@ -110,7 +110,7 @@ The [table of contents in the README](../README.md#contents) has each file.
 
 | Feature | Adds | Dependencies |
 |---|---|---|
-| None (default) | 繁簡 and emoji. On Windows also 智慧選字, its store, and its session. | None |
+| None (default) | 繁簡 and emoji. On Windows also 智慧選字, its store, and its session. Apple systems have these parts too, and Android and Linux have them with `backup`. Only Windows has C functions for them. | None |
 | `backup` | Backup, restore, merge, the file functions of LIME, added phrases for LIME, scores for an import | `flate2`, `serde_json`, `sha2`, and `libsqlite3-sys` on Android and Linux |
 | `continuous` | The 連打 search. The C functions also need `backup`. | None |
 | `continuous-cases`, `model-tests` | Only for tests | |
@@ -122,8 +122,9 @@ A default build has no dependencies, because each application of Windows loads `
 | Host | Targets | SQLite | Checked by |
 |---|---|---|---|
 | DIME | x64 and x86. arm64 and arm64ec only compile. | `winsqlite3.dll` of Windows, loaded at run time | Tests on x64 and x86, and a C++ client |
-| LIME for Android | arm64, armv7, x86_64, x86. API 25 or later, pages of 16 KB | Its own copy inside the library | Compile and link. The same SQLite source runs in the Linux tests. |
-| LIME for the iPhone | Device and simulator, iOS 16.0 or later | The library of the system | Compile and link. The tests run on macOS. |
+| LIME for Android | arm64, armv7, x86_64, x86. API 25 or later, pages of 16 KB | Its own copy inside the library | Compile and link. The tests run in an emulator (x86_64, Android 7.1) and on Linux. |
+| LIME for the iPhone | Device and simulator, iOS 16.0 or later | The library of the system | Compile and link. The tests run in the simulator and on macOS. |
+| LIME for macOS (planned) | arm64 and x86_64, macOS 13 or later | The library of the system | Tests on arm64 and on Intel, with a newer macOS. A build for macOS 13. |
 
 - lime-core needs SQLite 3.34 or later. An older one gives `LIME_OLD_SQLITE`, and no file changes.
 - The library is a `staticlib` and a `cdylib`. All exported names start with `lime_`.
@@ -343,7 +344,7 @@ State on 2026-12-24. The words are:
 | Key filter for all searches, with 許氏 and 倚天 26 | Designed | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |
 | 連打 for 許氏 and 倚天 26 | Open | [DESIGN_FILTERS.md](DESIGN_FILTERS.md#8-open-decisions) |
 | 連打 in DIME | Designed | [Old plan](LIME_CORE_LD_QP.md#81-dime) |
-| LIME for macOS | Designed | [Old plan](LIME_MACOS_PORT.md) |
+| LIME for macOS | Designed | [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md) |
 
 **The hosts**
 
@@ -366,6 +367,8 @@ State on 2026-12-24. The words are:
 | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) | Emoji |
 | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) | Next words after a committed text |
 | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) | Key, candidate, and text filters |
+| [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md) | The plan for LIME on macOS, with the versions |
+| [DESIGN_ONE_ENGINE.md](DESIGN_ONE_ENGINE.md) | The plan for one search and one learning part for DIME and LIME, with the state of each step |
 
 **Rules and results: still valid for the named part.**
 

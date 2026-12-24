@@ -184,7 +184,7 @@ Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a
 
 ### Maintenance lock
 
-The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. The holder opens it without sharing. Windows deletes it when the process ends. Reads and learning do not use this lock. `lime_model_upgrade` also holds the file `database-update.lock`. A backup or a restore waits 5 seconds for the lock, and 15 seconds more during such an update. Then it returns `Updating`, and the user can try again after one minute. `lime_model_dayi_store` returns 0 if another task holds the lock.
+The file `maintenance.lock` in the folder of the database permits one backup, restore, or import at a time. On Windows, the holder opens it without sharing. Windows deletes it when the process ends. On macOS, the holder has an advisory lock on the open file. The system releases the lock when the process ends, and the file stays. Reads and learning do not use this lock. `lime_model_upgrade` also holds the file `database-update.lock`. A backup or a restore waits 5 seconds for the lock, and 15 seconds more during such an update. Then it returns `Updating`, and the user can try again after one minute. `lime_model_dayi_store` returns 0 if another task holds the lock.
 
 ### Backup and restore
 
@@ -305,7 +305,7 @@ python scripts\build_artificial_model.py --quick
 python tests\test_artificial_model.py
 ```
 
-The tests create their SQLite databases in the temporary directory and remove them. They need `winsqlite3.dll`, which is a part of Windows 10 and later.
+The tests create their SQLite databases in the temporary directory and remove them. On Windows they need `winsqlite3.dll`, which is a part of Windows 10 and later. On macOS they use the SQLite library of the system.
 
 [scripts/test_binding.ps1](scripts/test_binding.ps1) builds the library, runs the Rust tests, and runs the C++ client. It needs the MSVC C++ tools. The default run tests x64 and x86 in the debug and release profiles.
 
@@ -326,19 +326,20 @@ The tests that compare this core with the C++ implementation of DIME are in the 
 | `i686-pc-windows-msvc` | Built and tested |
 | `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
 | `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. Not run on a device. |
-| Linux, macOS | The tests of the same parts run in the workflow. |
+| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. The tests run in an Android 7.1 emulator (x86_64) and in the iOS simulator (arm64). Not run on a device. |
+| macOS on arm64 and on Intel, macOS 13 or later | The tests of the same parts run in the workflow, on a newer macOS. The build for macOS 13 has no test on macOS 13. |
+| Linux | The tests of the same parts as for Android run in the workflow. |
 
 The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Only Windows has their C functions. LIME for macOS gets its own header later. For another target than Windows, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
 
-- [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
-- [src/model.rs](src/model.rs) publishes the first copy of a profile with `MoveFileW` and uses `std::os::windows::ffi::OsStrExt`.
-- [src/maintenance.rs](src/maintenance.rs) and [src/dbserver.rs](src/dbserver.rs) use the share modes and the file attributes of Windows.
+- [src/model.rs](src/model.rs) gives the first copy of a profile its name with `MoveFileW` on Windows, with `renamex_np` on Apple systems, and with a hard link on Linux. All of them fail if the name exists, so they never replace a file. Android does not permit a hard link in an app, so this function always fails there.
+- [src/maintenance.rs](src/maintenance.rs) uses the share modes of Windows, and an advisory lock on the other systems.
+- [src/dbserver.rs](src/dbserver.rs) and [src/files.rs](src/files.rs) use the share modes and the file attributes of Windows. They compile only there.
 - The headers [model.h](include/model.h), [selection.h](include/selection.h), [session.h](include/session.h), and [dbserver.h](include/dbserver.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.
 - [tests/binding.cpp](tests/binding.cpp) and [scripts/test_binding.ps1](scripts/test_binding.ps1) use the Windows API, MSVC, and PowerShell.
 

@@ -49,7 +49,6 @@ fn units_become_one_context_and_one_word() {
     assert_eq!((Method::from_number(-1), Method::from_number(6)), (None, None));
 }
 
-#[cfg(windows)]
 #[test]
 fn the_graph_uses_the_same_characters() {
     for ch in (0..=0x10ffff).filter_map(char::from_u32) {

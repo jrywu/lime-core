@@ -307,7 +307,14 @@ fn between() {
     }
 }
 
+/// The private memory of this process in bytes. Other systems have no measurement.
+#[cfg(not(windows))]
+fn process_memory() -> usize {
+    0
+}
+
 /// The private memory of this process in bytes.
+#[cfg(windows)]
 fn process_memory() -> usize {
     #[link(name = "kernel32")]
     unsafe extern "system" {

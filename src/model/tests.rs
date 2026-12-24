@@ -403,3 +403,22 @@ fn the_next_words_of_one_database() {
     assert!(model.valid && !model.reading);
     assert_eq!(next(&mut model, "", 0, 10).unwrap(), [""; 0]);
 }
+
+#[test]
+fn the_first_copy_never_replaces_a_file() {
+    let folder = Fixture::new();
+    let read = |name: &str| fs::read(folder.path(name)).unwrap();
+    for name in ["seed", "other", "live"] {
+        fs::write(folder.path(name), name.repeat(100_000)).unwrap();
+    }
+    assert!(super::rename_new(folder.path("other").as_ref(), folder.path("live").as_ref()).is_err());
+    assert_eq!((read("other"), read("live")), ("other".repeat(100_000).into(), "live".repeat(100_000).into()));
+    // The file of the user stays, also if the caller did not see it.
+    initialize(folder.path("live").as_ref(), folder.path("seed").as_ref()).unwrap();
+    assert_eq!(read("live"), "live".repeat(100_000).as_bytes());
+    assert!(initialize(folder.path("no.db").as_ref(), folder.path("missing").as_ref()).is_err());
+    // No temporary file stays.
+    let mut names: Vec<_> = fs::read_dir(&folder.0).unwrap().map(|file| file.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["live", "other", "seed"]);
+}

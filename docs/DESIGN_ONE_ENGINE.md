@@ -1,0 +1,253 @@
+﻿# One engine for DIME and LIME
+
+This document is the plan for one search and one learning part in lime-core.
+
+- State: 2026-12-25. The branch is `jrywu/one-engine`. The coordinator accepted the plan. Section 5 shows the state of each step.
+- The rule of the owner: **one core, one model, one database, and one learned context. All of them are shared.**
+- [ARCHITECTURE.md](ARCHITECTURE.md) describes the present code. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md) describes 智慧選字, and [DESIGN_LD_QP.md](DESIGN_LD_QP.md) describes 連打 and 快拼.
+
+## 1. The answer in short
+
+1. lime-core has two searches. `selection` is for 智慧選字 of DIME, and `continuous` is for 連打 of LIME.
+2. Both read the same table `ngram`, use the same score of a word, and join words in the same way. Around this they have separate code.
+3. Learning also exists two times: `Model::learn` for DIME, and `learn` for LIME.
+4. We make the common parts one by one. A step changes no result, except a difference that this document names.
+5. At the end there is one search. In 智慧選字, the user ends each code. In 連打, the ends are open. The text of DIME and the list of LIME are two views of the same search.
+
+## 2. The two searches today
+
+### 2.1 What only one of them does
+
+| Only 智慧選字 (`model`, `selection`, `session`) | Only 連打 (`ld`, `continuous`, `codes`, `quick`, `typing`) |
+|---|---|
+| Characters that the user selected stay in the text | Each way to divide the keys |
+| Up to eight characters before the composition count | Tones, idle keys, and several tones after a syllable |
+| Rows with keys (`@keys`), and choices after a word (`@keys:word`) | An unfinished last syllable |
+| The share of a reading, and the deduction for a rare reading | 快拼 |
+| 二碼模式 with its own rows (`*`, `+`, `!`) | Phrases from parts as separate results |
+| The start and the end of a sentence (`jrywu/sentence-limits`) | The source and the flags of each result |
+| The menu for one place in the text | A stop from another thread |
+| Moves of the cursor, marks, and phrase boundaries | The picks of one input, and the rest of the keys |
+
+### 2.2 What both do
+
+| Work | DIME | LIME | The same? |
+|---|---|---|---|
+| Read `ngram` | `model.rs`, and one more statement in `table.rs` | `ld.rs` | Yes. Some rows without information are only in the results of `ld.rs`. No search uses them. |
+| Added phrases | `model.rs`, for the next words | `ld.rs`, for each search | No: differences B and C |
+| Removed phrases | `model.rs` | `ld.rs` | Yes |
+| Score of a word | `score` in `selection.rs` | The same function | Yes |
+| Score of an unknown word | `Graph::add` | `base` in `continuous.rs` | Yes: -10 |
+| Join two words | `highest` in `selection.rs` | The same function | Yes |
+| The rest after a word, for words without a pair | `Layer::prepare` | `Search::follow` | Yes |
+| The score of a pair that the user taught | -0.1 divided by the uses | The usual score with the uses | No: difference A |
+| Order at equal scores | The first path stays | The front character, then the text | No: difference D |
+| Pairs of characters (`~`) | Characters with one UTF-16 unit | All characters | No: difference E |
+| Next words | `next.rs` | The same function | Yes. Only the reading of `ngram` was different. |
+| Learning | `Model::learn` | `learn.rs` | No. [The rule for learning](#4-the-learning) decides. |
+
+## 3. The differences
+
+Each difference needs a measurement before a change. Until then, DIME and LIME keep their present results.
+
+| | Subject | DIME | LIME | Target |
+|---|---|---|---|---|
+| A | A pair that the user taught | -0.1 for one use, nearly the best possible score | The usual score of the pair plus the bonus for the uses | The rule for learning decides. Its worker measures it. |
+| B | An added phrase | -1.5 for its keys | The score of the model, and at least -6, for each input method | Measure both values. The phrase must not get weaker for a user of DIME. The owner wants a strong place, but not always the first one. Section 3.1 has the measurement: the score of the model, and at least -2.5, for both. |
+| C | A positive mark, from a trial version of DIME | An added phrase | No mark in the rows with keys | The reading of DIME is correct. LIME takes it in its own commit. |
+| D | Order at equal scores | The first path, so the order of the table | The front character, then the text | Measure how often it occurs. |
+| E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME. The present model has 111,226 pairs of characters, and none of them is outside the basic plane. So the change has no effect today. |
+
+### 3.1 The score of an added phrase (difference B)
+
+The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
+
+| Score of the added phrase | 注音: right in its sentence, new phrase | 注音: right in its sentence, known phrase | 注音: first when typed alone | 注音: other places, worse / better | 二碼: right in its sentence, new / known | 二碼: other places, worse / better |
+|---|---:|---:|---:|---:|---:|---:|
+| -1.5, DIME today | 115 of 125 | 64 of 73 | 178 of 180 | 51 / 25 | 54 of 57 / 45 of 47 | 50 / 6 |
+| **-2.5** | 102 of 125 | 63 of 73 | 177 of 180 | 30 / 23 | 53 of 57 / 42 of 47 | 36 / 6 |
+| -3.5 | 89 of 125 | 44 of 73 | 163 of 180 | 15 / 9 | 47 of 57 / 38 of 47 | 9 / 6 |
+| The model, at least -6, and three uses | 80 of 125 | 59 of 73 | 167 of 180 | 27 / 15 | 44 of 57 / 39 of 47 | 15 / 6 |
+| The model, at least -6, and one use | 66 of 125 | 43 of 73 | 153 of 180 | 16 / 11 | 39 of 57 / 36 of 47 | 10 / 5 |
+| The model, at least -6, LIME today | 34 of 125 | 0 of 73 | 91 of 180 | 2 / 0 | 27 of 57 / 0 of 47 | 3 / 3 |
+
+The size: 1,300 parts of sentences with 11,500 characters for 注音, and 900 parts with 7,987 characters for 二碼. A second test added 663 real words that the model does not have. Typed alone, 645 were first with -1.5, 644 with -2.5, and 474 with the value of LIME. 行列 had only 10 errors, so it shows no difference that counts.
+
+**What this means**
+
+- The value of LIME has no effect for a phrase that the model knows: 0 of 73. A user who adds a phrase because another one is always first sees no change.
+- -2.5 keeps nearly all of the strength of DIME. The phrase is first when the user types it alone. It is right in its sentence nearly as often, but new phrases lose 13 of 125 places. Errors in other places decrease from 51 to 30 in 注音, and from 50 to 36 in 二碼.
+- The new phrases of the first test are often parts of a sentence and no real words. So the numbers for other places are too high for a real user. The order of the values does not depend on this.
+
+**連打.** The same method with the table `phonetic`: 500 parts of sentences with all tones, and 400 parts without tones. The row of the text got the score, because LIME applies the mark in each input method. A phrase with a better score in the model kept it.
+
+| Score of the added phrase | With tones: right in its sentence, new / known | With tones: other places, worse / better | Without tones: right in its sentence, new / known | Without tones: other places, worse / better |
+|---|---:|---:|---:|---:|
+| -1.5 | 43 of 46 / 29 of 39 | 14 / 15 | 45 of 47 / 48 of 49 | 38 / 18 |
+| **-2.5** | 43 of 46 / 29 of 39 | 12 / 15 | 44 of 47 / 47 of 49 | 26 / 13 |
+| -3.5 | 40 of 46 / 25 of 39 | 6 / 9 | 39 of 47 / 42 of 49 | 16 / 10 |
+| The model, at least -6, and one use | 31 of 46 / 24 of 39 | 9 / 15 | 32 of 47 / 36 of 49 | 18 / 9 |
+| The model, at least -6, LIME today | 19 of 46 / 0 of 39 | 0 / 7 | 20 of 47 / 0 of 49 | 3 / 0 |
+
+-2.5 is as strong as -1.5 here, and it makes fewer errors in other places. So the rule can be the same in both programs: the score of the model, and at least -2.5.
+
+The coordinator accepted -2.5 for the rule on 2026-12-25. The programs keep their present values until step 5.
+
+## 4. The learning
+
+The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has the rule. This plan only gives it one place in the code.
+
+- One function writes a use, a pair, a mark, and the time of a decision. DIME, LIME, and the exchange on the iPhone call it.
+- The switches of the user are parameters of the call.
+- `Model::learn` and `learn::apply` become two callers of this function. Then they go away, one after the other.
+- The code starts after the points with **M** in the rule have a measurement, and after `jrywu/one-database` is complete.
+
+## 5. The steps
+
+| Step | Work | Changes a result? | Needs | State |
+|---:|---|---|---|---|
+| 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | See section 6.1 |
+| 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
+| 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done in part, see section 6.3 |
+| 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
+| 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
+| 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | Open |
+| 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
+| 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
+| 9 | One session on the desktop for DIME and LIME macOS. [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md), section 4, has its form | No, after a comparison | 8 | Open |
+| 10 | The C++ engine of DIME (`SmartSelection.h`, `SmartBuffer.h`) goes away | No | Rust is the only build of DIME | Open. The owner decides the release. |
+
+**The next words.** DIME and LIME call `next.rs`. After step 5, the pairs of LIME are in `ngram`, and LIME gives no pairs in the call.
+
+**The keyboards of 注音.** One key map in lime-core serves both products. 許氏 and 倚天 26 come with M3 in step 6.
+
+**How a step is checked**
+
+1. The tests of all parts pass on Windows, macOS, Linux, Android, and iOS.
+2. A comparison sends the same calls to the library before and after the step, with the real model. DIME: text after each unit, and menus. LIME: complete lists, with `scripts/compare_searches.py`. Each difference must be in section 3.
+3. If a step changes a result, the measurements of the [連打 results](LIME_LD_RESULTS.md) and of the simulated user show which result is better.
+
+## 6. The first steps
+
+### 6.1 Step 1: each system
+
+- `model`, `selection`, `session`, `cj`, `dayi`, `dayi2`, `table`, and `next` compile where lime-core has SQLite. Windows and Apple systems have it. The feature `backup` adds it on Android and Linux.
+- The first copy of a database gets its name with a call that never replaces a file. Linux uses a hard link. Android does not permit a hard link in an app. So this function always fails there. LIME makes its database itself and does not call it.
+- The lock for maintenance is an advisory lock on all systems except Windows. The end of the holder releases it with an explicit call, because a new process can have a copy of the file.
+- Only Windows has the C functions of `model.h`, `selection.h`, and `session.h`. Step 8 changes this.
+- Only Windows has the backup of DIME (`dbserver`, `files`).
+
+### 6.2 Step 2: one reader
+
+Done on 2026-12-25.
+
+- `ngram.rs` has all statements that a search uses to read a word, a list of words, and the marks. `model.rs`, `table.rs`, and `ld.rs` call it.
+- Difference C stays. It is now one parameter: `placed` of `ngram::added`.
+- A list of `ld.rs` had rows with the mark -3 and without a score. These rows have no information, and the shared reader leaves them out. No result changes.
+
+`scripts/compare_searches.py` compared the library before and after steps 2 and 3. It used the real model, the tables of LIME, and random data of three users: uses, pairs, and each kind of mark.
+
+| Program | Kind | Lists | Different |
+|---|---|---:|---:|
+| LIME | 連打 with the table `phonetic` | 4,238 | 0 |
+| LIME | 連打 with the table `cj` | 5,547 | 0 |
+| LIME | 快拼 | 1,580 | 0 |
+| LIME | Next words | 360 | 0 |
+| DIME | 智慧選字 for 注音, 大易 二碼, and 行列: 100 sentences each, without and with data of a user | 14,308 results and menus | 0 |
+
+### 6.3 Step 3: one ranking
+
+Done on 2026-12-25, except the points that wait for other branches.
+
+- `rank.rs` has the score of an unknown word and the rest after a word. 連打 uses both. 智慧選字 uses the first one.
+- 智慧選字 calculates the rest itself until `jrywu/sentence-limits` and `jrywu/learn-corrections` are merged. Both change this line. `score` and `highest` stay in `selection.rs` for the same reason.
+- The comparison of section 6.2 includes this step.
+
+### 6.4 Step 4: one model object
+
+Done on 2026-12-25, on `jrywu/one-database`.
+
+- `Model` reads the database for both programs. `Files` in `ld.rs` has a `Model`, a stop, and the index of 快拼.
+- The dictionary `Phrases` in `model.rs` puts the mark of an added phrase on its text. The next words of DIME, the next words of LIME, and 連打 use it. 智慧選字 reads the rows with keys.
+- Two values of `Model` are different. `placed` is difference C. `keep` is the cache of the rows between two searches: DIME has it. 連打 does not use it, because it keeps the rows of its input itself. With the cache, LIME needed about 2 MB more memory and was not faster.
+- A comparison as in section 6.2 found no different list: 9,573 lists of LIME, and 200 sentences of DIME. The time for one key and the memory of LIME stay the same.
+
+## 7. One reader for all input tables
+
+This step brings three requests together: the list M1 to M7 of LIME, the needs of DIME for ten tables that are files today, and the present functions of `cj.rs`, `dayi.rs`, and `table.rs`.
+
+**The input:** a list of tables in their order, the type of the search, a filter for the characters, the switch for the order of the user, and the text. The names of the tables come from a fixed list. An unknown name is an error.
+
+| Type | Result | For |
+|---|---|---|
+| Exact | The rows of a code | All |
+| Exact without a tone | The rows of `code3r` | 注音 |
+| Beginning | The rows of longer codes that start with the text, up to a limit | LIME, M1 |
+| Codes | A pattern with `*` and `?`, in the order of the codes | DIME |
+| Pattern | The same pattern, the most common characters first | DIME |
+| Word | All codes of a word | DIME, and the reverse search of LIME |
+
+**Rules**
+
+- The module is `reader.rs` on the branch `jrywu/table-reader`. The worker for the tables of DIME writes it. The one engine takes the same file.
+- Each result has the code, the word, the place, and the number of its table. An empty place of 簡碼 is a result.
+- A row without a word has no effect (M5).
+- The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).
+- 智慧選字 always gets the order of the table.
+- The result has three states: complete, table missing or not finished, and database busy.
+- The reader works with a read-only connection.
+- `array_phrase` has its own type of search. Its rows never go into `ngram`, `related`, the next words, or another input method, because its license does not permit it.
+- A `.cin` file of the user stays outside the database. DIME searches it.
+- The order for "Pattern" uses the sums of `10^basescore` of all words that contain the character. lime-core calculates them one time for each process. This work must not delay a key.
+
+**The list for a table without tones (M2)** is a view of the search and no matter of the reader. All rows of the exact code come first, in the order of the table. The best phrase for all keys is second. The rows of longer codes follow, and then the rows of shorter codes.
+
+**Points to decide with the workers of DIME and LIME**
+
+- `score` first: DIME wants it only for `cj` and `cj5`, and only for a list. LIME wants it for each table, with a switch. The rule for learning moves these counts to the rows `@#table/code` of `ngram`. Then the switch decides for all tables, and no column `score` is read.
+- `table.rs` puts characters before phrases for one code. M2 says that this is wrong, because the author of a table gives the order.
+
+## 8. One search
+
+**The common form.** The input is a row of positions. Between two positions there are pieces, and each piece has characters with a grade. A word covers one or more pieces.
+
+- 智慧選字: each unit is one piece, and its ends are fixed. A selected character is a piece with one choice.
+- 二碼模式: the same, with more choices and with the order of the scores.
+- 連打: a piece starts and ends at each key where a code is possible.
+- The text before the input is a row of fixed pieces. So it can count in 連打 too.
+
+**What the search keeps for each position:** the best different texts, as `continuous` does today. `selection` keeps each word that ends there and only the best way to it. The first form contains the second one, but the numbers can differ. A measurement of the time and of the memory comes first.
+
+**The views**
+
+| View | Content |
+|---|---|
+| Text | The best way through all positions, for 智慧選字 |
+| Menu | The words that contain one place, and the choices of this place |
+| List | The results from the front, for 連打, with the rules of [DESIGN_LD_QP.md](DESIGN_LD_QP.md#33-the-order-of-the-list) and of M2 |
+
+**What each product gets.** 連打 gets the rows with keys, the share of a reading, and the rules of a sentence. DIME can offer 連打 and 快拼 as a mode. The owner decides if DIME shows it.
+
+**The order of the work in this step**
+
+1. `Codes` and the units of DIME give the same type for a piece.
+2. One type for a way through the positions. `selection` uses it first and must give the same text and the same menu.
+3. The rows with keys and the shares of a reading become a part of the common ranking. 連打 gets them behind a switch in the tests. A measurement decides about each of them.
+4. The two old loops go away.
+
+## 9. Risks
+
+| Risk | What we do |
+|---|---|
+| Several branches change `selection.rs` and `ld.rs` now | Steps 2 and 3 put new code into new files. The old files get only small changes. |
+| A small change of the order that nobody sees in a test | The comparison before and after each step uses the real model and complete lists |
+| The time for one key on an old phone | Step 7 starts with a measurement, also for a long input |
+| One database gives a write and a read at the same time | The reader keeps the present rules: one read transaction for each search, a stop, and a short wait |
+
+## 10. Tests
+
+| File | Content |
+|---|---|
+| `src/ngram/tests.rs` | The marks, the versions of a mark, and the equal results of all readers |
+| `src/rank.rs` | Unknown words and the rest after a word |
+| `.github/workflows/test.yml` | All tests on Windows, macOS, and Linux, in an Android emulator, and in the iOS simulator |

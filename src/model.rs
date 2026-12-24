@@ -5,27 +5,17 @@ pub(crate) use crate::common::{current, generation, set_generation};
 pub use crate::entry::{Entry, Rows};
 pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
+use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
 use crate::{cj, phrases};
-use crate::sqlite::{Connection, Result, Statement};
-use std::collections::{HashMap, HashSet};
+use crate::sqlite::{Connection, Result};
+use std::collections::HashMap;
 use std::fs::{self, File};
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-impl Entry {
-    fn read(stmt: &Statement<'_>, index: i32) -> Self {
-        Self {
-            base: stmt.base(index),
-            uses: stmt.int(index + 1),
-            order: stmt.int(index + 2),
-        }
-    }
-}
 
 pub struct Model {
     pub db: Connection,
@@ -39,6 +29,10 @@ pub struct Model {
     pub(crate) cache: Cache,
     /// A read transaction is open. Without it, a different connection can change the rows between two scans.
     reading: bool,
+    /// A place from a trial version of DIME is the mark of an added phrase too, see `ngram::added`.
+    pub(crate) placed: bool,
+    /// The rows stay in the cache until the data change. 連打 keeps the rows of its input itself and needs the memory.
+    pub(crate) keep: bool,
 }
 
 /// The rows that the graph read, and the phrases that the user removed. A change of the data clears all of them.
@@ -49,9 +43,9 @@ pub(crate) struct Cache {
     scans: HashMap<(Vec<u16>, Vec<u16>), Rows>,
     /// The number of rows in `scans`
     scanned: usize,
-    blocked: Option<HashSet<Vec<u16>>>,
-    /// The phrases that the user added. Only the next words need them.
-    added: Option<HashSet<Vec<u16>>>,
+    blocked: Option<Words>,
+    /// The phrases that the user added. Only `Phrases` needs them.
+    added: Option<Words>,
 }
 
 impl Cache {
@@ -64,12 +58,41 @@ impl Cache {
 /// memory, so the maximum is about 5 MB, when all results are empty.
 const SCANNED: usize = 30_000;
 
-// Publish only a complete copy. MoveFileW cannot replace another process's winner.
-pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
+/// Give the file a new name. If the new name exists, this call fails and changes nothing.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;
     }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    if unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Give the file a new name. If the new name exists, this call fails and changes nothing.
+#[cfg(target_vendor = "apple")]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::{CString, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> i32;
+    }
+    const RENAME_EXCL: u32 = 4;
+    let (from, to) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+    if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Give the file a new name. If the new name exists, this call fails and changes nothing. Android does not permit the hard
+/// link, so there it always fails. LIME makes its database itself.
+#[cfg(not(any(windows, target_vendor = "apple")))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
+// Publish only a complete copy. The copy of a different process that was first stays.
+pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut source = File::open(seed)?;
     if let Some(parent) = profile.parent() {
@@ -86,30 +109,16 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     };
     let copied = std::io::copy(&mut source, &mut output);
     drop(output);
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    if copied.is_ok() && unsafe { MoveFileW(wide(&tmp).as_ptr(), wide(profile).as_ptr()) } != 0 {
-        return Ok(());
+    let renamed = copied.map(|_| rename_new(&tmp, profile));
+    if !matches!(renamed, Ok(Ok(()))) {
+        let _ = fs::remove_file(&tmp);
     }
-    let error = std::io::Error::last_os_error();
-    let _ = fs::remove_file(tmp);
-    copied?;
-    if profile.exists() { Ok(()) } else { Err(error) }
+    match renamed? {
+        Err(_) if profile.exists() => Ok(()),
+        result => result,
+    }
 }
 
-// The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
-// mark, and does not see it at all without a score. The host never sees a row with the mark -2 or with a mark of a
-// later version.
-const EXACT: &std::ffi::CStr =
-    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-const FOLLOWING: &std::ffi::CStr =
-    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
-const BLOCKED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
-const ADDED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE (customorder=-1 OR customorder>0) AND substr(context,1,1)='@'";
-const RANGE: &std::ffi::CStr =
-    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `!#e/xx` of a phrase that the user replaced in the two-key mode. The row keeps the number
@@ -164,12 +173,17 @@ fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
 }
 
-/// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its keys.
-struct Phrases<'a>(&'a mut Model);
+/// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its
+/// keys, and here it applies to the text. The next words and 連打 use this dictionary. 智慧選字 reads the rows with keys.
+pub(crate) struct Phrases<'a>(pub &'a mut Model);
 
 impl Dictionary for Phrases<'_> {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
-        self.0.lookup(&[], word)
+        let mut entry = self.0.lookup(&[], word)?;
+        if entry.order == 0 && self.0.added()?.contains(word) {
+            entry.order = phrases::ADDED;
+        }
+        Ok(entry)
     }
 
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
@@ -177,23 +191,7 @@ impl Dictionary for Phrases<'_> {
         if !context.is_empty() {
             return Ok(rows);
         }
-        if self.0.cache.added.is_none() {
-            let mut words = HashSet::new();
-            let mut stmt = self.0.db.query(ADDED, &[])?;
-            while stmt.next()? {
-                words.insert(stmt.text(0)?);
-            }
-            drop(stmt);
-            self.0.cache.added = Some(words);
-        }
-        let added = self.0.cache.added.iter().flatten();
-        let mut added: HashSet<_> = added.filter(|word| word.len() > head.len() && word.starts_with(head)).collect();
-        for (word, entry) in &mut rows {
-            if added.remove(word) && entry.order == 0 {
-                entry.order = -1;
-            }
-        }
-        rows.extend(added.into_iter().map(|word| (word.clone(), Entry { order: -1, ..Entry::default() })));
+        ngram::include(&mut rows, self.0.added()?, head);
         Ok(rows)
     }
 
@@ -230,16 +228,23 @@ impl Model {
                 let _ = db.execute(c"DETACH DATABASE seed", &[]);
             }
         }
-        db.query(EXACT, &[&[], &[]])?;
+        Self::with(db, read_only, file.parent().unwrap_or(Path::new("")).to_path_buf())
+    }
+
+    /// The model of an open database. The error 1 shows a file without the table `ngram`.
+    pub(crate) fn with(mut db: Connection, read_only: bool, folder: PathBuf) -> Result<Self> {
+        ngram::exact(&mut db, &[], &[])?;
         Ok(Self {
             db,
             valid: true,
             read_only,
-            folder: file.parent().unwrap_or(Path::new("")).to_path_buf(),
+            folder,
             generation: 0,
             version: -1,
             cache: Cache::default(),
             reading: false,
+            placed: true,
+            keep: true,
         })
     }
 
@@ -266,6 +271,12 @@ impl Model {
         Ok(())
     }
 
+    /// `data_version` and the generation of the last `begin`. The rows are the same as long as both stay.
+    #[cfg(all(feature = "backup", feature = "continuous"))]
+    pub(crate) fn state(&self) -> [i32; 2] {
+        [self.version, self.generation]
+    }
+
     pub fn end(&mut self) -> Result<()> {
         self.reading = false;
         self.db.execute(c"ROLLBACK", &[])
@@ -273,32 +284,29 @@ impl Model {
 
     pub fn lookup(&mut self, context: &[u16], word: &[u16]) -> Result<Entry> {
         self.read_blocked()?;
+        if !self.keep {
+            return ngram::exact(&mut self.db, context, word);
+        }
         let key = (context.to_vec(), word.to_vec());
         if let Some(entry) = self.cache.entries.get(&key) {
             return Ok(*entry);
         }
-        let mut stmt = self.db.query(EXACT, &[context, word])?;
-        let entry = if stmt.next()? {
-            Entry::read(&stmt, 0)
-        } else {
-            Entry::default()
-        };
+        let entry = ngram::exact(&mut self.db, context, word)?;
         self.cache.entries.insert(key, entry);
         Ok(entry)
     }
 
-    fn read_blocked(&mut self) -> Result<()> {
+    /// The phrases that the user added
+    pub(crate) fn added(&mut self) -> Result<&Words> {
+        if self.cache.added.is_none() {
+            self.cache.added = Some(ngram::added(&mut self.db, self.placed)?);
+        }
+        Ok(self.cache.added.as_ref().unwrap())
+    }
+
+    pub(crate) fn read_blocked(&mut self) -> Result<()> {
         if self.cache.blocked.is_none() {
-            let mut words = HashSet::new();
-            let mut stmt = self.db.query(BLOCKED, &[])?;
-            while stmt.next()? {
-                let word = stmt.text(0)?;
-                // A single character is no phrase.
-                if !crate::selection::single(&word) {
-                    words.insert(word);
-                }
-            }
-            self.cache.blocked = Some(words);
+            self.cache.blocked = Some(ngram::blocked(&mut self.db)?);
         }
         Ok(())
     }
@@ -308,16 +316,27 @@ impl Model {
         self.cache.blocked.as_ref().is_some_and(|words| words.contains(phrase))
     }
 
+    /// Run the work in one read transaction. If the caller has one, use it.
+    pub fn read<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.reading {
+            return work(self);
+        }
+        self.begin()?;
+        let result = work(self);
+        let _ = self.end();
+        result
+    }
+
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.read_blocked()?;
-        if !self.reading {
-            return self.read_rows(context, head);
+        if !self.reading || !self.keep {
+            return ngram::scan(&mut self.db, context, head);
         }
         let key = (context.to_vec(), head.to_vec());
         if let Some(rows) = self.cache.scans.get(&key) {
             return Ok(rows.clone());
         }
-        let rows = self.read_rows(context, head)?;
+        let rows = ngram::scan(&mut self.db, context, head)?;
         // A result without rows counts too.
         let count = rows.len() + 1;
         if self.cache.scanned + count > SCANNED {
@@ -327,19 +346,6 @@ impl Model {
         if count <= SCANNED {
             self.cache.scanned += count;
             self.cache.scans.insert(key, rows.clone());
-        }
-        Ok(rows)
-    }
-
-    fn read_rows(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
-        let mut stmt = if context.is_empty() {
-            self.db.query(RANGE, &[head, &upper(head)])?
-        } else {
-            self.db.query(FOLLOWING, &[context])?
-        };
-        let mut rows = Vec::new();
-        while stmt.next()? {
-            rows.push((stmt.text(0)?, Entry::read(&stmt, 1)));
         }
         Ok(rows)
     }
@@ -507,7 +513,7 @@ impl Model {
             ORDER BY userscore DESC,customorder IS NULL,customorder,basescore DESC,word LIMIT 100", &[head, &upper(head)])?;
         let mut rows = Vec::new();
         while stmt.next()? {
-            rows.push((stmt.text(0)?[head.len()..].to_vec(), Entry::read(&stmt, 1)));
+            rows.push((stmt.text(0)?[head.len()..].to_vec(), ngram::entry(&stmt, 1)));
         }
         Ok(rows)
     }

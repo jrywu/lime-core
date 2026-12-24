@@ -4,7 +4,7 @@
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 pub(crate) use crate::common::attach;
-use crate::common::{self, EXTRA, KEPT, LAST_TIME, NGRAM, TABLES, changed, count, exists, filled, run};
+use crate::common::{self, EXTRA, KEPT, KEPT_INPUT, LAST_TIME, NGRAM, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
 use crate::pairs as decisions;
 use crate::phrases::{self, TIMES};
@@ -341,9 +341,14 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
+        // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
+        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
+        if input && common::is_supplied(db, "pack", from)? {
+            continue;
+        }
         let copy = merge_copy(db, from, to)?;
         let mut line = merge_table(db, from, to, dime)?;
-        if kept.is_some() {
+        if kept.is_some() && !input {
             let second = if dime { take_scores(db, table)? } else { from_dime(db, table, line.is_some() || copy.is_some())? };
             match (dime, &mut line, second) {
                 // LIME has one table, and both tables of the package go into it.
@@ -359,12 +364,15 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             line.unused = dime;
             lines.push(line);
         }
-        if dime && kept.is_some() && filled(db, "main", table)? && !lines.iter().any(|l| l.table == table) {
+        if dime && kept.is_some() && !input && filled(db, "main", table)? && !lines.iter().any(|l| l.table == table) {
             lines.push(Line::new(table, Outcome::Kept));
         }
     }
     tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
     for (table, columns) in EXTRA {
+        if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
+            continue;
+        }
         if let Some(mut line) = merge_extra(db, table, columns)? {
             line.unused = true;
             lines.push(line);
@@ -470,9 +478,11 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
 
 /// The package has a table with rows, and this version does not know the table.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 16] = [
-        "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
-        "mapping", "metadata", "ngram", TIMES, decisions::TABLE, "related", "emoji_user",
+    // On iOS, the tables learn_* have the state of the exchange between the app and the keyboard. The uses are in `ngram` too.
+    const OTHER: [&str; 21] = [
+        "android_metadata", "dictionary", "im", "imlist", "keyboard", "learn_changed", "learn_decided", "learn_files", "learn_taken",
+        "learn_waiting", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark", "mapping", "metadata", "ngram", TIMES,
+        decisions::TABLE, "related", "emoji_user",
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
@@ -482,6 +492,8 @@ pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Resul
         let known = TABLES.contains(&table)
             || KEPT.iter().any(|k| k.1 == table)
             || EXTRA.iter().any(|e| e.0 == name)
+            || common::PLACED.contains(&name.as_str())
+            || name == common::ARRAY40
             || OTHER.contains(&name.as_str())
             || ["sqlite_", "emoji_data", "emoji_fts"].iter().any(|start| name.starts_with(start));
         // A table that SQLite cannot read counts as a table with rows.

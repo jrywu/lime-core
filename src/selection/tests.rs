@@ -922,12 +922,15 @@ fn corrections_give_the_order_of_the_trial_version() {
                 db.model.db.execute(&std::ffi::CString::new(sql).unwrap(), &[]).unwrap();
             }
         }
-        let mut line = format!("{marks} {seed}");
+        let (mut line, mut rounded) = (format!("{marks} {seed}"), format!("{marks} {seed}"));
         for _ in 0..6 {
-            line += &format!(" {}{}", db.best(true), db.best(false));
+            let best = format!(" {}{}", db.best(true), db.best(false));
+            line += &best;
+            rounded += &best;
             for graph in [db.graph(true).1, db.graph(false).1] {
                 for path in graph.layers.iter().flat_map(|layer| &layer.paths) {
                     line += &format!(",{:x}", path.score.to_bits());
+                    rounded += &format!(",{:.6}", path.score);
                 }
             }
             let text = texts[4 + random.next(4)];
@@ -938,7 +941,7 @@ fn corrections_give_the_order_of_the_trial_version() {
                 _ => db.pick(text, start, span, true, random.next(3) != 0),
             }
         }
-        line + "\n"
+        [line + "\n", rounded + "\n"]
     };
     // Four threads share the profiles. The hash uses their order.
     let mut lines: Vec<_> = std::thread::scope(|scope| {
@@ -948,12 +951,18 @@ fn corrections_give_the_order_of_the_trial_version() {
         threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
     });
     lines.sort_unstable();
-    let mut hash = Sha256::new();
-    for (_, line) in &lines {
-        hash.update(line);
+    let hash = |kind: usize| -> String {
+        let mut hash = Sha256::new();
+        for (_, line) in &lines {
+            hash.update(&line[kind]);
+        }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    };
+    // The last bit of a logarithm depends on the system. The texts and the rounded scores do not.
+    if cfg!(windows) {
+        assert_eq!(hash(0), "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
     }
-    let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(hash, "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
+    assert_eq!(hash(1), "42e5e4a63435ed559b7b83cf9d234399ad9b19d7a09af29faefa6f8c8ae03203");
 }
 
 /// txt/artificial_model.sqlite is large enough for a sentence.
