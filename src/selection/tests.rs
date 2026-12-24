@@ -177,6 +177,9 @@ impl Dictionary for Model {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
         Model::lookup(self, &[], word)
     }
+    fn blocked(&self, phrase: &[u16]) -> bool {
+        Model::blocked(self, phrase)
+    }
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         Model::scan(self, context, head)
     }
@@ -552,6 +555,52 @@ fn an_added_phrase_has_the_same_score_with_each_mark() {
     assert_eq!(results[1], results[2]);
     assert_eq!((results[1].0.as_str(), results[1].1.as_str()), ("乙丁", "甲丙")); // 智慧選字 has other keys.
     assert_ne!(results[0], results[1]);
+}
+
+/// A later version can write another mark. This version must not take it for an added phrase.
+#[test]
+fn a_mark_of_a_later_version_is_no_added_phrase() {
+    for mark in ["-2", "-9"] {
+        for uses in [0, 2] {
+            for (context, two_key) in [("@#e/k1 #e/k2", true), ("@f1 f2", false)] {
+                let mut db = Learning::new();
+                crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('{context}','乙丁',NULL,{uses},{mark})")).unwrap();
+                assert_eq!(db.best(two_key), "甲丙", "{mark} {uses} {context}");
+                assert_eq!(db.model.lookup(&wide(context), &wide("乙丁")).unwrap(), Default::default());
+            }
+        }
+    }
+}
+
+/// The user removed 甲丙, which is the best guess. No row brings it back as a phrase: not the model, not the uses, and not a
+/// row with keys. Only an add does.
+#[test]
+fn a_removed_phrase_is_not_offered() {
+    // The phrases that the graph has, and that the menu thus shows
+    let offered = |db: &mut Learning, two_key: bool| {
+        let (text, graph) = db.graph(two_key);
+        (text, graph.layers[1].paths.iter().any(|p| p.word == wide("甲丙")))
+    };
+    for two_key in [true, false] {
+        for uses in [0, 9] {
+            let mut db = Learning::new();
+            assert_eq!(offered(&mut db, two_key), ("甲丙".into(), true));
+            let keys = Learning::keys(two_key, 2).join(" ");
+            for context in ["".into(), format!("@{keys}"), format!("*{keys}"), format!("+{keys}")] {
+                let sql = format!("INSERT INTO ngram VALUES('{context}','甲丙',NULL,{uses},NULL) ON CONFLICT DO UPDATE SET userscore={uses}");
+                crate::common::run(&db.model.db, &sql).unwrap();
+            }
+            // The mark has the keys of another table. A mark for one character has no effect.
+            crate::common::run(&db.model.db, "INSERT INTO ngram VALUES('@#cj5/x #cj5/y','甲丙',NULL,0,-2),('@#cj5/x','乙',NULL,0,-2)").unwrap();
+            db.model.cache.clear();
+            assert_eq!(offered(&mut db, two_key), ("乙丙".into(), false), "{two_key} {uses}");
+            // A new use does not bring it back.
+            db.model.learn(&[(&[], &wide("甲丙"))], 1, crate::model::ANY_GENERATION).unwrap();
+            assert!(!offered(&mut db, two_key).1);
+            db.model.add(&wide(&format!("@{keys}")), &wide("甲丙"), crate::model::ANY_GENERATION).unwrap();
+            assert_eq!(offered(&mut db, two_key), ("甲丙".into(), true));
+        }
+    }
 }
 
 #[test]
