@@ -185,7 +185,7 @@ fn a_phrase_has_two_to_eight_characters() {
 fn several_tones_are_no_short_code() {
     let (_folder, model, learning) = files();
     index(&model, &[("sc", "你好"), ("cs", "好你")]);
-    let mut desk = Desk::new(ROWS);
+    let mut desk = Desk::new(crate::ld_ffi::tests::ROWS);
     let ld = start(&mut desk, &model, &learning);
     for (typed, one) in [("su63", "su3"), ("su63cl", "su3cl"), ("su43cl6 3", "su3cl3"), ("su 3c", "su3c"), ("su63c", "su3c")] {
         assert_eq!(ld.texts(typed), ld.texts(one), "{typed}");
