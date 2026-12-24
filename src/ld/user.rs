@@ -55,7 +55,7 @@ fn a_user_types_phrases() {
     std::fs::remove_file(&path).unwrap();
     // The learning is in the file of the model.
     std::fs::copy(model, &path).unwrap();
-    let mut learning = Connection::open(&path, false).unwrap();
+    let learning = Connection::open(&path, false).unwrap();
     learning.execute(c"CREATE INDEX IF NOT EXISTS used ON ngram(userscore) WHERE userscore>0", &[]).unwrap();
     learning.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
     let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false };

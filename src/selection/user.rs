@@ -72,7 +72,7 @@ impl<'a> Case<'a> {
         let mut units = self.units(cells, &mark);
         units.pop();
         model.begin().unwrap();
-        let menu = Graph::menu(Some(&mut *model), &mut units, cursor, &[], self.phonetic).unwrap();
+        let menu = Graph::menu(Some(&mut *model), &mut units, cursor, &[], self.phonetic, false).unwrap();
         model.end().unwrap();
         menu
     }

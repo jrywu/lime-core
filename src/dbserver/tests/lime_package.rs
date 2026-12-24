@@ -1005,7 +1005,7 @@ fn the_corrections_survive_a_backup_in_both_directions() {
     let query = "SELECT context,word,userscore FROM ngram WHERE word IN('林育','@m4:育') ORDER BY context,word";
     let wanted = ["|林育|1", "@xup6 m4|林育|1", "林|@m4:育|2"];
     let folder = Folder::new();
-    let file = package_with(&folder, true, change);
+    let file = package_with(&folder, true, 1, change);
     let computer = upgraded(&[("天氣", 40)]);
     computer.restore(&file).0.unwrap();
     assert_eq!(rows(&open(&computer.path("data/lime.db")), query), wanted);

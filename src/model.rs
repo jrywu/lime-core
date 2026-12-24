@@ -59,8 +59,8 @@ impl Cache {
             Some((&first, keys)) if first == u16::from(b'-') => [b'@', b'*', b'+'].map(|c| [&[u16::from(c)], keys].concat()).to_vec(),
             _ => vec![context.to_vec()],
         });
-        let contexts: HashSet<_> = contexts.collect();
-        let heads: HashSet<_> = changes.iter().filter(|(c, _)| c.is_empty()).map(|(_, w)| crate::selection::character(w).to_vec()).collect();
+        let contexts: std::collections::HashSet<_> = contexts.collect();
+        let heads: std::collections::HashSet<_> = changes.iter().filter(|(c, _)| c.is_empty()).map(|(_, w)| crate::selection::character(w).to_vec()).collect();
         self.entries.retain(|(context, _), _| !contexts.contains(context));
         self.scans.retain(|(context, head), _| if context.is_empty() { !heads.contains(head) } else { !contexts.contains(context) });
         self.scanned = self.scans.values().map(|rows| rows.len() + 1).sum();
