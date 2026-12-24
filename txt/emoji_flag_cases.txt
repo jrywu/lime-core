@@ -1,5 +1,5 @@
-﻿# The test list for the two rules of LIME 7 and DIME for flags. docs/LIME_CORE_EMOJI_FILTERS.md describes them, section 2.1.
-# LIME 6 does not have these rules. src/emoji/tests/flags.rs reads this file. The tests of a host can read it too.
+﻿# The test list for the rules of LIME 7 and DIME for flags, and for 臺 and 祕. docs/LIME_CORE_EMOJI_FILTERS.md describes them,
+# section 2.1. LIME 6 does not have these rules. src/emoji/tests/flags.rs reads this file. The tests of a host can read it too.
 # A separate calculation made the lists, and not the library.
 # Fields with a tab between them:
 #   the list: candidate or panel
@@ -36,7 +36,7 @@ candidate	日本人	-	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
 candidate	日本國	-	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
 candidate	jap	-	-	🍙 🍡 🗾 🏣 🏯 🎋 🎍 🎎
 candidate	japanese	-	-	🍙 🍡 🏣 🏯 🎋 🎍 🎎 🎴
-candidate	國旗	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+candidate	國旗	-	-	🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱 🇦🇲
 candidate	旗子	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
 candidate	國	-	-	🫅 🐉 🥘 🏞️
 candidate	國中	-	-	🫅 🐉 🥘 🏞️
@@ -51,19 +51,67 @@ candidate	日本	🎌	-	🎌 🇯🇵 🗾 🏣 🎎 👘 🔰 ➰
 candidate	日本	🇯🇵 🎌	-	🇯🇵 🎌 🗾 🏣 🎎 👘 🔰 ➰
 candidate	日本	🎌 🇯🇵 👘	-	🎌 🇯🇵 👘 🗾 🏣 🎎 🔰 ➰
 candidate	美國	🇺🇲	-	🇺🇲 🇺🇸 💅 🧜 🧜‍♀️ 💇 🦙 🦋
-candidate	國旗	🇹🇼 🇯🇵	-	🇹🇼 🇯🇵 🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬
+candidate	國旗	🇹🇼 🇯🇵	-	🇹🇼 🇯🇵 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮
 candidate	國中	🇹🇼	-	🫅 🐉 🥘 🏞️
 candidate	日本	-	flags	🗾 🏣 🎎 👘 🔰 ➰ ➿ 🎌
 candidate	美國	-	flags	💅 🧜 🧜‍♀️ 💇 🦙 🦋 🍴 🌎
-candidate	國旗	-	flags	🏳️‍⚧️ 🎏 ⛳ 🏁 🚩 🎌 🏴 🏳️
+candidate	國旗	-	flags	-
 candidate	Taiwan	-	flags	-
 candidate	國中	-	flags	🫅 🐉 🥘 🏞️
+candidate	臺灣	-	-	🧋 🇹🇼 🕎
+candidate	臺	-	-	🧋 🕎 🇹🇼
+candidate	台	-	-	🧋 🕎 🇹🇼
+candidate	臺北	-	-	🧋 🕎 🇹🇼
+candidate	台北	-	-	🧋 🕎 🇹🇼
+candidate	燭臺	-	-	🕎
+candidate	韓國	-	-	🇰🇷
+candidate	香港	-	-	🇭🇰 🐒 🪻 🌿 🍄 🍈 🍌 🫚
+candidate	澳門	-	-	🇲🇴 🦘 🌏 🪃 🇦🇺
+candidate	祕魯	-	-	🇵🇪 🙉 🫈 👤 ㊙️
+candidate	衣索匹亞	-	-	🇪🇹 🪻 🥬 🪡 🥼 👕 🥻 🩱
+candidate	賽席爾	-	-	🇸🇨 🏇 ⛹️ 🤼 🤼‍♂️ 🤼‍♀️ 🐎 🏎️
+candidate	韓國人	-	-	-
+candidate	韓	-	-	-
+candidate	香	-	-	🐒 🪻 🌿 🍄 🍈 🍌 🫚 🍄‍🟫
+candidate	香港	🍌	-	🇭🇰 🍌 🐒 🪻 🌿 🍄 🍈 🫚
+candidate	香港	-	flags	🐒 🪻 🌿 🍄 🍈 🍌 🫚 🍄‍🟫
+candidate	韓國	-	flags	-
+candidate	俄國	-	-	🇷🇺 🪆
+candidate	澳大利亞	-	-	🇦🇺 🦘 🌏 🪃
+candidate	中華民國	-	-	🇹🇼 🫠 😍 🥵 😣 🖕 🧜 🫈
+candidate	大韓民國	-	-	🇰🇷 😃 😆 😂 🫠 🤪 🥴 🥺
+candidate	印度尼西亞	-	-	🇮🇩 🪷 🫓 🛕 🖨️ 🕉️ 🪯 🇮🇳
+candidate	阿聯	-	-	🇦🇪 🤓 🙏 🦠 🇦🇨 🇦🇫 🇦🇱 🇦🇷
+candidate	阿聯酋	-	-	🇦🇪 🤓 🙏 🦠 🇦🇨 🇦🇫 🇦🇱 🇦🇷
+candidate	教廷	-	-	🇻🇦 🧑‍🏫 👨‍🏫 👩‍🏫 🪷 💒 ⛪ 🕍
+candidate	歐洲聯盟	-	-	🇪🇺 🌍 🏤 🏰 🪙 💶
+candidate	波赫	-	-	🇧🇦 🥴 🌊 〰️ 🇧🇼 🇵🇱 🇵🇷
+candidate	塞普勒斯	-	-	🇨🇾 🧜 🇷🇸 🇸🇨 🇸🇳
+candidate	巴紐	-	-	🇵🇬 🥴 🦠 ☕ 🚎 🚐 🇧🇧 🇧🇭
+candidate	神祕	-	-	🫈 👤 💘 🤘 🪽 🐲 🗽 ⛩️
+candidate	祕密	-	-	🙉 ㊙️ 🫈 👤 🇵🇪
+candidate	朝鮮	-	-	🕋 🌅
+candidate	馬其頓	-	-	👩‍🍼 💆 💆‍♂️ 💆‍♀️ 🏃 🏃‍♂️ 🏃‍♀️ 🏃‍➡️
+candidate	中華	-	-	🫠 😍 🥵 😣 🖕 🧜 🫈 🐉
+candidate	中午	🇹🇼	-	🫠 😍 🥵 😣 🖕 🧜 🫈 🐉
+candidate	大家	🇰🇷	-	😃 😆 😂 🫠 🤪 🥴 🥺 😭
+candidate	韓劇	🇰🇷	-	-
 panel	日本	-	-	🗾 🏣 🎎 👘 🔰 ➰ ➿ 🎌
 panel	Japan	-	-	🍙 🍡 🗾 🏣 🏯 🎋 🎍 🎎
-panel	國旗	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+panel	國旗	-	-	🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱 🇦🇲
 panel	旗子	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
 panel	國	-	-	🫅 🐉 🥘 🏞️
 panel	國中	-	-	-
 panel	國旗 日本	-	-	🇯🇵
-panel	國旗	🇹🇼	-	🇹🇼 🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮
-panel	國旗	-	flags	🏳️‍⚧️
+panel	國旗	🇹🇼	-	🇹🇼 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+panel	國旗	-	flags	-
+panel	臺灣	-	-	🧋 🇹🇼
+panel	韓國	-	-	🇰🇷
+panel	香港	-	-	🇭🇰
+panel	韓國人	-	-	-
+panel	國旗 臺灣	-	-	🇹🇼
+panel	國旗 韓國	-	-	🇰🇷
+panel	中華民國	-	-	🇹🇼
+panel	阿聯	-	-	🇦🇪
+panel	祕密	-	-	🙉 ㊙️
+panel	中華	-	-	-

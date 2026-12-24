@@ -104,11 +104,15 @@ enum {
  *   character. So 飛機 gives the emoji of 飛機 first, and then the others of 飛. A recent emoji of the second group stays
  *   behind the first group. `limit` counts both groups together.
  * - Candidate, flags: the complete name of a country or region, for example 日本 or Japan, puts its flag at place 2, behind the
- *   first emoji. Case, accents, spaces, and punctuation have no effect. The flag has place 1 if the first emoji is the flag of
+ *   first emoji. Case, accents, and punctuation have no effect. The flag has place 1 if the first emoji is the flag of
  *   another country, or if no other emoji matches the whole word. A recent emoji of the first group stays the first one. A flag
  *   that the device cannot show gets no place. txt/emoji_flag_cases.txt has examples for a test of the host.
- * - The complete word 國旗 counts as 旗子, for both modes. Other words that start with 國 do not change.
- * - LIME 6 does not have the two rules for flags.
+ * - The complete word 國旗 finds only the flags of countries and regions, for both modes. The other flags stay with 旗子. Other
+ *   words that start with 國 do not change. If the device shows no flag of a country, 國旗 finds nothing.
+ * - txt/emoji_country_names.txt has other usual names in Taiwan, for example 韓國 and 中華民國. They also find their flag, for
+ *   both modes. Only the complete word counts, and not its start.
+ * - 臺 and 台 are the same character, and also 祕 and 秘. So 臺灣 and 台灣 give the same list.
+ * - LIME 6 does not have these rules for flags and characters.
  * - AND, OR, and NOT are normal words.
  *
  * Give the original text of a candidate, and not the text after the 繁簡 conversion. */

@@ -25,6 +25,10 @@ const ACCENTS: [&str; 25] = [
     "rŕŗřȑȓṙṛṝṟ", "sśŝşšșṡṣṥṧṩ", "tţťțṫṭṯṱẗ", "uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự", "vṽṿ", "wŵẁẃẅẇẉẘ", "xẋẍ", "yýÿŷȳẏẙỳỵỷỹ", "zźżžẑẓẕ",
 ];
 
+/// Other usual names in Taiwan for countries and regions. The file has one name and its flag in each line, with a tab between
+/// them. Its other lines are comments without a tab.
+const USUAL_NAMES: &str = include_str!("../txt/emoji_country_names.txt");
+
 /// A set of rows, one bit for each row
 #[derive(Clone)]
 struct Rows(Vec<u64>);
@@ -63,15 +67,18 @@ pub struct Session {
     host: Mutex<Host>,
 }
 
-/// A small letter without its accent
+/// A small letter without its accent. For LIME 7 and DIME, 臺 and 台 are the same character, and also 祕 and 秘. The function
+/// `fold` of scripts/build_emoji_data.py does the same with the data.
 fn fold(character: char) -> impl Iterator<Item = char> {
     character
         .to_lowercase()
         // A letter can have its accent as a character of its own.
         .filter(|letter| !matches!(letter, '\u{300}'..='\u{36f}'))
-        .map(|letter| {
-            let place = if matches!(letter, '\u{c0}'..='\u{1eff}') { ACCENTS.iter().find(|list| list.contains(letter)) } else { None };
-            place.map_or(letter, |list| list.chars().next().unwrap())
+        .map(|letter| match letter {
+            '臺' => '台',
+            '祕' => '秘',
+            '\u{c0}'..='\u{1eff}' => ACCENTS.iter().find(|list| list.contains(letter)).map_or(letter, |list| list.chars().next().unwrap()),
+            _ => letter,
         })
 }
 
@@ -105,8 +112,17 @@ fn country<'a>(row: &Row<'a>) -> Option<[&'a str; 2]> {
     Some([row.name_en.strip_prefix("flag: ")?, row.name_tw.strip_prefix("旗子：")?])
 }
 
-/// The flag of the country or region whose complete name is the text. Capital letters, accents, spaces, and punctuation have
-/// no effect. LIME 7 and DIME have this rule, and LIME 6 does not have it.
+/// The flag with this name of `USUAL_NAMES`. No other emoji has such a word, so the flag is the first one without a rule for its
+/// place. Only the complete name counts. If the start of a name was sufficient, each word that starts with 中 could show the flag
+/// for 中華民國.
+fn usual(data: &Data, text: &str) -> Option<usize> {
+    let is_name = |name: &str| name.chars().flat_map(fold).eq(text.chars().flat_map(fold));
+    let (_, flag) = USUAL_NAMES.lines().filter_map(|line| line.split_once('\t')).find(|(name, _)| is_name(name))?;
+    (0..data.row_count()).find(|&row| data.row(row).emoji == flag)
+}
+
+/// The flag of the country or region whose complete name is the text. Capital letters, accents, and punctuation have no
+/// effect. LIME 7 and DIME have this rule, and LIME 6 does not have it.
 fn flag_of(data: &Data, text: &str) -> Option<usize> {
     fn letters(text: &str) -> impl Iterator<Item = char> {
         text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(fold)
@@ -135,19 +151,26 @@ struct Found {
 /// The matches are the matches of LIME, `buildEmojiCandidateQuery` and `buildEmojiPanelSearchQuery` in LimeDB.java. The two
 /// groups of the candidates are a decision of the owner. The complete rule for them is in this function.
 ///
-/// LIME 7 and DIME have two more rules for flags: the complete word 國旗 counts as 旗子, and `flag_of` for the candidates.
+/// LIME 7 and DIME have more rules for flags, and LIME 6 does not have them:
+/// - The complete word 國旗 finds only the flags of countries and regions. It has no second group.
+/// - A name of `USUAL_NAMES` finds its flag.
+/// - `flag_of` gives the flag of a complete name, for the candidates.
 fn search(data: &Data, panel: bool, text: &str) -> Found {
     let (mut words, mut characters) = (None::<Rows>, Rows::new(data.row_count(), false));
     for word in text.split_whitespace() {
         let word: String = word.chars().filter(|&ch| ch == '_' || ch.is_alphanumeric()).collect();
-        let word = if word == "國旗" { "旗子".to_string() } else { word };
         let mut letters = word.chars();
         let (first, more) = (letters.next(), letters.next().is_some());
         if !panel && !more && first.is_some_and(|letter| letter.is_ascii_alphabetic()) {
             continue;
         }
-        let Some(found) = rows_with(data, &word) else { continue };
-        if let Some(first) = first.filter(|&first| !panel && more && is_chinese(first)) {
+        let Some(mut found) = rows_with(data, &word) else { continue };
+        usual(data, &word).into_iter().for_each(|flag| found.add(flag));
+        let flags = word == "國旗";
+        if flags {
+            (0..data.row_count()).filter(|&row| country(&data.row(row)).is_some()).for_each(|flag| found.add(flag));
+        }
+        if let Some(first) = first.filter(|&first| !panel && more && !flags && is_chinese(first)) {
             characters.join(&rows_with(data, first.encode_utf8(&mut [0; 4])).unwrap(), |a, b| a | b);
         }
         match &mut words {

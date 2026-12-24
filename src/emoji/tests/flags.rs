@@ -1,11 +1,19 @@
-﻿//! The two rules of LIME 7 and DIME for flags. LIME 6 does not have them.
+﻿//! The rules of LIME 7 and DIME for flags. LIME 6 does not have them.
 //! 1. The flag whose complete name is the typed word has a place at the start of the candidates.
-//! 2. The complete word 國旗 counts as 旗子.
+//! 2. The complete word 國旗 finds only the flags of countries and regions.
+//! 3. `USUAL_NAMES` has other usual names in Taiwan.
+//! 4. 臺 and 台 are the same character, and also 祕 and 秘. This rule is for all emoji.
 use super::*;
 use std::collections::HashMap;
 
-/// The complete names of the flags of countries and regions, without case, accents, spaces, and punctuation
+/// The complete names of the flags of countries and regions, without case, accents, spaces, and punctuation. The names of
+/// `USUAL_NAMES` are there too.
 pub(super) struct Names(HashMap<String, String>);
+
+/// The names of the text file and their flags
+pub(super) fn usual_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    USUAL_NAMES.lines().filter(|line| !line.starts_with(['#', '\u{feff}'])).map(|line| line.split_once('\t').unwrap())
+}
 
 fn letters(text: &str) -> String {
     text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(fold).collect()
@@ -19,7 +27,13 @@ fn names_of(row: &Source) -> Option<[&str; 2]> {
 impl Names {
     pub(super) fn new(sources: &[Source]) -> Self {
         let each = sources.iter().filter_map(|row| Some((row, names_of(row)?)));
-        Self(each.flat_map(|(row, names)| names.map(|name| (letters(name), row.emoji.clone()))).collect())
+        let names = each.flat_map(|(row, names)| names.map(|name| (letters(name), row.emoji.clone())));
+        Self(names.chain(usual_names().map(|(name, flag)| (letters(name), flag.into()))).collect())
+    }
+
+    /// Is this emoji the flag of a country or region?
+    pub(super) fn has(&self, emoji: &str) -> bool {
+        self.0.values().any(|flag| flag == emoji)
     }
 
     /// Change a complete list of the candidates of LIME 6 as rule 1 says. `whole` is the number of the emoji that match a whole
@@ -27,8 +41,7 @@ impl Names {
     pub(super) fn change(&self, text: &str, mut list: Vec<String>, whole: usize, used: &[(&str, i64)]) -> Vec<String> {
         let Some(flag) = self.0.get(&letters(text)) else { return list };
         let leads = whole > 0 && list.first().is_some_and(|first| {
-            let other_flag = self.0.values().any(|emoji| emoji == first);
-            first != flag && (!other_flag || used.iter().any(|(emoji, _)| emoji == first))
+            first != flag && (!self.has(first) || used.iter().any(|(emoji, _)| emoji == first))
         });
         list.retain(|emoji| emoji != flag);
         list.insert(usize::from(leads), flag.clone());
@@ -63,11 +76,14 @@ fn no_country(sources: &[Source]) -> HashSet<String> {
     sources.iter().filter(|row| names_of(row).is_none()).map(|row| row.emoji.clone()).collect()
 }
 
+/// The names of the text file that the data does not have. The data has 台灣 for 臺灣 and 秘魯 for 祕魯.
+const NEW_NAMES: usize = 17;
+
 #[test]
 fn each_flag_of_a_country_has_a_name_of_its_own() {
     let sources = sources();
     let flags: Vec<_> = sources.iter().filter(|row| names_of(row).is_some()).collect();
-    assert_eq!((flags.len(), Names::new(&sources).0.len()), (262, 524));
+    assert_eq!((flags.len(), Names::new(&sources).0.len()), (262, 524 + NEW_NAMES));
     assert!(flags.iter().all(|row| row.group == 8));
     // Both beginnings are always together, so one of them alone gives the same rows.
     assert!(sources.iter().all(|row| row.names[0].starts_with("flag: ") == row.names[1].starts_with("旗子：")));
@@ -90,7 +106,7 @@ fn the_test_list() {
         assert_eq!(if found.is_empty() { "-" } else { &found }, wanted, "{line}");
         count += 1;
     }
-    assert_eq!(count, 60);
+    assert_eq!(count, 108);
 }
 
 #[test]
@@ -164,15 +180,83 @@ fn all_other_words_stay() {
 #[test]
 fn the_complete_word_for_a_national_flag() {
     let host = Host::new();
-    let flags = panel(&host, "旗子");
-    assert_eq!(flags.len(), 263);
+    let sources = sources();
+    let flags: Vec<_> = sources.iter().filter(|row| names_of(row).is_some()).map(|row| row.emoji.clone()).collect();
     for text in ["國旗", " 國旗 ", "國旗！", "「國旗」"] {
-        assert_eq!((panel(&host, text), candidates(&host, text)), (flags.clone(), candidates(&host, "旗子")), "{text}");
+        assert_eq!((panel(&host, text), candidates(&host, text)), (flags.clone(), flags.clone()), "{text}");
     }
+    // The other flags stay with 旗子.
+    assert_eq!(without(&panel(&host, "旗子"), "🏳️‍⚧️"), flags);
+    let others = ["🏳️‍⚧️", "🎏", "⛳", "🏁", "🚩", "🎌", "🏴", "🏳️"];
+    assert!(others.iter().all(|emoji| candidates(&host, "旗子").contains(&emoji.to_string()) && !flags.contains(&emoji.to_string())));
     // It is one word of several here.
-    assert_eq!(panel(&host, "國旗 日本"), panel(&host, "旗子 日本"));
+    assert_eq!((panel(&host, "國旗 日本"), panel(&host, "國旗 韓國")), (vec!["🇯🇵".to_string()], vec!["🇰🇷".to_string()]));
+    assert_eq!(candidates(&host, "國旗 國中")[..262], flags);
+    assert_eq!(candidates(&host, "國旗 國中")[262..], candidates(&host, "國中"));
     for text in ["國", "國中", "國語", "國際", "國旗隊", "國_旗"] {
         assert!(!candidates(&host, text).contains(&"🇹🇼".to_string()), "{text}");
     }
     assert!(panel(&host, "國旗隊").is_empty() && panel(&host, "升國旗").is_empty());
+    // A device that shows no flag of a country has no result. The emoji of 國 do not come.
+    host.show_only(&no_country(&sources));
+    assert!(candidates(&host, "國旗").is_empty() && panel(&host, "國旗").is_empty());
+}
+
+/// Each name of the text file finds its flag, and only the complete name counts.
+#[test]
+fn the_other_usual_names() {
+    let (sources, host) = (sources(), Host::new());
+    let order = order(&sources);
+    assert_eq!(usual_names().map(|(name, _)| name).collect::<HashSet<_>>().len(), NEW_NAMES + 2);
+    let words = words(&sources);
+    for (name, flag) in usual_names() {
+        assert!(sources.iter().any(|row| row.emoji == flag && names_of(row).is_some()), "{name}");
+        if let Some(word) = [("臺灣", "台灣"), ("祕魯", "秘魯")].iter().find(|(new, _)| *new == name).map(|(_, word)| word) {
+            assert_eq!((candidates(&host, name), panel(&host, name)), (candidates(&host, word), panel(&host, word)), "{name}");
+            continue;
+        }
+        // No other emoji has the word, so the flag is the first one.
+        assert!(!words.iter().any(|word| word.starts_with(name)), "{name}");
+        let first: String = name.chars().take(1).collect();
+        let old = panel(&host, &first);
+        // The flag comes first, and then the emoji of the first character.
+        let wanted: Vec<_> = std::iter::once(flag.to_string()).chain(without(&old, flag)).collect();
+        for text in [name.to_string(), format!("「{name}」"), format!(" {name}！")] {
+            assert_eq!((candidates(&host, &text), panel(&host, &text)), (wanted.clone(), vec![flag.to_string()]), "{text}");
+        }
+        assert_eq!(host.search(CANDIDATE, name, 1), [flag]);
+        // Only the complete name counts.
+        let longer = format!("{name}人");
+        assert_eq!((candidates(&host, &longer), panel(&host, &longer)), (of_lime_6(&host, &longer, &order).0, vec![]), "{longer}");
+    }
+    // A flag that the user picked does not come for the other words with the first character of a name.
+    host.set_used(&[("🇹🇼", 2), ("🇰🇷", 1)]);
+    for text in ["中", "中午", "中華", "大", "大家", "大韓", "韓", "韓劇"] {
+        assert!(!candidates(&host, text).iter().any(|emoji| ["🇹🇼", "🇰🇷"].contains(&emoji.as_str())), "{text}");
+    }
+    assert_eq!(host.search(CANDIDATE, "中華民國", 2), ["🇹🇼", "🫠"]);
+    host.set_used(&[]);
+    host.show_only(&no_country(&sources));
+    let names = Names::new(&sources);
+    for (name, _) in usual_names() {
+        let found = [panel(&host, name), candidates(&host, name)].concat();
+        assert!(!found.iter().any(|emoji| names.has(emoji)), "{name}");
+    }
+}
+
+#[test]
+fn two_forms_of_one_character() {
+    let (sources, host) = (sources(), Host::new());
+    assert_eq!(candidates(&host, "臺灣"), ["🧋", "🇹🇼", "🕎"]);
+    assert!(panel(&host, "神祕").contains(&"👤".to_string()) && panel(&host, "祕密").contains(&"㊙️".to_string()));
+    let words = words(&sources);
+    for (character, other, count) in [('台', "臺", 3), ('秘', "祕", 4)] {
+        assert!(!words.iter().any(|word| word.contains(other)));
+        let texts: Vec<_> = words.iter().filter(|word| word.contains(character)).cloned().collect();
+        assert_eq!(texts.len(), count, "{texts:?}");
+        for text in texts.into_iter().chain([character.to_string(), format!("{character}北"), format!("舞{character}")]) {
+            let new = text.replace(character, other);
+            assert_eq!((candidates(&host, &new), panel(&host, &new)), (candidates(&host, &text), panel(&host, &text)), "{new}");
+        }
+    }
 }
