@@ -50,10 +50,15 @@ pub const WINDOWS_DAYI: &str = "dime-dayi-";
 
 /// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
 #[cfg(feature = "backup")]
-pub const KEPT: [(&str, &str); 5] =
-    [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1]];
+pub const KEPT: [(&str, &str); 7] =
+    [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1], KEPT_INPUT[2], KEPT_INPUT[3]];
 /// The same for the tables without data of the user in DIME: a selection in a list does not change their order.
-pub const KEPT_INPUT: [(&str, &str); 2] = [("array", "lime_array"), ("phonetic", "lime_phonetic")];
+pub const KEPT_INPUT: [(&str, &str); 4] = [
+    ("array", "lime_array"),
+    ("phonetic", "lime_phonetic"),
+    ("array_shortcode", "lime_array_shortcode"),
+    ("array_special", "lime_array_special"),
+];
 
 /// Tables for 行列 in a later version, with their columns. A merge keeps them without a change.
 #[cfg(feature = "backup")]

@@ -1172,11 +1172,16 @@ fn later_tables_of_array_stay_complete() {
     let lines = into_lime(&new, &model, &computer);
     let back = dime(&folder, "back.db");
     into_dime(&back, &new);
-    for table in ["array_shortcode", "array_special"] {
+    // DIME fills these tables, so the table of the user gets a second name there. LIME takes it back under its own name.
+    let again = lime(&folder, "again.db");
+    into_lime(&again, &model, &back);
+    for (table, kept) in [("array_shortcode", "lime_array_shortcode"), ("array_special", "lime_array_special")] {
         assert_eq!(line(&lines, table), Some((Outcome::Added, true)));
-        assert_eq!(all(&back, table), all(&computer, table));
+        assert_eq!(all(&back, kept), all(&computer, table));
+        assert_eq!(all(&again, table), all(&computer, table));
     }
-    assert_eq!(left(&into_dime(&back, &new), "array_special"), []);
+    let lines = into_dime(&back, &new);
+    assert_eq!((line(&lines, "lime_array_special"), left(&lines, "lime_array_special")), (Some((Outcome::Merged, true)), vec![]));
 }
 
 /// Set LIME_TEST_SCJ to the unpacked database of `scj.limedb`.

@@ -368,10 +368,15 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     }
     tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
     for (table, columns) in EXTRA {
-        if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
+        let (from, to) = match KEPT_INPUT.iter().find(|k| k.0 == table) {
+            Some((_, kept)) if dime => (table, *kept),
+            Some((_, kept)) if exists(db, "pack", kept)? => (*kept, table),
+            _ => (table, table),
+        };
+        if common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
             continue;
         }
-        if let Some(mut line) = merge_extra(db, table, columns)? {
+        if let Some(mut line) = merge_extra(db, from, to, columns)? {
             line.unused = true;
             lines.push(line);
         }
@@ -752,27 +757,27 @@ fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
 }
 
 /// Keep a table for a later version. All its rows stay, also rows without a word.
-fn merge_extra(db: &Connection, table: &str, columns: &str) -> Result<Option<Line>> {
-    if !filled(db, "pack", table)? {
+fn merge_extra(db: &Connection, from: &str, to: &str, columns: &str) -> Result<Option<Line>> {
+    if !filled(db, "pack", from)? {
         return Ok(None);
     }
     let names: Vec<_> = columns.split(", ").filter_map(|c| c.split(' ').next()).collect();
-    if !has(db, "pack", table, &names)? || !has(db, "pack", table, &["_id"])? {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    if !has(db, "pack", from, &names)? || !has(db, "pack", from, &["_id"])? {
+        return Ok(Some(Line::new(to, Outcome::Failed)));
     }
-    run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}(_id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"))?;
-    if !has(db, "main", table, &names)? {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    run(db, &format!("CREATE TABLE IF NOT EXISTS main.{to}(_id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"))?;
+    if !has(db, "main", to, &names)? {
+        return Ok(Some(Line::new(to, Outcome::Failed)));
     }
     let names = names.join(",");
-    let mut line = Line::new(table, Outcome::Merged);
-    if filled(db, "main", table)? {
-        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{table} EXCEPT SELECT {names} FROM main.{table})");
+    let mut line = Line::new(to, Outcome::Merged);
+    if filled(db, "main", to)? {
+        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{from} EXCEPT SELECT {names} FROM main.{to})");
         line.leave(count(db, &rows)?, "other-table");
     } else {
         line.outcome = Outcome::Added;
-        line.added = changed(db, &format!("INSERT INTO main.{table}({names}) SELECT {names} FROM pack.{table} ORDER BY _id"))?;
-        add_info(db, table, table)?;
+        line.added = changed(db, &format!("INSERT INTO main.{to}({names}) SELECT {names} FROM pack.{from} ORDER BY _id"))?;
+        add_info(db, from, to)?;
     }
     Ok(Some(line))
 }
