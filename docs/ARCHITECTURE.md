@@ -142,7 +142,7 @@ The [table in the README](../README.md#c-interface) lists each header with its f
 
 The library has no function that tells its own version. A struct can get a new field at its end in a later version. If the host compiles with an older header, the library then reads memory after the end of the struct.
 
-**So the host always compiles with the header of the same commit as the library.** Use a Git submodule or a pinned commit, and take the headers and the library from it together. LIME also puts a hash of the headers into the name of a symbol, so a wrong pair does not link.
+**So the host always compiles with the header of the same commit as the library.** Use a Git submodule or a pinned commit, and take the headers and the library from it together. The build script of LIME 7 puts a hash of the headers into the name of a symbol, so a wrong pair does not link. This is under development and not in a public branch yet.
 
 ### 4.2 Texts and memory
 
