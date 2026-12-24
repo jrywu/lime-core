@@ -13,6 +13,9 @@ pub const VERSION: i32 = 105;
 /// model only.
 pub const NGRAM_SCHEMA: i32 = 3;
 
+/// The columns of the model table
+pub(crate) const NGRAM: [&str; 5] = ["context", "word", "basescore", "userscore", "customorder"];
+
 /// The tables of the input methods in a LIME database.
 pub const TABLES: [&str; 24] = [
     "array", "array10", "cj", "cj4", "cj5", "custom", "dayi", "ecj", "ez", "hs", "phonetic", "pinyin", "scj",

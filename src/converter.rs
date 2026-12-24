@@ -168,17 +168,39 @@ impl Learning {
     /// conversion, or the user deleted them in `ngram`.
     pub fn behind(&self, db: &mut Connection) -> Result<i32> {
         let mut result = 0;
-        for ((context, word), score) in &self.rows {
-            let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
-            result += i32::from(!stmt.next()? || stmt.int(0) < *score);
+        for (key, score) in &self.rows {
+            result += i32::from(is_behind(db, key, *score)?);
         }
         Ok(result)
+    }
+
+    /// Keep only the rows with a larger score than in `ngram`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn keep_behind(&mut self, db: &mut Connection) -> Result<()> {
+        let mut rows = HashMap::new();
+        for (key, score) in self.rows.drain() {
+            if is_behind(db, &key, score)? {
+                rows.insert(key, score);
+            }
+        }
+        self.rows = rows;
+        Ok(())
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn len(&self) -> i32 {
+        self.rows.len() as i32
     }
 
     pub fn counts(&self) -> Counts {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
         Counts { phrases, pairs: self.rows.len() - phrases, ..self.skipped }
     }
+}
+
+fn is_behind(db: &mut Connection, (context, word): &Key, score: i32) -> Result<bool> {
+    let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
+    Ok(!stmt.next()? || stmt.int(0) < score)
 }
 
 fn read_identity(db: &Connection, table: &str) -> Result<Option<Vec<u16>>> {

@@ -95,10 +95,9 @@ impl Desk {
         Box::new(Self { rows: rows.iter().map(row).collect(), answer: 0, requests: vec![], threads: vec![], hook: None })
     }
 
-    pub fn options(&mut self, model: &str, learning: &str, phonetic: bool) -> Options {
+    pub fn options(&mut self, database: &str, phonetic: bool) -> Options {
         Options {
-            model: Utf8::view(model),
-            learning: Utf8::view(learning),
+            database: Utf8::view(database),
             phonetic: phonetic.into(),
             keyboard: 0,
             build: 1,
@@ -110,8 +109,8 @@ impl Desk {
         }
     }
 
-    pub fn open(&mut self, model: &str, learning: &str, phonetic: bool) -> Handle {
-        open_session(&self.options(model, learning, phonetic)).unwrap()
+    pub fn open(&mut self, database: &str, phonetic: bool) -> Handle {
+        open_session(&self.options(database, phonetic)).unwrap()
     }
 }
 
@@ -137,22 +136,19 @@ pub(crate) const ROWS: &[(&str, &str)] = &[
     ("5j", "豬"), ("5j4", "住"), ("56", "植"), ("56", "職"), ("j4", "物"), ("j4", "務"), ("5j", "植物"),
 ];
 
-/// A model without uses, and an empty learning file
-pub(crate) fn files() -> (Fixture, String, String) {
+/// A database with a model and without learning
+pub(crate) fn files() -> (Fixture, String) {
     let folder = Fixture::new();
-    let model = folder.database("model.db");
-    let db = open_file(&model);
+    let database = folder.database("lime.db");
+    let db = open_file(&database);
     for (word, base) in [
         ("你", -2.2), ("妳", -3.1), ("尼", -4.0), ("好", -2.5), ("號", -3.5), ("天", -3.0), ("氣", -3.2), ("器", -3.6),
         ("你好", -5.7), ("植物", -3.8), ("職務", -4.5), ("植", -4.8), ("職", -4.6), ("物", -3.5), ("務", -3.9),
     ] {
         sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
     }
-    let learning = folder.database("learning.db");
-    let db = open_file(&learning);
-    sql(&db, "DELETE FROM ngram").unwrap();
     sql(&db, "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL").unwrap();
-    (folder, model, learning)
+    (folder, database)
 }
 
 fn find<'a>(list: &'a [One], text: &str) -> &'a One {
@@ -161,10 +157,10 @@ fn find<'a>(list: &'a [One], text: &str) -> &'a One {
 
 #[test]
 fn a_result_has_its_source_its_keys_and_its_use() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
     desk.rows[5].3 = 2; // The user selected 天 in LIME.
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let found = ld.search("56j4").unwrap();
     let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.into(), source, flags };
     assert_eq!(found[0], one("植物", 4, &[2, 2], 1 | 2, 0));
@@ -177,15 +173,17 @@ fn a_result_has_its_source_its_keys_and_its_use() {
 
     // A use in the learning file has an effect at once, without a message of the host.
     let requests = desk.requests.len();
-    let db = open_file(&learning);
-    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','職務',3),('','你天',1)").unwrap();
+    let db = open_file(&database);
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','職務',3),('','你天',1)
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore").unwrap();
     assert_eq!(ld.search("56j4").unwrap()[1], one("職務", 4, &[2, 2], 2 | 4, 1));
     assert_eq!(ld.search("su3wu0").unwrap()[0], one("你天", 6, &[3, 3], 4, 1));
     assert_eq!(desk.requests.len(), requests);
     ld.close();
 
-    // Without a learning file, the search still works.
-    let ld = desk.open(&model, "", true);
+    // After a reset, the search works as before.
+    crate::learn::reset(&database).unwrap();
+    let ld = desk.open(&database, true);
     assert_eq!(ld.search("su3wu0").unwrap()[0].source, 8);
     assert_eq!(ld.search("").unwrap(), []);
     ld.close();
@@ -194,9 +192,9 @@ fn a_result_has_its_source_its_keys_and_its_use() {
 /// The keys have only the first part of the last syllable.
 #[test]
 fn an_unfinished_phrase_has_a_flag() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.into(), source, flags };
     let found = ld.search("su3c").unwrap();
     assert_eq!(found[0].text, "你");
@@ -212,7 +210,7 @@ fn an_unfinished_phrase_has_a_flag() {
     assert_eq!(ld.search("su3c").unwrap()[0], one("你好", 4, &[3, 1], 1 | 2, 4));
     assert_eq!(desk.requests.len(), requests + 1);
     // A learned phrase, and then a removed phrase
-    let db = open_file(&learning);
+    let db = open_file(&database);
     sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','你好氣',2)").unwrap();
     assert_eq!(find(&ld.search("su3cl3f").unwrap(), "你好氣"), &one("你好氣", 7, &[3, 3, 1], 4, 1 | 4));
     sql(&db, "INSERT INTO ngram(context,word,customorder) VALUES('@table','你好',-2)").unwrap();
@@ -224,9 +222,9 @@ fn an_unfinished_phrase_has_a_flag() {
 /// a syllable.
 #[test]
 fn the_last_tone_of_many_syllables_needs_no_request() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let mut keys = String::new();
     for key in "suclwu0suclwu0sucl6".chars() {
         keys.push(key);
@@ -243,23 +241,23 @@ fn the_last_tone_of_many_syllables_needs_no_request() {
 /// The setting 智慧組詞 is off.
 #[test]
 fn a_session_can_give_only_known_phrases() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let mut options = desk.options(&model, &learning, true);
+    let mut options = desk.options(&database, true);
     options.build = 0;
     let ld = open_session(&options).unwrap();
     assert_eq!(ld.texts("su3cl3wu0")[0], "你好");
     assert_eq!(ld.texts("su3wu0"), ["你", "妳", "尼"]);
-    sql(&open_file(&learning), "INSERT INTO ngram(context,word,userscore) VALUES('','你天',1)").unwrap();
+    sql(&open_file(&database), "INSERT INTO ngram(context,word,userscore) VALUES('','你天',1)").unwrap();
     assert_eq!(ld.texts("su3wu0")[0], "你天");
     ld.close();
 }
 
 #[test]
 fn the_host_gets_one_request_for_all_new_codes() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     for end in 1..=6 {
         ld.search(&"su3cl3"[..end]).unwrap();
     }
@@ -284,7 +282,7 @@ fn the_host_gets_one_request_for_all_new_codes() {
     ld.close();
 
     let mut desk = Desk::new(&[("a", "日"), ("ab", "明"), ("abcd", "晶")]);
-    let ld = desk.open(&model, &learning, false);
+    let ld = desk.open(&database, false);
     ld.search("abcda").unwrap();
     ld.search("abcdab").unwrap();
     assert_eq!(desk.requests.len(), 2);
@@ -296,8 +294,8 @@ fn the_host_gets_one_request_for_all_new_codes() {
 #[test]
 fn a_front_character_with_other_keys_does_not_move() {
     let folder = Fixture::new();
-    let (model, learning) = (folder.database("model.db"), folder.database("learning.db"));
-    let db = open_file(&model);
+    let database = folder.database("lime.db");
+    let db = open_file(&database);
     // The best phrase starts with a character of one key, and the second one with a character of three keys.
     for (word, base) in [("資", -3.0), ("仔", -5.0), ("細", -3.5), ("愛", -3.0), ("資愛細", -2.0), ("仔細", -6.0)] {
         sql(&db, &format!("INSERT INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
@@ -305,7 +303,7 @@ fn a_front_character_with_other_keys_does_not_move() {
     let mut table = vec![("y", "資"), ("y93", "仔"), ("93", "愛"), ("v", "細")];
     table.extend(["茲", "滋", "姿", "諮", "孜", "茲", "咨", "孳", "吱", "仔"].map(|word| ("y", word)));
     let mut desk = Desk::new(&table);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let found = ld.search("y93v").unwrap();
     assert_eq!(find(&found, "仔細").cuts, [3, 1]);
     assert_eq!((find(&found, "資愛細").cuts.len(), find(&found, "資").keys), (3, 1));
@@ -317,9 +315,9 @@ fn a_front_character_with_other_keys_does_not_move() {
 /// The host does not call lime_ld_end_input. The memory has only the last input.
 #[test]
 fn a_new_input_frees_the_memory_of_the_last_one() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let size = |keys: &str| {
         ld.search(keys).unwrap();
         lock(&unsafe { &*ld.0 }.inner).0.size()
@@ -333,9 +331,9 @@ fn a_new_input_frees_the_memory_of_the_last_one() {
 /// The rows of the table have a limit, also if the host forgets lime_ld_end_input.
 #[test]
 fn a_new_input_frees_the_rows_of_many_codes() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(&[("a", "日")]);
-    let ld = desk.open(&model, &learning, false);
+    let ld = desk.open(&database, false);
     let mut state = 1u32;
     let mut key = || {
         state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
@@ -365,7 +363,7 @@ fn a_new_input_frees_the_rows_of_many_codes() {
 /// The host gives equal characters in a random order, and mixes the rows of the codes.
 #[test]
 fn the_order_of_the_host_stays() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let words: Vec<char> = ('\u{4e00}'..'\u{5200}').chain('\u{20bb7}'..'\u{20c50}').collect();
     let mut state = 7u32;
     for (phonetic, keys) in [(true, "ru"), (false, "ab")] {
@@ -379,7 +377,7 @@ fn the_order_of_the_host_stays() {
         }
         let wanted: Vec<String> = desk.rows.iter().map(|row| row.2.clone()).collect();
         assert!(wanted.len() > 1_100);
-        let ld = desk.open(&model, &learning, phonetic);
+        let ld = desk.open(&database, phonetic);
         assert_eq!(ld.texts(keys), wanted);
         // The characters of the first code have this order behind a second code too.
         desk.rows.push(("5".into(), "5".into(), "豬".into(), 0));
@@ -397,9 +395,9 @@ fn the_order_of_the_host_stays() {
 
 #[test]
 fn an_error_of_the_host_gives_no_result_and_keeps_nothing() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     ld.search("su3").unwrap();
     for (answer, result) in [(1, (1, 0)), (2, (22, 2)), (-7, (22, -7))] {
         desk.answer = answer;
@@ -430,9 +428,9 @@ fn an_error_of_the_host_gives_no_result_and_keeps_nothing() {
 
 #[test]
 fn a_change_during_a_search_makes_the_result_invalid() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     desk.hook = Some(Box::new(move |_| assert_eq!(ld.changed(), OK)));
     assert_eq!(ld.search("su3"), Err(FileResult { code: 20, sqlite: 0 }));
     desk.rows.insert(0, ("su3".into(), "su".into(), "擬".into(), 0));
@@ -452,9 +450,9 @@ fn a_change_during_a_search_makes_the_result_invalid() {
 
 #[test]
 fn another_thread_can_stop_a_search() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let cancelled = Err(FileResult { code: 17, sqlite: 9 });
     let (inside, wait) = mpsc::channel();
     let (go, gate) = mpsc::channel();
@@ -485,9 +483,9 @@ fn another_thread_can_stop_a_search() {
 
 #[test]
 fn the_callback_cannot_use_the_same_session() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     desk.hook = Some(Box::new(move |_| {
         assert_eq!(ld.search("su").unwrap_err().code, 18);
         assert_eq!(unsafe { lime_ld_end_input(ld.0) }.code, 18);
@@ -499,13 +497,14 @@ fn the_callback_cannot_use_the_same_session() {
 
 #[test]
 fn a_removed_phrase_does_not_come_back() {
-    let (_folder, model, learning) = files();
-    let db = open_file(&learning);
+    let (_folder, database) = files();
+    let db = open_file(&database);
     let mut desk = Desk::new(ROWS);
     // One more phrase in the table only, and one without a use that the user added in DIME
     desk.rows.push(("sucl".into(), "sucl".into(), "妳好".into(), 1));
-    let ld = desk.open(&model, &learning, true);
-    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','天氣',9,NULL),('@#d/a #d/b','尼號',0,-1)").unwrap();
+    let ld = desk.open(&database, true);
+    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','天氣',9,NULL),('@#d/a #d/b','尼號',0,-1)
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore").unwrap();
     let phrases = [("su3cl3", "你好"), ("56j4", "植物"), ("sucl", "妳好"), ("wu0fu4", "天氣"), ("su3wu0", "你天"), ("sucl", "尼號")];
     for (keys, phrase) in phrases {
         assert!(ld.texts(keys).contains(&phrase.to_string()), "{phrase}");
@@ -533,18 +532,12 @@ fn a_removed_phrase_does_not_come_back() {
     ld.close();
 }
 
-/// `immutable=1` works without the right to make a file. A usual open of a model in the mode WAL needs two more files.
+/// The keyboard of iOS can have only the right to read.
 #[test]
-fn the_model_can_be_in_a_folder_without_write_access() {
-    let (folder, model, learning) = files();
+fn the_database_can_be_in_a_folder_without_write_access() {
+    let (folder, database) = files();
     let special = folder.path("50% of #1.db");
-    std::fs::copy(&model, &special).unwrap();
-    let db = open_file(&special);
-    let _ = crate::fixture::rows(&db, "PRAGMA journal_mode=WAL");
-    db.close().unwrap();
-    for side in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{special}{side}"));
-    }
+    std::fs::copy(&database, &special).unwrap();
     let files = || {
         let mut names: Vec<_> = std::fs::read_dir(&folder.0).unwrap().map(|file| file.unwrap().file_name()).collect();
         names.sort();
@@ -565,33 +558,26 @@ fn the_model_can_be_in_a_folder_without_write_access() {
     lock(true);
     let mut desk = Desk::new(ROWS);
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let ld = desk.open(&special, "", true);
+        let ld = desk.open(&special, true);
         assert_eq!(ld.texts("su3cl3")[0], "你好");
         assert_eq!((files(), std::fs::read(&special).unwrap()), before);
         ld.close();
-        #[cfg(unix)]
-        if std::fs::File::create(folder.path("other")).is_err() {
-            // The usual way does not work here. This shows that the folder is really without write access.
-            let mut usual = crate::sqlite::Connection::open(&special, true).unwrap();
-            assert!(usual.query(c"SELECT count(*) FROM ngram", &[]).and_then(|mut s| s.next()).is_err());
-        }
     }));
     lock(false);
     result.unwrap();
-    let _ = learning;
 }
 
 /// iOS ends a process that has a lock on a file in the shared folder when it stops the process.
 #[test]
 fn no_lock_stays_after_a_search() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let free = || {
-        let db = open_file(&learning);
+        let db = open_file(&database);
         crate::common::run(&db, "BEGIN EXCLUSIVE").unwrap();
         crate::common::run(&db, "ROLLBACK").unwrap();
     };
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     free();
     assert_eq!(ld.texts("su3cl3")[0], "你好");
     free();
@@ -601,7 +587,7 @@ fn no_lock_stays_after_a_search() {
 
 #[test]
 fn wrong_options_have_stable_codes() {
-    let (folder, model, learning) = files();
+    let (folder, database) = files();
     let mut version = 0;
     assert_eq!(unsafe { lime_sqlite_version(&mut version) }, OK);
     assert!(version >= sqlite::OLDEST);
@@ -610,16 +596,14 @@ fn wrong_options_have_stable_codes() {
     let missing = folder.path("missing.db");
     let mut desk = Desk::new(ROWS);
     let mut code = |change: &dyn Fn(&mut Options)| {
-        let mut options = desk.options(&model, &learning, true);
+        let mut options = desk.options(&database, true);
         change(&mut options);
         open_session(&options).map(|ld| ld.close()).err().map_or((0, 0), |e| (e.code, e.sqlite))
     };
     assert_eq!(code(&|_| ()), (0, 0));
-    assert_eq!(code(&|o| o.model = Utf8::view("")), (18, 0));
-    assert_eq!(code(&|o| o.model = Utf8::view(&missing)), (12, 14));
-    assert_eq!(code(&|o| o.learning = Utf8::view(&missing)), (12, 14));
-    assert_eq!(code(&|o| o.model = Utf8::view(&empty)), (10, 0));
-    assert_eq!(code(&|o| o.learning = Utf8::view(&empty)), (10, 0));
+    assert_eq!(code(&|o| o.database = Utf8::view("")), (18, 0));
+    assert_eq!(code(&|o| o.database = Utf8::view(&missing)), (12, 14));
+    assert_eq!(code(&|o| o.database = Utf8::view(&empty)), (10, 0));
     assert_eq!(code(&|o| o.keyboard = 3), (18, 0));
     assert_eq!(code(&|o| o.longest_code3r = 65), (18, 0));
     assert_eq!(code(&|o| o.longest_code = 0), (0, 0));
@@ -636,9 +620,9 @@ fn wrong_options_have_stable_codes() {
 /// The ETEN keys and the keys of a table without digits.
 #[test]
 fn the_keyboard_changes_the_typed_keys() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let mut options = desk.options(&model, &learning, true);
+    let mut options = desk.options(&database, true);
     options.keyboard = 1;
     let ld = open_session(&options).unwrap();
     assert_eq!(ld.texts("ne3hz3")[0], "你好");

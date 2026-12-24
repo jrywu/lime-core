@@ -81,7 +81,7 @@ fn blocks(path: &str, word: &str) -> bool {
 fn try_learn(path: &str, words: &[&str]) -> Result<bool> {
     let generation = common::generation(&mut open_file(path))?;
     let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true }).collect();
-    apply(path, &uses, true, |_| Ok(false))
+    apply(path, &uses, true)
 }
 
 fn learn(path: &str, words: &[&str]) {
@@ -160,20 +160,21 @@ fn a_batch_counts_each_use_one_time() {
     let path = file(&folder, "learning.db");
     sql(&path, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1),('','匯入',7)");
     let one = |word: &str, known| Use { word: wide(word), generation: 0, known };
-    // The option "only known": the learning file or the model has the phrase.
+    sql(&path, "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-5)");
+    // The option "only known": the model or the learning has the phrase.
     let list = ["新的", "加入", "匯入", "模型", "移除"].map(|word| one(word, false));
-    assert_eq!(apply(&path, &list, false, |word| Ok(word == wide("模型"))), Ok(true));
+    assert_eq!(apply(&path, &list, false), Ok(true));
     assert_eq!(["新的", "加入", "匯入", "模型", "移除"].map(|word| uses(&path, word)), [0, 1, 1, 1, 0]);
     // A blocked phrase stays blocked.
-    assert_eq!(apply(&path, &[one("新的", true), one("新的", true), one("移除", true)], false, |_| Ok(false)), Ok(true));
+    assert_eq!(apply(&path, &[one("新的", true), one("新的", true), one("移除", true)], false), Ok(true));
     assert_eq!((uses(&path, "新的"), uses(&path, "移除"), blocks(&path, "移除")), (2, 0, true));
     // Without the other file, the learning file has no new table.
     assert_eq!(number(&path, "SELECT count(*) FROM sqlite_master WHERE type='table'"), 2);
     // A restore came between the input and the write.
     let old = Use { generation: 4, ..one("新的", true) };
-    assert_eq!(apply(&path, &[old.clone()], false, |_| Ok(false)), Ok(false));
-    assert_eq!(apply(&path, &[old, one("新的", true)], false, |_| Ok(false)), Ok(true));
-    assert_eq!((uses(&path, "新的"), apply(&path, &[], false, |_| Ok(false))), (3, Ok(true)));
+    assert_eq!(apply(&path, &[old.clone()], false), Ok(false));
+    assert_eq!(apply(&path, &[old, one("新的", true)], false), Ok(true));
+    assert_eq!((uses(&path, "新的"), apply(&path, &[], false)), (3, Ok(true)));
 }
 
 #[test]

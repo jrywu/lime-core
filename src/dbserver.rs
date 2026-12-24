@@ -6,9 +6,10 @@ use crate::converter;
 pub use crate::failure::{Code, Failure, Result, fail};
 use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock, updating};
-use crate::merge::{self, Learned, Line, Outcome, Target};
+use crate::merge::{self, Learned, Outcome, Target};
 use crate::model::{self, Model};
 use crate::package::{self, Manifest, Reader, Writer};
+use crate::renew;
 use crate::sqlite::{Connection, DbCopy};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -591,7 +592,14 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
     if version != manifest.schema_version {
         return fail(Code::Damaged, "version");
     }
+    // An upgrade adds a part of the supplied rows, so this check is before it.
+    let supplied = manifest.model && db.number(c"SELECT EXISTS(SELECT 1 FROM ngram WHERE basescore IS NOT NULL)")? != 0;
     drop(db);
+    upgrade_copy(path, seed, version)?;
+    if supplied { Ok(()) } else { supply_model(path, seed) }
+}
+
+fn upgrade_copy(path: &Path, seed: &Path, version: i32) -> Result<()> {
     if version != common::VERSION && common::is_common_file(text(seed)?) {
         return match common::upgrade_private(text(path)?, text(seed)?) {
             Ok(_) => Ok(()),
@@ -604,6 +612,17 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
         if model.db.number(c"PRAGMA user_version") != Ok(common::NGRAM_SCHEMA) {
             return fail(Code::Upgrade, "database");
         }
+    }
+    Ok(())
+}
+
+/// Smart selection needs the supplied rows of the model. A package can lack them, for example if another program made it for DIME.
+/// Then the copy of the package gets the rows of the installed database.
+fn supply_model(path: &Path, seed: &Path) -> Result<()> {
+    match renew::fill(text(path)?, text(seed)?) {
+        Ok(()) => step("model-supplied"),
+        Err(e) if e & 255 == 13 => return Err(e.into()),
+        Err(_) => return fail(Code::Upgrade, "supplied model"),
     }
     Ok(())
 }
@@ -660,6 +679,10 @@ fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
     if known == 0 {
         return fail(Code::OtherSchema, "tables");
     }
+    // The learning can be in the same database.
+    if common::ngram_schema(&db)? > common::NGRAM_SCHEMA {
+        return fail(Code::Newer, "learning");
+    }
     let path = staging.file(LEARNING);
     let path = if path.is_file() { Some(text(&path)?) } else { None };
     if let Some(path) = path {
@@ -669,7 +692,7 @@ fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
             return fail(Code::OtherSchema, "learning");
         }
     }
-    Ok(Learned::read(&db, path)?)
+    Ok(Learned::read(&mut db, path)?)
 }
 
 impl Prepared {
@@ -902,19 +925,12 @@ impl Prepared {
         let lines = loop {
             let mut lines = Vec::new();
             let result = db.write(|db| {
-                let mut line = Line::new("ngram", Outcome::Merged);
-                if learned.model.is_some() {
-                    line = merge::merge_model(db, "model")?;
-                }
-                line.leave(learned.behind, "only-in-tables");
-                if let Some(rows) = &learned.rows {
-                    let (added, changed) = rows.write(db)?;
-                    line.added += added;
-                    line.changed += changed;
-                }
+                lines = vec![merge::merge_learning(db, learned)?];
                 step("learning-merged");
-                lines = vec![line];
                 lines.extend(merge::merge_tables(db, Target::Dime)?);
+                if learned.model.is_some() {
+                    merge::unknown_tables(db, "model", &mut lines)?;
+                }
                 step("tables-merged");
                 Ok(())
             });

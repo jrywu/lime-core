@@ -7,7 +7,7 @@ thread_local! {
     static STOP: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Stop between the two files of LIME.
+/// Stop before the end of the merge.
 pub fn step(_name: &str) {
     if STOP.get() {
         panic!("stop");
@@ -21,6 +21,15 @@ pub(crate) fn lime(folder: &Fixture, name: &str) -> String {
     let db = open(&path);
     common::create_tables(&db).unwrap();
     run(&db, "PRAGMA user_version=105").unwrap();
+    path
+}
+
+/// A LIME database with a small model
+fn live(folder: &Fixture, name: &str) -> String {
+    let path = lime(folder, name);
+    let db = open(&path);
+    common::add_ngram(&db).unwrap();
+    run(&db, "INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
     path
 }
 
@@ -47,7 +56,7 @@ fn state(path: &str) -> Vec<Vec<String>> {
 
 fn into_dime(target: &str, pack: &str) -> Lines {
     let mut db = open(target);
-    let learned = Learned::read(&open(pack), None).unwrap();
+    let learned = Learned::read(&mut open(pack), None).unwrap();
     attach(&db, "pack", pack).unwrap();
     let mut lines = Vec::new();
     db.write(|db| {
@@ -59,8 +68,8 @@ fn into_dime(target: &str, pack: &str) -> Lines {
     lines
 }
 
-fn into_lime(target: &str, model: &str, pack: &str) -> Lines {
-    merge_into_lime(&mut open(target), &mut open(model), pack).unwrap()
+fn into_lime(target: &str, pack: &str) -> Lines {
+    merge_into_lime(&mut open(target), pack).unwrap()
 }
 
 fn line(lines: &Lines, table: &str) -> Option<(Outcome, bool)> {
@@ -97,8 +106,8 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     assert_eq!(all(&computer, "dayi").len(), 0);
     assert_eq!(all(&computer, "SELECT word FROM dictionary"), ["hello"]);
 
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    let lines = into_lime(&new, &model, &computer);
+    let new = live(&folder, "new.db");
+    let lines = into_lime(&new, &computer);
     assert_eq!(line(&lines, "dayi"), Some((Outcome::Added, false)));
     let columns = "code,code3r,word,related,score,basescore";
     for table in ["ez", "dayi", "ez_user"] {
@@ -111,14 +120,14 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     }
     assert_eq!(all(&new, "SELECT score FROM dictionary WHERE word='hello'"), ["3"]);
     assert_eq!(all(&new, "SELECT * FROM emoji_user"), ["😀|99|4"]);
-    assert_eq!(all(&model, "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word"), ["我的|4", "詞語|2"]);
+    assert_eq!(all(&new, "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word"), ["我的|4", "詞語|2"]);
     assert!(!exists(&open(&new), "main", "lime_dayi").unwrap());
 
     // A second merge changes nothing in both directions.
-    let before = (state(&computer), state(&new), state(&model));
+    let before = (state(&computer), state(&new));
     into_dime(&computer, &phone);
-    into_lime(&new, &model, &computer);
-    assert_eq!((state(&computer), state(&new), state(&model)), before);
+    into_lime(&new, &computer);
+    assert_eq!((state(&computer), state(&new)), before);
 }
 
 /// A LIME 7 database after the release that deletes the emoji tables of LIME 6.
@@ -127,8 +136,8 @@ const WITHOUT_EMOJI_DATA: &str = "DROP TABLE emoji_fts; DROP TABLE emoji_data";
 #[test]
 fn the_use_of_each_emoji_stays() {
     let folder = Fixture::new();
-    let [six, seven, empty] = ["six.db", "seven.db", "empty.db"].map(|name| lime(&folder, name));
-    let (computer, model) = (dime(&folder, "computer.db"), folder.database("model.db"));
+    let [six, seven, empty] = ["six.db", "seven.db", "empty.db"].map(|name| live(&folder, name));
+    let computer = dime(&folder, "computer.db");
     // LIME 6 knows two emoji. ❤️ is one of the emoji that its data does not have.
     sql(&six, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,version) VALUES('😀','1','g','s',1,1),('🐱','2','g','s',2,1)");
     sql(&six, "INSERT INTO emoji_user VALUES('😀',90,4),('🐱',50,1)");
@@ -148,7 +157,7 @@ fn the_use_of_each_emoji_stays() {
     // DIME to LIME 6, to LIME 7, and to LIME 7 without the table
     let everything = ["✈️|60|8", "❤️|70|2", "🐱|50|1", "😀|99|6", "🫪|~|3"];
     for (path, wanted) in [(&six, &used(&computer)[..]), (&empty, &used(&computer)), (&seven, &everything.map(String::from))] {
-        let lines = into_lime(path, &model, &computer);
+        let lines = into_lime(path, &computer);
         assert_eq!((line(&lines, "emoji_user"), left(&lines, "emoji_user")), (Some((Outcome::Merged, false)), vec![]), "{path}");
         assert_eq!(used(path), wanted, "{path}");
     }
@@ -159,14 +168,14 @@ fn the_use_of_each_emoji_stays() {
     // Each merge again. The second time changes nothing.
     for _ in 0..2 {
         for path in [&six, &empty, &seven] {
-            into_lime(path, &model, &computer);
+            into_lime(path, &computer);
             into_dime(&computer, path);
             assert_eq!((used(path), used(&computer)), (everything.map(String::from).to_vec(), everything.map(String::from).to_vec()));
         }
     }
     // A backup without a use changes nothing.
     sql(&computer, "DELETE FROM emoji_user");
-    assert!(line(&into_lime(&seven, &model, &computer), "emoji_user").is_none());
+    assert!(line(&into_lime(&seven, &computer), "emoji_user").is_none());
     assert_eq!(used(&seven), everything);
 }
 
@@ -174,12 +183,12 @@ fn the_use_of_each_emoji_stays() {
 #[test]
 fn the_name_of_the_emoji_table_can_have_capital_letters() {
     let folder = Fixture::new();
-    let (seven, computer, model) = (lime(&folder, "seven.db"), dime(&folder, "computer.db"), folder.database("model.db"));
+    let (seven, computer) = (live(&folder, "seven.db"), dime(&folder, "computer.db"));
     sql(&seven, "ALTER TABLE emoji_user RENAME TO emoji_old");
     sql(&seven, "ALTER TABLE emoji_old RENAME TO Emoji_User");
     sql(&seven, "INSERT INTO emoji_user VALUES('😀',90,4)");
     sql(&computer, "INSERT INTO emoji_user VALUES('😀',99,3),('🐱',50,1)");
-    let lines = into_lime(&seven, &model, &computer);
+    let lines = into_lime(&seven, &computer);
     assert_eq!(line(&lines, "emoji_user"), Some((Outcome::Merged, false)));
     assert_eq!(all(&seven, "SELECT * FROM emoji_user ORDER BY value"), ["🐱|50|1", "😀|99|4"]);
 }
@@ -190,21 +199,21 @@ fn the_windows_dayi_table_never_goes_to_lime() {
     let computer = dime(&folder, "computer.db");
     sql(&computer, "INSERT INTO dayi(code,word,score) VALUES('1f','詩',0),('1g','訪',6),('own','自訂',2)");
     sql(&computer, "INSERT INTO im(code,title,desc) VALUES('dayi','version','dime-dayi-2-x')");
-    let (first, model) = (lime(&folder, "first.db"), folder.database("model.db"));
-    let lines = into_lime(&first, &model, &computer);
+    let first = live(&folder, "first.db");
+    let lines = into_lime(&first, &computer);
     assert_eq!(line(&lines, "dayi"), Some((Outcome::Missing, false)));
     assert_eq!(all(&first, "dayi").len() + all(&first, "SELECT * FROM im WHERE code='dayi'").len(), 0);
 
     // LIME has its own table. It gets the larger scores and no other row.
-    let second = lime(&folder, "second.db");
+    let second = live(&folder, "second.db");
     sql(&second, "INSERT INTO dayi(code,word,score) VALUES('1f','詩',9),('1g','訪',1)");
-    let lines = into_lime(&second, &model, &computer);
+    let lines = into_lime(&second, &computer);
     assert_eq!(all(&second, "SELECT code,word,score FROM dayi"), ["1f|詩|9", "1g|訪|6"]);
     // The learned row that LIME does not have is a loss.
     assert_eq!((left(&lines, "dayi"), notes(&lines, "dayi")), (vec![(1, "other-table")], vec![]));
     sql(&second, "INSERT INTO dayi(code,word,score) VALUES('own','自訂',0)");
     sql(&computer, "INSERT INTO dayi(code,word,score) VALUES('only','只有',0)");
-    let lines = into_lime(&second, &model, &computer);
+    let lines = into_lime(&second, &computer);
     assert_eq!((left(&lines, "dayi"), notes(&lines, "dayi")), (vec![], vec![(1, "windows-table")]));
     sql(&second, "DELETE FROM dayi WHERE code='own'");
     sql(&computer, "DELETE FROM dayi WHERE code='only'");
@@ -273,8 +282,8 @@ fn related_pairs() {
         ["他|們|1", "你|好|4", "學|習|9"]);
 
     // Back to LIME: DIME carries the list of its two supplied rows, so the pair and the value of the user are known.
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    into_lime(&new, &model, &computer);
+    let new = live(&folder, "new.db");
+    into_lime(&new, &computer);
     assert_eq!(all(&new, query), wanted);
     into_dime(&computer, &phone);
     assert_eq!(all(&computer, query), wanted);
@@ -338,11 +347,11 @@ fn an_edited_supplied_pair_keeps_the_value_of_the_user() {
         assert_eq!((left(&lines, "related"), notes(&lines, "related")), (vec![], vec![(1, "supplied-pairs")]));
     }
     // A database with the same supplied pairs takes the edits too, and the value goes through DIME to it.
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    let new = live(&folder, "new.db");
     sql(&new, "INSERT INTO related(pword,cword,basescore) VALUES('甲','一',10),('甲','二',20),('甲','三',30),('甲','四',45)");
     pairs::carry(&new, &[("甲", "一", 10), ("甲", "二", 20), ("甲", "三", 30), ("甲", "四", 45)]);
     for _ in 0..2 {
-        into_lime(&new, &model, &computer);
+        into_lime(&new, &computer);
         // The numbers have the scale of the new table, and the pairs have the same order. DIME has no list for 甲四, so its
         // value looks like a value of the user. A mark in DIME shows that the user gave 甲二 the value 0.
         assert_eq!(all(&new, query), ["你|好|1|90", "甲|一|0|48", "甲|三|2|47", "甲|四|3|45", "甲|六|0|21", "甲|二|0|0"]);
@@ -708,16 +717,16 @@ fn the_largest_number_of_the_edit_page_is_the_first_place() {
 fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {
     let folder = Fixture::new();
     let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    let new = live(&folder, "new.db");
     sql(&computer, "INSERT INTO ngram VALUES('','甲丙',NULL,5,NULL),('!#e/k1 #e/k2','甲丙',NULL,5,NULL),('@#e/k1 #e/k2','甲丙',NULL,0,-3),('@#e/k1 #e/k2','乙丙',NULL,1,NULL)");
     sql(&second, "INSERT INTO ngram VALUES('','甲丙',NULL,2,NULL),('!#e/k1 #e/k2','甲丙',NULL,1,NULL)");
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '%#e/%' OR word='甲丙' ORDER BY context,word";
     let wanted = ["|甲丙|5|~", "!#e/k1 #e/k2|甲丙|5|~", "@#e/k1 #e/k2|乙丙|1|~", "@#e/k1 #e/k2|甲丙|0|-3"];
     for _ in 0..2 {
-        let lines = into_lime(&new, &model, &computer);
-        assert_eq!((all(&model, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
+        let lines = into_lime(&new, &computer);
+        assert_eq!((all(&new, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
         let db = open(&second);
-        run(&db, &format!("ATTACH DATABASE '{model}' AS pack")).unwrap();
+        run(&db, &format!("ATTACH DATABASE '{new}' AS pack")).unwrap();
         assert_eq!(merge_model(&db, "pack").unwrap().left, []);
         assert_eq!(all(&second, query), wanted);
     }
@@ -729,39 +738,39 @@ fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {
 #[test]
 fn learned_rows_and_phrases_of_the_model() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "INSERT INTO ngram VALUES('','甲',-1,5,NULL),('@wu0','添',NULL,2,NULL),('','句一',NULL,0,1),('','句二',NULL,3,2),('','同',NULL,0,3),('','供應',-1,0,NULL)");
-    sql(&model, "INSERT INTO ngram VALUES('','甲',-9,2,NULL),('','乙',-9,7,NULL),('','舊句',NULL,0,4),('','同',NULL,0,2)");
+    sql(&new, "INSERT INTO ngram VALUES('','甲',-9,2,NULL),('','乙',-9,7,NULL),('','舊句',NULL,0,4),('','同',NULL,0,2)");
     for _ in 0..2 {
-        into_lime(&new, &model, &computer);
+        into_lime(&new, &computer);
         let query = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE userscore>0 OR customorder>0 ORDER BY context,customorder,word";
         let wanted = ["|乙|-9.0|7|~", "|甲|-9.0|5|~", "|同|~|0|2", "|舊句|~|0|4", "|句一|~|0|5", "|句二|~|3|6", "@wu0|添|~|2|~"];
-        assert_eq!(all(&model, query), wanted);
+        assert_eq!(all(&new, query), wanted);
     }
     // The supplied rows of the package stay out.
-    assert_eq!(all(&model, "SELECT count(*) FROM ngram"), ["10"]);
-    assert_eq!(all(&model, "SELECT * FROM ngram WHERE word='供應'").len(), 0);
+    assert_eq!(all(&new, "SELECT count(*) FROM ngram"), ["10"]);
+    assert_eq!(all(&new, "SELECT * FROM ngram WHERE word='供應'").len(), 0);
 }
 
 #[test]
 fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "INSERT INTO ngram VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
         ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('@o p','以後',NULL,0,-9),('','匯入',NULL,0,7),
         ('@m n','更正',NULL,0,-3)");
-    sql(&model, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
+    sql(&new, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
     let query = "SELECT * FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
     for _ in 0..2 {
-        let lines = into_lime(&new, &model, &computer);
+        let lines = into_lime(&new, &computer);
         // The import order has its own numbers. A state of a later version stays out.
         assert_eq!(left(&lines, "ngram"), [(1, "unknown-mark")]);
-        assert_eq!(all(&model, query), ["|先有|~|0|3", "|匯入|~|0|4", "@a b|新的|~|0|-1", "@c d|試用|~|3|-1",
+        assert_eq!(all(&new, query), ["|先有|~|0|3", "|匯入|~|0|4", "@a b|新的|~|0|-1", "@c d|試用|~|3|-1",
             "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@i j|封鎖|~|0|-2", "@k l|目標|~|0|-1", "@m n|更正|~|0|-3"]);
     }
     // The way back
     let mut db = open(&computer);
-    attach(&db, "pack", &model).unwrap();
+    attach(&db, "pack", &new).unwrap();
     db.write(|db| merge_model(db, "pack").map(drop)).unwrap();
     assert_eq!(crate::phrases::list(&mut db).unwrap().len(), 6);
 }
@@ -832,18 +841,18 @@ fn the_newer_decision_of_the_user_wins() {
 #[test]
 fn a_stop_between_the_two_files_of_lime() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "INSERT INTO ngram VALUES('','甲',-1,5,NULL)");
     sql(&computer, "UPDATE cj SET score=2 WHERE word='日'");
     let before = state(&new);
     STOP.set(true);
-    let stopped = std::panic::catch_unwind(|| into_lime(&new, &model, &computer));
+    let stopped = std::panic::catch_unwind(|| into_lime(&new, &computer));
     STOP.set(false);
     assert!(stopped.is_err());
     assert_eq!(state(&new), before);
-    into_lime(&new, &model, &computer);
+    into_lime(&new, &computer);
     assert_eq!(all(&new, "SELECT score FROM cj WHERE word='日'"), ["2"]);
-    assert_eq!(all(&model, "SELECT userscore FROM ngram WHERE word='甲'"), ["5"]);
+    assert_eq!(all(&new, "SELECT userscore FROM ngram WHERE word='甲'"), ["5"]);
 }
 
 #[test]
@@ -884,19 +893,19 @@ fn the_cj_table_of_a_lime_user_comes_back() {
     into_dime(&computer, &phone);
     // DIME learns later. 冐 is only in the table of DIME.
     sql(&computer, "UPDATE cj SET score=8 WHERE word IN ('日','冐')");
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    let lines = into_lime(&new, &model, &computer);
+    let new = live(&folder, "new.db");
+    let lines = into_lime(&new, &computer);
     let query = "SELECT code,word,score,basescore FROM cj ORDER BY _id";
     assert_eq!(all(&new, query), ["a|日|8|1", "other|明|0|2", "own|我加的|0|~", "ab|冐|8|0"]);
     assert_eq!(all(&new, "SELECT desc FROM im WHERE code='cj' AND title='source'"), ["cj.zip"]);
     // 明 of the DIME table stays out, and the report says so.
     assert_eq!(left(&lines, "cj"), [(1, "other-table")]);
     let before = state(&new);
-    into_lime(&new, &model, &computer);
+    into_lime(&new, &computer);
     assert_eq!(state(&new), before);
     // Without a table of a LIME user, a new phone gets the table of DIME.
-    let (empty, clean) = (lime(&folder, "empty.db"), dime(&folder, "clean.db"));
-    let lines = into_lime(&empty, &model, &clean);
+    let (empty, clean) = (live(&folder, "empty.db"), dime(&folder, "clean.db"));
+    let lines = into_lime(&empty, &clean);
     assert_eq!((line(&lines, "cj"), all(&empty, "cj").len()), (Some((Outcome::Added, false)), 3));
 }
 
@@ -913,8 +922,8 @@ fn a_second_backup_brings_new_rows_without_a_score() {
         sql(&phone, &format!("INSERT INTO {table}(code,word,score) VALUES('me','我加的',0),('mf','我選的',2)"));
     }
     let lines = into_dime(&computer, &phone);
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    into_lime(&new, &model, &computer);
+    let new = live(&folder, "new.db");
+    into_lime(&new, &computer);
     for (table, kept) in [("ez", "ez"), ("dayi", "lime_dayi"), ("cj", "lime_cj")] {
         assert_eq!((line(&lines, kept), left(&lines, kept)), (Some((Outcome::Merged, true)), vec![]));
         let query = format!("SELECT code,word,score FROM {table} WHERE code IS NULL OR code<>'ab' ORDER BY _id");
@@ -928,7 +937,7 @@ fn a_second_backup_brings_new_rows_without_a_score() {
 #[test]
 fn dime_takes_a_changed_table_and_lime_reports_it() {
     let folder = Fixture::new();
-    let (one, two, computer) = (lime(&folder, "one.db"), lime(&folder, "two.db"), dime(&folder, "computer.db"));
+    let (one, two, computer) = (live(&folder, "one.db"), lime(&folder, "two.db"), dime(&folder, "computer.db"));
     sql(&one, "INSERT INTO custom(code,word,score) VALUES('a','甲',5),('x','舊',0),('y','學過',4)");
     source_of(&one, "custom", "first.cin");
     sql(&two, "INSERT INTO custom(code,word,score) VALUES('a','甲',1),('b','乙',0),('c','丙',0)");
@@ -940,8 +949,7 @@ fn dime_takes_a_changed_table_and_lime_reports_it() {
     assert_eq!(all(&computer, "SELECT desc FROM im WHERE code='custom' AND title='source'"), ["second.cin"]);
 
     // LIME uses its table, so it takes the learning only.
-    let model = folder.database("model.db");
-    let lines = into_lime(&one, &model, &computer);
+    let lines = into_lime(&one, &computer);
     assert_eq!((line(&lines, "custom"), left(&lines, "custom")), (Some((Outcome::Merged, false)), vec![(2, "other-table")]));
     assert_eq!(all(&one, "custom").len(), 3);
 }
@@ -962,8 +970,8 @@ fn the_learning_of_a_cleared_table_goes_to_a_new_phone() {
     sql(&phone, "INSERT INTO phonetic_user(_id,code,word,score) VALUES(3,'cl3','好',1)");
     let lines = into_dime(&computer, &phone);
     assert_eq!((line(&lines, "phonetic_user"), left(&lines, "phonetic_user")), (Some((Outcome::Merged, true)), vec![]));
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    into_lime(&new, &model, &computer);
+    let new = live(&folder, "new.db");
+    into_lime(&new, &computer);
     for table in ["phonetic_user", "cj_user"] {
         let query = format!("SELECT code,word,score FROM {table} ORDER BY _id");
         assert_eq!(all(&new, &query)[..2], all(&phone, &query)[..2], "{table}");
@@ -1022,8 +1030,8 @@ fn the_list_of_changed_rows_decides_for_scj() {
             // The list goes on to the next phone.
             let changed = "SELECT code,score FROM lime_score_base WHERE tbl='scj' ORDER BY code";
             assert_eq!(all(&computer, changed), ["c1|500", "c2|500", "c3|500", "c4|500", "new|~"]);
-            let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-            into_lime(&new, &model, &computer);
+            let new = live(&folder, "new.db");
+            into_lime(&new, &computer);
             assert_eq!(all(&new, changed), all(&computer, changed));
             assert_eq!(all(&new, "lime_score_mark"), ["scj"]);
         }
@@ -1117,16 +1125,14 @@ fn duplicate_pairs_take_the_basescore_of_the_best_row() {
 #[test]
 fn a_failed_merge_leaves_no_attached_database() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "INSERT INTO ez(code,word,score) VALUES('a','字',1)");
     sql(&new, "CREATE TRIGGER refuse BEFORE INSERT ON ez BEGIN SELECT RAISE(ABORT,'no'); END");
-    let (mut lime, mut learning) = (open(&new), open(&model));
-    assert!(merge_into_lime(&mut lime, &mut learning, &computer).is_err());
-    for db in [&lime, &learning] {
-        assert_eq!(count(db, "SELECT count(*) FROM pragma_database_list WHERE name='pack'"), Ok(0));
-    }
+    let mut lime = open(&new);
+    assert!(merge_into_lime(&mut lime, &computer).is_err());
+    assert_eq!(count(&lime, "SELECT count(*) FROM pragma_database_list WHERE name='pack'"), Ok(0));
     run(&lime, "DROP TRIGGER refuse").unwrap();
-    merge_into_lime(&mut lime, &mut learning, &computer).unwrap();
+    merge_into_lime(&mut lime, &computer).unwrap();
     assert_eq!(rows(&lime, "SELECT word FROM ez"), ["字"]);
 }
 
@@ -1141,7 +1147,8 @@ fn unusual_tables_do_not_stop_the_others() {
         "DROP TABLE wb", "CREATE TABLE wb(code TEXT, word TEXT, score INTEGER)", "INSERT INTO wb VALUES('a','字',1)",
         "DROP TABLE hs", "CREATE TABLE hs(_id INTEGER PRIMARY KEY, x TEXT)", "INSERT INTO hs VALUES(1,'a')",
         "DROP TABLE im", "CREATE TABLE im(code TEXT)", "INSERT INTO im VALUES('ez')",
-        "CREATE TABLE \"new ] table\"(x)",
+        "CREATE TABLE \"new ] table\"(x)", "INSERT INTO \"new ] table\" VALUES(1)", "CREATE TABLE \"no \"\" rows\"(x)",
+        "CREATE TABLE \"a \"\" b\"(x)", "INSERT INTO \"a \"\" b\" VALUES(NULL)",
         "INSERT INTO ez(code,word,score) VALUES('a','字',1)",
     ] {
         sql(&phone, text);
@@ -1150,10 +1157,27 @@ fn unusual_tables_do_not_stop_the_others() {
     for table in ["emoji_user", "wb", "hs", "im"] {
         assert_eq!(line(&lines, table).unwrap().0, Outcome::Failed, "{table}");
     }
-    assert_eq!(line(&lines, "new ] table"), Some((Outcome::Ignored, false)));
+    // A table without rows has no data of the user.
+    let ignored: Vec<_> = lines.iter().filter(|l| l.outcome == Outcome::Ignored).map(|l| l.table.as_str()).collect();
+    assert_eq!(ignored, ["a \" b", "new ] table"]);
     assert_eq!(line(&lines, "ez"), Some((Outcome::Added, true)));
     assert_eq!(left(&lines, "dictionary"), [(1, "not-usable")]);
     assert_eq!(all(&computer, "dictionary"), ["hello|0|3"]);
+}
+
+#[test]
+fn a_column_name_with_a_wrong_encoding() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    let db = open(&phone);
+    for text in [&b"ALTER TABLE ez ADD COLUMN \"\xff\""[..], b"INSERT INTO ez(code,word,score) VALUES('a','\xe5\xad\x97',1)"] {
+        let mut stmt = db.once(&std::ffi::CString::new(text).unwrap()).unwrap();
+        while stmt.next().unwrap() {}
+    }
+    drop(db);
+    let lines = into_dime(&computer, &phone);
+    assert_eq!(left(&lines, "ez"), [(1, "unknown-column")]);
+    assert_eq!(all(&computer, "SELECT word FROM ez"), ["字"]);
 }
 
 #[test]
@@ -1171,23 +1195,23 @@ fn old_names_of_the_scores_of_related() {
 #[test]
 fn wrong_types_in_a_model_are_not_learning() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "INSERT INTO ngram(context,word,userscore) VALUES('','壞','abc'),('','小數',2.5),('','好',3)");
-    let before = all(&model, "ngram").len();
-    let lines = into_lime(&new, &model, &computer);
+    let before = all(&new, "ngram").len();
+    let lines = into_lime(&new, &computer);
     assert_eq!(left(&lines, "ngram"), [(2, "wrong-type")]);
-    assert_eq!((lines[0].added, all(&model, "ngram").len()), (1, before + 1));
+    assert_eq!((lines[0].added, all(&new, "ngram").len()), (1, before + 1));
 }
 
 #[test]
 fn later_tables_of_array_stay_complete() {
     let folder = Fixture::new();
-    let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
+    let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
     sql(&computer, "CREATE TABLE array_shortcode(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)");
     sql(&computer, "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'一'),('a',2,NULL),('a',3,''),('a',0,'二')");
     sql(&computer, "CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, word text)");
     sql(&computer, "INSERT INTO array_special(code,word) VALUES('x','三'),('x','三')");
-    let lines = into_lime(&new, &model, &computer);
+    let lines = into_lime(&new, &computer);
     let back = dime(&folder, "back.db");
     into_dime(&back, &new);
     for table in ["array_shortcode", "array_special"] {
@@ -1236,17 +1260,17 @@ fn the_built_in_scores_of_scj() {
 fn rows_with_unknown_prefixes_go_with_the_learning() {
     let folder = Fixture::new();
     let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
-    let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
+    let new = live(&folder, "new.db");
     sql(&computer, "INSERT INTO ngram VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1),('@#scj/a','名',NULL,4,NULL)");
-    sql(&model, "INSERT INTO ngram VALUES('@#cj5/a','鳴',NULL,6,NULL),('@#other/a','鳴',NULL,7,-1)");
+    sql(&new, "INSERT INTO ngram VALUES('@#cj5/a','鳴',NULL,6,NULL),('@#other/a','鳴',NULL,7,-1)");
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context,word";
     let wanted = ["@#cj5/a|明|2|~", "@#cj5/a|鳴|6|~", "@#later9/a #later9/b|明日|3|-1", "@#other/a|鳴|7|-1", "@#scj/a|名|4|~"];
     for _ in 0..2 {
         // From DIME into LIME, and then into another DIME
-        let lines = into_lime(&new, &model, &computer);
-        assert_eq!((all(&model, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
+        let lines = into_lime(&new, &computer);
+        assert_eq!((all(&new, query), left(&lines, "ngram")), (wanted.map(String::from).to_vec(), vec![]));
         let db = open(&second);
-        run(&db, &format!("ATTACH DATABASE '{model}' AS pack")).unwrap();
+        run(&db, &format!("ATTACH DATABASE '{new}' AS pack")).unwrap();
         assert_eq!(merge_model(&db, "pack").unwrap().left, []);
         assert_eq!(all(&second, query), wanted);
     }

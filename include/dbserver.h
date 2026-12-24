@@ -61,6 +61,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
 //   is Failed.
 //   unused: DIME only keeps the table for LIME.
+//   unknown-table: the package has a table with rows that this version does not know, for example "pair_decision". The status
+//   is Ignored, and nothing of the table got into the database. An unknown table without rows has no line.
 //   <reason>=<rows>, a warning: the rows that the table did not take. The status is Partial.
 //     other-table: the package has a different table for this input method.
 //     old-table: DIME took the new table, and these rows were only in the old one.
@@ -68,6 +70,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     only-in-tables: learning in the tables of LIME that is not in its model, for example after a downgrade.
 //     unknown-mark: a later version gave the phrase a state that this version does not know. An added or a removed phrase is
 //       known, and the newer decision of the user wins.
+//     unknown-column: the rows have a value in a column that this version does not know. The other values of these rows got
+//       into the table.
 //     not-usable, wrong-type: the rows have wrong data.
 //     unknown-table=<rows>: only for "related". The package has pairs of a table that the library does not know, and no list.
 //       These pairs have another basescore, but the user probably did not edit them. They take the supplied basescore.
@@ -86,6 +90,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //   Status::Ignored with "interrupted-change": the journal was not safe or not usable. The merge continued without
 //   it, because the database passed the check.
 // If such a package is damaged, the text of the error ends with the name of the journal and one of these words.
+// A package for DIME can lack the supplied rows of the model. The restore then takes them from Profile::seed. If the seed is
+// missing or has no model, lime_restore_open gives Code::Upgrade with the detail "supplied model", and nothing changes.
 // After an error, the live database has its old data. If the result is Code::Ok, the report contains the
 // result for each table and each settings file. The name of the safety backup is the path of the new
 // file. The detail "damaged" means that a restore refuses it. Only a restore without a failed file deletes old safety backups.
