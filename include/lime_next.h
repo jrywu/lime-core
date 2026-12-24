@@ -10,6 +10,8 @@
  * - The rules for the two files are the same as in lime_ld.h: nobody changes the model while it is open, and only
  *   lime-core opens the learning file. The functions of lime_phrases.h and lime_learn.h can change the learning file while a
  *   handle is open. The next call sees the change. Close the handle before you replace or delete a file.
+ * - No function keeps a lock on the learning file after it returns. lime_ld.h has the rules for iOS, also for a keyboard without
+ *   full access.
  * - lime-core never opens lime.db. LIME gives the pairs of its table `related` in the call.
  * - A handle can be used in each thread. A second call waits for the first one. No call can run at the same time as
  *   lime_next_close, or after it. Do not call lime_next_words in the thread of the user interface.
