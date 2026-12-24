@@ -99,6 +99,106 @@ fn a_package_of_a_trial_version_gets_the_upgrade() {
     }
 }
 
+/// A package with the product name DIME that lacks the supplied rows of the model
+fn without_model(folder: &Folder, version: i32, said: bool, more: &str) -> PathBuf {
+    let source = folder.join("source.db");
+    database(&source, version, &[("天氣", 40), ("新詞", 7)]);
+    if version == common::NGRAM_SCHEMA {
+        make_common(source.to_str().unwrap());
+    }
+    sql(&source, "UPDATE ngram SET basescore=NULL");
+    sql(&source, "DELETE FROM ngram WHERE userscore=0");
+    sql(&source, "INSERT INTO ngram VALUES('@a b','自造',NULL,0,-1),('','匯入',NULL,0,1)");
+    sql(&source, more);
+    let data = fs::read(&source).unwrap();
+    let mut content = manifest(&data, &[]);
+    if version == common::NGRAM_SCHEMA {
+        content.schema = SCHEMA.into();
+        content.schema_version = common::VERSION;
+    } else {
+        content.schema_version = version;
+    }
+    content.model = said;
+    let file = folder.join("empty.limedb");
+    build(&file, &[(DATABASE, &data), (package::MANIFEST, &content.write())]);
+    file
+}
+
+#[test]
+fn a_package_without_a_model_gets_the_supplied_rows() {
+    let supplied = "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL ORDER BY context,word";
+    let computer = || {
+        let computer = upgraded(&[("天氣", 1)]);
+        let seed = computer.path("installed/lime.db");
+        sql(&seed, "INSERT INTO ngram VALUES('','天氣',-2.5,0,NULL),('','晴天',-3,0,NULL),('~天','氣',-1,0,NULL)");
+        sql(&seed, "UPDATE metadata SET value='9' WHERE key='ngram_data'");
+        computer
+    };
+    for (version, said, more, base) in [
+        (3, false, "SELECT 1", "-2.5"),
+        (3, true, "SELECT 1", "-2.5"),
+        // The package kept the used rows of an old model.
+        (3, false, "UPDATE ngram SET basescore=-7 WHERE word='天氣'", "-2.5"),
+        // The upgrade of an early version takes only a part of the rows from the seed.
+        (1, true, "SELECT 1", "-2.5"),
+        (2, true, "SELECT 1", "-2.5"),
+    ] {
+        let folder = Folder::new();
+        let file = without_model(&folder, version, said, more);
+        let computer = computer();
+        let seed = computer.path("installed/lime.db");
+        for _ in 0..2 {
+            computer.restore(&file).0.unwrap();
+            let live = open(&computer.path("data/lime.db"));
+            assert_eq!(rows(&live, supplied), rows(&open(&seed), supplied), "{version} {said} {more}");
+            assert_eq!(rows(&live, "SELECT basescore,userscore FROM ngram WHERE word='天氣'"), [format!("{base}|40")]);
+            assert_eq!(rows(&live, "SELECT word,userscore,customorder FROM ngram WHERE basescore IS NULL ORDER BY word"),
+                ["匯入|0|1", "新詞|7|~", "自造|0|-1"]);
+            assert_eq!(common::ngram_data(&live), Ok(9));
+            assert!(common::is_common(&live).unwrap());
+        }
+        // The model of the live database is ready, so the usual upgrade has nothing to do.
+        let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p).to_str().unwrap().to_string());
+        assert_eq!(common::upgrade(&live, &seed), Ok(false));
+
+        // Without a usable supplied model, the restore stops before a change.
+        for change in ["DELETE FROM ngram", "DROP TABLE ngram", ""] {
+            let broken = upgraded(&[("天氣", 1)]);
+            let seed = broken.path("installed/lime.db");
+            if change.is_empty() { fs::remove_file(&seed).unwrap() } else { sql(&seed, change) }
+            let before = broken.state();
+            let result = broken.restore(&file).0.unwrap_err();
+            assert_eq!(result.code, Code::Upgrade);
+            assert!(version != 3 || result.detail == "supplied model", "{}", result.detail);
+            assert_eq!(broken.state(), before);
+        }
+    }
+    // A model of the package stays, also if it is older or newer than the installed one.
+    let (first, second) = (computer(), computer());
+    for number in ["1", "20"] {
+        sql(&first.path("data/lime.db"), &format!("UPDATE metadata SET value='{number}' WHERE key='ngram_data'"));
+        let file = first.path(&format!("{number}.limedb"));
+        first.backup(&file).0.unwrap();
+        second.restore(&file).0.unwrap();
+        let live = |computer: &Computer| open(&computer.path("data/lime.db"));
+        assert_eq!(rows(&live(&second), supplied), rows(&live(&first), supplied));
+        assert_eq!(common::ngram_data(&live(&second)).unwrap().to_string(), number);
+    }
+}
+
+#[test]
+fn a_stop_before_the_supplied_rows_are_in_use() {
+    let folder = Folder::new();
+    let file = without_model(&folder, 3, false, "SELECT 1");
+    for (name, uses) in [("model-supplied", 1), ("restore-prepared", 1), ("database-restored", 40)] {
+        let computer = upgraded(&[("天氣", 1)]);
+        assert!(!child(&computer, file.to_str().unwrap(), name).wait().unwrap().success(), "{name}");
+        assert_eq!(computer.uses("天氣"), uses, "{name}");
+        computer.restore(&file).0.unwrap();
+        assert_eq!(computer.uses("天氣"), 40);
+    }
+}
+
 #[test]
 fn an_unknown_common_database_is_refused() {
     let computer = upgraded(&[("天氣", 1)]);

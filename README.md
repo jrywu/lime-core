@@ -106,11 +106,14 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 
 `lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. No entry ends in `.db` or `.limedb`, because the table import of released LIME for iOS takes such an entry. The manifest has format 2. A restore also reads format 1. It takes the path of the database from the manifest, so it also accepts the earlier name `databases/dime.db`.
 
-`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
+`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. If a package for DIME lacks the supplied rows of the model, its copy gets them from the installed `lime.db`. Without this file, the restore refuses the package. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
 
-**A LIME backup is merged.** A restore also accepts the backup of released LIME, which has no manifest, and the LIME format with `databases/learning.sqlite`. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
+**A LIME backup is merged.** A restore also accepts the backup of released LIME, which has no manifest, and the LIME formats with the learning in `databases/learning.sqlite` or in `ngram` of `databases/lime.db`. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
 
-- Learned phrases and pairs of old LIME tables become rows of `ngram`. The largest score of a phrase counts.
+- Learned phrases and pairs of old LIME tables become rows of `ngram`. The largest score of a phrase counts. If the key `lime_learning` in `lime_core` has the same value as in the `metadata` of the learning, LIME converted the tables before. The restore then does not convert them again, because a deleted phrase would come back.
+- From `ngram` of LIME, DIME takes the uses, the learned pairs, the added phrases, and the removed phrases. A package can have `ngram` in both files, with or without the supplied rows of a model. The larger number of uses counts, so a use never counts two times. The supplied rows of DIME stay.
+- If one side added a phrase and the other side removed it, the newer decision wins. The table `phrase_time` has the times.
+- The report names each table with rows that this version does not know, and the number of rows with a value in an unknown column.
 - A table that DIME does not use goes into the database with all rows and its `im` rows. DIME also keeps `cj`, `cj5`, and `dayi` of a LIME user, as `lime_cj`, `lime_cj5`, and `lime_dayi`. Each DIME backup contains these tables, and LIME puts them back.
 - The tables `cj` and `dayi` of DIME take the scores for the same code and word. `cj` also takes the learned rows of the user.
 - A later backup adds its new rows, also rows with the score 0. If its table has another source, DIME takes the new table and keeps the learned rows of the old one.
@@ -132,6 +135,8 @@ LIME gives the paths of private copies to the functions of [lime_files.h](includ
 A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. DIME 2.0 trial versions wrote 1 there, and such a row is also an added phrase. The import order of Phrase.cin is only in rows with an empty context.
 
 `lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. These functions accept each phrase of the list, also a phrase of an earlier version with one character or with punctuation. In the two-key mode, one newer correction of the same keys wins against an added phrase. The row then has the mark -3. The list still has the phrase, but the graph does not see it until the user selects or adds it again. A merge keeps a phrase that was added on one side.
+
+A phrase that the user removed in LIME has the mark -2. The graph and the menu do not offer this phrase, for all keys, also if the model has it. The user can still select its characters one by one. DIME writes no such mark, and it gets one only with a merge. An add of the phrase takes the removal back. Each add writes its time into the table `phrase_time`.
 
 ### Safety backups
 

@@ -27,8 +27,8 @@ enum {
     LIME_METHOD_CANGJIE = 5    /* The table cj. Do not use LIME_METHOD_OTHER for it. */
 };
 
-/* The state of a phrase. RESERVED: a later version gave the phrase a mark, for example for a blocked phrase. Accept
- * other values too, and handle them as RESERVED.
+/* The state of a phrase. RESERVED: the user removed the phrase, with these or with other keys. A mark of a later version
+ * gives this state too. Accept other values too, and handle them as RESERVED.
  *
  * In the two-key mode, a newer correction of the same keys replaces an added phrase. The phrase then has no effect
  * on the conversion until the user selects or adds it again. Its state stays ADDED, and the list has it. */

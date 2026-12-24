@@ -95,7 +95,7 @@ fn has_model(db: &Connection, schema: &str) -> Result<bool> {
         VERSION => number(db, schema, "ngram_schema")? == NGRAM_SCHEMA,
         _ => false,
     };
-    let wanted = ["context", "word", "basescore", "userscore", "customorder"];
+    let wanted = common::NGRAM;
     Ok(known && common::columns(db, schema, "ngram", &wanted)?.len() == wanted.len() && common::filled(db, schema, "ngram")?)
 }
 
@@ -139,6 +139,31 @@ pub fn needed(path: &str, seed: &str) -> Result<bool> {
 pub fn usable(path: &str, seed: &str) -> Result<bool> {
     let (db, _) = open(path, seed, true)?;
     Ok(has_model(&db, "seed")? && has_model(&db, "main")?)
+}
+
+/// Give all supplied rows of the seed to a private copy that lacks them. The uses and the marks of the user stay.
+#[cfg(all(windows, feature = "backup"))]
+pub fn fill(path: &str, seed: &str) -> Result<()> {
+    // ATTACH would create a missing file.
+    if !Path::new(seed).is_file() {
+        return Err(14);
+    }
+    let mut db = Connection::open(path, false)?;
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    attach_read_only(&db, "seed", seed)?;
+    if !has_model(&db, "seed")? {
+        return Err(1);
+    }
+    check_seed(&mut db)?;
+    let number = number(&db, "seed", "ngram_data")?;
+    db.write(|db| {
+        // A copy can have a few rows of another model.
+        run(db, "DELETE FROM main.ngram WHERE basescore IS NOT NULL AND userscore=0 AND customorder IS NULL")?;
+        run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
+        run(db, "INSERT INTO main.ngram(context,word,basescore) SELECT context,word,basescore FROM seed.ngram WHERE basescore IS NOT NULL
+            ON CONFLICT(context,word) DO UPDATE SET basescore=excluded.basescore")?;
+        run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_data','{number}')"))
+    })
 }
 
 /// Replace the supplied rows of `path` if `seed` has a larger `ngram_data`. Return `None` if there is nothing to do.

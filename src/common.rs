@@ -15,6 +15,9 @@ pub const VERSION: i32 = 105;
 /// model only.
 pub const NGRAM_SCHEMA: i32 = 3;
 
+/// The columns of the model table
+pub(crate) const NGRAM: [&str; 5] = ["context", "word", "basescore", "userscore", "customorder"];
+
 /// The tables of the input methods in a LIME database.
 pub const TABLES: [&str; 24] = [
     "array", "array10", "cj", "cj4", "cj5", "custom", "dayi", "ecj", "ez", "hs", "phonetic", "pinyin", "scj",
@@ -130,6 +133,16 @@ pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Resul
 /// them, and it would lock the database for too long. `dbserver` uses it for the copy in a package.
 pub(crate) fn erase_deleted(db: &mut Connection) -> Result<()> {
     db.query(c"PRAGMA secure_delete=ON", &[])?.finish()
+}
+
+/// The largest time of a decision. A larger number in a file is an error, and it counts as this time.
+pub(crate) const LAST_TIME: i32 = 1 << 30;
+
+/// The seconds since 2020
+pub(crate) fn clock() -> i32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    time.saturating_sub(1_577_836_800).clamp(1, LAST_TIME as u64) as i32
 }
 
 /// Run one statement that is not a constant.

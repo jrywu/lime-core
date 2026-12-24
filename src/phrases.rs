@@ -3,18 +3,26 @@
 //! A phrase is one row of `ngram`. Its context is `@` and the keys of the characters, with one space
 //! between them. The mark is in `customorder`, which has the import order of Phrase.cin only in rows with
 //! an empty context. DIME 2.0 trial versions wrote the mark 1. Each positive number is thus an added phrase.
-//! The graph tests only for a number that is not 0, so each mark gives the same score.
-use crate::common::current;
+//! The graph tests only for a number that is not 0, so each mark of an added phrase gives the same score.
+//!
+//! A phrase that the user removed in LIME has the mark -2. This mark blocks the text for all keys: no search offers it.
+use crate::common::{LAST_TIME, clock, current, exists};
 use crate::sqlite::{Connection, Result};
 
-/// The mark that this version writes. The number -2 is reserved for a blocked phrase. The number -3 is an added
+/// The mark that this version writes. The number -2 is a phrase that the user removed in LIME. The number -3 is an added
 /// phrase that a newer correction of the same keys replaced. The model reads such a row without its mark, and
 /// it hides the row until the user selects the phrase again.
 pub const ADDED: i32 = -1;
-/// The conditions for a row of `ngram`: a phrase that the user added, and a row with any mark.
+/// The table with the time of the last decision of the user for a phrase with a mark, in seconds since 2020. A merge needs
+/// it, because the newer decision wins. A mark of an earlier version has no time and is older than each other one.
+pub const TIMES: &str = "phrase_time";
+/// The conditions for a row of `ngram`: a phrase that the user added, a phrase that the user removed, and a row with any
+/// mark.
 #[cfg(feature = "backup")]
 pub const IS_ADDED: &str =
     "(substr(context,1,1)='@' AND typeof(customorder)='integer' AND (customorder>0 OR customorder IN (-1,-3)))";
+#[cfg(feature = "backup")]
+pub const IS_BLOCKED: &str = "(substr(context,1,1)='@' AND typeof(customorder)='integer' AND customorder=-2)";
 #[cfg(feature = "backup")]
 pub const ANY_MARK: &str = "(substr(context,1,1)='@' AND customorder IS NOT NULL)";
 
@@ -28,8 +36,8 @@ const LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
 pub enum State {
     None = 0,
     Added,
-    /// A later version gave the phrase a mark, for example for a blocked phrase.
-    Reserved,
+    /// The user removed the phrase in LIME. A mark of a later version has this state too.
+    Blocked,
 }
 
 /// The input method of a key. The values are a part of the C interface.
@@ -180,7 +188,7 @@ impl Phrase {
                 Change::Remove => self.remove(db)?,
             };
             match (change, before) {
-                (Change::Add, State::None | State::Reserved) if options == COUNT_USE => self.count_use(db),
+                (Change::Add, State::None | State::Blocked) if options == COUNT_USE => self.count_use(db),
                 (Change::Remove, State::Added) if options == COUNT_USE => self.take_use(db),
                 _ => Ok(()),
             }
@@ -216,32 +224,82 @@ impl Phrase {
         )?;
         if before == State::Added {
             db.execute(c"DELETE FROM ngram WHERE context=? AND word=? AND basescore IS NULL AND userscore=0", row)?;
+            // The text of a phrase without a mark does not stay in the table of the times.
+            if exists(db, "main", TIMES)? {
+                db.query(
+                    c"DELETE FROM main.phrase_time WHERE word=?1 AND NOT EXISTS(SELECT 1 FROM main.ngram
+                    WHERE customorder IS NOT NULL AND substr(context,1,1)='@' AND word=?1)",
+                    &[&self.word],
+                )?
+                .finish()?;
+            }
         }
         Ok(before)
     }
 }
 
+/// The user removed this phrase, with these or with other keys.
+fn blocked(db: &mut Connection, word: &[u16]) -> Result<bool> {
+    db.query(c"SELECT 1 FROM main.ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?", &[word])?.next()
+}
+
+/// Take back the removal of this phrase for all keys.
+fn unblock(db: &mut Connection, word: &[u16]) -> Result<()> {
+    for sql in [
+        c"DELETE FROM main.ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=? AND basescore IS NULL AND userscore=0",
+        c"UPDATE main.ngram SET customorder=NULL WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?",
+    ] {
+        db.execute(sql, &[word])?;
+    }
+    Ok(())
+}
+
+/// Keep the present time for this decision of the user. The caller owns the transaction.
+///
+/// The last decision can have a time in the future, because it came in a merge from a computer with a wrong clock. This
+/// decision is newer, so it gets the next second. Otherwise the same backup wins again.
+fn keep_time(db: &mut Connection, word: &[u16]) -> Result<()> {
+    db.execute(c"CREATE TABLE IF NOT EXISTS main.phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", &[])?;
+    let last = {
+        let mut stmt = db.query(
+            c"SELECT max(0,min(time,1073741824)) FROM main.phrase_time WHERE word=? AND typeof(time)='integer'",
+            &[word],
+        )?;
+        if stmt.next()? { stmt.int(0) } else { 0 }
+    };
+    let now = clock();
+    let time = if last > now { last.saturating_add(1).min(LAST_TIME) } else { now };
+    let time: Vec<_> = time.to_string().encode_utf16().collect();
+    db.query(c"INSERT OR REPLACE INTO main.phrase_time(word,time) VALUES(?,CAST(? AS INTEGER))", &[word, &time])?.finish()
+}
+
+/// The state of the row with these keys. A removal is for all keys, so it gives the state too.
 fn state(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> {
+    if blocked(db, word)? {
+        return Ok(State::Blocked);
+    }
     let mut stmt = db.query(
         c"SELECT customorder>0 OR customorder IN (-1,-3) FROM ngram WHERE context=? AND word=? AND customorder<>0",
         &[context, word],
     )?;
     Ok(match stmt.next()?.then(|| stmt.int(0)) {
         None => State::None,
-        Some(0) => State::Reserved,
+        Some(0) => State::Blocked,
         Some(_) => State::Added,
     })
 }
 
-/// Mark a phrase. The caller owns the transaction. The scores stay.
+/// Mark a phrase and keep the time. It is not blocked after that. The caller owns the transaction. The scores stay.
 pub fn add(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<State> {
     let before = state(db, context, word)?;
+    unblock(db, word)?;
     let mark: Vec<_> = ADDED.to_string().encode_utf16().collect();
     db.execute(
         c"INSERT INTO ngram(context,word,customorder) VALUES(?,?,CAST(? AS INTEGER))
         ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder",
         &[context, word, &mark],
     )?;
+    keep_time(db, word)?;
     Ok(before)
 }
 
@@ -253,7 +311,7 @@ pub const UNITS: usize = 64;
 pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
     let mut stmt = db.query(
         c"SELECT context,word FROM ngram WHERE context>='@' AND context<'A' AND (customorder>0 OR customorder IN (-1,-3))
-        ORDER BY context,word",
+        AND word NOT IN (SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@') ORDER BY context,word",
         &[],
     )?;
     let mut result = Vec::new();

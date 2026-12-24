@@ -45,6 +45,10 @@ pub trait Dictionary {
     fn generation(&self) -> i32 {
         0
     }
+    /// The user removed this phrase. No search offers it. The caller read a row before, with `lookup` or `scan`.
+    fn blocked(&self, _phrase: &[u16]) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]
@@ -97,7 +101,7 @@ pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
     &s[start..]
 }
 
-fn single(s: &[u16]) -> bool {
+pub(crate) fn single(s: &[u16]) -> bool {
     !s.is_empty() && tail(s, 1) == s
 }
 fn character(s: &[u16]) -> &[u16] {
@@ -326,7 +330,7 @@ impl Graph {
                 if let Some((value, index, learned)) = &mut hit
                     && let Some(&old) = prev.unlearned.get(word)
                     && let Some(words) = prev.decided.get(&(*index, query.clone()))
-                    && words.iter().any(|w| fits(&self.layers[start..], out, w))
+                    && words.iter().any(|w| !db.blocked(w) && fits(&self.layers[start..], out, w))
                 {
                     (*value, *learned) = (old, false);
                 }
@@ -438,6 +442,7 @@ impl Graph {
             for p in &prev.longer {
                 advance(&p.word, p.entry, p.start, p.offset);
             }
+            matches.retain(|(_, word, _)| !db.blocked(word));
             for (start, word, mut e) in matches {
                 if let Some(uses) = replaced.get(&(start, word.clone())) {
                     e.uses = (e.uses - uses).max(0);
@@ -482,6 +487,9 @@ impl Graph {
             query = [&[b'@' as u16], key, query.as_slice()].concat();
             let mut selected = false;
             for (word, mut e) in db.scan(&query, &[])? {
+                if db.blocked(&word) {
+                    continue;
+                }
                 selected |= e.uses != 0;
                 if n == 1 && e.uses == 0 {
                     continue;
@@ -513,7 +521,7 @@ impl Graph {
             // The larger number counts, because both rows can come from the same selection.
             query[0] = b'*' as u16;
             for (word, corrected) in db.scan(&query, &[])? {
-                if corrected.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                if corrected.uses == 0 || db.blocked(&word) || !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
                 let mut e = db.lookup(&word)?;
@@ -528,7 +536,7 @@ impl Graph {
             }
             query[0] = b'+' as u16;
             for (word, accepted) in db.scan(&query, &[])? {
-                if accepted.uses == 0 || !fits(&self.layers[start..], &out, &word) {
+                if accepted.uses == 0 || db.blocked(&word) || !fits(&self.layers[start..], &out, &word) {
                     continue;
                 }
                 let mut e = db.lookup(&word)?;

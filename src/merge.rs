@@ -4,9 +4,9 @@
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 pub(crate) use crate::common::attach;
-use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
+use crate::common::{self, EXTRA, KEPT, LAST_TIME, NGRAM, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
-use crate::phrases;
+use crate::phrases::{self, TIMES};
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use pairs::Base;
@@ -171,22 +171,36 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
     )?;
-    // A phrase that the user added on one side is an added phrase in the result.
-    let (added, mark) = (phrases::IS_ADDED, phrases::ADDED);
+    let removed = older_decisions(db, from)?;
+    // A phrase that the user added or removed on one side has this state in the result.
+    let (known, mark) = (format!("({} OR {})", phrases::IS_ADDED, phrases::IS_BLOCKED), phrases::ADDED);
     all += changed(
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,customorder)
-            SELECT context,word,CASE customorder WHEN -3 THEN -3 ELSE {mark} END FROM {from}.ngram AS p
-            WHERE {added} AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
+            SELECT context,word,CASE WHEN customorder IN (-2,-3) THEN customorder ELSE {mark} END FROM {from}.ngram AS p
+            WHERE {known} AND {good} AND word NOT IN (SELECT word FROM temp.older) AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
                 WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
     )?;
-    line.added = rows()? - before;
+    if has_times(db, from)? {
+        run(db, &format!("CREATE TABLE IF NOT EXISTS main.{TIMES}(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"))?;
+        run(
+            db,
+            &format!(
+                "INSERT INTO main.{TIMES}(word,time) SELECT word,min(time,{LAST_TIME}) FROM {from}.{TIMES}
+                WHERE typeof(time)='integer' AND time>0 AND word NOT IN (SELECT word FROM temp.older)
+                AND word IN (SELECT word FROM {from}.ngram WHERE {known} AND {good})
+                ON CONFLICT(word) DO UPDATE SET time=excluded.time WHERE excluded.time>time"
+            ),
+        )?;
+    }
+    run(db, "DROP TABLE temp.older")?;
+    line.added = rows()? - before + removed;
     line.changed = all - line.added;
     line.leave(
-        count(db, &format!("SELECT count(*) FROM {from}.ngram WHERE {phrase} AND typeof(customorder)='integer' AND {good} AND NOT ({added})"))?,
+        count(db, &format!("SELECT count(*) FROM {from}.ngram WHERE {phrase} AND typeof(customorder)='integer' AND {good} AND NOT {known}"))?,
         "unknown-mark",
     );
     let bad = format!(
@@ -194,34 +208,120 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
         OR typeof(customorder) NOT IN ('integer','null') OR NOT ({good}) AND (userscore>0 OR customorder IS NOT NULL)"
     );
     line.leave(count(db, &bad)?, "wrong-type");
+    line.leave(unknown_columns(db, from, "ngram", &NGRAM)?, UNKNOWN_COLUMN);
+    if exists(db, from, TIMES)? {
+        line.leave(unknown_columns(db, from, TIMES, &["word", "time"])?, UNKNOWN_COLUMN);
+    }
     Ok(line)
 }
 
-/// The learning of a LIME package: the rows of its model file, or the converted rows of its tables.
+fn has_times(db: &Connection, schema: &str) -> Result<bool> {
+    has(db, schema, TIMES, &["word", "time"])
+}
+
+/// A phrase can be added on one side and removed on the other side. The newer decision of the user wins. A decision without a
+/// time is older than one with a time, and equal times keep the decision of the target. A time in the
+/// future stays as it is: the next decision of the user in the target gets a later time, so the same backup cannot win again.
+///
+/// Remove the older marks from the target, and give the number of removed rows. `temp.older` gets the phrases with an
+/// older decision in `from`.
+fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
+    let decisions = |schema: &str| -> Result<String> {
+        let time = match has_times(db, schema)? {
+            true => format!("(SELECT min(time,{LAST_TIME}) FROM {schema}.{TIMES} AS t WHERE t.word=n.word AND typeof(time)='integer')"),
+            false => "NULL".to_string(),
+        };
+        Ok(format!(
+            "SELECT word,max({blocked}) AS blocked,coalesce({time},0) AS time FROM {schema}.ngram AS n
+            WHERE customorder IS NOT NULL AND ({added} OR {blocked}) AND typeof(word)='text' GROUP BY word",
+            added = phrases::IS_ADDED,
+            blocked = phrases::IS_BLOCKED
+        ))
+    };
+    let (pack, own) = (decisions(from)?, decisions("main")?);
+    run(db, "DROP TABLE IF EXISTS temp.older")?;
+    run(db, "DROP TABLE IF EXISTS temp.newer")?;
+    run(
+        db,
+        &format!(
+            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
+            WHERE p.blocked<>m.blocked"
+        ),
+    )?;
+    let marks = format!(
+        "customorder IS NOT NULL AND ({} OR {}) AND word IN (SELECT word FROM temp.newer WHERE wins)",
+        phrases::IS_ADDED, phrases::IS_BLOCKED
+    );
+    let removed = changed(db, &format!("DELETE FROM main.ngram WHERE {marks} AND basescore IS NULL AND userscore=0"))?;
+    run(db, &format!("UPDATE main.ngram SET customorder=NULL WHERE {marks}"))?;
+    run(db, "CREATE TEMP TABLE older AS SELECT word FROM temp.newer WHERE NOT wins")?;
+    run(db, "DROP TABLE temp.newer")?;
+    Ok(removed)
+}
+
+/// The learning of a LIME package: the rows of its model file, the rows of `ngram` in its database, and the converted rows
+/// of its tables. A package can have each of them.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub struct Learned {
     pub rows: Option<Learning>,
     /// The model file of the package.
     pub model: Option<String>,
-    /// Rows of the tables with a larger score than in the model file, although the converter did not run.
+    /// The database of the package has the table `ngram`.
+    pub own: bool,
+    /// Rows of the tables with a larger score than in the model, although the converter did not run.
     pub behind: i32,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Learned {
     /// `lime` is the database of the package, and `model` is its learning file.
-    pub fn read(lime: &Connection, model: Option<&str>) -> Result<Self> {
-        let rows = Learning::read(lime)?;
-        if let Some(path) = model {
-            let mut file = Connection::open(path, true)?;
-            if converter::converted(lime, &file)? {
-                // A phrase that the user deleted must not come back, so these rows stay in the tables.
-                let behind = rows.behind(&mut file)?;
-                return Ok(Self { rows: None, model: Some(path.to_string()), behind });
-            }
+    pub fn read(lime: &mut Connection, model: Option<&str>) -> Result<Self> {
+        let mut rows = Learning::read(lime)?;
+        let own = has(lime, "main", "ngram", &["context", "word", "userscore", "customorder"])?;
+        let mut file = model.map(|path| Connection::open(path, true)).transpose()?;
+        // A database with its own model has both values of the identity.
+        let mut converted = own && converter::converted(lime, lime)?;
+        if let Some(file) = &file {
+            converted |= converter::converted(lime, file)?;
         }
-        Ok(Self { rows: Some(rows), model: model.map(str::to_string), behind: 0 })
+        let model = model.map(str::to_string);
+        if !converted {
+            return Ok(Self { rows: Some(rows), model, own, behind: 0 });
+        }
+        // A phrase that the user deleted must not come back, so these rows stay in the tables.
+        if own {
+            rows.keep_behind(lime)?;
+        }
+        if let Some(file) = &mut file {
+            rows.keep_behind(file)?;
+        }
+        Ok(Self { rows: None, model, own, behind: rows.len() })
     }
+}
+
+/// Merge the learning of a LIME package into `ngram` of DIME. The database of the package has the name `pack`, and its model
+/// file has the name `model`. The caller owns the transaction.
+///
+/// Each step takes the larger value, so a use that is in more than one place counts one time.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn merge_learning(db: &mut Connection, learned: &Learned) -> Result<Line> {
+    let mut line = Line::new("ngram", Outcome::Merged);
+    if learned.model.is_some() {
+        line.join(merge_model(db, "model")?);
+    }
+    if learned.own {
+        line.join(merge_model(db, "pack")?);
+    } else if filled(db, "pack", "ngram")? {
+        // The table lacks a necessary column.
+        line.leave(count(db, "SELECT count(*) FROM pack.ngram")?, "not-usable");
+    }
+    line.leave(learned.behind, "only-in-tables");
+    if let Some(rows) = &learned.rows {
+        let (added, changed) = rows.write(db)?;
+        line.added += added;
+        line.changed += changed;
+    }
+    Ok(line)
 }
 
 /// Merge the tables of the attached database `pack` into `main`. The caller owns the transaction.
@@ -288,20 +388,82 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     if exists(db, "pack", "im")? && !has(db, "pack", "im", &["code", "title", "desc"])? {
         lines.push(Line::new("im", Outcome::Failed));
     }
-    unknown_tables(db, &mut lines)?;
+    leave_columns(db, target, &mut lines)?;
+    unknown_tables(db, "pack", &mut lines)?;
     for name in ["learned", "missing", "old", "base_p", "base_t"] {
         run(db, &format!("DROP TABLE IF EXISTS temp.{name}"))?;
     }
     Ok(lines)
 }
 
-/// The package has a table that this version does not know. Its name does not go into SQL.
-fn unknown_tables(db: &Connection, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 14] = [
+/// The reason for rows with data in a column that this version does not know
+const UNKNOWN_COLUMN: &str = "unknown-column";
+
+/// A name from a package for SQL
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The number of rows with data in a column that this version does not know. A merge leaves these values out.
+fn unknown_columns(db: &Connection, schema: &str, table: &str, known: &[&str]) -> Result<i32> {
+    let sql = CString::new(format!("SELECT name FROM pragma_table_info('{table}','{schema}')")).map_err(|_| 1)?;
+    let mut stmt = db.once(&sql)?;
+    let mut tests = Vec::new();
+    // SQLite has a limit for the size of an expression.
+    while stmt.next()? && tests.len() < 100 {
+        let name = String::from_utf16_lossy(&stmt.text(0)?);
+        if !known.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+            tests.push(format!("coalesce(t.{},0) NOT IN (0,'')", quoted(&name)));
+        }
+    }
+    drop(stmt);
+    if tests.is_empty() {
+        return Ok(0);
+    }
+    match count(db, &format!("SELECT count(*) FROM {schema}.[{table}] AS t WHERE {}", tests.join(" OR "))) {
+        // SQLite cannot find a name with a wrong encoding. Then each row can have data there.
+        Err(1) => count(db, &format!("SELECT count(*) FROM {schema}.[{table}]")),
+        result => result,
+    }
+}
+
+/// Add the rows with data in an unknown column to the lines of their tables.
+fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
+    let rows = ["_id", "code", "code3r", "word", "related", "score", "basescore"];
+    // Early versions of LIME had the codes of both words in `related`.
+    let pairs = ["_id", "pword", "cword", "score", "basescore", "user_score", "base_score", "pcode", "ccode"];
+    let other: [(&str, &[&str]); 3] =
+        [("related", &pairs), ("dictionary", &["word", "basescore", "score"]), ("emoji_user", &["value", "last_used", "use_count"])];
+    for (table, known) in TABLES.into_iter().map(|table| (table, &rows[..])).chain(other) {
+        if !filled(db, "pack", table)? {
+            continue;
+        }
+        let left = unknown_columns(db, "pack", table, known)?;
+        if left == 0 {
+            continue;
+        }
+        let kept = KEPT.iter().find(|k| k.0 == table && target == Target::Dime);
+        let name = kept.map_or(table, |k| k.1);
+        match lines.iter_mut().find(|line| line.table == name) {
+            Some(line) => line.leave(left, UNKNOWN_COLUMN),
+            None => {
+                let mut line = Line::new(name, Outcome::Merged);
+                line.leave(left, UNKNOWN_COLUMN);
+                lines.push(line);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The package has a table with rows, and this version does not know the table.
+pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
+    const OTHER: [&str; 15] = [
         "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
-        "mapping", "metadata", "ngram", "related", "emoji_user",
+        "mapping", "metadata", "ngram", TIMES, "related", "emoji_user",
     ];
-    let mut stmt = db.once(c"SELECT name FROM pack.sqlite_master WHERE type='table' ORDER BY name")?;
+    let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
+    let mut stmt = db.once(&sql)?;
     while stmt.next()? {
         let name = String::from_utf16_lossy(&stmt.text(0)?);
         let table = name.strip_suffix("_user").unwrap_or(&name);
@@ -310,8 +472,13 @@ fn unknown_tables(db: &Connection, lines: &mut Lines) -> Result<()> {
             || EXTRA.iter().any(|e| e.0 == name)
             || OTHER.contains(&name.as_str())
             || ["sqlite_", "emoji_data", "emoji_fts"].iter().any(|start| name.starts_with(start));
-        if !known {
-            lines.push(Line::new(&name.chars().take(64).collect::<String>(), Outcome::Ignored));
+        // A table that SQLite cannot read counts as a table with rows.
+        if known || count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.{})", quoted(&name))) == Ok(0) {
+            continue;
+        }
+        let line = Line::new(&name.chars().take(64).collect::<String>(), Outcome::Ignored);
+        if !lines.contains(&line) {
+            lines.push(line);
         }
     }
     Ok(())
