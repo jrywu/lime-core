@@ -93,14 +93,16 @@ impl Table for Mapping<'_> {
     fn longest(&self, column: Column) -> usize {
         match column {
             Column::Code => self.info.code,
-            Column::Code3r => self.info.code3r,
+            Column::Code3r | Column::Readings => self.info.code3r,
+            Column::Near => 0,
         }
     }
 
     fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>> {
         let statement = match column {
             Column::Code => self.info.statements.code,
-            Column::Code3r => self.info.statements.code3r,
+            Column::Code3r | Column::Readings => self.info.statements.code3r,
+            Column::Near => return Ok(Vec::new()), // DIME shows no unfinished codes.
         };
         let mut model = self.model.borrow_mut();
         let mut found = model.db.query(sql(statement), &[code])?;

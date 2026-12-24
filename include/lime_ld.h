@@ -47,8 +47,10 @@ typedef struct LimeLdAnswer LimeLdAnswer; /* The rows of one request */
  * each row is 0. The rows are those whose code starts with the keys and is longer, and those whose code is a start of the keys
  * and is shorter (LIME uses at most the first 5 keys). Their order is the order for the user, as LIME has it: first the longer
  * codes, then "score DESC, basescore DESC, length(code) DESC, _id". Give at most the number of rows that the list can show, for
- * example 210. No row is correct too, for example if the setting for unfinished codes is off. */
-enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1, LIME_LD_CODES_NEAR = 2 };
+ * example 210. No row is correct too, for example if the setting for unfinished codes is off.
+ * LIME_LD_CODES_READINGS is a request of the keyboards HSU and ETEN26. The rows are the same as for LIME_LD_CODE3R, but all of them are one
+ * list in the order of the table, for example "score DESC, basescore DESC, _id", and not one list for each code. */
+enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1, LIME_LD_CODES_NEAR = 2, LIME_LD_CODES_READINGS = 3 };
 
 /* The answer of the callback. LIME_LD_READ_OK is also correct if there is no row. */
 enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
@@ -90,8 +92,12 @@ LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t coun
 
 /* The keyboard gives the table key for a typed key. SYMBOLS is for a table without digits, for example "array". A shifted
  * digit then stays the same. PLAIN has no map, only the letters become small. It is for each table whose keyboard has no shifted
- * keys for the keys of the table, for example 倉頡 and 自建, and for an external keyboard. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
-enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2, LIME_LD_KEYS_PLAIN = 3 };
+ * keys for the keys of the table, for example 倉頡 and 自建, and for an external keyboard.
+ * HSU (許氏) and ETEN26 (倚天 26 keys) are only for the table "phonetic". One key has two or three meanings there. The syllable tells which one is
+ * right, so the list has the characters of each possible syllable, and a phrase shows which one the user wants. `code` of a result has the
+ * reading. These keyboards have no 快拼 and no unfinished phrase. */
+enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2, LIME_LD_KEYS_PLAIN = 3,
+       LIME_LD_KEYS_HSU = 4, LIME_LD_KEYS_ETEN26 = 5 };
 
 /* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
  * version as the library. Version 0.8.0 has the field `database` in place of `model` and `learning`. */

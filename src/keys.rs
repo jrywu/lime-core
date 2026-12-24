@@ -1,7 +1,7 @@
 ﻿//! Typed keys and standard keys. A map changes each key to exactly one key, so a range of standard
 //! keys is also the range of the typed keys. This module has no state.
 
-/// The keyboard of the user. Hsu and ETEN26 are not here, because one key has two meanings there.
+/// The keyboard of the user.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Keyboard {
     /// The standard phonetic keyboard. Dayi and other tables that use the digit row have the same map.
@@ -13,6 +13,10 @@ pub enum Keyboard {
     Symbols,
     /// No key changes, only the letters become small. For the other tables, and for an external keyboard.
     Plain,
+    /// 許氏. One key has up to three meanings, see `meanings`.
+    Hsu,
+    /// The ETEN phonetic keyboard with 26 keys. One key has up to two meanings.
+    Eten26,
 }
 
 // The maps are the maps of LIME (LimeDB.java, SHIFTED_* and ETEN_KEY).
@@ -28,13 +32,31 @@ fn find(map: (&str, &str), key: char) -> Option<char> {
     map.1.chars().nth(place)
 }
 
-/// The key of the table for a typed key.
+// The typed key, and its meanings as standard keys. The first one is the meaning of a single key.
+const HSU: &str = "aho b1 cvg d26 eu, fz3 gek hci i9 j54r kd; lx/- ma0 nsp o. pq rb8 sn7 tw um vft wl xj y8 zy q` ,< .>";
+const ETEN26: &str = "a8 b1 cvg d27 eu fz6 gr5 hc- i9 jb3 kd4 lx/ ma0 nsp oi pq. qyo rk sn tw; um vef wh, xj yt zl ,< .>";
+
+impl Keyboard {
+    /// A key has more than one meaning, so only the whole syllable tells which one the user wants.
+    pub fn dual(self) -> bool {
+        matches!(self, Self::Hsu | Self::Eten26)
+    }
+
+    /// The standard keys that a small typed key can be
+    pub fn meanings(self, key: u16) -> Vec<u16> {
+        let map = if self == Self::Hsu { HSU } else { ETEN26 };
+        let found = map.split(' ').map(str::as_bytes).find(|entry| u16::from(entry[0]) == key);
+        found.map_or_else(|| vec![key], |entry| entry[1..].iter().copied().map(u16::from).collect())
+    }
+}
+
+/// The key of the table for a typed key. With two meanings, it is the typed key.
 pub fn standard(keyboard: Keyboard, key: char) -> char {
     let mapped = match keyboard {
         Keyboard::Standard => find(DIGITS, key).or_else(|| find(SYMBOLS, key)),
         Keyboard::Eten => find(ETEN, key.to_ascii_lowercase()),
         Keyboard::Symbols => find(SYMBOLS, key),
-        Keyboard::Plain => None,
+        Keyboard::Plain | Keyboard::Hsu | Keyboard::Eten26 => None,
     };
     mapped.unwrap_or(key).to_ascii_lowercase()
 }
@@ -56,7 +78,7 @@ mod tests {
         for (from, to) in [DIGITS, SYMBOLS, ETEN] {
             assert_eq!(from.chars().count(), to.chars().count());
         }
-        for keyboard in [Keyboard::Standard, Keyboard::Eten, Keyboard::Symbols, Keyboard::Plain] {
+        for keyboard in [Keyboard::Standard, Keyboard::Eten, Keyboard::Symbols, Keyboard::Plain, Keyboard::Hsu, Keyboard::Eten26] {
             for key in (' '..='~').chain(['字']) {
                 assert_eq!(remap(keyboard, &key.to_string()).len(), 1);
             }

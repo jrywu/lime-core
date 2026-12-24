@@ -94,6 +94,7 @@ impl Host for Caller {
             Column::Code => 0,
             Column::Code3r => 1,
             Column::Near => 2,
+            Column::Readings => 3,
         };
         let mut answer = Answer { count: codes.len(), rows: Vec::new(), bad: false };
         self.error = unsafe { (self.read)(self.context, column, views.as_ptr(), views.len(), &mut answer) };
@@ -231,7 +232,7 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         };
         unsafe { output.write(std::ptr::null_mut()) };
         let Some(read) = options.read else { return fail(Code::Argument, "read") };
-        let keyboard = keyboard(options.keyboard)?;
+        let keyboard = keyboard(options.keyboard, options.phonetic != 0)?;
         let phonetic = options.phonetic != 0;
         let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
         sqlite::version()?;
@@ -250,8 +251,8 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
             return fail(Code::Argument, "options");
         };
         unsafe { output.write(std::ptr::null_mut()) };
-        let keyboard = keyboard(options.keyboard)?;
         let name = options.table.text("table")?;
+        let keyboard = keyboard(options.keyboard, name == "phonetic")?;
         sqlite::version()?;
         let database = options.database.path()?;
         let database = text(&database)?;
@@ -263,12 +264,14 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
     })
 }
 
-fn keyboard(number: i32) -> Result<Keyboard> {
+fn keyboard(number: i32, phonetic: bool) -> Result<Keyboard> {
     Ok(match number {
         0 => Keyboard::Standard,
         1 => Keyboard::Eten,
         2 => Keyboard::Symbols,
         3 => Keyboard::Plain,
+        4 if phonetic => Keyboard::Hsu,
+        5 if phonetic => Keyboard::Eten26,
         _ => return fail(Code::Argument, "keyboard"),
     })
 }

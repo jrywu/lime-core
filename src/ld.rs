@@ -2,7 +2,7 @@
 //!
 //! A row of `ngram` has the score of the model in `basescore`, and the data of the user in `userscore` and `customorder`.
 //! The session only reads. All connections of the process to this file must be from the same copy of SQLite.
-use crate::codes::{self, Column, Phonetic, Plain, Row, Table, Word};
+use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word};
 use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
@@ -177,6 +177,11 @@ struct Cache {
     rows: HashMap<Word, Vec<(Row, bool)>>,
     /// The rows of `Column::Near`
     near: HashMap<Word, Vec<(Row, bool)>>,
+    /// The rows of `Column::Readings` for a list of codes
+    readings: HashMap<Vec<Word>, Vec<Row>>,
+    /// For a keyboard whose keys have two meanings: the readings, and the typed keys whose rows are here
+    known: codes::Known,
+    loaded: Word,
 }
 
 impl Cache {
@@ -185,8 +190,24 @@ impl Cache {
             self.near = HashMap::new();
         }
         if self.rows.len() > CODES {
-            self.rows = HashMap::new();
+            *self = Self { longest: self.longest, near: std::mem::take(&mut self.near), ..Self::default() };
         }
+    }
+
+    /// The rows of these codes as one list. Each code also gets its own rows.
+    fn load_readings(&mut self, host: &mut impl Host, codes: &[Word]) -> Result<()> {
+        if self.readings.contains_key(codes) {
+            return Ok(());
+        }
+        let mut own: Vec<Vec<_>> = codes.iter().map(|_| Vec::new()).collect();
+        let mut list = Vec::new();
+        for HostRow { asked, row, used } in host.read(Column::Readings, codes)?.into_iter().filter(|one| !one.row.word.is_empty()) {
+            own.get_mut(asked).ok_or(HOST)?.push((row.clone(), used));
+            list.push(row);
+        }
+        self.rows.extend(codes.iter().cloned().zip(own));
+        self.readings.insert(codes.to_vec(), list);
+        Ok(())
     }
 
     fn load_near(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<()> {
@@ -229,6 +250,14 @@ impl<H: Host> Table for Source<'_, H> {
     fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>> {
         self.cache.load(self.host, column, vec![code.to_vec()])?;
         Ok(self.cache.rows[code].iter().map(|(row, _)| row.clone()).collect())
+    }
+
+    fn readings(&mut self, codes: &[Word]) -> Result<Vec<Row>> {
+        if let [code] = codes {
+            return self.rows(Column::Code3r, code);
+        }
+        self.cache.load_readings(self.host, codes)?;
+        Ok(self.cache.readings[codes].clone())
     }
 }
 
@@ -277,7 +306,7 @@ pub struct Session {
 impl Session {
     pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
         Ok(Self {
-            files: Files::open(database, options.quick && options.phonetic)?,
+            files: Files::open(database, options.quick && options.phonetic && !options.keyboard.dual())?,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
             cache: Cache { longest, ..Cache::default() },
             options,
@@ -309,7 +338,8 @@ impl Session {
             self.cache = Cache { longest, ..Cache::default() };
             self.table = table;
         }
-        let keys = remap(self.options.keyboard, keys);
+        let keyboard = self.options.keyboard;
+        let keys = remap(keyboard, keys);
         let used = &keys[..keys.len().min(crate::continuous::LONGEST_INPUT)];
         let (column, longest) = if self.options.phonetic { (Column::Code3r, longest + 1) } else { (Column::Code, longest) };
         if !self.search.continues(used) {
@@ -318,7 +348,20 @@ impl Session {
             self.cache.limit();
         }
         // Ask the host before the read of `ngram` starts, so that a slow host does not stop a write there.
-        self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
+        if self.dual() {
+            let same = self.cache.loaded.iter().zip(used).take_while(|(a, b)| a == b).count();
+            self.cache.loaded.clear(); // An error leaves nothing here.
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard };
+            for end in same + 1..=used.len() {
+                for start in end.saturating_sub(codes.longest())..end {
+                    codes.piece(&used[start..end])?;
+                }
+                codes.direct(&used[..end])?;
+            }
+            self.cache.loaded = used.to_vec();
+        } else {
+            self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
+        }
         if !self.options.phonetic && used.len() == keys.len() {
             self.cache.load_near(host, used)?;
         }
@@ -329,8 +372,11 @@ impl Session {
 
     fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
         let version = [self.files.version[0], self.files.version[1], self.table];
+        let dual = self.dual();
         let source = Source { cache: &mut self.cache, host };
-        if column == Column::Code3r {
+        if dual {
+            self.search.update(&mut self.files, &mut Dual { table: source, keyboard: self.options.keyboard }, &version, keys)?;
+        } else if column == Column::Code3r {
             let mut codes = Phonetic(source);
             self.search.update(&mut self.files, &mut codes, &version, keys)?;
             self.search.complete(&mut self.files, &mut codes)?;
@@ -346,13 +392,32 @@ impl Session {
         // A tone that counts is no key of a short code.
         let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
         match code {
-            Some(code) if self.files.index.is_some() => self.with_quick(list, keys, &code),
-            _ => list.into_iter().map(|one| self.found(one, keys)).collect(),
+            Some(code) if self.files.index.is_some() => self.with_quick(host, list, keys, &code),
+            _ => list.into_iter().map(|one| self.found(host, one, keys)).collect(),
         }
     }
 
+    /// The keys are the typed ones, and not the keys of the table.
+    fn dual(&self) -> bool {
+        self.options.phonetic && self.options.keyboard.dual()
+    }
+
+    /// The keys of the table for a result
+    fn code(&mut self, host: &mut impl Host, one: &Candidate, part: &[u16]) -> Result<Word> {
+        let found = if self.dual() {
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard: self.options.keyboard };
+            let mut known = std::mem::take(&mut codes.table.cache.known);
+            let found = codes.code(&mut known, &one.text, part, &one.cuts);
+            codes.table.cache.known = known;
+            found?
+        } else {
+            None
+        };
+        Ok(found.unwrap_or_else(|| part.to_vec()))
+    }
+
     /// Add the phrases of 快拼 to the list of 連打.
-    fn with_quick(&mut self, list: Vec<Candidate>, keys: &[u16], code: &quick::Code) -> Result<Vec<Found>> {
+    fn with_quick(&mut self, host: &mut impl Host, list: Vec<Candidate>, keys: &[u16], code: &quick::Code) -> Result<Vec<Found>> {
         self.files.stop.check()?;
         let learned = self.files.learned(code.keys())?;
         let index = self.files.index.as_ref().unwrap();
@@ -371,7 +436,7 @@ impl Session {
         let mut found = Vec::with_capacity(list.len());
         for one in list {
             if one.kind != Kind::Quick {
-                found.push(self.found(one, keys)?);
+                found.push(self.found(host, one, keys)?);
                 continue;
             }
             // The index and the list of the learned phrases answer everything, so a long list needs no other query.
@@ -387,17 +452,17 @@ impl Session {
         Ok(found)
     }
 
-    fn found(&mut self, one: Candidate, keys: &[u16]) -> Result<Found> {
+    fn found(&mut self, host: &mut impl Host, one: Candidate, keys: &[u16]) -> Result<Found> {
         let row = self.files.row(&one.text)?;
         let (model, learned) = (row.base > -100.0, row.uses != 0 || row.order != 0);
-        let part = &keys[..one.keys];
-        let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
+        let part = self.code(host, &one, &keys[..one.keys])?;
+        let code = if self.options.phonetic { codes::bare(&part) } else { part.clone() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
         // Without tones, only the table gives an unfinished code.
         let begun = one.kind == Kind::Completed && !self.options.phonetic;
         let near = if begun { self.cache.near.get(keys) } else { None };
         let longer = near.into_iter().flatten().find(|(row, _)| row.word == one.text && row.code.len() > keys.len());
-        let full = longer.map_or_else(|| part.to_vec(), |(row, _)| row.code.clone());
+        let full = longer.map_or_else(|| part.clone(), |(row, _)| row.code.clone());
         let rows = rows.iter().chain(near.into_iter().flatten());
         let mut same = rows.filter(|(row, _)| row.word == one.text).peekable();
         let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed)
