@@ -35,7 +35,7 @@ An arrow means "uses". The diagram shows the most important arrows. It leaves ou
 ```mermaid
 flowchart TB
     subgraph every["Every build"]
-        han["han<br/>繁簡 table and conversion"]
+        han["han<br/>繁簡 table, words, and conversion"]
         emoji["emoji<br/>search for emoji"]
         ffi["ffi<br/>types of the C interface"]
     end
@@ -137,7 +137,7 @@ The [table in the README](../README.md#c-interface) lists each header with its f
 |---|---|---|---|
 | Windows | [model.h](../include/model.h), [selection.h](../include/selection.h), [session.h](../include/session.h), [dbserver.h](../include/dbserver.h) | C++, namespace `LimeStore`, UTF-16 | DIME |
 | LIME | [lime_files.h](../include/lime_files.h), [lime_phrases.h](../include/lime_phrases.h), [lime_ld.h](../include/lime_ld.h), [lime_learn.h](../include/lime_learn.h) | C99, UTF-8 | LIME |
-| Shared | [lime_text.h](../include/lime_text.h), [lime_emoji.h](../include/lime_emoji.h) | C99, UTF-8. `lime_han_convert_utf16` has UTF-16. | All |
+| Shared | [lime_text.h](../include/lime_text.h), [lime_emoji.h](../include/lime_emoji.h) | C99, UTF-8. `lime_han_convert_utf16` and `lime_han_convert_words_utf16` have UTF-16. | All |
 | Test | [lime_core.h](../include/lime_core.h) | C99, UTF-16 | Tests of the binding |
 
 ### 4.1 The header and the library must be equal
@@ -182,7 +182,7 @@ The functions in `model.h`, `selection.h`, and `session.h` return a number, a po
 | `Model`, `Graph` (DIME) | One thread at a time. The host makes sure of it. |
 | `LimeLd` | Each thread. One search at a time, others wait. Keys and picks never wait for a search. `lime_ld_cancel` and `lime_ld_table_changed` never wait. |
 | `LimeEmoji` | All threads at the same time |
-| `lime_han_convert` | All threads at the same time, also the thread of the user interface |
+| `lime_han_convert`, `lime_han_convert_words` | All threads at the same time, also the thread of the user interface |
 | Functions with a path | A worker thread, because they read and write files |
 | Close functions | No other call at the same time or later |
 
@@ -197,7 +197,7 @@ The functions in `model.h`, `selection.h`, and `session.h` return a number, a po
 | `learning.db` of LIME | The phrases of the user, in the same table `ngram` | **Only lime-core** |
 | `lime.db` of DIME | The common database: the model, the learning, and the tables | **Only lime-core**, one connection for each `Model` |
 | `emoji.bin` | The data for the emoji | [A script](../scripts/build_emoji_data.py). Read-only. |
-| Inside the library | The 繁簡 table. With `backup`, the lists for a merge. | [A script](../scripts/build_han_table.py) |
+| Inside the library | The 繁簡 table and words. With `backup`, the lists for a merge. | Scripts: [table](../scripts/build_han_table.py), [words](../scripts/build_han_words.py) |
 
 ```mermaid
 flowchart LR
@@ -315,7 +315,7 @@ No test runs on a phone. The hosts test the features in their own applications.
 1. Read the design document of the feature. Change it together with the code.
 2. Add a field only at the end of a struct. Add a new number only at the end of a list. Never change the meaning of an old number.
 3. Keep the header as the exact rule. A host developer reads only the header.
-4. Make generated files with their script, never by hand: `src/han/table.rs`, `src/emoji/emoji.bin`, `txt/artificial_model.sqlite`.
+4. Make generated files with their script, never by hand: `src/han/table.rs`, `src/han/words.bin`, `src/emoji/emoji.bin`, `txt/artificial_model.sqlite`.
 5. Data from another project needs its license text in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 6. A new version gets a tag. The hosts pin the tag, or a commit.
 
@@ -336,7 +336,7 @@ State on 2026-12-24. The words are:
 | Backup, restore, merge, new model rows | Released (`v0.4.0`) | [README](../README.md#backup-and-restore) |
 | Blocked phrases in 智慧選字 and in a merge | Released (`v0.6.0`) | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) |
 | 快拼 for the table `phonetic` | Released (`v0.5.0`). LIME keeps it off until there are measurements on a phone. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
-| 繁簡 conversion, scores for an import | Released (`v0.6.0`) | [DESIGN_HAN.md](DESIGN_HAN.md) |
+| 繁簡 conversion, scores for an import | Released (`v0.6.0`). The conversion with words is finished, for version 0.7.0. | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji search | Released (`v0.6.0`) | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
 | Use of emoji in the store of DIME | Designed | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#7-emoji-in-dime) |
 | Key filter for all searches, with 許氏 and 倚天 26 | Designed | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |

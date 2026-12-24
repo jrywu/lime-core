@@ -488,7 +488,7 @@ LIME measured the same maximum for one to three keys.
 | No input | Picked English words, as on Android today |
 | Error | Send the original text |
 | Order | 繁簡 first, then full-width characters. Full-width stays in the hosts, because it is small and depends on the keyboard mode. |
-| Conversion of words | Later. The function already permits another length, so the hosts need no change then. |
+| Conversion of words | `lime_han_convert_words` and `lime_han_convert_words_utf16`, for version 0.7.0. The parameters are the same, so a host changes only the name. [DESIGN_HAN.md](DESIGN_HAN.md#33-words) describes it. |
 
 ## 5. The score of a character for an import
 
