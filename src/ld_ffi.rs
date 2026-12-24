@@ -51,6 +51,7 @@ pub struct Options {
     longest_code3r: i32,
     read: Option<Read>,
     context: *mut c_void,
+    quick: i32,
 }
 
 #[repr(C)]
@@ -95,6 +96,7 @@ pub struct Ld {
     /// The number of the last change in the upper half, and the longest code in the lower half
     table: AtomicU64,
     phonetic: bool,
+    quick: i32,
     /// The path of the model, for the learning of known phrases
     pub(crate) model: String,
     stop: Stop,
@@ -196,20 +198,45 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         let model = options.model.path()?;
         let learning = if options.learning.is_empty() { None } else { Some(options.learning.path()?) };
         let learning = learning.as_deref().map(text).transpose()?;
-        let session = Session::open(text(&model)?, learning, Settings { phonetic, keyboard, build: options.build != 0 }, longest as usize);
+        let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
+        let session = Session::open(text(&model)?, learning, settings, longest as usize);
         // SQLite has the general error 1 for a file without the table.
         let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
         let generation = session.generation()?;
+        let quick = match (settings.phonetic && settings.quick, session.quick()) {
+            (false, _) => QUICK_OFF,
+            (_, true) => QUICK_READY,
+            _ => QUICK_NO_INDEX,
+        };
         let ld = Ld {
             owner: Mutex::new(None),
             table: AtomicU64::new(longest),
             phonetic,
+            quick,
             model: text(&model)?.to_string(),
             stop: Stop::default(),
             typing: Mutex::new(Typing::new(phonetic, generation)),
             inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),
         };
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
+        Ok(())
+    })
+}
+
+/// The states of 快拼
+const QUICK_OFF: i32 = 0;
+const QUICK_READY: i32 = 1;
+const QUICK_NO_INDEX: i32 = 2;
+
+/// The state stays the same for the whole session, so this function never waits.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_ld_quick(ld: *const Ld, state: *mut i32) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        if state.is_null() {
+            return fail(Code::Argument, "state");
+        }
+        unsafe { state.write(ld.quick) };
         Ok(())
     })
 }
@@ -353,8 +380,8 @@ unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, contex
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edit {
     action: u64,
-    keys: i32,
-    rest: i32,
+    pub(crate) keys: i32,
+    pub(crate) rest: i32,
 }
 
 #[unsafe(no_mangle)]
@@ -386,7 +413,7 @@ unsafe extern "C" fn lime_ld_cancel(ld: *const Ld) -> FileResult {
 
 /// This function never waits. It can run at the same time as a search, also in the callback.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_ld_table_changed(ld: *const Ld, longest_code: i32, longest_code3r: i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_ld_table_changed(ld: *const Ld, longest_code: i32, longest_code3r: i32) -> FileResult {
     run(|| {
         let ld = unsafe { session(ld) }?;
         let longest = longest(ld.phonetic, longest_code, longest_code3r)?;

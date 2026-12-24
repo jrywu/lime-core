@@ -1,11 +1,13 @@
 # Purpose: make a small artificial language model for tests, for example the tests of LIME on GitHub.
 #   All words, counts, and pairs are in this file, and the counts are invented. No row comes from the model of DIME.
 #   The model is too small for real input.
-# Use: python scripts/build_artificial_model.py [<output>] [--ngram-data <number>]
+# Use: python scripts/build_artificial_model.py [<output>] [--ngram-data <number>] [--quick]
 #   <output>      The default is txt/artificial_model.sqlite. The script replaces this file.
+#   --quick       Add the index of 快拼. The default output is then txt/artificial_model_quick.sqlite.
 #   --ngram-data  The version of the rows in `metadata`. The default is 1.
 # The file has the form of the supplied model: the tables ngram and metadata, and user_version 3.
-# scripts/build_common_seed.py accepts it as --model. Run the script again after a change in this file.
+# scripts/build_common_seed.py accepts it as --model, but not with the index. Run the script again with and without --quick after
+# a change in this file.
 import argparse
 import os
 import sqlite3
@@ -14,7 +16,10 @@ from collections import Counter
 from math import log10
 from pathlib import Path
 
+import build_quick_index as quick
+
 OUTPUT = Path(__file__).resolve().parent.parent / 'txt' / 'artificial_model.sqlite'
+QUICK_OUTPUT = OUTPUT.with_name('artificial_model_quick.sqlite')
 
 # A word, the keys of its characters on the standard phonetic keyboard, and an invented count
 WORDS = [
@@ -65,7 +70,12 @@ def rows():
     return [(context, word, round(score, 6)) for (context, word), score in sorted(result.items())]
 
 
-def build(output, ngram_data=1):
+def character_codes():
+    """The keys of each character, also of the characters that are only in phrases"""
+    return [(code, character) for word, keys, _ in WORDS for character, code in zip(word, keys.split())]
+
+
+def build(output, ngram_data=1, with_index=False):
     if ngram_data < 1:
         raise ValueError('the version of the model rows is not above 0')
     new = output.with_name(output.name + '.tmp')
@@ -77,6 +87,8 @@ def build(output, ngram_data=1):
         db.execute('CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)')
         db.executemany('INSERT INTO ngram(context,word,basescore) VALUES(?,?,?)', rows())
         db.executemany('INSERT INTO metadata VALUES(?,?)', [('model', '3'), ('ngram_data', str(ngram_data))])
+        if with_index:
+            quick.add(db, quick.first_keys(character_codes()))
         db.execute('PRAGMA user_version=3')
         db.execute('VACUUM INTO ?', (str(new),))
         os.replace(new, output)
@@ -87,12 +99,14 @@ def build(output, ngram_data=1):
 
 def main():
     parser = argparse.ArgumentParser(description='Make a small artificial model for tests.')
-    parser.add_argument('output', type=Path, nargs='?', default=OUTPUT)
+    parser.add_argument('output', type=Path, nargs='?')
+    parser.add_argument('--quick', action='store_true')
     parser.add_argument('--ngram-data', type=int, default=1)
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
-    build(args.output, args.ngram_data)
-    print(f'{args.output.name}: {len(rows())} rows, {args.output.stat().st_size:,} bytes')
+    output = args.output or (QUICK_OUTPUT if args.quick else OUTPUT)
+    build(output, args.ngram_data, args.quick)
+    print(f'{output.name}: {len(rows())} rows, {output.stat().st_size:,} bytes')
 
 
 if __name__ == '__main__':

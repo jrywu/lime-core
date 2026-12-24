@@ -20,6 +20,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
 | [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
+| [scripts/build_quick_index.py](scripts/build_quick_index.py), [txt/artificial_model_quick.sqlite](txt/artificial_model_quick.sqlite) | The script that adds the index of 快拼 to a copy of the model, for LIME only, and the artificial model with this index |
 | [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
 | [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The C interface with file paths for LIME, and its progress and cancellation (feature `backup`) |
 | [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds, and their C interface for LIME |
@@ -28,7 +29,7 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
 | [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
 | [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`) |
-| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [src/typing.rs](src/typing.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search for LIME: the model, the learning file, and the table rows of the host, the typing session, and the C interface (features `backup` and `continuous`) |
+| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [src/typing.rs](src/typing.rs), [src/quick.rs](src/quick.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search and 快拼 for LIME: the model, the learning file, and the table rows of the host, the typing session, and the C interface (features `backup` and `continuous`) |
 | [src/learn.rs](src/learn.rs), [src/learn_ffi.rs](src/learn_ffi.rs), [include/lime_learn.h](include/lime_learn.h) | The learning for LIME, the exchange between the two learning files of iOS, and the C interface (features `backup` and `continuous`) |
 | [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
@@ -57,7 +58,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
 | [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_learning_settle`, `lime_learning_update`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
-| [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
+| [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_quick`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
@@ -206,10 +207,11 @@ $env:LIME_TEST_SEED = '<path>'
 cargo test --release --features backup safety_with_the_supplied_database -- --ignored --nocapture
 ```
 
-[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. LIME can use this file for tests on GitHub. After a change in the script, make the file again:
+[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. LIME can use this file for tests on GitHub. [txt/artificial_model_quick.sqlite](txt/artificial_model_quick.sqlite) has the same rows and the index of 快拼. After a change in the script, make the files again:
 
 ```powershell
 python scripts\build_artificial_model.py
+python scripts\build_artificial_model.py --quick
 python tests\test_artificial_model.py
 ```
 

@@ -13,8 +13,10 @@ Use:
 --missing   phrases that the model does not have, one in each line. A tab ends the phrase. The first line is the title.
 --texts     texts with word borders for `characters`, instead of a list of frequent characters, for example the parts dev and test of UD Chinese-GSD. The model must
             not contain them.
---part      cases, missing, characters, time, or show. Without it, the script runs all but the last one. `show` prints the results for the
-            inputs in the environment variable LIME_LD_KEYS, with a comma between two inputs.
+--part      cases, missing, characters, time, short, or show. Without it, the script runs all but the last one. `short` has the places of
+            phrases for their short code (快拼). `show` prints the results for the inputs in the environment variable
+            LIME_LD_KEYS, with a comma between two inputs.
+With LIME_LD_QUICK=1 in the environment, the sessions use 快拼. The model must then have the index of scripts/build_quick_index.py.
 """
 import argparse
 import os
@@ -102,11 +104,39 @@ def first_characters(texts, model, characters):
     return found
 
 
+def short_codes(texts, model, table):
+    """The short codes of phrases with their number: the rows of the table with two keys, and the words of the texts.
+
+    The code of a word of a text comes from the one reading that the model has for it.
+    """
+    database = sqlite3.connect(model)
+    readings = {}
+    for context, word in database.execute("SELECT context,word FROM ngram WHERE context LIKE '@%' AND length(word)>1"):
+        parts = context[1:].split(' ')
+        if len(parts) == len(word) and all(parts):
+            readings.setdefault(word, set()).add(''.join(part[0] for part in parts))
+    database.close()
+    found = {}
+    database = sqlite3.connect(table)
+    for word, code in database.execute('SELECT DISTINCT word,code3r FROM phonetic WHERE length(word)=2 AND length(code3r)=2'):
+        found['rows with two keys', code, word] = 1
+    database.close()
+    for path in texts:
+        for row in path.read_text(encoding='utf-8').splitlines():
+            parts = row.split('\t')
+            if parts[0].isdigit() and 2 <= len(parts[1]) <= 8 and len(readings.get(parts[1], ())) == 1:
+                word, code = parts[1], *readings[parts[1]]
+                size = len(word) if len(word) < 5 else '5 to 8'
+                key = f'words of texts, {size} characters', code, word
+                found[key] = found.get(key, 0) + 1
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ('model', 'tables', 'examples', 'missing'):
         parser.add_argument('--' + name, type=Path, required=True)
-    parser.add_argument('--part', choices=['cases', 'missing', 'characters', 'time', 'show'])
+    parser.add_argument('--part', choices=['cases', 'missing', 'characters', 'time', 'short', 'show'])
     parser.add_argument('--texts', type=Path, nargs='*', default=[])
     options = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='lime-ld-'))
@@ -153,7 +183,11 @@ def main():
                 code = [characters[one][0], characters[two][0]]
                 for form, make in [('no tones', lambda c: ''.join(map(bare, c))), ('all tones', toned)]:
                     output.write(f'{form}, {group}\t{one}\t{make(code)}\t{count}\n')
-        parts = [options.part] if options.part else ['cases', 'missing', 'characters', 'time']
+        with open(folder / 'short_keys.tsv', 'w', encoding='utf-8', newline='\n') as output:
+            found = short_codes(options.texts, folder / 'model.db', folder / 'phoneticcomplete.db')
+            for (group, code, word), count in sorted(found.items(), key=lambda one: (one[0][1], one[0])):
+                output.write(f'{group}\t{word}\t{code}\t{count}\n')
+        parts = [options.part] if options.part else ['cases', 'missing', 'characters', 'time', 'short']
         environment = dict(os.environ, LIME_LD_EXAMPLES=str(folder))
         for part in parts:
             command = ['cargo', 'test', '--release', '--locked', '--features', 'backup,continuous', '--',

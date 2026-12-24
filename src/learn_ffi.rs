@@ -140,4 +140,4 @@ unsafe extern "C" fn lime_learning_restored(copy: Utf8, live: Utf8) -> FileResul
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

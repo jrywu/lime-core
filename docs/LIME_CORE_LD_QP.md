@@ -1309,7 +1309,7 @@ Necessary tests: profiles with the versions 1, 2, 3, and 105, each with learning
 
 ## 15. The parts for LIME: session, learning, and 快拼
 
-Section 7 has the first proposal. This section replaces it for LIME. Parts 1 and 2 are built. Part 3 is a design.
+Section 7 has the first proposal. This section replaces it for LIME. All three parts are built.
 
 ### 15.1 Part 1: the typing session
 
@@ -1479,9 +1479,9 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 
 ### 15.5 Part 3: 快拼 for the phonetic table
 
-Part 3 waits for its start.
+`src/quick.rs` has the rules, and [lime_ld.h](../include/lime_ld.h) describes the option `quick` and the function `lime_ld_quick`.
 
-**Rule.** Each key is the first key of one character. The input has two to eight keys. The results that take all keys come before the results that take only the first key. The order of the results for all keys is:
+**Rule.** Each key is the first key of one character. The input has two to eight keys. The results that take all keys come before the results that take fewer keys. The next section has the exception. The order of the results for all keys is:
 
 1. The first character of this code.
 2. At most three learned phrases, in the order of their score.
@@ -1493,28 +1493,40 @@ Part 3 waits for its start.
 - A blocked phrase is in no group, also if the table has it.
 - For `wf`, 天氣 is first. The table `phoneticcomplete` alone would give 特區 first.
 - If the keys also have results of 連打, for example `5j`, these results come before number 4.
+- A Space without an effect does not change the list. A Space that is the first tone ends 快拼, for example `5j` and Space.
+
+**Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, 100 phrases would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
+
+- The exception applies if the first syllable has two or more keys, or if all keys are complete codes and a result takes fewer keys. Examples are `suc`, `5u`, and `sucl`.
+- The first ten results then stay in the places that they have without 快拼. The rows of the table with the short code have places there too. The best phrases of 快拼 take these places.
+- If only the first key is a complete code, for example in `5c`, its best character comes after the first three phrases. This is the rule of LIME for 連打.
 
 **Data.** The table that DIME and LIME share has only characters. So the file of the model also has an index: for each short code, the phrases in the order of their score, and for each character, its first keys. The phone builds nothing.
 
 - The index and the model are one file, so a wrong pair is not possible.
 - The rows of one code are next to each other in the file. One search then reads only a few pages.
-- The index takes about 4.4 MB on disk (section 5.8).
+- `scripts/build_quick_index.py` makes the file. Its inputs are the model and the table `phonetic` of LIME. The table gives the first keys of the characters.
+- The table `quick` has one row for each code, with all its phrases in the order of the model. The table `quick_keys` has the first keys of each character. The key `quick` in `metadata` has the version of this form.
+- With the model `36a4ebf5`, the index has 46,502 codes, 258,496 pairs, and 27,527 characters. The file grows from 19,255,296 to 21,274,624 bytes (2.0 MB). Section 5.8 estimated 4.4 MB with one row for each pair.
+- A character can have several first keys. The index then has each combination, 64 at most. If the model has a reading of the phrase, and the reading has another code, the score of the phrase is 0.5 lower for this code. So 大氣 (ㄉㄞˋ or ㄉㄚˋ) stays behind the usual phrases of another code.
+- A model without the index works. `lime_ld_quick` then gives `LIME_LD_QUICK_NO_INDEX`, and the list is the same as without 快拼. LIME can use its own search for 快拼 in this case.
+- DIME does not get the index. `scripts/build_common_seed.py` refuses a model with it.
 - On iOS, the model has a cache of 512 KB and no memory map.
 - The learned phrases use the first keys of their characters, so a new phrase is available at once.
 - Hsu and ETEN26 have no 快拼 in lime-core at first. LIME keeps its present search for them.
 
-**Measurement of the short codes with two characters.** `phoneticcomplete` has 22,714 different rows of this kind for 811 codes, so one code has 28 phrases on average. The model `36a4ebf5` finds 22,081 of them (97.2%). The place is the place among the phrases of the model, without the results before them.
+**Measurement of the short codes with two characters.** `phoneticcomplete` has 22,714 different rows of this kind for 811 codes, so one code has 28 phrases on average. The model `36a4ebf5` finds 22,081 of them (97.2%). The place is the place among the phrases of the model, without the results before them. The second column has the plain scores, and the third one has the lower score for another reading. The index uses the third one.
 
-| Place | Rows | Share of all rows |
-|---|---:|---:|
-| 1 | 671 | 3.0% |
-| 1 to 3 | 1,793 | 7.9% |
-| 1 to 5 | 2,830 | 12.5% |
-| 1 to 10 | 5,052 | 22.2% |
-| 1 to 20 | 8,608 | 37.9% |
-| 1 to 50 | 14,812 | 65.2% |
-| 1 to 100 | 18,816 | 82.8% |
-| Not found | 633 | 2.8% |
+| Place | Rows, plain score | Rows, index | Share, index |
+|---|---:|---:|---:|
+| 1 | 671 | 715 | 3.1% |
+| 1 to 3 | 1,793 | 1,939 | 8.5% |
+| 1 to 5 | 2,830 | 3,026 | 13.3% |
+| 1 to 10 | 5,052 | 5,343 | 23.5% |
+| 1 to 20 | 8,608 | 8,901 | 39.2% |
+| 1 to 50 | 14,812 | 14,919 | 65.7% |
+| 1 to 100 | 18,816 | 18,815 | 82.8% |
+| Not found | 633 | 631 | 2.8% |
 
 - The low share in the first places comes from the code. With 811 codes, at most 811 rows can be first, and at most 4,055 can be in the first five.
 - 天氣 is first for `wf`. 提前 and 提起 follow.

@@ -106,11 +106,21 @@ impl Desk {
             longest_code3r: 3,
             read: Some(read),
             context: (self as *mut Self).cast(),
+            quick: 0,
         }
     }
 
     pub fn open(&mut self, model: &str, learning: &str, phonetic: bool) -> Handle {
         open_session(&self.options(model, learning, phonetic)).unwrap()
+    }
+}
+
+impl Options {
+    pub fn set_quick(&mut self) {
+        self.quick = 1;
+    }
+    pub fn set_keyboard(&mut self, keyboard: i32) {
+        self.keyboard = keyboard;
     }
 }
 
