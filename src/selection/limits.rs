@@ -128,7 +128,7 @@ fn convert_a_file() {
 
 /// How often one correction of the user is enough. The user selects the first wrong word of a 注音 line and sends the text.
 /// Then the same keys must give the selected characters. LEARN_CASE has the paths of a copy of the model, the table, the keys,
-/// and the correct lines, with `|` between them.
+/// and the correct lines, with `|` between them. LEARN_TIMES is the number of corrections, 1 without it.
 #[test]
 #[ignore = "needs a model and the files of the comparison"]
 fn one_correction_is_enough() {
@@ -136,6 +136,7 @@ fn one_correction_is_enough() {
     let [file, table, keys, truth] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
     let table = std::fs::read_to_string(table).unwrap();
     let table = read_table(&table, false);
+    let times = std::env::var("LEARN_TIMES").map_or(1, |n| n.parse().unwrap());
     let mark = wide(COMMA);
     let mut model = Model::open(file, "", false, false).unwrap();
     let mut counts: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
@@ -171,19 +172,29 @@ fn one_correction_is_enough() {
         let words = corrections(&units, true);
         let pairs = context_choices(&units, true, Some(&graph));
         let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
-        model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+        for _ in 0..times {
+            model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+        }
         for unit in &mut units {
             (unit.locked, unit.span) = (false, 0);
         }
         let convert = |model: &mut Model| {
             let mut graph = Graph::default();
             graph.build(model, &[], &units, true).unwrap();
-            graph.choices().iter().filter(|c| (start..end).contains(&c.position)).all(|c| units[c.position].words[c.selected as usize] == truth[c.position])
+            let mut found = graph.choices();
+            found.sort_by_key(|c| c.position);
+            found.iter().take(truth.len()).map(|c| units[c.position].words[c.selected as usize].to_vec()).collect::<Vec<_>>()
         };
         let place = if start == 0 { "start" } else if end == truth.len() { "end" } else { "middle" };
         let count = counts.entry(place).or_default();
         count[0] += 1;
-        count[1] += usize::from(convert(&mut model));
+        let text = convert(&mut model);
+        if text[start..end] == truth[start..end] {
+            count[1] += 1;
+        } else {
+            let show = |words: &[Word]| String::from_utf16(&words.concat()).unwrap();
+            println!("not enough: {} after the correction of {}: {}", show(&truth), show(&truth[start..end]), show(&text));
+        }
         for (context, word) in rows {
             model.db.query(c"UPDATE ngram SET userscore=0 WHERE context=? AND word=?", &[context, word]).unwrap().finish().unwrap();
         }

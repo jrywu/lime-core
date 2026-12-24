@@ -186,6 +186,9 @@ impl Dictionary for Model {
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         Model::scan(self, context, head)
     }
+    fn supplied(&mut self, context: &[u16], word: &[u16]) -> Result<f64> {
+        Model::lookup(self, context, word).map(|e| e.base)
+    }
 }
 
 /// The two-key code `k1 k2` with the choices 甲乙 and 丙丁. 甲丙 is the best guess, 乙丙 is a rare phrase.
