@@ -150,13 +150,15 @@ fn read_table(text: &str, two_key: bool) -> Table<'_> {
 /// and compares the result. LIMITS_CASE has the paths of the model, the table, the keys and the output, and the method
 /// `phonetic`, `two-key` or `other`, with `|` between them. A comma follows each line, as in the comparison. The key `，` is
 /// a mark in a line. The method `phonetic-dime` uses the steps of DIME: a mark has no calculation, and the next graph skips
-/// the text up to the mark.
+/// the text up to the mark. With `-unknown` at the end of the method, the caller does not know if a sentence starts at the
+/// first key, as DIME before it gives this value.
 #[test]
 #[ignore = "needs a model and the files of the comparison"]
 fn convert_a_file() {
     let case = std::env::var("LIMITS_CASE").unwrap();
     let [file, table, keys, output, method] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
     let table = std::fs::read_to_string(table).unwrap();
+    let (method, sentence) = method.strip_suffix("-unknown").map_or((method, true), |method| (method, false));
     let table = read_table(&table, method == "two-key");
     let mark = wide(COMMA);
     let mut model = Model::open(file, "", true, false).unwrap();
@@ -178,10 +180,10 @@ fn convert_a_file() {
         if method != "other" {
             units.push(Unit { words: vec![&mark], value: &mark, punctuation: true, two_key: method == "two-key", ..Default::default() });
         }
-        let mut graph = Graph { sentence: true, ..Graph::default() };
+        let mut graph = Graph { sentence, ..Graph::default() };
         for end in 1..=units.len() {
             if steps && units[end - 1].punctuation {
-                graph = Graph { sentence: true, skipped: end, ..Graph::default() };
+                graph = Graph { sentence, skipped: end, ..Graph::default() };
                 continue;
             }
             let start = std::time::Instant::now();
