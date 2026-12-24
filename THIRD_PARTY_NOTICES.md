@@ -64,6 +64,8 @@ Changes: the file has a part of a hash and the base score of each pair, and no t
 
 The data was changed. [scripts/build_han_table.py](scripts/build_han_table.py) takes one character for each character. It leaves out some rows. [src/han/corrections.txt](src/han/corrections.txt) changes 87 rows and gives the reasons.
 
+[src/han/words.bin](src/han/words.bin) is made from five files of the same version: `STPhrases.txt`, `TSPhrases.txt`, `TWVariants.txt`, `TWVariantsPhrases.txt`, and `TWVariantsRevPhrases.txt`. Each build of lime-core contains it. The data was changed. [scripts/build_han_words.py](scripts/build_han_words.py) changes forms of characters, adds words from [src/han/words.txt](src/han/words.txt), and keeps only the necessary rows.
+
 A product that contains lime-core must show this notice and the license text below.
 
 ```text

@@ -213,7 +213,7 @@ The field `build` of `LimeLdOptions` is this setting.
 
 **The mark -2 outside 連打**
 
-| | `v0.4.0` and `v0.5.0` | `v0.6.0` |
+| | `v0.4.0` and `v0.5.0` | `v0.6.0` and later |
 |---|---|---|
 | 智慧選字 | The graph handles the row as an added phrase | The graph and the menu do not offer the phrase, for all keys. The user can still get the same characters one by one. |
 | Merge between LIME and DIME | The mark stays out, with the reason `unknown-mark` | The mark goes in both directions |
@@ -223,7 +223,7 @@ The field `build` of `LimeLdOptions` is this setting.
 - A decision after a time in the future gets the next second after it. Thus a backup from a computer with a wrong clock wins one time at most.
 - On the iPhone, both files have the times. A change of the keyboard goes to the app with its own time, and a new file of the app gets the times of the keyboard. After a reset, the times go away in both files. In `v0.6.0` and `v0.6.1`, only the app had times, and a change got the time of the transfer.
 - DIME has no function that writes the mark -2. It can get the mark only with a merge.
-- An earlier version still leaves the mark out of a merge. It can open and write a file with `phrase_time`, but it writes no times.
+- `v0.4.0` and `v0.5.0` still leave the mark out of a merge. They can open and write a file with `phrase_time`, but they write no times.
 
 ## 7. 二碼模式
 

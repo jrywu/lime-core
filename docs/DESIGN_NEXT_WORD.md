@@ -8,7 +8,7 @@ The user commits 中華, and the list offers 民國. Today, LIME has a table for
 
 | Part | State |
 |---|---|
-| The list for LIME (`lime_next.h`) | Built, for a version after 0.6.1 |
+| The list for LIME (`lime_next.h`) | Released in `v0.7.0` |
 | The list for DIME (`lime_model_next` in `model.h`) | The same |
 | Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
 | Removal of the supplied rows of `related` from LIME | Open decision of the owner |
@@ -137,6 +137,8 @@ Each result has:
 | 電信 | 2 | Next word | A pair: 中華 and 電信 |
 
 DIME writes this with `lime_model_learn`. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
+
+**With the 繁簡 conversion.** The model has 繁體 words. So the host gives the original text, before the conversion for the application. It learns the original text of a pick, and it converts only the output ([DESIGN_HAN.md](DESIGN_HAN.md)). If the application gives back a 簡體 text before the cursor, the host uses its own last commits.
 
 **Steps for LIME**
 

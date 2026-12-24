@@ -1,7 +1,8 @@
 ﻿//! The 繁簡 conversion of a text for the application, and its C interface. `lime_text.h` describes it. The part `scores`
 //! reads the model of the host, and `lime_files.h` describes it.
 //!
-//! The table is a part of the library. The functions of this file have no state, so each thread can call them at any time.
+//! The table and the words are a part of the library. The functions of this file have no state, so each thread can call
+//! them at any time.
 //!
 //! Safety: the host keeps the text and the buffer alive until the call returns, and they do not overlap.
 use crate::ffi::{ARGUMENT, FileResult, INTERNAL, Utf8};
@@ -12,8 +13,11 @@ use table::{TO_SIMPLIFIED, TO_TRADITIONAL};
 mod scores;
 #[rustfmt::skip]
 mod table;
+mod words;
 
 type Pairs = [(char, char)];
+/// One character of the table, or the words too
+type Convert = fn(i32, &[char]) -> Option<Vec<char>>;
 
 /// The numbers are a part of the C interface.
 fn pairs(direction: i32) -> Option<&'static Pairs> {
@@ -30,23 +34,43 @@ fn convert(pairs: &Pairs, character: char) -> char {
     pairs.binary_search_by_key(&character, |pair| pair.0).map_or(character, |place| pairs[place].1)
 }
 
-fn convert_utf8(pairs: &Pairs, text: &[u8]) -> Option<Vec<u8>> {
-    let text = std::str::from_utf8(text).ok()?;
-    Some(text.chars().map(|ch| convert(pairs, ch)).collect::<String>().into_bytes())
+fn characters(direction: i32, text: &[char]) -> Option<Vec<char>> {
+    let pairs = pairs(direction)?;
+    Some(text.iter().map(|&character| convert(pairs, character)).collect())
 }
 
-fn convert_utf16(pairs: &Pairs, text: &[u16]) -> Option<Vec<u16>> {
-    let characters = char::decode_utf16(text.iter().copied());
-    let text: String = characters.map(|ch| ch.map(|ch| convert(pairs, ch))).collect::<Result<_, _>>().ok()?;
-    Some(text.encode_utf16().collect())
+/// The two encodings of the interface
+trait Unit: Copy {
+    fn read(text: &[Self]) -> Option<Vec<char>>;
+    fn write(text: Vec<char>) -> Vec<Self>;
+}
+
+impl Unit for u8 {
+    fn read(text: &[u8]) -> Option<Vec<char>> {
+        Some(std::str::from_utf8(text).ok()?.chars().collect())
+    }
+
+    fn write(text: Vec<char>) -> Vec<u8> {
+        text.into_iter().collect::<String>().into_bytes()
+    }
+}
+
+impl Unit for u16 {
+    fn read(text: &[u16]) -> Option<Vec<char>> {
+        char::decode_utf16(text.iter().copied()).collect::<Result<_, _>>().ok()
+    }
+
+    fn write(text: Vec<char>) -> Vec<u16> {
+        text.into_iter().collect::<String>().encode_utf16().collect()
+    }
 }
 
 /// Convert the complete text first. Then write all of it, or only its size.
-unsafe fn run<T: Copy>(
+unsafe fn run<T: Unit>(
     direction: i32,
     text: *const T,
     length: usize,
-    convert: fn(&Pairs, &[T]) -> Option<Vec<T>>,
+    convert: Convert,
     buffer: *mut T,
     size: usize,
     needed: *mut usize,
@@ -65,7 +89,7 @@ unsafe fn run<T: Copy>(
             _ if text.is_null() || length > isize::MAX as usize / size_of::<T>() => return None,
             _ => unsafe { std::slice::from_raw_parts(text, length) },
         };
-        convert(pairs(direction)?, text)
+        Some(T::write(convert(direction, &T::read(text)?)?))
     });
     match catch_unwind(work) {
         Ok(Some(output)) => {
@@ -87,14 +111,28 @@ unsafe fn run<T: Copy>(
 pub(crate) unsafe extern "C" fn lime_han_convert(
     direction: i32, text: Utf8, buffer: *mut u8, size: usize, needed: *mut usize,
 ) -> FileResult {
-    unsafe { run(direction, text.data, text.size, convert_utf8, buffer, size, needed) }
+    unsafe { run(direction, text.data, text.size, characters, buffer, size, needed) }
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_han_convert_utf16(
     direction: i32, text: *const u16, length: usize, buffer: *mut u16, size: usize, needed: *mut usize,
 ) -> FileResult {
-    unsafe { run(direction, text, length, convert_utf16, buffer, size, needed) }
+    unsafe { run(direction, text, length, characters, buffer, size, needed) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_han_convert_words(
+    direction: i32, text: Utf8, buffer: *mut u8, size: usize, needed: *mut usize,
+) -> FileResult {
+    unsafe { run(direction, text.data, text.size, words::convert, buffer, size, needed) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_han_convert_words_utf16(
+    direction: i32, text: *const u16, length: usize, buffer: *mut u16, size: usize, needed: *mut usize,
+) -> FileResult {
+    unsafe { run(direction, text, length, words::convert, buffer, size, needed) }
 }
 
 #[cfg(test)]
