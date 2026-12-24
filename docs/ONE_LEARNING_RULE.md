@@ -34,6 +34,12 @@ Only `score` moves. `basescore` is supplied and never becomes a count. The move 
 
 **6. Pairs of two words.** The pair has one row in `ngram`: the first word is the context. An unknown pair gets +1 at each commit, and a pair that the model has gets +1 only for a decision. There is no second place and no waiting entry. After more than 20 uses, as today, a pair of at most four characters also gets the row of a phrase with one use, one time.
 
+The count at each commit stores words that the user only typed. So these conditions apply:
+
+- **DIME:** this part belongs to the switch for pairs. The switch is off in DIME until the owner decides. DIME 2.0 does not store such pairs. If the switch comes to DIME, the README must say what DIME stores: two words that the user typed one after the other, and how often.
+- **Content:** both words have only Chinese characters. A pair with a digit, Latin text or a sign is never stored. A mark, a new line or a change of the field ends the pair. Private fields store nothing.
+- **Limit:** at most 5,000 pairs that are not in the model. The number is a proposal. If there are more, the pairs with the smallest count leave first. Rows with keys and pairs that the user marked are not in this limit. A merge applies the limit at its end.
+
 智慧選字 must not take such a pair for a correction. Today it gives each used pair the strong score -0.1. Rows with keys (`@keys:word`) stay strong, because only a correction writes them. A pair without keys gets a bonus on its usual score instead **M**. This also corrects the pairs that a LIME backup brings to DIME.
 
 **7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: no new phrases, and no forced learning. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.

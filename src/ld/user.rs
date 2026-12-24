@@ -22,8 +22,8 @@ impl Host for Table {
     }
 }
 
-/// Type each phrase of a text without tones, and pick it. LD_CASE has the paths of the model, the table, and the phrases
-/// (keys with tones, a tab, and the text), with `|` between them. LD_KIND has words: `off` (no learning), `all` (each pick
+/// Type each phrase of a text, 注音 without tones, and pick it. LD_CASE has the paths of the model, the table, and the phrases
+/// (keys with tones, a tab, and the text), and the method `phonetic` or `other`, with `|` between them. LD_KIND has words: `off` (no learning), `all` (each pick
 /// counts, as LIME does), `changed` (only a pick that is not the first result), `lose` (a wrong first result loses one count),
 /// `cap=N` (more uses have no more effect), and `slip=N` (each Nth pick that is not the first result takes the next one).
 /// `old=N`: the first half of the text is the old learning, where each pick counted N times. Only the second half is measured.
@@ -32,7 +32,7 @@ impl Host for Table {
 #[ignore = "needs a model and the files of the simulation"]
 fn a_user_types_phrases() {
     let case = std::env::var("LD_CASE").unwrap();
-    let [model, table, phrases] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
+    let [model, table, phrases, method] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
     let kind = std::env::var("LD_KIND").unwrap_or_default();
     let has = |name: &str| kind.split(' ').any(|word| word == name);
     let number = |name: &str| kind.split(' ').find_map(|w| w.strip_prefix(name)).map_or(0, |n| n.parse::<usize>().unwrap());
@@ -40,7 +40,8 @@ fn a_user_types_phrases() {
     if cap > 0 {
         USE_LIMIT.set(cap as i32);
     }
-    let toneless = |code: &str| code.trim_end_matches(['3', '4', '6', '7', ' ']).to_string();
+    let phonetic = method == "phonetic";
+    let toneless = |code: &str| if phonetic { code.trim_end_matches(['3', '4', '6', '7', ' ']) } else { code }.to_string();
     let mut rows: BTreeMap<Word, Vec<(Word, Word)>> = BTreeMap::new();
     for line in std::fs::read_to_string(table).unwrap().lines() {
         let mut parts = line.split('\t');
@@ -49,6 +50,7 @@ fn a_user_types_phrases() {
             rows.entry(wide(&toneless(code))).or_default().push((wide(code), wide(word)));
         }
     }
+    let longest = rows.keys().map(Vec::len).max().unwrap();
     let mut host = Table(rows);
     let folder = Fixture::new();
     let path = folder.database("learning.db");
@@ -56,8 +58,8 @@ fn a_user_types_phrases() {
     let mut learning = Connection::create(&path).unwrap();
     create_learning(&mut learning).unwrap();
     learning.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
-    let options = Options { phonetic: true, keyboard: Keyboard::Standard, build: true, quick: false };
-    let mut session = Session::open(model, Some(&path), options, 4).unwrap();
+    let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false };
+    let mut session = Session::open(model, Some(&path), options, longest).unwrap();
     let add = |word: &[u16], count: i32| {
         let text = String::from_utf16_lossy(word);
         run(&learning, &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{text}',max({count},0)) ON CONFLICT(context,word)
@@ -76,7 +78,7 @@ fn a_user_types_phrases() {
             continue;
         }
         let keys: String = codes.split(' ').map(toneless).collect();
-        let list = session.search(&mut host, 1, 4, Stop::default(), &keys).unwrap();
+        let list = session.search(&mut host, 1, longest, Stop::default(), &keys).unwrap();
         let list: Vec<Word> = list.into_iter().filter(|one| one.keys == keys.len()).map(|one| one.text).collect();
         let place = list.iter().position(|text| *text == word);
         typed += 1;
