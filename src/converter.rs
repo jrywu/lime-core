@@ -537,10 +537,12 @@ impl State {
     }
 
     /// A merge wrote its scores into the tables and also into `ngram`, so they are not new. A row that was
-    /// new before the merge stays new. The caller owns the transaction.
+    /// new before the merge stays new. A package of DIME 2.0 can have scores without the places in the lists, so the merge
+    /// also writes the places. The caller owns the transaction.
     pub fn after_merge(before: &Learning, lime: &mut Connection) -> Result<()> {
-        let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         let mut rows = Learning::read(lime)?;
+        write_rows(lime, &rows.places)?;
+        let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         rows.rows.retain(|key, _| before.rows.get(key).is_none_or(|score| state.score(key).is_some_and(|old| *score <= old)));
         // The next `update` takes the new pairs without a use.
         rows.own.clear();

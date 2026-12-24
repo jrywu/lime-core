@@ -965,7 +965,9 @@ fn a_corrected_character_teaches_the_phrases_with_its_neighbors() {
 /// 300 random profiles with 6 selections each, half of them with added phrases of the trial version. The number is
 /// the hash of all results and all path scores of the code before the marks (commit 61b4f85).
 /// The scores of one learned character changed later, see `character_bonus`. With the old scores (`weak` = false and
-/// `CHARACTER_AFTER_WORD` = -0.1), the hash is still 4e49c9f8….
+/// `CHARACTER_AFTER_WORD` = -0.1), the hash was still 4e49c9f8…, and with the new scores it was 1fa65077….
+/// Then the scores of an added phrase (`ADDED_SCORE`) and of a typed pair changed. With the old scores of these two, the hash is
+/// still 1fa65077….
 #[cfg(feature = "backup")]
 #[test]
 fn corrections_give_the_order_of_the_trial_version() {
@@ -1040,9 +1042,9 @@ fn corrections_give_the_order_of_the_trial_version() {
     };
     // The last bit of a logarithm depends on the system. The texts and the rounded scores do not.
     if cfg!(windows) {
-        assert_eq!(hash(0), "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078", "the hash of the texts: {}", hash(1));
+        assert_eq!(hash(0), "4cd653d5c63165fdfeccbae29d9791b6c3d2a1e84300f606ba0b53e3cd2fceff", "the hash of the texts: {}", hash(1));
     }
-    assert_eq!(hash(1), "42e5e4a63435ed559b7b83cf9d234399ad9b19d7a09af29faefa6f8c8ae03203");
+    assert_eq!(hash(1), "e34f59dd5a1bd8e0bc6351e88710b9200c1dcb3307ccc02953480d93cb64d094");
 }
 
 /// txt/artificial_model.sqlite is large enough for a sentence.

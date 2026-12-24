@@ -253,7 +253,7 @@ fn a_leftover_journal_stops_no_function() {
             assert_eq!(result, OK, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM ez WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'"), 0);
-            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word IN('詞語','習')"), 2);
+            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%' AND word IN('詞語','習')"), 2);
         }
     };
     std::thread::scope(|scope| {
@@ -359,7 +359,8 @@ fn convert_works_one_time() {
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
     assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
-    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram"), 5);
+    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram WHERE context NOT LIKE '@#%'"), 5);
+    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram WHERE context LIKE '@#ez/%'"), 8);
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
     assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [2, 2], "the mode of LIME stays");
     // Learning that is only in the tables stays there, and the report has the number.
@@ -448,12 +449,14 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
             assert_eq!(if call == "merge" { f.merge(&mut seen) } else { f.convert(&mut seen) }, OK);
         }
         assert_eq!(f.count("lime.db", "SELECT score FROM phonetic WHERE word='刪掉'"), 5);
-        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='刪掉'"), 0, "{calls:?}");
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context='' AND word='刪掉'"), 0, "{calls:?}");
+        // The list of the table keeps its order.
+        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#phonetic/x' AND word='刪掉'"), 5, "{calls:?}");
         // The learning of this phone is in the file in both orders.
         results.push(crate::fixture::rows(&f.open("lime.db"), "ngram"));
     }
     assert_eq!(results[0], results[1]);
-    assert_eq!(results[0].len(), 4);
+    assert_eq!(results[0].len(), 6);
 }
 
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
@@ -489,8 +492,8 @@ fn learned_words_of_the_tables_after_the_conversion() {
         let mut seen = Seen::default();
         assert_eq!(update(&f, &mut seen), OK);
         assert_eq!(seen.lines, [format!("5 {status} ngram {added}/0/1 partial only-in-tables=1")]);
-        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='來自備份'"), 0);
-        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE word='等待'"), 2);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context='' AND word='來自備份'"), 0);
+        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='等待'"), 2);
     }
     let mut seen = Seen { stop_after: Some(0), ..Default::default() };
     assert_eq!(update(&f, &mut seen).code, Code::Cancelled as i32);
@@ -1753,7 +1756,7 @@ fn a_backup_keeps_unknown_prefixes() {
     reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
     let found = crate::fixture::rows(&f.open("copy.db"), query);
-    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/ab|詞語|3|~", "@#ez/a|字|5|~", "@#later9/a #later9/b|明日|3|-1"]);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/a|字|5|~", "@#ez/ab|詞語|3|~", "@#later9/a #later9/b|明日|3|-1"]);
 }
 
 /// The artificial model works as the supplied file of a LIME database with a model.

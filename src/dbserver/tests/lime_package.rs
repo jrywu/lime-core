@@ -268,7 +268,7 @@ fn the_learning_of_lime_can_be_in_one_database() {
             let line = "Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0";
             assert_eq!(lines.iter().filter(|l| l.contains("ngram") || l.contains("phrase_time")).collect::<Vec<_>>(), [line], "{place:?}");
             let db = open(&live);
-            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@#cj/a|日|4|~", "@#cj/xx|日|2|~", "@#dayi/1f|詩|3|~", "@#phonetic/su3|你|9|~", "@#phonetic/su3cl3|你好|5|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
+            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@#cj/a|日|4|~", "@#cj/xx|日|2|~", "@#dayi/1f|詩|3|~", "@#phonetic/su3|你|9|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
             assert_eq!(rows(&db, "SELECT word,time FROM phrase_time ORDER BY time"), ["自造|5", "刪除|6"]);
             assert_eq!((rows(&db, supplied), common::ngram_data(&db), computer.generation()), before, "{place:?}");
             let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "lime_phonetic"), rows(&db, "lime_cj"));
