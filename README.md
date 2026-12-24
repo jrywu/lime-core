@@ -46,6 +46,7 @@ This repository contains no dictionary and no language model. The library contai
 | [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
 | [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore, with the result of the restore safety test. |
 | [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | The plan for continuous input (LD) and Quick Phrase (QP). It is a discussion. |
+| [docs/LIME_CORE_EMOJI_FILTERS.md](docs/LIME_CORE_EMOJI_FILTERS.md) | The design of the emoji and of the fixed filter steps for LIME and DIME. It has no code yet, except for the 繁簡 conversion. |
 | [docs/LIME_LD_RESULTS.md](docs/LIME_LD_RESULTS.md) | The results of the search for LIME: differences, time, memory, and SQLite versions |
 | [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
 
