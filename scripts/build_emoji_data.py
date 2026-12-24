@@ -8,7 +8,8 @@
 #   1. A row is a "fully-qualified" emoji of emoji-test.txt without a skin tone. The order is the order of this file.
 #   2. The names and the tags are from emojibase. It writes many codes without U+FE0F, so the comparison ignores U+FE0F.
 #   3. A search word is a part of a name or a tag between two characters that are no letter and no digit. It has small
-#      letters without accents. Each Chinese character of a Chinese tag is also a word of its own.
+#      letters without accents. Each Chinese character of a Chinese tag is also a word of its own. 臺 becomes 台, and 祕
+#      becomes 秘, as in the function `fold` of src/emoji.rs. They are the same character for the user. The names do not change.
 # Format of emoji.bin: all numbers are unsigned and little-endian. The parts have no space between them.
 #   Head, 48 bytes: "LIMEEMOJ"; 32 bits each: format 1, data version (170 is Emoji 17.0), size of the file, number of rows,
 #     number of words, number of places, bytes of the text, bytes of the notice; 64 bits: the FNV-1a value of all bytes
@@ -41,6 +42,7 @@ FILES = {
 }
 GROUPS = ("Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink", "Travel & Places", "Activities", "Objects",
           "Symbols", "Flags")
+SAME = {"臺": "台", "祕": "秘"}
 MAGIC, FORMAT = b"LIMEEMOJ", 1
 NOTICE = """\
 Emoji data of lime-core, made from emoji-test.txt 17.0 of Unicode and from emojibase-data 17.0.0.
@@ -110,7 +112,9 @@ def build(texts):
 
 
 def fold(character):
-    """A small letter without its accent. Other characters stay."""
+    """A small letter without its accent, or the usual form of 臺 and 祕. Other characters stay."""
+    if character in SAME:
+        return SAME[character]
     small = character.lower()
     first = unicodedata.normalize("NFD", small)[0]
     return first if first.isascii() else small
@@ -126,7 +130,7 @@ def index(rows):
     result = {}
     for number, (_, _, _, name_en, tags_en, name_tw, tags_tw) in enumerate(rows):
         found = {word for text in (name_en, name_tw, *tags_en, *tags_tw) for word in words(text)}
-        found.update(character for tag in tags_tw for character in tag if "\u3400" <= character <= "\u9fff")
+        found.update(fold(character) for tag in tags_tw for character in tag if "\u3400" <= character <= "\u9fff")
         for word in found:
             result.setdefault(word, []).append(number)
     return sorted((word.encode(), places) for word, places in result.items())

@@ -506,7 +506,8 @@ fn refused_packages_change_nothing() {
     check(&run(c"PRAGMA user_version=4"), Code::Newer, "newer database");
     check(&run(c"PRAGMA user_version=0"), Code::OtherSchema, "no version");
     check(&run(c"DROP TABLE ngram"), Code::OtherSchema, "no table");
-    check(&run(c"ALTER TABLE ngram DROP COLUMN customorder"), Code::OtherSchema, "no column");
+    // SQLite before 3.35 has no DROP COLUMN.
+    check(&run(c"ALTER TABLE ngram RENAME COLUMN customorder TO other"), Code::OtherSchema, "no column");
     check(&run(c"CREATE VIEW v AS SELECT 1"), Code::OtherSchema, "view");
     check(
         &run(c"CREATE TRIGGER t AFTER INSERT ON ngram BEGIN DELETE FROM ngram; END"),

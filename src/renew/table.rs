@@ -3,6 +3,9 @@
 //! The row `version` of `cj` in `im` names the version of the rows. `score` belongs to the user, and this step never
 //! changes it. A row without a score that the new version does not have is an old supplied row, so it goes away.
 //!
+//! The candidates with one code and with equal base scores follow `_id`. So each supplied row gets the `_id` of the seed.
+//! The rows that only the user has come after them.
+//!
 //! Each part is one short transaction. After a stop, each row has its old or its new values, and `version` is still the
 //! old one. The next call finds the remaining differences.
 //! The step changes only a table that a supplied file of DIME gave: its version starts with `lime-core-cj-` and does not
@@ -57,24 +60,34 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
     common::erase_deleted(&mut db)?;
     check_seed(&mut db)?;
     run(&db, "CREATE TEMP TABLE put(_id INTEGER PRIMARY KEY, own INTEGER)")?;
+    // The rows in the place of another row, in their old order. The new `_id` is `free` and the number in this table.
+    run(&db, "CREATE TEMP TABLE away(number INTEGER PRIMARY KEY, own INTEGER)")?;
     for first in (0..count(&db, "SELECT max(_id) FROM seed.cj")?).step_by(part) {
         // `own` is the row of this database, or NULL for a new pair.
         let find = format!(
             "INSERT OR IGNORE INTO temp.put SELECT s._id,m._id FROM seed.cj AS s LEFT JOIN main.cj AS m ON m.code=s.code AND m.word=s.word
             WHERE s._id>{first} AND s._id<={first}+{part}
-            AND (m._id IS NULL OR m.basescore IS NOT s.basescore OR m.code3r IS NOT s.code3r OR m.related IS NOT s.related)"
+            AND (m._id IS NULL OR m._id<>s._id OR m.basescore IS NOT s.basescore OR m.code3r IS NOT s.code3r OR m.related IS NOT s.related)"
         );
         if changed(&db, &find)? == 0 {
             continue;
         }
         write(&mut db, pause, |db| {
-            run(db, "UPDATE main.cj SET (code3r,related,basescore)=(SELECT s.code3r,s.related,s.basescore
+            // First move all rows with another place out of the way, because two rows cannot have the same `_id`.
+            run(db, "INSERT INTO temp.away(own) SELECT _id FROM main.cj WHERE _id IN (SELECT _id FROM temp.put UNION SELECT own FROM temp.put)
+                AND _id NOT IN (SELECT _id FROM temp.put WHERE own=_id) ORDER BY _id")?;
+            let free = count(db, "SELECT max((SELECT max(_id) FROM main.cj),(SELECT max(_id) FROM seed.cj))")?;
+            run(db, &format!("UPDATE temp.put SET own={free}+(SELECT number FROM temp.away AS a WHERE a.own=temp.put.own) WHERE own<>_id"))?;
+            run(db, &format!("UPDATE main.cj SET _id={free}+(SELECT number FROM temp.away AS a WHERE a.own=main.cj._id)
+                WHERE _id IN (SELECT own FROM temp.away)"))?;
+            run(db, "UPDATE main.cj SET (_id,code3r,related,basescore)=(SELECT s._id,s.code3r,s.related,s.basescore
                 FROM temp.put AS p JOIN seed.cj AS s ON s._id=p._id WHERE p.own=main.cj._id)
                 WHERE _id IN (SELECT own FROM temp.put WHERE own IS NOT NULL)")?;
-            run(db, "INSERT INTO main.cj(code,code3r,word,related,score,basescore) SELECT code,code3r,word,related,0,basescore
+            run(db, "INSERT INTO main.cj(_id,code,code3r,word,related,score,basescore) SELECT _id,code,code3r,word,related,0,basescore
                 FROM seed.cj WHERE _id IN (SELECT _id FROM temp.put WHERE own IS NULL) ORDER BY _id")
         })?;
         run(&db, "DELETE FROM temp.put")?;
+        run(&db, "DELETE FROM temp.away")?;
         step("table");
     }
     run(&db, "INSERT INTO temp.put(_id) SELECT _id FROM main.cj AS m WHERE coalesce(score,0)=0

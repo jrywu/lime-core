@@ -98,6 +98,15 @@ class EmojiData(unittest.TestCase):
             self.assertEqual(words, wanted, emoji)
         self.assertEqual(list(self.index), sorted(self.index, key=str.encode))
 
+    def test_two_forms_of_one_character(self):
+        row = ('🇹🇼', 8, 20, 'flag: Taiwan', [], '旗子：臺灣', ['臺北', '台南', '神祕'])
+        index = dict(script.index([row]))
+        self.assertEqual({word.decode() for word in index}, {'flag', 'taiwan', '旗子', '台灣', '台北', '台南', '台', '北', '南', '神秘', '神', '秘'})
+        # The name of the row does not change.
+        self.assertEqual(read(script.content([row]))[0], [('🇹🇼', 'flag: Taiwan', '旗子：臺灣', 8, 20)])
+        # No search word of the data has the other form.
+        self.assertFalse([word for word in self.index if '臺' in word or '祕' in word])
+
     def test_the_accents_of_the_library(self):
         rust = (ROOT / 'src/emoji.rs').read_text(encoding='utf-8-sig')
         table = re.search(r'const ACCENTS: \[&str; 25\] = \[(.*?)\];', rust, re.DOTALL).group(1)

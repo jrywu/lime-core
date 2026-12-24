@@ -125,6 +125,22 @@ fn a_database_without_the_table_and_a_read_only_file() {
     assert_eq!(pick(&mut reader, "a", "日"), Err(1));
 }
 
+/// The next upgrade writes the rows of an unfinished table again, so a selection there would be lost.
+#[test]
+fn an_unfinished_table_is_not_ready_and_gets_no_selection() {
+    let folder = Fixture::new();
+    let mut model = table(&folder);
+    run(&model, "INSERT OR REPLACE INTO metadata(key,value) VALUES('unfinished_tables','cj5,cj,related')");
+    assert!(!model.cj_ready());
+    pick(&mut model, "ab", "冐").unwrap();
+    assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["0.0"]);
+    // Another unfinished table has no effect.
+    run(&model, "UPDATE metadata SET value='cj5,related' WHERE key='unfinished_tables'");
+    assert!(model.cj_ready());
+    pick(&mut model, "ab", "冐").unwrap();
+    assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["1.0"]);
+}
+
 #[test]
 fn a_code_uses_the_index() {
     let folder = Fixture::new();

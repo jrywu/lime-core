@@ -10,11 +10,11 @@ A **filter** changes the data between two steps and knows nothing about the sear
 |---|---|---|
 | Key maps for 標準, 倚天 41, and tables without digits, **only inside 連打** (`src/keys.rs`) | Key | Released in `v0.4.0` |
 | Key filter for all searches: 標準, 倚天, 許氏, 倚天 26, 大易, 行列 | Key | **Designed, not built** |
-| "Can this device show the emoji?" (`lime_emoji_filter`) | Candidate | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
+| "Can this device show the emoji?" (`lime_emoji_filter`) | Candidate | Released in `v0.6.0` |
 | Blocked phrases in 連打 | Candidate, inside the search | Released in `v0.4.0` |
-| Blocked phrases in 智慧選字 | Candidate, inside the graph | On the branch `jrywu/lime7-quick`, after v0.5.0 |
+| Blocked phrases in 智慧選字 | Candidate, inside the graph | Released in `v0.6.0` |
 | A filter for words, for example Big5 in DIME | Candidate | Open decision. DIME has its own filter for its tables. |
-| 繁簡 (`lime_han_convert`) | Text | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
+| 繁簡 (`lime_han_convert`) | Text | Released in `v0.6.0` |
 | Full-width characters | Text | Stays in the hosts |
 
 No host uses one of the new functions yet.
@@ -146,7 +146,7 @@ flowchart LR
 
 **Emoji.** `lime_emoji_filter` asks the host for each emoji and keeps the answers. [DESIGN_EMOJI.md](DESIGN_EMOJI.md#5-can-this-device-show-it) describes it.
 
-**Blocked phrases.** The 連打 search leaves out a phrase that the user removed. This is a part of the search and not a separate step, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph (branch `jrywu/lime7-quick`). [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
+**Blocked phrases.** The 連打 search leaves out a phrase that the user removed. This is a part of the search and not a separate step, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph (from `v0.6.0`). [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
 
 **A filter must run before the limit of a list.** Otherwise a list for eight emoji shows only five if the device cannot show three of them.
 
