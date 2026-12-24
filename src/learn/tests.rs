@@ -50,7 +50,22 @@ fn file(folder: &Fixture, name: &str) -> String {
     let path = folder.path(name);
     let mut db = Connection::create(&path).unwrap();
     db.write(common::create_learning).unwrap();
+    for (context, word, base) in MODEL {
+        run(&db, &format!("INSERT INTO ngram(context,word,basescore) VALUES('{context}','{word}',{base})")).unwrap();
+    }
     path
+}
+
+/// The supplied rows in each file of these tests. No function of this module changes a score of the model or removes such a row.
+const MODEL: [(&str, &str, f64); 8] = [("", "天氣", -3.5), ("", "你好", -4.5), ("", "新詞", -6.5), ("", "後來", -5.5), ("", "甲乙", -7.5),
+    ("@wu0 fu4", "天氣", -3.5), ("天", "氣", -0.5), ("", "無關", -2.5)];
+
+fn check_model(path: &str) {
+    let mut found = read(&open_file(path), "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL AND word<>'模型'");
+    let mut wanted = MODEL.map(|(context, word, base)| format!("{context}|{word}|{base}"));
+    wanted.sort_unstable();
+    found.sort_unstable();
+    assert_eq!(found, wanted, "{path}");
 }
 
 fn open_file(path: &str) -> Connection {
@@ -67,10 +82,13 @@ fn number(path: &str, text: &str) -> i32 {
 
 /// The learned rows: context, word, uses, and mark
 fn state(path: &str) -> Vec<String> {
-    read(&open_file(path), "SELECT context,word,userscore,customorder FROM ngram ORDER BY context,word")
+    check_model(path);
+    read(&open_file(path), "SELECT context,word,userscore,customorder FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL
+        ORDER BY context,word")
 }
 
 fn uses(path: &str, word: &str) -> i32 {
+    check_model(path);
     number(path, &format!("SELECT coalesce((SELECT userscore FROM ngram WHERE context='' AND word='{word}'),0)"))
 }
 
@@ -192,7 +210,7 @@ fn only_two_to_four_chinese_characters_are_learned() {
 fn a_busy_file_gives_an_error_soon_and_the_second_try_counts_one_time() {
     let folder = Fixture::new();
     let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
-    learn(&keyboard, &["天氣"]);
+    learn(&keyboard, &["天氣", "學過"]);
     let expect = |busy: &str, work: &dyn Fn() -> Result<bool>, wanted: Result<bool>| {
         let other = open_file(busy);
         other.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
@@ -576,7 +594,7 @@ fn a_reset_and_a_restore_make_the_old_entries_invalid() {
     reset(&app).unwrap();
     // No word of the user is in the file, also not in its free pages.
     let bytes = std::fs::read(&app).unwrap();
-    for word in ["天氣", "刪掉"] {
+    for word in ["學過", "刪掉"] {
         assert!(!bytes.windows(6).any(|part| part == word.as_bytes()), "{word}");
     }
     assert_eq!((state(&app).len(), number(&app, "SELECT count(*) FROM metadata WHERE key='lime_learning'")), (0, 1));
@@ -621,7 +639,7 @@ fn a_transfer_waits_for_the_end_of_a_take_after_a_reset() {
     assert_eq!(transfer(&keyboard, &app), Ok(false));
     assert_eq!((state(&app).len(), number(&keyboard, "SELECT count(*) FROM learn_waiting")), (0, 1));
     // A newer copy can finish the work.
-    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','後來',2)");
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','後來',2) ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore");
     bring(&folder, &app, &keyboard);
     send(&keyboard, &app);
     assert_eq!((state(&app), state(&keyboard)), (vec!["|後來|2|~".into(), "|新詞|1|~".into()], state(&app)));
@@ -850,7 +868,7 @@ fn no_full_access(folder: &Fixture) -> [String; 2] {
     bring(folder, &app, &keyboard);
     reset(&app).unwrap();
     // The app has a use of its own. The keyboard gets it with the copy.
-    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1)");
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1) ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore");
     change(&app, "公園", true, Side::App);
     bring(folder, &app, &keyboard);
     learn(&keyboard, &["天氣", "新詞", "天氣", "新詞"]);
@@ -859,7 +877,7 @@ fn no_full_access(folder: &Fixture) -> [String; 2] {
     assert_eq!((uses(&keyboard, "天氣"), uses(&keyboard, "舊詞"), blocks(&keyboard, "公園")), (3, 0, true));
     std::fs::remove_file(&app).unwrap();
     file(folder, "app.db");
-    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1),('','後來',2)");
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1),('','後來',2) ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore");
     change(&app, "別的", true, Side::App);
     // The copies of the new file look like old ones, so the keyboard keeps its words.
     let before = state(&keyboard);
@@ -1279,7 +1297,7 @@ fn ten_thousand_rows_come_in_small_parts() {
             break;
         }
     }
-    assert_eq!((parts, number(&keyboard, "SELECT count(*) FROM ngram")), (10_000 / PART + 1, 10_001));
+    assert_eq!((parts, number(&keyboard, "SELECT count(*) FROM ngram WHERE userscore<>0")), (10_000 / PART + 1, 10_001));
     println!("{parts} parts, the longest one {:.1} ms", longest * 1000.0);
 }
 
