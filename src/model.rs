@@ -5,26 +5,17 @@ pub(crate) use crate::common::{current, generation, set_generation};
 pub use crate::entry::{Entry, Rows};
 pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
+use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
 use crate::{cj, phrases};
-use crate::sqlite::{Connection, Result, Statement};
-use std::collections::{HashMap, HashSet};
+use crate::sqlite::{Connection, Result};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-impl Entry {
-    fn read(stmt: &Statement<'_>, index: i32) -> Self {
-        Self {
-            base: stmt.base(index),
-            uses: stmt.int(index + 1),
-            order: stmt.int(index + 2),
-        }
-    }
-}
 
 pub struct Model {
     pub db: Connection,
@@ -48,9 +39,9 @@ pub(crate) struct Cache {
     scans: HashMap<(Vec<u16>, Vec<u16>), Rows>,
     /// The number of rows in `scans`
     scanned: usize,
-    blocked: Option<HashSet<Vec<u16>>>,
+    blocked: Option<Words>,
     /// The phrases that the user added. Only the next words need them.
-    added: Option<HashSet<Vec<u16>>>,
+    added: Option<Words>,
 }
 
 impl Cache {
@@ -124,20 +115,6 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     }
 }
 
-// The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
-// mark, and does not see it at all without a score. The host never sees a row with the mark -2 or with a mark of a
-// later version.
-const EXACT: &std::ffi::CStr =
-    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-const FOLLOWING: &std::ffi::CStr =
-    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
-const BLOCKED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
-const ADDED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE (customorder=-1 OR customorder>0) AND substr(context,1,1)='@'";
-const RANGE: &std::ffi::CStr =
-    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `!#e/xx` of a phrase that the user replaced in the two-key mode. The row keeps the number
@@ -206,22 +183,11 @@ impl Dictionary for Phrases<'_> {
             return Ok(rows);
         }
         if self.0.cache.added.is_none() {
-            let mut words = HashSet::new();
-            let mut stmt = self.0.db.query(ADDED, &[])?;
-            while stmt.next()? {
-                words.insert(stmt.text(0)?);
-            }
-            drop(stmt);
-            self.0.cache.added = Some(words);
+            self.0.cache.added = Some(ngram::added(&mut self.0.db, true)?);
         }
-        let added = self.0.cache.added.iter().flatten();
-        let mut added: HashSet<_> = added.filter(|word| word.len() > head.len() && word.starts_with(head)).collect();
-        for (word, entry) in &mut rows {
-            if added.remove(word) && entry.order == 0 {
-                entry.order = -1;
-            }
+        if let Some(added) = &self.0.cache.added {
+            ngram::include(&mut rows, added, head);
         }
-        rows.extend(added.into_iter().map(|word| (word.clone(), Entry { order: -1, ..Entry::default() })));
         Ok(rows)
     }
 
@@ -254,7 +220,8 @@ impl Model {
                 let _ = db.execute(c"DETACH DATABASE seed", &[]);
             }
         }
-        db.query(EXACT, &[&[], &[]])?;
+        // An error here shows a file without the table.
+        ngram::exact(&mut db, &[], &[])?;
         Ok(Self {
             db,
             valid: true,
@@ -301,28 +268,14 @@ impl Model {
         if let Some(entry) = self.cache.entries.get(&key) {
             return Ok(*entry);
         }
-        let mut stmt = self.db.query(EXACT, &[context, word])?;
-        let entry = if stmt.next()? {
-            Entry::read(&stmt, 0)
-        } else {
-            Entry::default()
-        };
+        let entry = ngram::exact(&mut self.db, context, word)?;
         self.cache.entries.insert(key, entry);
         Ok(entry)
     }
 
     fn read_blocked(&mut self) -> Result<()> {
         if self.cache.blocked.is_none() {
-            let mut words = HashSet::new();
-            let mut stmt = self.db.query(BLOCKED, &[])?;
-            while stmt.next()? {
-                let word = stmt.text(0)?;
-                // A single character is no phrase.
-                if !crate::selection::single(&word) {
-                    words.insert(word);
-                }
-            }
-            self.cache.blocked = Some(words);
+            self.cache.blocked = Some(ngram::blocked(&mut self.db)?);
         }
         Ok(())
     }
@@ -335,13 +288,13 @@ impl Model {
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.read_blocked()?;
         if !self.reading {
-            return self.read_rows(context, head);
+            return ngram::scan(&mut self.db, context, head);
         }
         let key = (context.to_vec(), head.to_vec());
         if let Some(rows) = self.cache.scans.get(&key) {
             return Ok(rows.clone());
         }
-        let rows = self.read_rows(context, head)?;
+        let rows = ngram::scan(&mut self.db, context, head)?;
         // A result without rows counts too.
         let count = rows.len() + 1;
         if self.cache.scanned + count > SCANNED {
@@ -351,19 +304,6 @@ impl Model {
         if count <= SCANNED {
             self.cache.scanned += count;
             self.cache.scans.insert(key, rows.clone());
-        }
-        Ok(rows)
-    }
-
-    fn read_rows(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
-        let mut stmt = if context.is_empty() {
-            self.db.query(RANGE, &[head, &upper(head)])?
-        } else {
-            self.db.query(FOLLOWING, &[context])?
-        };
-        let mut rows = Vec::new();
-        while stmt.next()? {
-            rows.push((stmt.text(0)?, Entry::read(&stmt, 1)));
         }
         Ok(rows)
     }
@@ -531,7 +471,7 @@ impl Model {
             ORDER BY userscore DESC,customorder IS NULL,customorder,basescore DESC,word LIMIT 100", &[head, &upper(head)])?;
         let mut rows = Vec::new();
         while stmt.next()? {
-            rows.push((stmt.text(0)?[head.len()..].to_vec(), Entry::read(&stmt, 1)));
+            rows.push((stmt.text(0)?[head.len()..].to_vec(), ngram::entry(&stmt, 1)));
         }
         Ok(rows)
     }

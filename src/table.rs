@@ -2,6 +2,7 @@
 use crate::codes::{Column, Row, Table};
 use crate::entry::{Entry, Result, Rows};
 use crate::model::Model;
+use crate::ngram;
 use crate::selection::Dictionary;
 use std::cell::RefCell;
 use std::ffi::CStr;
@@ -76,17 +77,7 @@ pub struct Shared<'a>(pub &'a RefCell<&'a mut Model>);
 impl Dictionary for Shared<'_> {
     /// The search keeps each row until the end of the input, so the cache of the model is not necessary.
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
-        let mut model = self.0.borrow_mut();
-        let mut found = model.db.query(
-            c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word=?
-            AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)",
-            &[word],
-        )?;
-        Ok(if found.next()? {
-            Entry { base: found.base(0), uses: found.int(1), order: found.int(2) }
-        } else {
-            Entry::default()
-        })
+        ngram::exact(&mut self.0.borrow_mut().db, &[], word)
     }
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.0.borrow_mut().scan(context, head)

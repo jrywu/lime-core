@@ -84,6 +84,9 @@ mod model_ffi;
 mod next;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod next_ffi;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+#[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
+mod ngram;
 #[cfg(feature = "backup")]
 mod package;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
