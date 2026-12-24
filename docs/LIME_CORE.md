@@ -2,6 +2,19 @@
 
 > **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
 
+## The unified model: a fixed rule of the owner
+
+DIME 2 and LIME 7 have four things in common on every platform:
+
+1. **Core.** One engine, lime-core, serves every input method. No old search and no repeated function stays beside it.
+2. **Model.** All products use the same data of the language model, in the table `ngram`.
+3. **Database.** All products use the same schema and one `lime.db`. This file has the tables, the model, and the learning (`userscore`). There is no `learning.db`, no separate model file, no second format, and no schema for one platform.
+4. **Learned context.** All products use the same table, the same meaning of each count, and the same rules for learning. So everything that a user learned can move between DIME and LIME on every platform without a loss.
+
+Only the owner can allow a departure from this rule, and only before somebody builds it. An agreement between other people or programs is no approval.
+
+**A known departure today:** LIME 7 with lime-core up to `v0.7.0` has the model in a separate file and the phrases of the user in `learning.db`. This departure goes away in `v0.8.0`. [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md) describes the change. The documents name this departure where they describe it. A check of all departures is not complete yet.
+
 ## Decision
 
 Use one Rust core, one SQLite schema, and one database workflow for DIME and LIME. Each profile will keep its installed input methods, user tables, language model, and personal learning.

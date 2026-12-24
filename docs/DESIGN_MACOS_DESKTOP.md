@@ -1,5 +1,9 @@
 ﻿# LIME for macOS on the desktop: what lime-core gives, and when
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** LIME for macOS has one file from the start. The separate files of the phones, which this plan names, describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 This document is a plan. It has no code. It answers the list of needs of LIME, letters A to N.
 
 - We read lime-core `v0.6.1` and the release branch for `v0.7.0`, and DIME 2.0 at `534b863`. DIME 2.0 is not released.

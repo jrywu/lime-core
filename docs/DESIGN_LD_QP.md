@@ -1,5 +1,9 @@
 ﻿# 連打 and 快拼
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** The separate model file and `learning.db` describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 This document describes the continuous input of LIME in lime-core: the search, the typing session, and the learning. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library and [one key press as a diagram](ARCHITECTURE.md#6-one-key-press).
 
 ## 1. Purpose and state
