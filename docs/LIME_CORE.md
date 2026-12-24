@@ -1,5 +1,7 @@
 ﻿# lime-core for DIME and LIME
 
+> **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
+
 ## Decision
 
 Use one Rust core, one SQLite schema, and one database workflow for DIME and LIME. Each profile will keep its installed input methods, user tables, language model, and personal learning.

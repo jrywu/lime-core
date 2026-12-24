@@ -1,0 +1,312 @@
+# 智慧選字 and 智慧組詞
+
+This document describes how lime-core selects characters and phrases with the language model, and how it learns from the user. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
+
+## 1. Purpose and state
+
+One code of an input method often has several characters. 智慧選字 uses the text before, the frequency of the words, and the earlier choices of the user to select the correct one.
+
+| Name for the user | Product | What it does | State |
+|---|---|---|---|
+| 智慧選字 | DIME | The user types complete codes. lime-core converts the whole text again after each code. The user can correct each character before the text goes to the application. | Released in `v0.4.0` |
+| 智慧組詞 | LIME | An option of 連打: lime-core also joins known words to a new phrase | Released in `v0.4.0` |
+| Forced learning (加入詞庫) | DIME, LIME | The user adds a phrase | Released in `v0.4.0` |
+| Blocked phrase | LIME | The user removes a phrase, and it stays away | Released in `v0.4.0` |
+
+- LIME does not use the graph of this document for a composition. It uses the same scores inside [連打](DESIGN_LD_QP.md).
+- The functions of `model.h`, `selection.h`, and `session.h` exist only in a Windows build.
+- DIME has two other modes, 手動選字 and 聯想預選. DIME does them itself. Its document [重碼選字方式與共用詞庫設計](https://github.com/jrywu/DIME/blob/master/docs/SMART_SELECTION.md) (Chinese) describes the modes for the user. [PHRASE_SOURCES.md](https://github.com/jrywu/DIME/blob/master/docs/PHRASE_SOURCES.md) (Chinese) describes the sources of the words.
+
+## 2. The data
+
+All words, pairs, readings, and choices are rows of one table, `ngram`. The key is `context` and `word` together.
+
+| Column | Content | Owner |
+|---|---|---|
+| `context` | What comes before the word, see below | |
+| `word` | The text | |
+| `basescore` | The probability as a logarithm (base 10). NULL: no supplied row, only the user has it. | The supplier |
+| `userscore` | The number of uses by the user, at most 1,000,000 | The user |
+| `customorder` | With an empty context: the import order of `Phrase.cin`. With an `@` context: a mark of the user. | The user |
+
+**The contexts**
+
+| `context` | Meaning of the row | Example |
+|---|---|---|
+| Empty | A word | 天氣 |
+| A word | The next word after it | 發展, then 人工智慧 |
+| `~` and a character | The next character after it, from a second source | `~天`, then 氣 |
+| `@` and keys | A word with this reading, or a choice of the user for these keys | `@wu0 fu4`, 天氣 |
+| A word, and `@`, keys, `:`, word as the `word` | A choice for these keys after this word | |
+| `*`, `+`, `!` and keys | Choices of 二碼模式, [section 7](#7-二碼模式) | |
+
+The keys of each table start with a prefix, for example `#d/` for 大易. 注音 has none. Without the prefixes, a choice in one input method would change another one with the same keys. The [README](../README.md#phrases-of-the-user) has the list.
+
+**The marks in `customorder`** (only with an `@` context)
+
+| Mark | Meaning | Function |
+|---|---|---|
+| -1, or a positive number from an old trial version | Added by the user | `lime_model_phrase_add`, `lime_phrase_add` |
+| -2 | Blocked by the user | `lime_phrase_block` |
+| -3 | Added, but a newer choice for the same keys replaced it in 二碼模式 | Written by the learning |
+
+## 3. One key press in DIME
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant DIME
+    participant Core as lime-core
+    participant DB as lime.db
+
+    User->>DIME: completes a code
+    DIME->>DIME: read the candidates from its table
+    DIME->>Core: lime_session_edit (Insert)
+    DIME->>Core: lime_session_recalculate (graph, units, text before)
+    Core->>DB: read words, pairs, readings
+    Core-->>DIME: number of layers
+    DIME->>Core: lime_graph_apply
+    Core-->>DIME: selected candidate of each unit, ends of phrases
+    DIME->>User: show the text in the application, not yet final
+    opt the user corrects
+        User->>DIME: opens the list at the cursor
+        DIME->>Core: lime_graph_menu
+        Core-->>DIME: phrases and characters
+        User->>DIME: selects an entry
+        DIME->>Core: lime_session_edit (Choose)
+        Note over Core: the units are locked
+        DIME->>Core: lime_session_recalculate
+    end
+    User->>DIME: accepts the text
+    DIME->>DIME: write the text into the application
+    DIME->>Core: lime_graph_learning, then lime_model_learn
+    Core->>DB: one transaction
+```
+
+- A **unit** is one code with its candidates. Its candidates come from the host, so a table of the user works too.
+- The host keeps the units. `lime_session_edit` gets a private copy and returns the change.
+- The host checks if it can read the text before the composition. It gives an empty text for a password field.
+- The length of the composition is a setting of the host. If the text is too long, the host asks `lime_graph_first` for the length of the first phrase and sends this part.
+
+## 4. The graph
+
+`Graph` in [src/selection.rs](../src/selection.rs) has one **layer** for each unit. A layer has all **paths** that end at this unit. A path is one word, its score, and the best path before it. The first design comes from the Manjusri framework of Yahoo! KeyKey (see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
+
+```mermaid
+flowchart LR
+    B["text before<br/>up to 8 characters"] --> L1
+    subgraph L1["layer 1"]
+        a["今"]
+        b["金"]
+    end
+    subgraph L2["layer 2"]
+        c["天"]
+        d["今天"]
+    end
+    subgraph L3["layer 3"]
+        e["氣"]
+        f["天氣"]
+    end
+    a --> c
+    a --> f
+    b --> c
+    b --> f
+    B --> d
+    c --> e
+    d --> e
+```
+
+### 4.1 Build
+
+1. The last characters before the composition, at most eight Chinese ones, make the first layers. They are fixed.
+2. Each new unit adds one layer. The earlier layers stay. So a new key does only the work for one unit.
+3. For each candidate with one character, the graph adds a path.
+4. For each word of the model that ends here, the graph adds a path. A word has at most eight characters. Each of its characters must be a candidate of its unit.
+5. For the keys of the last one to eight units, the graph adds the readings and the choices of the user.
+6. A change in the middle (`resetGraph`) starts the graph again.
+
+A locked unit has only the selected candidate. A phrase boundary of the user stops all words that would cross it.
+
+### 4.2 Score
+
+The best path has the largest sum. The numbers are logarithms, so a sum is a product of probabilities.
+
+| Case | Value |
+|---|---|
+| A word | `basescore` + log10(1 + 30 × uses) |
+| A word that only the user has | -6 in place of `basescore` |
+| A character that the model does not have | -10 |
+| A word after another word | The larger one of the pair and of the word alone. The word alone gets the backoff of the word before. |
+| Backoff | log10 of the probability that no known pair takes, at least 0.001 |
+| A pair that the user taught | -0.1 / uses |
+| A word with the supplied reading of these keys | + 0.75 |
+| A phrase that the user selected for these keys | -0.6 / uses |
+| One character that the user selected for these keys | -2.5 / uses |
+| A phrase that the user added for these keys | -1.5 |
+
+- **Rare readings.** The host can give the share of each reading of a character. The share is a deduction. If a reading has less than one third of the uses of the character, the deduction counts two times. A choice of the user removes it.
+- **Equal scores** keep the order of the table, because the first path stays.
+- **No evidence, no change.** If no word of several characters and no pair ends at a unit, and the user never selected the character, the first candidate of the table stays. So a user who knows the order of a table is not surprised.
+
+**Why a use has the factor 30:** one correction must be visible at once, but a wrong one must not win for ever. The logarithm makes each further use smaller.
+
+### 4.3 The menu
+
+`lime_graph_menu` gives the list at the cursor: the phrases that contain this unit, and then all candidates of the unit in the order of the table. Longer phrases come first. Phrases of the same length are in the order of their score.
+
+The menu needs a graph without the locked choices, so it makes a new one. In 二碼模式, `lime_graph_current_menu` takes the graph of the text if that is possible. If it returns 0, call `lime_graph_menu`.
+
+## 5. Learning
+
+### 5.1 What is saved, and when
+
+| Event | DIME | LIME |
+|---|---|---|
+| The user moves in a list, types, or cancels | Nothing | Nothing |
+| The user corrects a phrase and accepts the text | The phrase, its keys, and the pair with the word before | |
+| The user accepts the text without a correction | Nothing. In 二碼模式, a weaker record. | |
+| Several picks in one input of 連打 | | The phrase: one use |
+| The user selects a character from a list of 倉頡 | The score of this row | |
+| The user adds a phrase | The mark -1, and one use if the host asks for it | The same |
+| The user removes a phrase | The mark goes away | The mark -2 |
+| The score of a character, a related pair | | LIME writes them into `lime.db` |
+
+LIME has [its own learning functions](DESIGN_LD_QP.md#5-learning).
+
+### 5.2 DIME: one transaction
+
+1. `lime_graph_learning` with the kind 0 gives the corrected phrases without keys. All input methods share them.
+2. The kind 1 gives the choices for the keys, and the pairs with the word before.
+3. `lime_model_learn` writes all of them in one transaction. The first `wordCount` pairs are those of step 1.
+
+A new choice for the same keys sets the uses of the other words with these keys to 0. So one correction is sufficient, also after many uses of the old word.
+
+The write can wait one second for another process. A read waits only 30 milliseconds. So the host learns in a worker, and it gives the `generation` that it saw at the start of the composition. After a restore, the number is different, and the function writes nothing.
+
+### 5.3 智慧組詞 in LIME
+
+The field `build` of `LimeLdOptions` is this setting.
+
+- **0:** the list has only phrases that the table, the model, or the learning file has.
+- **1:** lime-core also joins words with the same scores as in section 4. The list has at most ten such results for all keys, after the known phrases. They have the source `LIME_LD_BUILT`. A pick can teach the phrase, if it has two to four characters.
+
+## 6. Forced learning and blocked phrases
+
+**Add.** The user marks two to eight characters of the text and adds them as a phrase. Each character has its key. A punctuation mark is not permitted.
+
+- The phrase gets the mark -1. The model does not need to know it.
+- In 智慧選字, the mark counts for these keys. In 連打, it counts for the text, whatever the keys are.
+- With `LIME_PHRASE_COUNT_USE` or `PhraseOption::CountUse`, the text also gets one use.
+- The function returns the state before. For an undo, call the remove function only if this state was "none".
+
+**Block (LIME only).** `lime_phrase_block` writes the mark -2.
+
+- The 連打 search does not give the text, for all keys. It also does not build it from its parts. The blocked text can still be the start of a longer phrase.
+- The learning never counts a use of it.
+- Only `lime_phrase_add` brings it back. There is no function that restores the state before the block. An undo button (復原) is later work.
+- `lime_phrase_state` gives `LIME_PHRASE_RESERVED` for it.
+- A single character is never hidden, because the table has it.
+
+**Limits of the mark -2**
+
+- **智慧選字 does not know it.** The graph tests only for a number that is not 0, so it would handle the row as an added phrase. DIME has no function that writes the mark.
+- **A merge between LIME and DIME does not take it.** The report has the reason `unknown-mark`. So the mark does not come into a database of DIME.
+
+## 7. 二碼模式
+
+The user types the first and the last key of a 大易 code, and the second key converts at once. [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) has the rules for the user. The parts in lime-core are:
+
+| Part | Function |
+|---|---|
+| The characters of a two-key code, from the column `code3r` | `lime_model_dayi2_rows`, or `lime_dayi2_table_rows` for rows in memory |
+| The meaning of each key | `lime_dayi2_key`. It has no state. The host gives the state and does the action. |
+| The punctuation mark of a code | `lime_dayi2_mark` |
+
+Differences in the graph (bit 8 of `Input::kind`):
+
+- One code has many characters, so their order in the table says little. The score orders them.
+- A selection teaches at once, and not at the end (kind 2 of `lime_graph_learning`).
+- Text that the user sends without a selection teaches a little (kind 3, the context `+`).
+- The choices have their own contexts, so they do not change the other modes. If the user selected each character of a phrase, all modes share it.
+
+## 8. Example
+
+The host has at least one unit in `inputs`, and `before` has the text before the composition. The model is open.
+
+```cpp
+#include <cstddef>  // before the headers: they use size_t
+#include "selection.h"
+using namespace LimeStore;
+
+struct Unit { unsigned selected; int end; };
+
+static void applied(void* context, size_t position, unsigned selected, int end)
+{
+    Unit* units = static_cast<Unit*>(context);
+    units[position].selected = selected;
+    units[position].end = end;
+}
+
+// Returns false if the text must stay as the table gives it.
+bool Convert(Model* model, Graph* graph, const Input* inputs, size_t count, Text before, State& state, Unit* units)
+{
+    Buffer buffer = {inputs, count, before, count - 1, 1 /* phonetic */};
+    Source source = {model, nullptr, nullptr, nullptr};
+    if (!lime_session_recalculate(graph, source, buffer, &state)) return false;
+    return lime_graph_apply(graph, units, applied) != 0;
+}
+```
+
+Keep the `Graph` and the `State` for the next key of the same composition. Release the graph with `lime_graph_free` and start a new one after a change in the middle.
+
+## 9. Rules for the host
+
+1. Keep the `Model` open during a composition. Use one thread at a time for one `Model` and its graphs.
+2. An app container opens the installed file with `readOnly`. Then nothing can be learned.
+3. Do not read the text before a password field, and do not learn there. The library cannot see the field.
+4. Learn only after the application has the text. `lime_session_begin` gives a number for each edit, and `lime_session_finish` accepts it one time. So a repeated message does not teach two times.
+5. After an error, use the order of the table. `lime_model_valid` tells if the model can still be used.
+6. Give the original text to the learning, and not the text after the [繁簡 conversion](DESIGN_HAN.md).
+7. Positions of the application are UTF-16 code units. Positions of the graph are units. Use the operations `Caret` and `Trailing` of `lime_session_edit` to convert them.
+
+## 10. Differences between DIME and LIME
+
+| | 智慧選字 in DIME | 連打 with 智慧組詞 in LIME |
+|---|---|---|
+| End of a code | The user ends each code | lime-core finds the ends |
+| Text before the input | Up to eight characters count | Does not count |
+| Result | One text, corrected in place | A list, and the user picks from the front |
+| Data | One database | Model, learning file, and rows from LIME |
+| Learns | Corrections | Picked phrases of two to four characters |
+| Choices for keys | Yes | No, only for the text |
+| Blocked phrases | No | Yes |
+
+## 11. Reasons
+
+| Choice | Reason | Rejected |
+|---|---|---|
+| Words as the key of the learning, and not places in a list | A new table changes the places. All input methods share the words. | Number of the candidate |
+| A complete new calculation of the best path after each unit | A later character can correct an earlier one, for example 金 to 今 | A decision for each character at once |
+| Learn only after a correction | Each automatic text would make the errors of the model stronger | Learn each text |
+| The user data in other columns than the supplied data | A new model replaces only `basescore` | Two tables, with a join in each search |
+| Reads and learning use the `generation` | A list or a waiting write from before a restore cannot damage the restored data | A lock over the complete composition |
+
+## 12. Limits
+
+- The model does not know a new name. The first input needs a correction or an added phrase.
+- A word has at most eight characters.
+- The numbers of section 4.2 are constants in the code. They were selected with the measurements of DIME and [of the 連打 plan](LIME_CORE_LD_QP.md#9-measurements).
+- The automatic text does not know the Big5 filter of DIME. [Open decision](DESIGN_FILTERS.md#8-open-decisions).
+- A learned score has no upper limit except the 1,000,000 uses.
+
+## 13. Tests
+
+| File | Content |
+|---|---|
+| [src/selection/tests.rs](../src/selection/tests.rs) | Paths, scores, readings, menu, learning, 二碼模式 |
+| [src/session.rs](../src/session.rs) | The edits and the cursor |
+| [src/model/tests.rs](../src/model/tests.rs) | The store, the first copy, old versions, locks |
+| [src/phrases/tests.rs](../src/phrases/tests.rs), [src/phrases_ffi/tests.rs](../src/phrases_ffi/tests.rs) | Added and blocked phrases |
+| [src/dayi2/tests.rs](../src/dayi2/tests.rs) | The keys of 二碼模式 |
+
+The graph tests run only on Windows. DIME has more tests with its real model, and a comparison with its earlier C++ engine.

@@ -1,5 +1,7 @@
 ﻿# LD and QP in LIME: current behavior
 
+> This document describes LIME before lime-core. [DESIGN_LD_QP.md](DESIGN_LD_QP.md) describes 連打 and 快拼 in lime-core.
+
 LD (連打) is continuous input. The user types the codes of several characters without a break and picks candidates from the front. The rest of the code stays in the buffer. LD learning saves the full phrase.
 
 QP (快拼) finds a phrase from the first key of each character. For 你好, the codes `su3` and `cl3` give the QP code `sc`.

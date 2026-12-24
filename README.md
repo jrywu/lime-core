@@ -328,6 +328,7 @@ git add .gitmodules <path>
 
 ## Documents
 
+- [The architecture of lime-core](docs/ARCHITECTURE.md) describes the present structure, the state of each feature, and all other documents. Start there.
 - [lime-core for DIME and LIME](docs/LIME_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
 - [A shared Rust input engine for DIME and LIME](docs/LIME_MACOS_PORT.md) contains the plan for LIME macOS, Android, and iOS.
 

@@ -1,5 +1,7 @@
 ﻿# LD and QP in lime-core: plan for discussion
 
+> **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
+
 This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. It started as a discussion of architecture and feasibility. **The owner approved the start of the engine work on 2026-12-23** (decision 14 in section 12).
 
 - [LD_QP.md](LD_QP.md) records the behavior of LIME today, the platform differences, the bugs, and the reference cases. This document refers to those bugs by number.

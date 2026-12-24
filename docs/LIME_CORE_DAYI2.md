@@ -1,5 +1,7 @@
 ﻿# Dayi 二碼模式 in lime-core
 
+> The rules below are valid, and the mode is built in lime-core. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#7-二碼模式) lists its functions.
+
 This document defines 二碼模式 for the Dayi input method. It describes the behavior, the data, and the work that is necessary. The core has no code for this mode yet.
 
 - [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) describes LD (連打) and QP (快拼). It also contains the measurements of 二碼模式.
