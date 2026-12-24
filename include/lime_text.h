@@ -33,14 +33,32 @@ enum { LIME_HAN_OFF = 0, LIME_HAN_TO_SIMPLIFIED = 1, LIME_HAN_TO_TRADITIONAL = 2
  * After an error, the buffer did not change. Then use the original text.
  *
  * The new text can have another size than the original one: a character of four bytes can become one of three bytes. With
- * this table, it is never larger. Do not depend on that, and do not depend on an equal number of characters. A later
- * version can convert words. */
+ * this table, it is never larger. Do not depend on that. This function always converts single characters.
+ * lime_han_convert_words knows words. */
 LimeResult lime_han_convert(int32_t direction, LimeUtf8 text, char *buffer, size_t size, size_t *needed);
 
 /* The same for UTF-16, for DIME. `length`, `size`, and `needed` count UTF-16 code units. A surrogate without its partner
  * gives LIME_ARGUMENT. */
 LimeResult lime_han_convert_utf16(int32_t direction, const uint16_t *text, size_t length, uint16_t *buffer, size_t size,
                                   size_t *needed);
+
+/* Convert a text with words. The longest word of the library at each place wins, from the left to the right. All other
+ * characters have the result of lime_han_convert, except for a few characters that have a better result here. Examples:
+ *   計畫 gives 计划 (lime_han_convert: 计画), and 著作 gives 著作 (着作).
+ *   公里 gives 公里 (公裡), 批准 gives 批准 (批準), 余先生 gives 余先生 (餘先生), and 头发 gives 頭髮 (頭發).
+ * The vocabulary does not change: 軟體 gives 软体. 簡 to 繁 keeps a character that exists only in 繁, such as 祕 and 樑.
+ *
+ * - The new text has the same number of characters as the original one, in the same order. So the host can keep its places
+ *   if it counts characters. The numbers of bytes and of UTF-16 code units can become smaller, as in lime_han_convert.
+ * - Give the complete text in one call. The function knows only the text of this call. If two calls have the parts of one
+ *   word, each part gets the result that it has alone: 头 and 发 give 頭 and 發. This is not an error.
+ * - A space, a mark, or another character between two characters ends a word.
+ * - The parameters, the results, and the errors are the same as for lime_han_convert. */
+LimeResult lime_han_convert_words(int32_t direction, LimeUtf8 text, char *buffer, size_t size, size_t *needed);
+
+/* The same for UTF-16. The numbers and the errors are the same as for lime_han_convert_utf16. */
+LimeResult lime_han_convert_words_utf16(int32_t direction, const uint16_t *text, size_t length, uint16_t *buffer,
+                                        size_t size, size_t *needed);
 
 #ifdef __cplusplus
 }

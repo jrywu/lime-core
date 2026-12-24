@@ -9,6 +9,7 @@
 #include "../include/lime_core.h"
 // A bridging header of LIME can include all of them.
 #include "../include/lime_emoji.h"
+#include "../include/lime_next.h"
 #include "../include/lime_phrases.h"
 #include "../include/lime_text.h"
 
@@ -101,6 +102,19 @@ int main()
         CHECK(result.code == LIME_OK && length == 4 && std::equal(units, units + 4, wide_simplified));
         result = convert16(LIME_HAN_TO_SIMPLIFIED, wide, 3, units, 4, &length);
         CHECK(result.code == LIME_ARGUMENT && length == 0);
+
+        auto words = resolve<decltype(&lime_han_convert_words)>(library, "lime_han_convert_words");
+        auto words16 = resolve<decltype(&lime_han_convert_words_utf16)>(library, "lime_han_convert_words_utf16");
+        CHECK(words && words16);
+        // 头发 gives 頭髮. The single characters give 頭發.
+        const char hair[] = "\xe5\xa4\xb4\xe5\x8f\x91";
+        result = words(LIME_HAN_TO_TRADITIONAL, {hair, 6}, bytes, 10, &length);
+        CHECK(result.code == LIME_OK && length == 6 && !std::memcmp(bytes, "\xe9\xa0\xad\xe9\xab\xae", 6));
+        result = convert(LIME_HAN_TO_TRADITIONAL, {hair, 6}, bytes, 10, &length);
+        CHECK(result.code == LIME_OK && length == 6 && !std::memcmp(bytes, "\xe9\xa0\xad\xe7\x99\xbc", 6));
+        const uint16_t hair16[] = {0x5934, 0x53d1};
+        result = words16(LIME_HAN_TO_TRADITIONAL, hair16, 2, units, 4, &length);
+        CHECK(result.code == LIME_OK && length == 2 && units[0] == 0x982d && units[1] == 0x9aee);
 
         auto open = resolve<decltype(&lime_emoji_open)>(library, "lime_emoji_open");
         auto filter = resolve<decltype(&lime_emoji_filter)>(library, "lime_emoji_filter");

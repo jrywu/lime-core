@@ -4,4 +4,5 @@
 *.bin binary
 # The bytes of these files are the same on each system. A test compares them.
 src/han/table.rs text eol=lf linguist-generated
+src/han/words.bin binary linguist-generated
 txt/emoji_rows.txt text eol=lf linguist-generated

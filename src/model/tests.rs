@@ -351,3 +351,55 @@ fn learning_in_one_table_does_not_change_another_table() {
         assert_eq!(phrase.state(&mut model.db), Ok(State::Added), "{name}");
     }
 }
+
+unsafe extern "C" fn on_next(context: *mut std::ffi::c_void, words: *const crate::model_ffi::NextWord, count: usize) {
+    let found = unsafe { &mut *context.cast::<Vec<String>>() };
+    let words = unsafe { std::slice::from_raw_parts(words, count) };
+    found.extend(words.iter().map(|one| format!("{}{}{}", String::from_utf16_lossy(one.text.units()), one.before, one.kind)));
+}
+
+/// The next words for DIME, from one database with the model, the learning, and Phrase.cin
+#[test]
+fn the_next_words_of_one_database() {
+    use crate::model_ffi::{Text, lime_model_next};
+    let folder = Fixture::new();
+    let path = folder.database("dime.db");
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    let next = |model: &mut Model, text: &str, last: i32, limit: i32| {
+        let mut found = Vec::<String>::new();
+        let text = wide(text);
+        let code = unsafe { lime_model_next(model, Text::view(&text), last, limit, on_next, (&raw mut found).cast()) };
+        assert!(code == 1 || found.is_empty());
+        (code == 1).then_some(found)
+    };
+    for sql in [
+        c"INSERT INTO ngram VALUES('','天',-3,0,NULL),('','天空',-4,0,NULL),('','天使',NULL,0,NULL),('天','的',-0.5,0,NULL)",
+        c"INSERT INTO ngram VALUES('','今天',-3,0,NULL),('今天','天氣',-1,0,NULL),('今天','的',-0.5,0,NULL)",
+    ] {
+        model.db.execute(sql, &[]).unwrap();
+    }
+    // The digits are `before` and `kind`.
+    assert_eq!(next(&mut model, "今天", 2, 10).unwrap(), ["的28", "天氣28", "氣14", "空14"]);
+    assert_eq!(next(&mut model, "天", 1, 2).unwrap(), ["氣14", "的18"]);
+    // Phrase.cin comes in its order, and a use comes first.
+    model.sync(&wide("天"), &[&wide("馬行空"), &wide("空")]).unwrap();
+    model.learn(&[(&wide("天"), &wide("的"))], 0, -1).unwrap();
+    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "空16", "氣14"]);
+    // An added phrase, and a phrase that LIME removed. The mark is in the row with the keys.
+    model.add(&wide("@wu0 c8"), &wide("天哈"), -1).unwrap();
+    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "空16", "哈16", "氣14"]);
+    model.db.execute(c"INSERT INTO ngram VALUES('@wu0fu4','天氣',NULL,0,-2),('@','天空',NULL,0,-2)", &[]).unwrap();
+    model.cache.clear();
+    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "哈16"]);
+    // The host can have a transaction open. Then the function does not end it.
+    model.begin().unwrap();
+    assert_eq!(next(&mut model, "今天", 2, 10).unwrap(), ["的19", "馬行空16", "哈16"]);
+    assert!(model.reading);
+    model.end().unwrap();
+    for (last, limit) in [(-1, 10), (0, 0), (0, 1001)] {
+        assert_eq!(next(&mut model, "天", last, limit), None);
+    }
+    assert!(model.valid && !model.reading);
+    assert_eq!(next(&mut model, "", 0, 10).unwrap(), [""; 0]);
+}

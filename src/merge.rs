@@ -4,7 +4,7 @@
 //!
 //! A merge takes the larger value and never a sum. Thus a second merge of a package changes nothing.
 pub(crate) use crate::common::attach;
-use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
+use crate::common::{self, EXTRA, KEPT, LAST_TIME, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
 use crate::phrases::{self, TIMES};
 use crate::progress::{Phase, tell};
@@ -192,11 +192,10 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
         run(
             db,
             &format!(
-                "INSERT INTO main.{TIMES}(word,time) SELECT word,min(time,{now}) FROM {from}.{TIMES}
+                "INSERT INTO main.{TIMES}(word,time) SELECT word,min(time,{LAST_TIME}) FROM {from}.{TIMES}
                 WHERE typeof(time)='integer' AND time>0 AND word NOT IN (SELECT word FROM temp.older)
                 AND word IN (SELECT word FROM {from}.ngram WHERE {known} AND {good})
-                ON CONFLICT(word) DO UPDATE SET time=excluded.time WHERE excluded.time>time",
-                now = common::clock()
+                ON CONFLICT(word) DO UPDATE SET time=excluded.time WHERE excluded.time>time"
             ),
         )?;
     }
@@ -220,15 +219,15 @@ fn has_times(db: &Connection, schema: &str) -> Result<bool> {
 }
 
 /// A phrase can be added on one side and removed on the other side. The newer decision of the user wins. A decision without a
-/// time is older than one with a time, and equal times keep the decision of the target. A time in the future counts as now.
+/// time is older than one with a time, and equal times keep the decision of the target. A time in the
+/// future stays as it is: the next decision of the user in the target gets a later time, so the same backup cannot win again.
 ///
 /// Remove the older marks from the target, and give the number of removed rows. `temp.older` gets the phrases with an
 /// older decision in `from`.
 fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
-    let now = common::clock();
     let decisions = |schema: &str| -> Result<String> {
         let time = match has_times(db, schema)? {
-            true => format!("(SELECT min(time,{now}) FROM {schema}.{TIMES} AS t WHERE t.word=n.word AND typeof(time)='integer')"),
+            true => format!("(SELECT min(time,{LAST_TIME}) FROM {schema}.{TIMES} AS t WHERE t.word=n.word AND typeof(time)='integer')"),
             false => "NULL".to_string(),
         };
         Ok(format!(

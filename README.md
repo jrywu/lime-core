@@ -2,7 +2,7 @@
 
 lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) and [LIME](https://github.com/lime-ime/limeime) input methods. It contains the language model store, the smart selection engine, and the desktop composition session. Each host application supplies the key events, the candidates from its dictionaries, the file locations, and the user interface.
 
-DIME for Windows is the first client. DIME 2.0 has a commit of lime-core in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME 7 will use the core. The present version of the core is 0.6.1.
+DIME for Windows is the first client. DIME 2.0 has a commit of lime-core in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME 7 will use the core. The present version of the core is 0.7.0.
 
 LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
 
@@ -32,8 +32,11 @@ This repository contains no dictionary and no language model. The library contai
 | [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [src/typing.rs](src/typing.rs), [src/quick.rs](src/quick.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search and 快拼 for LIME: the model, the learning file, and the table rows of the host, the typing session, and the C interface (features `backup` and `continuous`) |
 | [src/learn.rs](src/learn.rs), [src/learn_ffi.rs](src/learn_ffi.rs), [include/lime_learn.h](include/lime_learn.h) | The learning for LIME, the exchange between the two learning files of iOS, and the C interface (features `backup` and `continuous`) |
 | [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
+| [src/next.rs](src/next.rs), [src/next_ffi.rs](src/next_ffi.rs), [include/lime_next.h](include/lime_next.h) | The texts that can follow a committed text, and the C interface for LIME (features `backup` and `continuous`). DIME uses `lime_model_next` in `model.h`. |
+| [scripts/evaluate_next_words.py](scripts/evaluate_next_words.py) | The script that compares the next words with the table `related` of LIME, and measures the time and the memory. The files are not in the repository. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
-| [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, and its C interface |
+| [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [src/han/words.rs](src/han/words.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, its words, and its C interface |
+| [src/han/words.bin](src/han/words.bin), [scripts/build_han_words.py](scripts/build_han_words.py), [src/han/words.txt](src/han/words.txt), [tests/test_han_words.py](tests/test_han_words.py), [txt/han_words_examples.txt](txt/han_words_examples.txt) | The words of the 繁簡 conversion, the script that makes them from OpenCC, the rules of lime-core, the check with another converter, and examples with the right result |
 | [scripts/build_han_table.py](scripts/build_han_table.py), [src/han/corrections.txt](src/han/corrections.txt), [tests/test_han_table.py](tests/test_han_table.py) | The script that makes the 繁簡 table from OpenCC, the accepted corrections, and the check with another converter |
 | [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py), [scripts/lime_values.py](scripts/lime_values.py), [tests/test_hanconvert_text.py](tests/test_hanconvert_text.py) | The script that makes the 繁簡 file with scores for LIME 6, the rules of the scores, and the tests |
 | [src/han/scores.rs](src/han/scores.rs) | The same scores for an import in LIME 7, from the model file (feature `backup`) |
@@ -58,12 +61,12 @@ This repository contains no dictionary and no language model. The library contai
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The six headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The seven headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
-| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows`, `lime_model_dayi2_rows`, `lime_dayi2_table`, `lime_dayi2_table_free`, `lime_dayi2_table_rows`, `lime_dayi2_mark`, `lime_dayi2_key`, `lime_model_cj_ready`, `lime_model_cj_rows`, `lime_model_phrase_add`, `lime_model_phrase_remove`, `lime_model_phrase_state`, `lime_model_phrase_list` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
+| [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_next`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows`, `lime_model_dayi2_rows`, `lime_dayi2_table`, `lime_dayi2_table_free`, `lime_dayi2_table_rows`, `lime_dayi2_mark`, `lime_dayi2_key`, `lime_model_cj_ready`, `lime_model_cj_rows`, `lime_model_phrase_add`, `lime_model_phrase_remove`, `lime_model_phrase_state`, `lime_model_phrase_list` | The model store. One `Model` owns one SQLite connection. The caller serializes access to it. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_current_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
@@ -71,7 +74,8 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds or removes, for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_quick`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
-| [lime_text.h](include/lime_text.h) | C | `lime_han_convert`, `lime_han_convert_utf16` | The 繁簡 conversion of a text for the application, for LIME and DIME. Each build has it. |
+| [lime_next.h](include/lime_next.h) | C | `lime_next_open`, `lime_next_words`, `lime_next_close` | The texts that can follow a committed text, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. [DESIGN_NEXT_WORD.md](docs/DESIGN_NEXT_WORD.md) describes the order. |
+| [lime_text.h](include/lime_text.h) | C | `lime_han_convert`, `lime_han_convert_utf16`, `lime_han_convert_words`, `lime_han_convert_words_utf16` | The 繁簡 conversion of a text for the application, for LIME and DIME: with single characters, or with words. Each build has it. |
 | [lime_emoji.h](include/lime_emoji.h) | C | `lime_emoji_open`, `lime_emoji_filter`, `lime_emoji_set_used`, `lime_emoji_search`, `lime_emoji_recent`, `lime_emoji_group`, `lime_emoji_close` | The search for emoji and the lists for a panel, for LIME and DIME. Each build has it. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
@@ -80,21 +84,27 @@ The four C++ headers declare their types in the `LimeStore` namespace. They use 
 
 `lime_han_convert` changes a text before it goes to the application. The host gives it only the output. The search, the learning, and the context use the original text. The functions have no state, so each thread can call them. They need no file at run time.
 
+`lime_han_convert_words` also knows words: 头发 becomes 頭髮, and 著作 stays 著作. The number of characters and the vocabulary do not change. [docs/DESIGN_HAN.md](docs/DESIGN_HAN.md#33-words) has the sources, the measurements, and the remaining errors.
+
 The table has 3,078 pairs for 繁 to 簡 and 3,873 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,608 bytes of read-only memory.
 
 [scripts/build_han_table.py](scripts/build_han_table.py) makes the table from three files of OpenCC 1.4.2. Its header has the rules. The same input always gives the same bytes. To change a row, edit [src/han/corrections.txt](src/han/corrections.txt), and then run the commands below. The tests have the numbers of the accepted table, so change them too.
+
+[scripts/build_han_words.py](scripts/build_han_words.py) makes the words from five files of OpenCC 1.4.2 and from the rules in [src/han/words.txt](src/han/words.txt). The words need 225,676 bytes of read-only memory.
 
 [txt/han_check_official.txt](txt/han_check_official.txt) is a record of the check of 繁 to 簡 with the 通用规范汉字表 of China. [txt/han_official_variants.txt](txt/han_official_variants.txt) has the variants of that table that lime-core does not convert, with an opinion for each common one. [txt/han_check_common_words.txt](txt/han_check_common_words.txt) has the 簡 characters that no single 繁 result can make right in all common words.
 
 ```powershell
 python -I scripts\build_han_table.py
 python tests\test_han_table.py
+python -I scripts\build_han_words.py
+python tests\test_han_words.py
 cargo test han::
 ```
 
-The script and the Python test read the OpenCC files from GitHub and check their SHA-256. To work without a network, give the script a folder with the source of OpenCC, and set `LIME_OPENCC` to this folder for the test.
+The scripts and the Python tests read the OpenCC files from GitHub and check their SHA-256. To work without a network, give the scripts a folder with the source of OpenCC, and set `LIME_OPENCC` to this folder for the tests.
 
-On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 16 microseconds, and 1,000,000 characters needed 18 milliseconds (x64, release build). No phone was measured. To measure again:
+On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 16 microseconds, and 1,000,000 characters needed 18 milliseconds (x64, release build). With words, the numbers were less than 0.8 microseconds, 60 to 99 microseconds, and 64 to 102 milliseconds. No phone was measured. To measure again:
 
 ```powershell
 cargo test --release measure_the_conversion -- --ignored --nocapture
@@ -211,6 +221,8 @@ A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of 
 `lime_phrase_block` removes a phrase for the user. The mark blocks the text for all keys and all input methods. 連打 and 智慧選字 do not offer it, also if the model or a table has it, and a use does not bring it back. Only an add does. 智慧選字 can still give the same characters one by one, because each of them is a normal choice.
 
 The table `phrase_time` has the time of the last addition or removal of each phrase. LIME, DIME, and a merge write it. If the two sides of a merge have different decisions, the newer one wins. A decision without a time is from an earlier version and counts as older. Without two different times, the decision of the target stays. DIME 2.0 does not know the mark -2 and the table. It leaves such a phrase out of a merge ("unknown-mark"). An addition in DIME 2.0 has no time, so a removal in LIME 7 wins against it.
+
+A computer with a wrong clock can write a time in the future. A merge keeps this time as it is. The next decision of the user about this phrase then gets a time one second later, so the same backup cannot win again. `v0.6.0` and `v0.6.1` counted a time in the future as the time of the merge, and the same backup could win again.
 
 `Model::learn` clears the uses of the other words with the same keys. Thus the keys of each table start with their own prefix:
 
@@ -332,7 +344,7 @@ Add the repository as a Git submodule and pin it to a tagged commit.
 
 ```powershell
 git submodule add https://github.com/jrywu/lime-core.git <path>
-git -C <path> switch --detach v0.6.1
+git -C <path> switch --detach v0.7.0
 git add .gitmodules <path>
 ```
 

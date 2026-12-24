@@ -4,6 +4,8 @@ pub(crate) use crate::common::{ANY_GENERATION, OUTDATED};
 pub(crate) use crate::common::{current, generation, set_generation};
 pub use crate::entry::{Entry, Rows};
 pub(crate) use crate::entry::FORGET_ANY;
+use crate::next::{self, Next};
+use crate::selection::Dictionary;
 use crate::{cj, phrases};
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::{HashMap, HashSet};
@@ -48,6 +50,8 @@ pub(crate) struct Cache {
     /// The number of rows in `scans`
     scanned: usize,
     blocked: Option<HashSet<Vec<u16>>>,
+    /// The phrases that the user added. Only the next words need them.
+    added: Option<HashSet<Vec<u16>>>,
 }
 
 impl Cache {
@@ -102,6 +106,7 @@ const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 const BLOCKED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
+const ADDED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE (customorder=-1 OR customorder>0) AND substr(context,1,1)='@'";
 const RANGE: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
@@ -157,6 +162,44 @@ fn matches(pattern: &[u16], word: &[u16]) -> bool {
 
 fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
+}
+
+/// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its keys.
+struct Phrases<'a>(&'a mut Model);
+
+impl Dictionary for Phrases<'_> {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        self.0.lookup(&[], word)
+    }
+
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        let mut rows = self.0.scan(context, head)?;
+        if !context.is_empty() {
+            return Ok(rows);
+        }
+        if self.0.cache.added.is_none() {
+            let mut words = HashSet::new();
+            let mut stmt = self.0.db.query(ADDED, &[])?;
+            while stmt.next()? {
+                words.insert(stmt.text(0)?);
+            }
+            drop(stmt);
+            self.0.cache.added = Some(words);
+        }
+        let added = self.0.cache.added.iter().flatten();
+        let mut added: HashSet<_> = added.filter(|word| word.len() > head.len() && word.starts_with(head)).collect();
+        for (word, entry) in &mut rows {
+            if added.remove(word) && entry.order == 0 {
+                entry.order = -1;
+            }
+        }
+        rows.extend(added.into_iter().map(|word| (word.clone(), Entry { order: -1, ..Entry::default() })));
+        Ok(rows)
+    }
+
+    fn blocked(&self, phrase: &[u16]) -> bool {
+        self.0.blocked(phrase)
+    }
 }
 
 impl Model {
@@ -295,6 +338,20 @@ impl Model {
             rows.push((stmt.text(0)?, Entry::read(&stmt, 1)));
         }
         Ok(rows)
+    }
+
+    /// The texts that can follow `text`, in the order of docs/DESIGN_NEXT_WORD.md
+    pub fn next(&mut self, text: &[u16], last: usize, limit: usize) -> Result<Vec<Next>> {
+        // Without a transaction of the host, one call still sees one state of the data.
+        let start = !self.reading;
+        if start {
+            self.begin()?;
+        }
+        let found = next::find(&mut Phrases(self), text, last, &[], limit);
+        if start {
+            self.end()?;
+        }
+        found
     }
 
     /// `expected` is the generation that the user saw, or `ANY_GENERATION`.

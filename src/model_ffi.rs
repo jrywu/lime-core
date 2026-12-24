@@ -7,6 +7,7 @@ use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
+use crate::next::Next;
 use crate::phrases::{self, Change, Method, Phrase};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -355,6 +356,36 @@ unsafe extern "C" fn lime_model_phrase_list(
     })
 }
 
+#[repr(C)]
+pub(crate) struct NextWord {
+    pub text: Text,
+    pub before: i32,
+    pub kind: i32,
+}
+
+type NextVisit = unsafe extern "C" fn(*mut std::ffi::c_void, *const NextWord, usize);
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_model_next(
+    ptr: *mut Model,
+    text: Text,
+    last: i32,
+    limit: i32,
+    visit: NextVisit,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        if last < 0 || !(1..=1000).contains(&limit) {
+            return Err(phrases::MISUSE);
+        }
+        let found = m.next(text.units(), last as usize, limit as usize)?;
+        let view = |one: &Next| NextWord { text: Text::view(&one.text), before: one.before as i32, kind: one.kind };
+        let list: Vec<_> = found.iter().map(view).collect();
+        unsafe { visit(context, list.as_ptr(), list.len()) };
+        Ok(())
+    })
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_dayi_state(ptr: *mut Model, version: Text) -> i32 {
     dayi_state(ptr, |m| m.dayi_state(version.units()))
@@ -590,3 +621,6 @@ unsafe extern "C" fn lime_model_number(ptr: *mut Model, sql: *const std::ffi::c_
     });
     result
 }
+
+#[cfg(test)]
+mod tests;
