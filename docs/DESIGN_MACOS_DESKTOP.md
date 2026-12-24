@@ -12,10 +12,11 @@ This document is a plan. It has no code. It answers the list of needs of LIME, l
 
 1. Your statements about A, B, C, I, and L are correct in the main points. Sections 3 to 7 have the corrections.
 2. Nothing of this list goes into `v0.7.0`.
-3. `v0.8.0` has the base: A, C, H, K, the tables of L, the format of I, and the simple functions of N.
+3. `v0.8.0` has the base: A, C, H, K, the tables of L, the format of I, the simple functions of N, and the mark for a deleted pair.
 4. `v0.9.0` has the desktop session: B, D, J, the search rules of L, and the rest of N.
 5. `v0.10.0` has backup and restore for one file: E and F.
-6. The table in section 11 shows where we disagree.
+6. `v0.11.0` has the 二碼模式 for a user who has an own 大易 table.
+7. The table in section 11 shows where we disagree.
 
 ## 2. The order of the work
 
@@ -26,11 +27,12 @@ This document is a plan. It has no code. It answers the list of needs of LIME, l
 | 3 | I: the format for recorded keys, and the first cases | Nothing | `v0.8.0` |
 | 4 | L, first part: names, columns, and the merge | Nothing | `v0.8.0` |
 | 5 | C: a LIME database gets the model | 2 | `v0.8.0` |
-| 6 | N, first part: block, and add with a question | 2 | `v0.8.0` |
+| 6 | N, first part: block, add with a question, and the mark for a deleted pair | 2 | `v0.8.0` |
 | 7 | D and J: search and key rules | 2, 4 | `v0.9.0` |
 | 8 | B: the desktop session | 2, 3, 5 | `v0.9.0` |
 | 9 | N, second part, and the search rules of L | 7, 8 | `v0.9.0` |
 | 10 | F, then E | 5 | `v0.10.0` |
+| 11 | 二碼模式 | 8 | `v0.11.0` |
 
 Step 3 comes before step 8 for a reason. The recorded keys must show what DIME does today, before we write the new session.
 
@@ -43,7 +45,8 @@ Step 3 comes before step 8 for a reason. The recorded keys must show what DIME d
 - Replace `MoveFileW` in `src/model.rs`. This is item H.
 - Give the maintenance lock a second form (`src/maintenance.rs`). `lime_model_upgrade` and the import of a table need this lock, so it belongs to A. On macOS, the lock is an advisory lock on an open file. The system releases it when the process ends. The file itself stays, because a second process can wait for it.
 - Keep the C functions of `model.h`, `selection.h`, and `session.h` for Windows. They use `wchar_t`, which has 16 bits on Windows and 32 bits on macOS. LIME gets a new header. This is item B.
-- Let the tests of `selection`, `model`, `session`, `cj`, `dayi`, `dayi2`, and `table` run on macOS and Linux too.
+- Let the tests of `selection`, `model`, `session`, `cj`, `dayi`, `dayi2`, and `table` run on macOS too.
+- Open a file for reading and writing also for a reader, with `query_only`. The SQLite library of Apple has a special rule: all connections of one process use the lock of the first reader. If this reader opened the file only for reading, a write of another connection fails at once with the error 10 and does not wait. This is also true on iOS.
 - Check that the SQLite of macOS 13 is 3.34 or later. An older one gives `LIME_OLD_SQLITE`.
 
 **Size:** M. **Risk:** low. The calculation does not know the system. Most of the work is in the tests.
@@ -97,7 +100,7 @@ A difference in step 2, 3, or 5 stops the change. An intended difference needs a
 | Version of the tables | `user_version` 105 | The same |
 | Model | `ngram` and `metadata` in `lime.db` | The same |
 | `cj` | Supplied by DIME. The version in `im` starts with `lime-core-cj-`. | Supplied by LIME, or a table of the user |
-| `dayi` | Made from the Windows table on the computer of the user | A table of LIME or of the user |
+| `dayi` | Made from the Windows table on the computer of the user | Not supplied. Only a table that the user has, for example from a phone. |
 | `cj`, `cj5`, and `dayi` from a LIME backup | Kept as `lime_cj`, `lime_cj5`, and `lime_dayi`. DIME also takes the scores into its own `cj` and `dayi`. | Never renamed |
 | 行列30, 注音, and the 行列 extras | In `.cin` files, not in `lime.db` | In `lime.db` |
 
@@ -113,13 +116,24 @@ The table `im` shows whose rows a table has. lime-core replaces supplied rows on
 - Make the renewal of supplied tables general.
 - The tool for the supplied file exists: `scripts/build_common_seed.py`. It takes the model, the keyboards, and the table `cj`. It needs an option for more tables. LIME makes the files with the rows. The rows do not go into the lime-core repository.
 
-**The order of the rows is decided.** The owner decided that both apps have the same tables in the order of DIME. `cj` in DIME 2.0 already has this rule, and all tables get it:
+**The order of the rows is decided.** Both apps have the same tables in the order of DIME. The order after a selection is a rule of each table, as in DIME:
 
-1. In the list, the rows that the user selected come first. `score` has these selections.
-2. Then the other rows follow in the order of the table.
-3. 智慧選字 always uses the order of the table.
+| Table | The list after a selection of the user |
+|---|---|
+| `cj`, `cj5` | The selected rows come first. `score` has the selections. Then the other rows follow in the order of the table. |
+| `array`, `array40`, the other 行列 tables, `phonetic`, `phonetic_symbol` | The order of the table. A selection moves no row, and lime-core does not read `score`. |
 
-The scores of a phone count as selections of the user. So they can change the first candidate on the Mac.
+智慧選字 always uses the order of the table. The order of a table is `basescore`, the largest value first, and then `_id`.
+
+The scores of a phone stay in the rows. They can change the first candidate of 倉頡 on the Mac. They change nothing in 行列 and 注音.
+
+**A supplied table that the user removed.** An update must not bring it back. `metadata` gets the key `removed_tables` with the names of these tables, with a comma between two names.
+
+- The function that removes a supplied table deletes its rows and writes its name in one transaction.
+- The renewal of the supplied tables leaves out each table with this mark.
+- The mark goes away when the user installs the table again, or when a restore brings a table with rows.
+- The mark belongs to one computer. A merge does not copy it.
+- Today, only `cj` has a renewal, and it does nothing if `cj` has no rows. So the mark is necessary from the first general renewal.
 
 **Later, for the owner:** DIME can read the 行列 and 注音 tables from `lime.db` too, and it can use the `cj` of a LIME user without the second copy. Then the names with `lime_` can go away. This changes what a DIME user sees, so it is not a part of this plan.
 
@@ -188,7 +202,11 @@ This example shows the form only. The rules:
 | `array_special` | `Array-special.cin` | 394 | 特別碼 |
 | `array_phrase` | `Array-Phrase.cin` | 60,368 | 行列詞庫 |
 
-The seven new tables have the same columns:
+**注音標點.** The table `phonetic_symbol` has the 1,141 rows of `bpmf-punctuations.cin`. It has the columns of the 行列 extras below.
+
+**`array40` is a table of an input method.** It gets the normal columns of a LIME table: `code`, `code3r`, `word`, `related`, `score`, and `basescore`. Its 8 repeated rows stay.
+
+The other six 行列 tables and `phonetic_symbol` have these columns:
 
 ```sql
 CREATE TABLE array_ext_b(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text);
@@ -201,10 +219,14 @@ CREATE INDEX array_ext_b_idx_word ON array_ext_b(word);
 - `code` is in lowercase, as in the files.
 - An empty place of 簡碼 is a row with the word `⎔`, as in the file. The search gives it as an empty place, and the user cannot select it.
 - These tables have no score. They belong to the supplier. The user cannot edit them.
-- Each table has rows in `im`: `version`, `source`, and `amount`. The version starts with `lime-core-array-` and has a hash of the rows.
+- The tables of the extensions keep the order of the rows. In `array_shortcode`, no row ever moves, because the place is the selection key.
+- Each table has rows in `im`: `version`, `source`, and `amount`. The version starts with `lime-core-array-`, or with `lime-core-phonetic-symbol-`, and has a hash of the rows.
+- `im` also has the rows `selkey`, `endkey`, `imkeys`, and `imkeynames` for each input method. These are the names that LIME uses today. 行列40 needs them: it has the ten selection keys `'[]-="{}_`, its own end keys, and 55 names of keys. 注音 has the end keys `3467`. The row `endkey` has the value of `%endkey` in the `.cin` file. The row `limeendkey` of the phones is another setting.
+- **These tables are only for the desktop.** The released phone apps accept only a fixed list of table names, and no new name is in it.
+- The phones show each code of `im` as an input method. So the `im` rows of these tables must not go into a database of a phone. Today a merge of `array_shortcode` and `array_special` copies the `im` rows too. In `v0.8.0`, the host tells if the target is a desktop. For a phone, a merge leaves out these tables and their `im` rows.
 - The file `Array-Ext-EF.cin` keeps its name in DIME. Its content is E to J.
 
-**The change in lime-core.** `EXTRA` in `src/common.rs` has two of the names today: `array_shortcode` with `position`, and `array_special` without it. The other five are unknown, so a merge leaves them out. `array_special` gets `position`, and each value is 1. A database can already have the old form of `array_special` from an earlier merge. The new version must accept this form and add the column. Today such a difference makes the merge of this table fail.
+**The change in lime-core.** `EXTRA` in `src/common.rs` has two of the names today: `array_shortcode` with `position`, and `array_special` without it. The other five and `phonetic_symbol` are unknown, so a merge leaves them out. `array_special` gets `position`, and each value is 1. A database can already have the old form of `array_special` from an earlier merge. The new version must accept this form and add the column. Today such a difference makes the merge of this table fail.
 
 **The rules for the search**, as DIME has them:
 
@@ -220,6 +242,14 @@ CREATE INDEX array_ext_b_idx_word ON array_ext_b(word);
 - 簡碼: with one or two keys and without a wildcard, the list shows `array_shortcode` during typing. 行列40 has no 簡碼.
 - 特別碼: `array_special` answers two questions. Is this code of two keys the 特別碼 of this word? Which 特別碼 does this word have, for the hint and for the option that requires it? 行列40 has none.
 - The key `'` ends a code of the 行列詞庫 and searches `array_phrase`. It has no effect with 行列40 and in the four-code mode.
+
+**The order for `*` and `?`.** DIME sorts the results of a wildcard search with `TCFreq.cin`, for all tables except 倉頡. This file has 6,729 characters with a count. Its source and its license are unknown, so LIME must not get it, and DIME needs a replacement too.
+
+- The replacement is the language model of DIME (CC BY 4.0). The table `ngram` is in the same `lime.db`, so no new file is necessary. The order is the base score of the character, without a context. For equal characters and for characters without a score, the order of the table counts.
+- 倉頡 needs no change. The `basescore` of `cj` already comes from the model.
+- The uses of the user do not count, as today.
+- The model has a score for all of the first 1,000 characters of `TCFreq.cin`, and for 5,461 of all 6,729. The other ones are rare.
+- The new search is a function of lime-core: `v0.9.0`, with D. DIME can then remove `TCFreq.cin`. The order of some results changes, so the owner must see a comparison first.
 
 **The licenses.** The source of 行列30, its extras, and the 行列詞庫 is [gontera/array30](https://github.com/gontera/array30). The text there permits the 行列詞庫 free of charge for the development of 行列 input method software. The source of 行列40 is another repository, [gontera/array40](https://github.com/gontera/array40). It permits copies, and changed versions that name the source. The app and the supplied `lime.db` must name both sources and this condition. `array_phrase` serves only the key `'` of 行列. It never goes into `ngram`, `related`, the next words, or another input method. A test must check that no import reads it.
 
@@ -238,7 +268,7 @@ CREATE INDEX array_ext_b_idx_word ON array_ext_b(word);
 
 ### 8.2 The functions
 
-1. **Block.** A new function for the desktop, with the same rules as on the phones. It writes the time of the decision, so a merge can compare two decisions. After it, the session makes the open text again. If the removed phrase was a choice of the user in the open text, the session first releases these units.
+1. **Block.** A new function for the desktop, with the same rules as on the phones. The next words have their own mark for a deleted pair of two words. It comes in the same version ([DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md#10-a-mark-for-a-deleted-pair-v080)). It writes the time of the decision, so a merge can compare two decisions. After it, the session makes the open text again. If the removed phrase was a choice of the user in the open text, the session first releases these units.
 2. **Origin of a row.** Each row of the menu gets bits: from the table, supplied by the model, learned, and added. One row can have several bits, for example a supplied word that the user also uses. "Learned by itself" is not exact: DIME learns from a choice of the user, and it does not count a suggestion that the user only accepts.
 3. **Add with a question.** One function with an option. Without a yes, it writes nothing if the phrase was removed before, and it returns the state "removed". With a yes, it adds. The check and the write are one transaction.
 4. **No learning.** The session has two values. With the setting "no learning", learning and adding stop, and the block works. In a private field, all three stop, because a block also writes the text into the file.
@@ -275,6 +305,7 @@ Ctrl+E has a use in many programs: centered text in Word, Flash Fill in Excel, a
 - After a removal, the row stays in the list with a button "undo" until the editing ends. This needs a new function, because today only an add takes a removal back.
 - A row from the table or from the supplied model has no `x`. A block of a supplied phrase is possible, but it needs its own words in the window.
 - The button "add" adds the marked row, if it has 2 to 8 characters and each of them has a code. This is the same function as Shift+arrow and Enter. It has a separate mark, because the list and the marked range are not open together.
+- With a marked range of 2 to 8 characters in the open text, the button adds this text, also if no list has it. Each character needs a code. It is the same function, so a removed phrase needs the question here too.
 - Escape, Ctrl+E, a right click, or the end of the text ends the editing.
 - A game or another program that draws its own list has no editing. DIME gives it no window.
 
@@ -292,20 +323,23 @@ Ctrl+E has a use in many programs: centered text in Word, Flash Fill in Excel, a
 
 **G, import and export of one table.** We agree that it can wait. No version yet.
 
-**H, first copy of the database.** Correct. On macOS, a hard link from the temporary file to the final name does this: it fails if the name exists. Then the temporary name goes away. Two processes can start together, and one complete file wins. Size S. Version `v0.8.0`, with A.
+**H, first copy of the database.** Correct. On macOS, `renamex_np` with `RENAME_EXCL` does this: it fails if the name exists. Two processes can start together, and one complete file wins. Size S. Version `v0.8.0`, with A.
 
 **J, rules for the keys.** Correct. [DESIGN_FILTERS.md](DESIGN_FILTERS.md) already has the design of one key filter for 標準, 倚天, 許氏, 倚天 26, 大易, and 行列. The marks of 注音 are not in it yet, so we add them. The cases of item I come first. Size M. Version `v0.9.0`.
 
 **K, Intel and macOS 13.** Correct. GitHub has Intel computers with macOS 15 and 26 today. It has none with macOS 13. So lime-core can build for macOS 13 and run its tests on Intel. A test on macOS 13 itself needs a computer or a virtual machine of the LIME project. Size S. Version `v0.8.0`, first step.
 
+**二碼模式.** It comes after the first desktop session, in `v0.11.0`. It is a mode of 大易, and it needs the rows of a 大易 table. DIME does not ship this table: it makes it from the Windows table on the computer of the user. So LIME for macOS has no 大易, and the mode can only work with a 大易 table that the user has. The code exists (`src/dayi2.rs`) and runs its tests on macOS. The owner decides if LIME for macOS offers it.
+
 **M, names of the Tatoeba contributors.** Correct. DIME has the list in `docs/TATOEBA_CONTRIBUTORS.txt`. It belongs to one version of the model. The list goes with each model file that LIME gets. It needs no code. It comes with C.
 
 ## 10. What we need from LIME
 
-1. Confirm the names and columns of section 7 before LIME makes the seven files.
+1. Confirm the names and columns of section 7 before LIME makes the files.
 2. Say if Backspace is necessary for the editing in section 8.
 3. Say if all desktop input goes through one process on macOS. If the settings app also writes to `lime.db`, it must do this through lime-core or the SQLite of the system. A second copy of SQLite in the same process can break the locks of a file.
 4. Test on macOS 13.
+5. Say if an own 大易 table of the user is a goal for LIME macOS. Without it, the 二碼模式 has no use there.
 
 ## 11. All answers
 
@@ -322,6 +356,6 @@ Ctrl+E has a use in many programs: centered text in Word, Flash Fill in Excel, a
 | I | Yes, one JSON format for both apps | `v0.8.0` | No |
 | J | Correct. A design exists. | `v0.9.0` | No |
 | K | Correct | `v0.8.0` | GitHub cannot test macOS 13. |
-| L | Yes, seven tables with the same names and columns | Tables `v0.8.0`, search `v0.9.0` | Yes. 簡碼 needs its empty places. 行列40 has another source and license. |
+| L | Yes, the same names and columns in both apps: seven tables for 行列, and `phonetic_symbol`. `array40` has the columns of a LIME table. | Tables `v0.8.0`, search `v0.9.0` | Yes. 簡碼 needs its empty places. 行列40 has another source and license. |
 | M | Correct | With C, `v0.8.0` | No |
 | N | Correct. The four functions are possible. | Block and add `v0.8.0`, the rest `v0.9.0` | Yes. Ctrl+E only with an open list, Delete and not Backspace, and no block in a private field. |
