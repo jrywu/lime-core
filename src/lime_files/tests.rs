@@ -456,7 +456,8 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
         results.push(crate::fixture::rows(&f.open("lime.db"), "ngram"));
     }
     assert_eq!(results[0], results[1]);
-    assert_eq!(results[0].len(), 6);
+    // The learned phrase and pair of this phone, and 天氣 of the package. Then the places of 字, 詞語, 刪掉, and 日 of `lime_cj`.
+    assert_eq!(results[0].len(), 7, "{:?}", results[0]);
 }
 
 /// The user merges a package after the deletion of the learned places. The package can bring them back.

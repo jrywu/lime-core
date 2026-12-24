@@ -289,12 +289,9 @@ impl Layer {
                     return;
                 }
                 let value = node.score
-                    + if pair.uses != 0 && next[0] != b'@' as u16 {
-                        // The user only typed the two words one after the other. That is no correction, so the pair gets a
-                        // bonus on its usual score.
-                        score(pair).min(-0.1)
-                    } else if pair.uses != 0 {
-                        // `@keys:` and one character
+                    + if pair.uses != 0 {
+                        // `@keys:` and one character. A pair without keys can be a selection with a 簡碼 in 行列, so it is as
+                        // strong as in DIME 2.0. A pair that the user only typed looks the same.
                         let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| next[0] == b'@' as u16);
                         let character = keys.is_some_and(|i| single(&next[i + 1..])) && (phonetic || next[1..].starts_with(&TWO_KEY));
                         (if character { CHARACTER_AFTER_WORD } else { -0.1 }) / f64::from(pair.uses)

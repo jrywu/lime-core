@@ -63,9 +63,7 @@ The count at each commit stores words that the user only typed. So these conditi
 - **Content:** both words have only Chinese characters. A pair with a digit, Latin text or a sign is never stored. A mark, a new line or a change of the field ends the pair. Private fields store nothing.
 - **Limit:** about 20,000 pairs that are not in the model. If there are more, the pairs with the smallest count leave first. Rows with keys are not in this limit. The program checks it after each 500 new pairs. The number is high, because the old pairs of a LIME 6 user must not leave at the move.
 
-智慧選字 must not take such a pair for a correction. Today it gives each used pair the strong score -0.1. Rows with keys (`@keys:word`) stay strong, because only a correction writes them. A pair without keys gets a bonus on its usual score instead. This also corrects the pairs that a LIME backup brings to DIME.
-
-DIME 2.0 does not have this correction. It takes each used pair as a strong correction, also a typed pair from a package of LIME. The harm is very small: 注音 has 1,046 wrong characters and not 1,037, and 二碼 and 行列 have fewer. So the typed pairs need no table of their own.
+智慧選字 takes each used pair as a strong correction, as in DIME 2.0. So a pair that the user only typed in LIME, and that comes to DIME with a backup, has this effect too. The harm is small, see section 9. A weaker score for all pairs without keys was in a test version. It is not in the rule, because 行列 writes such a pair for a selection with a 簡碼. This is a real correction, and the two kinds look the same in the data. If DIME stores typed pairs one day, they need a mark of their own.
 
 **7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: no new phrases, and no forced learning. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
 
@@ -107,8 +105,10 @@ The rule costs 0.07 points in 注音 without accidents, and it stays better than
 | | 注音 | 二碼 | 行列 |
 |---|---:|---:|---:|
 | No typed pairs | 1,037 | 858 | 71 |
-| Typed pairs as strong corrections, DIME 2.0 | 1,046 | 848 | 70 |
-| **Typed pairs with a bonus on their usual score** | **1,035** | 855 | 71 |
+| **Typed pairs as strong corrections, as in DIME 2.0** | 1,046 | 848 | 70 |
+| Typed pairs with a bonus on their usual score, not in the rule | 1,035 | 855 | 71 |
+
+The simulated user of 行列 has no 簡碼, so the numbers do not show the loss of these corrections.
 
 One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.87 % with the final rule and 86.52 % if each pick counts. News and technical texts gain more than this loss.
 
