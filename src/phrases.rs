@@ -6,7 +6,7 @@
 //! The graph tests only for a number that is not 0, so each mark of an added phrase gives the same score.
 //!
 //! A phrase that the user removed has the mark -2. This mark blocks the text for all keys: no search offers it.
-use crate::common::{clock, current, exists};
+use crate::common::{LAST_TIME, clock, current, exists};
 #[cfg(feature = "backup")]
 use crate::common::TABLES;
 use crate::sqlite::{Connection, Result};
@@ -395,10 +395,38 @@ pub(crate) fn clear_marks(db: &mut Connection, word: &[u16], only: i32) -> Resul
     .finish()
 }
 
-/// Keep the time of this decision of the user. The caller owns the transaction.
+/// Keep the present time for this decision of the user. The caller owns the transaction.
+///
+/// The last decision can have a time in the future, because it came in a merge from a computer with a wrong clock. This
+/// decision is newer, so it gets the next second. Otherwise the same backup wins again.
 pub(crate) fn keep_time(db: &mut Connection, word: &[u16]) -> Result<()> {
+    let (now, last) = (clock(), time(db, "main", word)?);
+    set_time(db, word, if last > now { last.saturating_add(1).min(LAST_TIME) } else { now })
+}
+
+/// The time of the last decision about this phrase in `main` or in the attached copy `app`, at most `LAST_TIME`. 0: unknown.
+pub(crate) fn time(db: &mut Connection, schema: &str, word: &[u16]) -> Result<i32> {
+    if !exists(db, schema, TIMES)? {
+        return Ok(0);
+    }
+    let sql = match schema {
+        "main" => c"SELECT max(0,min(time,1073741824)) FROM main.phrase_time WHERE word=? AND typeof(time)='integer'",
+        _ => c"SELECT max(0,min(time,1073741824)) FROM app.phrase_time WHERE word=? AND typeof(time)='integer'",
+    };
+    let mut stmt = db.query(sql, &[word])?;
+    Ok(if stmt.next()? { stmt.int(0) } else { 0 })
+}
+
+/// Write the time of a decision from another file. 0 removes the time. The caller owns the transaction.
+pub(crate) fn set_time(db: &mut Connection, word: &[u16], time: i32) -> Result<()> {
+    if time == 0 {
+        return match exists(db, "main", TIMES)? {
+            true => db.query(c"DELETE FROM main.phrase_time WHERE word=?", &[word])?.finish(),
+            false => Ok(()),
+        };
+    }
     db.execute(c"CREATE TABLE IF NOT EXISTS main.phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", &[])?;
-    let time: Vec<_> = clock().to_string().encode_utf16().collect();
+    let time: Vec<_> = time.to_string().encode_utf16().collect();
     db.query(c"INSERT OR REPLACE INTO main.phrase_time(word,time) VALUES(?,CAST(? AS INTEGER))", &[word, &time])?.finish()
 }
 
@@ -441,12 +469,13 @@ pub(crate) fn mark(db: &mut Connection, context: &[u16], word: &[u16]) -> Result
 /// The largest number of units that the C interface takes.
 pub const UNITS: usize = 64;
 
-/// All added phrases, sorted by their keys. A row without one key for each character is one unit with all its
+/// All added phrases, sorted by their keys. A merge by version 0.5.0 can leave a removal with other keys. Such a phrase is
+/// removed, so it is not in the list. A row without one key for each character is one unit with all its
 /// keys and its complete text. `Phrase::stored` accepts each phrase of the list.
 pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
     let mut stmt = db.query(
         c"SELECT context,word FROM ngram WHERE context>='@' AND context<'A' AND (customorder>0 OR customorder IN (-1,-3))
-        ORDER BY context,word",
+        AND word NOT IN (SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@') ORDER BY context,word",
         &[],
     )?;
     let mut result = Vec::new();
