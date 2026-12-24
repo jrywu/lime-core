@@ -317,7 +317,7 @@ The same keys can be 快拼 or the start of 連打. The list has both.
 | A row of the table has a wrong text | `LIME_HOST`, no result | Use the search of LIME for this input |
 | The index of 快拼 is damaged | 連打 works, see 6.4 | Use the search of LIME for short codes |
 
-A search never changes a file. So an error in a search cannot make the damage worse.
+A search writes no data. On Apple systems, a reader that can write the file can take back a write that did not end, as `lime_learning_settle` does. All complete writes stay. So an error in a search cannot make the damage worse.
 
 ## 9. Reasons
 
