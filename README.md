@@ -80,11 +80,11 @@ The four C++ headers declare their types in the `LimeStore` namespace. They use 
 
 `lime_han_convert` changes a text before it goes to the application. The host gives it only the output. The search, the learning, and the context use the original text. The functions have no state, so each thread can call them. They need no file at run time.
 
-The table has 3,078 pairs for 繁 to 簡 and 3,880 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,664 bytes of read-only memory.
+The table has 3,078 pairs for 繁 to 簡 and 3,873 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,608 bytes of read-only memory.
 
 [scripts/build_han_table.py](scripts/build_han_table.py) makes the table from three files of OpenCC 1.4.2. Its header has the rules. The same input always gives the same bytes. To change a row, edit [src/han/corrections.txt](src/han/corrections.txt), and then run the commands below. The tests have the numbers of the accepted table, so change them too.
 
-[txt/han_check_official.txt](txt/han_check_official.txt) is a record of the check of 繁 to 簡 with the 通用规范汉字表 of China. [txt/han_official_variants.txt](txt/han_official_variants.txt) has the variants of that table that lime-core does not convert, with an opinion for each common one.
+[txt/han_check_official.txt](txt/han_check_official.txt) is a record of the check of 繁 to 簡 with the 通用规范汉字表 of China. [txt/han_official_variants.txt](txt/han_official_variants.txt) has the variants of that table that lime-core does not convert, with an opinion for each common one. [txt/han_check_common_words.txt](txt/han_check_common_words.txt) has the 簡 characters that no single 繁 result can make right in all common words.
 
 ```powershell
 python -I scripts\build_han_table.py

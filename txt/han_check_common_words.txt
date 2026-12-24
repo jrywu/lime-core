@@ -1,0 +1,92 @@
+﻿# The 簡 characters that no single 繁 result can make right in all common words. This file is a record for a later version. No
+# program reads it.
+#
+# lime-core turns one character into one character. It does not know the word. The check for version 0.6.1 turned each word of
+# the word list of DIME into 簡 and back into 繁, and it looked at each character that changed. The dictionary of the 教育部
+# (重編國語辭典修訂本) decided which forms are right. src/han/corrections.txt has the nine clear corrections of this check.
+#
+# For the characters below, each result makes some common words wrong. Only a table of words can correct them.
+# A result that is only another right form of the same word, such as 古跡 and 古蹟, is not in this list.
+
+[A decision is possible: the other result is right in more words]
+# character, the present result, right words, the other result, the words that are wrong now
+脏	髒	骯髒, 髒話	臟	心臟, 內臟, 腎臟
+仑	侖	加侖, 庫侖	崙	拿破崙, 崑崙, 崙背
+霉	黴	黴菌, 青黴素	霉	發霉, 倒霉, 霉味
+赞	贊	贊助, 贊成	讚	稱讚, 讚美
+
+[The present result is the best one, but these words or names are wrong]
+# character, the present result, the words that are wrong now
+干	乾	幹部, 干擾, 若干
+里	裡	公里, 里長, 阿里山
+发	發	頭髮, 髮型
+后	後	皇后, 太后
+游	遊	游泳, 上游
+斗	鬥	北斗, 斗六
+冲	衝	沖洗, 沖繩
+准	準	批准, 不准
+划	劃	划船, 划算
+征	徵	征服, 遠征
+采	採	精采, 風采
+复	復	複雜, 重複
+历	歷	農曆, 日曆
+获	獲	收穫
+汇	匯	詞彙
+签	簽	標籤, 牙籤
+尽	盡	儘管, 儘量
+须	須	鬍鬚
+恶	惡	噁心
+弥	彌	瀰漫
+郁	鬱	濃郁, and the family name 郁
+咸	鹹	老少咸宜, 咸豐
+朴	樸	朴子, and the family name 朴
+丑	醜	小丑, and 丑 of the 地支
+佣	傭	佣金
+仆	僕	前仆後繼
+辟	闢	復辟, 辟邪
+吁	籲	長吁短嘆
+卤	滷	鹵素
+厘	釐	無厘頭
+坛	壇	酒罈
+几	幾	茶几
+么	麼	老么
+据	據	拮据
+胜	勝	胜肽
+尸	屍	尸位素餐
+夸	誇	夸父, 夸克
+咨	諮	咨文
+余	餘	the family name 余
+范	範	the family name 范
+钟	鐘	the family name 鍾, and 鍾愛
+于	於	the family name 于
+云	雲	人云亦云, and the family name 云
+涂	塗	the family name 涂
+丰	豐	names such as 張三丰
+杰	傑	names such as 周杰倫
+
+[The character does not change, so that 繁 text stays right. These words of a 簡 text are wrong]
+# character, the words that are wrong now
+松	輕鬆, 放鬆
+托	拜託, 委託
+卜	蘿蔔
+姜	生薑
+喂	餵食
+系	關係, 聯繫
+制	製作, 製造
+只	船隻
+面	麵包
+志	雜誌
+板	老闆
+舍	捨不得
+注	註冊
+布	宣佈
+卷	捲起
+念	唸書
+欲	慾望
+愈	痊癒
+谷	稻穀
+御	防禦
+胡	鬍子
+秋	鞦韆
+咽	吞嚥
+蒙	矇騙, 灰濛濛

@@ -1,8 +1,8 @@
 ﻿# The corrections of the 繁簡 table. scripts/build_han_table.py reads this file.
 #
-# The file has 78 rows: 69 for 繁 to 簡 and 9 for 簡 to 繁. The owner of LIME and DIME accepted the first 41 of them on
-# 2026-12-24. Section 2.6 of the LIME document "繁簡 and emoji through lime-core" has the measurements for these 41. The
-# other 37 rows start at "The check with the official tables". They came with version 0.6.1.
+# The file has 87 rows: 69 for 繁 to 簡 and 18 for 簡 to 繁. The owner of LIME and DIME accepted 41 of them on 2026-12-24.
+# Section 2.6 of the LIME document "繁簡 and emoji through lime-core" has the measurements for these 41. The other 46 rows
+# came with version 0.6.1: 37 at "The check with the official tables", and 9 at "The check of common words".
 #
 # A line with [ ] starts a direction. Each row has a character, a tab, and its new result. Two equal characters mean that
 # the character does not change. Each group has a reason. The script refuses a row that has no effect.
@@ -140,3 +140,30 @@
 # Reason: 溼 and 濕 are two forms of one character. OpenCC gives 溼. The words in the tables of LIME and the conversion of
 # Apple have 濕.
 湿	濕
+
+# The check of common words
+#
+# Each row corrects a wrong character in a common word, and its result is right in all common words of Taiwan. The source
+# is the dictionary of the 教育部 (重編國語辭典修訂本). txt/han_check_common_words.txt has the characters that no single result
+# can make right.
+
+# Reason: these characters are also normal 繁 characters. The table made 嶽父 of 岳父, 佔卜 of 占卜, 吉兇 of 吉凶, 蝨目魚 of
+# 虱目魚, 夥食 of 伙食, and 傢夥 of 傢伙. The dictionary also has 山岳, 占領, 凶手, and 伙伴 with these characters. 虱 is another form
+# of 蝨.
+岳	岳
+占	占
+凶	凶
+虱	虱
+伙	伙
+
+# Reason: 祢 is the word "you" for God in the Chinese of Taiwan. The dictionary has it only as another form of 禰.
+祢	祢
+
+# Reason: 苧麻 is a normal 繁 word. 薴 is only in names of chemistry.
+苧	苧
+
+# Reason: 嘩啦 has only 嘩. 嘩 is also another form of 譁, as in 喧嘩.
+哗	嘩
+
+# Reason: 淒涼, 淒厲, 淒美, and 淒風苦雨 have 淒. This is also the result of the old table of LIME.
+凄	淒

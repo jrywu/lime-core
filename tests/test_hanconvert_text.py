@@ -39,7 +39,7 @@ class HanconvertText(unittest.TestCase):
     def test_the_rows(self):
         self.assertEqual(sum(map(len, self.parts)), len(self.rows))
         # All pairs of lime-core from a character of the BMP are there.
-        for found, table, count in zip(self.parts, self.tables, (3012, 2739)):
+        for found, table, count in zip(self.parts, self.tables, (3012, 2732)):
             self.assertEqual(found, {character: result for character, result in table.items() if ord(character) < 0x10000})
             self.assertEqual(len(found), count)
         self.assertTrue(all(ord(character) < 0x10000 and character != value for _, character, value in self.rows))

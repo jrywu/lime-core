@@ -33,7 +33,7 @@ import lime_values
 HEAD = """\
 # The 繁簡 table with scores, for hanconvertv2.db of LIME
 # Conversion: Open Chinese Convert (OpenCC) 1.4.2, https://github.com/BYVoid/OpenCC, commit {commit}
-#   Apache License 2.0. The data was changed: one character to one character, some rows left out, 78 corrections.
+#   Apache License 2.0. The data was changed: one character to one character, some rows left out, 87 corrections.
 # Scores: calculated from the DIME language model (DIME 智慧選字詞庫), CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
 #   Changes: the probabilities of the words were added for each character and converted to whole numbers.
 #   SHA-256 of the model: {model}
@@ -45,7 +45,7 @@ THE 繁簡 FILE OF LIME
 本檔的繁簡對照取自 OpenCC 1.4.2，並經修改。授權：Apache License 2.0。
 本檔的字頻分數由「DIME 智慧選字詞庫」計算而得，已換算為整數。授權：CC BY 4.0，https://creativecommons.org/licenses/by/4.0/
 The conversion is from OpenCC 1.4.2, Apache License 2.0. Changes: one character to one character, some rows left out,
-and 78 corrections.
+and 87 corrections.
 The scores are calculated from the DIME language model ("DIME 智慧選字詞庫"), CC BY 4.0. Changes: the probabilities of the
 words were added for each character and converted to whole numbers.
 The authors of these projects did not make, examine, or approve this file.

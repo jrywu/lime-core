@@ -42,7 +42,7 @@ HEAD = f"""\
 //
 // lime-core changed the data. It uses only the first choice of each row. It applies TWVariants.txt to the result of
 // STCharacters.txt. It leaves out the rows that change nothing and the rows that turn a character of the BMP into one
-// outside the BMP. corrections.txt has 78 more changes.
+// outside the BMP. corrections.txt has 87 more changes.
 """
 
 

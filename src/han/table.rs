@@ -10,7 +10,7 @@
 //
 // lime-core changed the data. It uses only the first choice of each row. It applies TWVariants.txt to the result of
 // STCharacters.txt. It leaves out the rows that change nothing and the rows that turn a character of the BMP into one
-// outside the BMP. corrections.txt has 78 more changes.
+// outside the BMP. corrections.txt has 87 more changes.
 
 pub static TO_SIMPLIFIED: [(char, char); 3078] = [
     ('㑯', '㑔'),
@@ -3093,7 +3093,7 @@ pub static TO_SIMPLIFIED: [(char, char); 3078] = [
     ('𰻞', '𰻝'),
 ];
 
-pub static TO_TRADITIONAL: [(char, char); 3880] = [
+pub static TO_TRADITIONAL: [(char, char); 3873] = [
     ('㐷', '傌'),
     ('㐹', '㑶'),
     ('㐽', '偑'),
@@ -3255,7 +3255,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('价', '價'),
     ('众', '眾'),
     ('优', '優'),
-    ('伙', '夥'),
     ('会', '會'),
     ('伛', '傴'),
     ('伞', '傘'),
@@ -3325,7 +3324,7 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('况', '況'),
     ('冻', '凍'),
     ('净', '淨'),
-    ('凄', '悽'),
+    ('凄', '淒'),
     ('准', '準'),
     ('凉', '涼'),
     ('减', '減'),
@@ -3336,7 +3335,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('凫', '鳧'),
     ('凭', '憑'),
     ('凯', '凱'),
-    ('凶', '兇'),
     ('击', '擊'),
     ('凿', '鑿'),
     ('刍', '芻'),
@@ -3379,7 +3377,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('协', '協'),
     ('单', '單'),
     ('卖', '賣'),
-    ('占', '佔'),
     ('卢', '盧'),
     ('卤', '滷'),
     ('卧', '臥'),
@@ -3448,7 +3445,7 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('哓', '嘵'),
     ('哔', '嗶'),
     ('哕', '噦'),
-    ('哗', '譁'),
+    ('哗', '嘩'),
     ('哙', '噲'),
     ('哜', '嚌'),
     ('哝', '噥'),
@@ -3605,7 +3602,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('岚', '嵐'),
     ('岛', '島'),
     ('岭', '嶺'),
-    ('岳', '嶽'),
     ('岽', '崬'),
     ('岿', '巋'),
     ('峃', '嶨'),
@@ -4227,7 +4223,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('祃', '禡'),
     ('祎', '禕'),
     ('祕', '秘'),
-    ('祢', '禰'),
     ('祯', '禎'),
     ('祷', '禱'),
     ('祸', '禍'),
@@ -4545,7 +4540,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('苍', '蒼'),
     ('苎', '苧'),
     ('苏', '蘇'),
-    ('苧', '薴'),
     ('苹', '蘋'),
     ('范', '範'),
     ('茎', '莖'),
@@ -4629,7 +4623,6 @@ pub static TO_TRADITIONAL: [(char, char); 3880] = [
     ('虫', '蟲'),
     ('虬', '虯'),
     ('虮', '蟣'),
-    ('虱', '蝨'),
     ('虽', '雖'),
     ('虾', '蝦'),
     ('虿', '蠆'),

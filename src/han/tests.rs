@@ -7,7 +7,7 @@ const TRADITIONAL: i32 = 2;
 /// The FNV-1a value of the new UTF-8 text for a text with each character of Unicode in the order of the numbers.
 /// tests/test_han_table.py calculates the same values with its own converter. The tests of a host can use them too.
 const EVERY_CHARACTER: [(i32, u64); 3] =
-    [(0, 0x957cc0987e6013e5), (SIMPLIFIED, 0xb92e4acc0714e3b4), (TRADITIONAL, 0x157d5fe85caba0d9)];
+    [(0, 0x957cc0987e6013e5), (SIMPLIFIED, 0xb92e4acc0714e3b4), (TRADITIONAL, 0xa0b6305aadcc24fa)];
 
 fn view(text: &[u8]) -> Utf8 {
     Utf8 { data: text.as_ptr(), size: text.len() }
@@ -41,7 +41,7 @@ fn converted(direction: i32, text: &str) -> String {
 
 #[test]
 fn the_table_has_the_accepted_rows() {
-    assert_eq!((TO_SIMPLIFIED.len(), TO_TRADITIONAL.len()), (3078, 3880));
+    assert_eq!((TO_SIMPLIFIED.len(), TO_TRADITIONAL.len()), (3078, 3873));
     for (direction, rows) in [(SIMPLIFIED, &TO_SIMPLIFIED[..]), (TRADITIONAL, &TO_TRADITIONAL[..])] {
         assert!(rows.is_sorted_by(|a, b| a.0 < b.0));
         for &(key, result) in rows {
@@ -82,7 +82,7 @@ fn the_accepted_changes_of_lime_for_android() {
             }
         }
     }
-    assert_eq!(counts, [0, 71, 250]);
+    assert_eq!(counts, [0, 71, 256]);
 }
 
 #[test]
@@ -102,6 +102,13 @@ fn words_and_other_characters() {
         assert_eq!(converted(SIMPLIFIED, text), text);
     }
     for (text, traditional) in [("发展", "發展"), ("个别", "個別"), ("出版", "出版"), ("台湾", "台灣"), ("里", "裡")] {
+        assert_eq!(converted(TRADITIONAL, text), traditional);
+    }
+    // The check of common words
+    for (text, traditional) in [
+        ("岳父", "岳父"), ("岳飞", "岳飛"), ("占卜", "占卜"), ("吉凶", "吉凶"), ("虱目鱼", "虱目魚"), ("伙食", "伙食"), ("祢", "祢"),
+        ("苧麻", "苧麻"), ("哗啦", "嘩啦"), ("凄凉", "淒涼"),
+    ] {
         assert_eq!(converted(TRADITIONAL, text), traditional);
     }
     // A character outside the BMP can become one of the BMP.

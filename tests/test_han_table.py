@@ -23,7 +23,7 @@ TO_SIMPLIFIED = dict('著着 簷檐 痺痹 砲炮 暱昵 燄焰 徬彷 籐藤 �
                      # The check with the official tables. Two equal characters mean that the character does not change.
                      '揹背 勦剿 彊强 啣衔 瘉愈 煖暖 婬淫 攷考 啗啖 傚效 嬾懒 羢绒 艸草 衹只 甦苏 糢模 伕夫 迆迤 玆兹 玨珏 螘蚁 鉋刨 槼规 紬绸 頴颖 騌鬃 '
                      '鰌鳅 讌宴 篠筱 穭稆 薹薹 薳薳 扞扞 碕碕 鉳鉳 錼錼 鍅鍅'.split())
-TO_TRADITIONAL = dict('干乾 钟鐘 台台 杆桿 签簽 岩岩 湿濕 艳艷 污污'.split())
+TO_TRADITIONAL = dict('干乾 钟鐘 台台 杆桿 签簽 岩岩 湿濕 艳艷 污污 岳岳 占占 凶凶 虱虱 伙伙 祢祢 苧苧 哗嘩 凄淒'.split())
 
 
 class Converter:
@@ -61,7 +61,7 @@ class HanTable(unittest.TestCase):
     def test_the_table_is_equal_to_the_other_converter(self):
         converter, rust = Converter(self.texts), (ROOT / 'src/han/tests.rs').read_text(encoding='utf-8-sig')
         wanted = re.search(r'EVERY_CHARACTER: .*?;\n', rust, re.DOTALL).group()
-        for direction, rows, count in zip((1, 2), script.read_table(), (3078, 3880), strict=True):
+        for direction, rows, count in zip((1, 2), script.read_table(), (3078, 3873), strict=True):
             output = converter.convert(direction, EVERY_CHARACTER)
             self.assertEqual({old: new for old, new in zip(EVERY_CHARACTER, output) if old != new}, rows)
             self.assertEqual(len(rows), count)
@@ -76,7 +76,7 @@ class HanTable(unittest.TestCase):
 
     def test_the_corrections(self):
         self.assertEqual(list(script.corrections(self.changes)), [TO_SIMPLIFIED, TO_TRADITIONAL])
-        self.assertEqual((len(TO_SIMPLIFIED), len(TO_TRADITIONAL)), (69, 9))
+        self.assertEqual((len(TO_SIMPLIFIED), len(TO_TRADITIONAL)), (69, 18))
         # A correction without an effect, one with two characters, and two rows for one character
         for wrong in ('[繁 to 簡]\n發\t发\n', '[繁 to 簡]\n著\t着着\n', '[繁 to 簡]\n著\t着\n著\t著\n'):
             with self.assertRaises(SystemExit):
