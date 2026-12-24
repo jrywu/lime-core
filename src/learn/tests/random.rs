@@ -254,13 +254,17 @@ impl World {
             }
             80..90 if self.has_copy => {
                 let alone = self.seen() == NO_APP;
+                // The copy is from a new file of the app that this keyboard did not send anything yet. The keyboard then keeps its own
+                // changes until the next transfer.
+                let known = get(&mut open_file(&self.keyboard), APP_NAME).ok().flatten();
+                let new_file = known.is_some() && known != app_name(&mut open_file(&copy)).unwrap();
                 let done = self.stoppable("take", |world| call(&|| take(&copy, &world.keyboard)));
                 if alone && !self.follows() {
                     // The first copy that this keyboard saw is from before a restore or a reset, so its uses are too.
                     self.truth = content(&self.app);
                     self.holds = [false; DECIDED.len()];
                 }
-                if done && !once && self.fresh {
+                if done && !once && self.fresh && !new_file {
                     let found = content(&self.keyboard).marks;
                     for (i, &mark) in self.truth.marks.iter().enumerate().filter(|(_, mark)| **mark != i32::MIN) {
                         assert_eq!(found[i], mark, "the mark {i} after the copy");
