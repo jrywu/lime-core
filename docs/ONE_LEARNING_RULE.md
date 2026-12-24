@@ -1,6 +1,6 @@
 ﻿# One rule for learning in DIME and LIME
 
-Date: 2026-12-25. Status: accepted by LIME with six points. This version has the points, and each measured point has its result in section 9. The code is on `jrywu/learn-corrections`: `src/uses.rs` is the common function, and `include/lime_learn.h` has the calls of LIME. LIME still writes the scores in its tables until the search reads the rows `@#table/code`, see section 3.
+Date: 2026-12-25. Status: accepted by LIME with six points. This version has the points, and each measured point has its result in section 9. The code is on `jrywu/one-engine-next`: `src/uses.rs` is the common function, and `include/lime_learn.h` has the calls of LIME. The search reads the learned places from the rows `@#table/code`, see section 3.
 
 **1. One meaning.** `userscore` in a row of `ngram` is the number of times that the user decided for this text in this place. A decision is a pick that changes the offered text, or a text that no model and no table knows. It is not the number of times that the user typed the text.
 
@@ -145,4 +145,5 @@ A reset of the learning keeps the rows `@#table/code`, because they are also the
 - `lime_core` gets a marker for the table with the time of the deletion. On iOS, the file with the smaller marker deletes its rows and its waiting uses of this table. So the larger count of the other file does not come back. This is the way of the reset, for one table.
 - A use after the deletion counts from zero, and the exchange keeps it. A use in the keyboard before it knows the deletion is lost, as after a reset.
 - A package or a restored backup can bring its rows back, also from DIME 2.0. The user starts both on purpose, so the marker has no effect on them.
+- DIME does not call this function. Each upgrade in DIME copies the old column `score` of `cj` into `@#cj/code` again, if it is larger. So the function is not sufficient for DIME as it is.
 - `include/lime_learn.h` has the statements for a deletion in the transaction of an import.
