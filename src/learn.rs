@@ -313,14 +313,13 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool) -> Result<bool> {
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
             if !one.context.is_empty() {
+                // A deleted pair stays away until the user adds it, as a removed phrase does.
+                if pairs::is_removed(db, &one.context, &one.word)? {
+                    continue;
+                }
                 add_uses(db, &one.context, &one.word, 1)?;
-                // The user wants a deleted pair again.
-                let back = pairs::decide(db, &one.context, &one.word, false, false)?;
                 if waiting {
                     wait(db, Kind::Use, &one.context, &one.word, 1)?;
-                    if back {
-                        pairs_wait(db)?;
-                    }
                 }
                 continue;
             }
@@ -822,8 +821,11 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
         // The app can have this entry from a transfer that stopped.
         let new = entry.number > taken;
         match entry.kind {
-            Some(Kind::Use) if new && (!entry.context.is_empty() || !blocked(db, &entry.word)?) => {
-                add_uses(db, &entry.context, &entry.word, entry.uses)?;
+            Some(Kind::Use) if new => {
+                let removed = if entry.context.is_empty() { blocked(db, &entry.word)? } else { pairs::is_removed(db, &entry.context, &entry.word)? };
+                if !removed {
+                    add_uses(db, &entry.context, &entry.word, entry.uses)?;
+                }
             }
             Some(kind @ (Kind::Add | Kind::Remove)) => {
                 let mut stmt = db.query(

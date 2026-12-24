@@ -253,9 +253,11 @@ The host deletes the result that it shows. `first` is the last `before` characte
 
 | Action of the user | Result |
 |---|---|
-| Commits the first text and then the second text again, in each way that LIME learns as a pair | The row gets `removed` 0 and the present time. The learned uses count again. |
-| Adds the pair by hand | The same. The function also writes the row if none exists. |
+| Commits the first text and then the second text again | Nothing. The pair stays away, and the use does not count. A use in the waiting entries of the keyboard of iOS does not count in the app either. |
+| Adds the pair by hand | The row gets `removed` 0 and the present time. The learned uses from before count again. The function also writes the row if none exists. |
 | Uses the undo after a deletion | The same as adding by hand |
+
+The owner decided this rule on 23 December 2026 for phrases: a removed text stays away until the user adds it again. The pairs have the same rule.
 
 For a pair without a row, a pick writes nothing here. So the table has only pairs that the user deleted or added.
 
@@ -266,7 +268,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 | `lime_pair_remove(database, first, second, options, generation)` | Writes `removed` 1 with the present time |
 | `lime_pair_allow(database, first, second, options, generation)` | Writes `removed` 0. Without `LIME_PAIR_ADDED`, it changes only a deleted pair. With this option, it always writes the row. |
 | `lime_pair_list(database, visit, context)` | Lists all pairs that the user used, added, or deleted |
-| `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. A deleted pair comes back. |
+| `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. The use of a deleted pair has no effect. |
 
 - The rules for the file, the wait, and `generation` are the same as in `lime_phrases.h`.
 - `lime_model_next` in `model.h` reads the same table. DIME has no function to change it, because DIME has no action for the deletion.
@@ -285,7 +287,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 
 - A time that is not a number or that is not larger than 0 counts as older than each other time. A time over the limit of `phrase_time` becomes the limit.
 - The merge of `related` comes after this step. It does not add a pair of the package that is deleted now. The rows of the target stay. The mark hides them, and their uses count again when the pair comes back.
-- A learned pair without a row in `pair_decision` is no decision. If the package has a deletion of it, the pair is deleted. The next pick brings it back.
+- A learned pair without a row in `pair_decision` is no decision. If the package has a deletion of it, the pair is deleted, until the user adds it.
 
 **Backup.** The table is a part of `lime.db`, so each backup has it without a new file in the package. **Restore** without a merge replaces the file, and with it the table.
 

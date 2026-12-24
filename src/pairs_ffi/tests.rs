@@ -43,7 +43,7 @@ fn model() -> (Fixture, String) {
 }
 
 #[test]
-fn a_deleted_pair_leaves_the_list_and_comes_back_with_a_pick() {
+fn a_deleted_pair_stays_away_until_the_user_adds_it() {
     let (_folder, database) = model();
     let all = next_words(&database, "你");
     assert!(all.contains(&"好".to_string()) && all.contains(&"天".to_string()), "{all:?}");
@@ -53,6 +53,13 @@ fn a_deleted_pair_leaves_the_list_and_comes_back_with_a_pick() {
     assert_eq!(next_words(&database, "你"), wanted);
     // The keys give the same results.
     assert_eq!(rows(&open(&database), "SELECT count(*) FROM ngram WHERE customorder IS NOT NULL"), ["0"]);
+    // The next uses teach nothing, also not in the keyboard of iOS.
+    learn_pair(&database, "你", "好", false);
+    learn_pair(&database, "你", "好", true);
+    assert_eq!(rows(&open(&database), "SELECT count(*) FROM learn_waiting"), ["0"]);
+    assert_eq!((next_words(&database, "你"), list(&database)), (wanted, vec!["你|好|0|2".to_string()]));
+    assert_eq!(allow(&database, "你", "好", 0), OK);
+    assert!(next_words(&database, "你").contains(&"好".to_string()));
     learn_pair(&database, "你", "好", false);
     assert_eq!(next_words(&database, "你")[0], "好");
     assert_eq!(list(&database), ["你|好|1|1"]);
@@ -116,17 +123,21 @@ fn the_keyboard_and_the_app_have_the_same_pairs() {
     assert_eq!(list(&app), ["你|天|1|0", "你|好|0|2", "天|空|0|1"]);
     take(&folder, &app, &keyboard);
     assert_eq!(list(&keyboard), list(&app));
-    // A use comes one time. A deletion in the app is later than the pick in the keyboard.
-    TIME.set(Some(1001));
+    // A use comes one time. The app does not count the uses of a pair that it deleted, also if the keyboard did not know it.
+    assert_eq!(allow(&app, "你", "好", APP), OK);
+    take(&folder, &app, &keyboard);
+    TIME.set(Some(1005));
     learn_pair(&keyboard, "你", "好", true);
     learn_pair(&keyboard, "你", "天", true);
-    TIME.set(Some(1002));
+    assert_eq!(list(&keyboard), ["你|天|2|0", "你|好|1|1", "天|空|0|1"]);
+    TIME.set(Some(1006));
     assert_eq!(remove(&app, "你", "好", APP), OK);
     for _ in 0..2 {
         transfer(&keyboard, &app);
         take(&folder, &app, &keyboard);
-        assert_eq!(list(&app), ["你|天|2|0", "你|好|1|2", "天|空|0|1"]);
-        assert_eq!(list(&keyboard), list(&app));
+        assert_eq!(list(&app), ["你|天|2|0", "你|好|0|2", "天|空|0|1"]);
+        // The keyboard keeps its own use, and the mark hides it.
+        assert_eq!(list(&keyboard), ["你|天|2|0", "你|好|1|2", "天|空|0|1"]);
     }
     // After a reset, only later decisions stay.
     assert_eq!(remove(&keyboard, "你", "天", KEYBOARD), OK);

@@ -46,7 +46,7 @@ LimeResult lime_learn_batch(LimeUtf8 database, int32_t known_only, LimeLearnBatc
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
 /* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. `known_only` has no
- * effect on it. A pair that the user deleted comes back. LIME_ARGUMENT: a wrong text, or the batch is in the
+ * effect on it. The use of a pair that the user deleted has no effect. LIME_ARGUMENT: a wrong text, or the batch is in the
  * file already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
 

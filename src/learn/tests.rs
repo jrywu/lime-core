@@ -325,7 +325,7 @@ fn busy_keyboard(folder: &Fixture) -> Vec<String> {
     learn(&keyboard, &["加入", "天氣"]);
     change(&keyboard, "天氣", true, Side::Keyboard);
     learn(&keyboard, &words[..30].iter().map(String::as_str).collect::<Vec<_>>());
-    // Deleted and added pairs, and a pair that comes back with a use
+    // Deleted and added pairs, and a use of a deleted pair, which has no effect
     for (second, removed) in [("氣", true), ("空", true), ("OK", false)] {
         let (first, second) = (wide("天"), wide(second));
         let one = PairChange { first: &first, second: &second, removed, added: !removed, side: Side::Keyboard, generation: common::ANY_GENERATION };
@@ -354,7 +354,8 @@ fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
     assert_eq!((state(&files[0]), state(&files[1])), (own.clone(), own));
     assert_eq!((uses(&files[1], &word(0)), uses(&files[1], &word(PART - 11)), uses(&files[1], &word(PART))), (5, 4, 3));
     assert!(blocks(&files[1], "天氣") && !blocks(&files[1], "加入"));
-    let pairs = ["天|空|1|~", "pair|天|OK|0", "pair|天|氣|1", "pair|天|空|0"].map(String::from);
+    let pairs = ["pair|天|OK|0", "pair|天|氣|1", "pair|天|空|1"].map(String::from);
+    assert!(!state(&files[1]).iter().any(|one| one.starts_with("天|空|")));
     assert!(pairs.iter().all(|one| state(&files[1]).contains(one)), "{:?}", state(&files[1]).iter().rev().take(9).collect::<Vec<_>>());
 }
 

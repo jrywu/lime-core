@@ -24,8 +24,8 @@ extern "C" {
  * LIME_PHRASE_APP in lime_phrases.h. The two together give LIME_ARGUMENT. */
 enum { LIME_PAIR_ADDED = 1, LIME_PAIR_KEYBOARD = 2, LIME_PAIR_APP = 4 };
 
-/* Delete a pair from the next words, also a pair of the model. Its uses stay in the file. The next use with lime_learn_pair, or
- * lime_pair_allow, brings the pair back with them. LIME_PAIR_ADDED gives LIME_ARGUMENT.
+/* Delete a pair from the next words, also a pair of the model. It stays away until the user adds it: only lime_pair_allow brings it
+ * back. A later use with lime_learn_pair has no effect. The uses from before stay in the file. LIME_PAIR_ADDED gives LIME_ARGUMENT.
  * For a result of lime_next_words, `first` is the last `before` characters of the text, and `second` is the result. */
 LimeResult lime_pair_remove(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, int32_t options, int32_t generation);
 
