@@ -15,7 +15,7 @@ This document is a plan. It has no code. It answers the list of needs of LIME, l
 3. `v0.8.0` has the base: A, C, H, K, the tables of L, the format of I, and the simple functions of N.
 4. `v0.9.0` has the desktop session: B, D, J, the search rules of L, and the rest of N.
 5. `v0.10.0` has backup and restore for one file: E and F.
-6. We disagree in six points. Section 11 has them in the table.
+6. The table in section 11 shows where we disagree.
 
 ## 2. The order of the work
 
@@ -113,7 +113,13 @@ The table `im` shows whose rows a table has. lime-core replaces supplied rows on
 - Make the renewal of supplied tables general.
 - The tool for the supplied file exists: `scripts/build_common_seed.py`. It takes the model, the keyboards, and the table `cj`. It needs an option for more tables. LIME makes the files with the rows. The rows do not go into the lime-core repository.
 
-**Where we disagree.** "Use the scores of LIME for the order" and "the order as in DIME" (item D) are two different orders. DIME uses the order of the table for 行列 and 注音, and no scores of the user. LIME puts the scores first. The owner decided that typing follows DIME. So we propose the rule of `cj` in DIME 2.0 for all tables: in the list, a row that the user selected comes first, and then the order of the table. 智慧選字 always uses the order of the table. LIME must confirm this rule, because the scores of a phone can then change the first candidate on the Mac.
+**The order of the rows is decided.** The owner decided that both apps have the same tables in the order of DIME. `cj` in DIME 2.0 already has this rule, and all tables get it:
+
+1. In the list, the rows that the user selected come first. `score` has these selections.
+2. Then the other rows follow in the order of the table.
+3. 智慧選字 always uses the order of the table.
+
+The scores of a phone count as selections of the user. So they can change the first candidate on the Mac.
 
 **Later, for the owner:** DIME can read the 行列 and 注音 tables from `lime.db` too, and it can use the `cj` of a LIME user without the second copy. Then the names with `lime_` can go away. This changes what a DIME user sees, so it is not a part of this plan.
 
@@ -296,11 +302,10 @@ Ctrl+E has a use in many programs: centered text in Word, Flash Fill in Excel, a
 
 ## 10. What we need from LIME
 
-1. Confirm the order rule of section 5.
-2. Confirm the names and columns of section 7 before LIME makes the seven files.
-3. Say if Backspace is necessary for the editing in section 8.
-4. Say if all desktop input goes through one process on macOS. If the settings app also writes to `lime.db`, it must do this through lime-core or the SQLite of the system. A second copy of SQLite in the same process can break the locks of a file.
-5. Test on macOS 13.
+1. Confirm the names and columns of section 7 before LIME makes the seven files.
+2. Say if Backspace is necessary for the editing in section 8.
+3. Say if all desktop input goes through one process on macOS. If the settings app also writes to `lime.db`, it must do this through lime-core or the SQLite of the system. A second copy of SQLite in the same process can break the locks of a file.
+4. Test on macOS 13.
 
 ## 11. All answers
 
@@ -308,8 +313,8 @@ Ctrl+E has a use in many programs: centered text in Word, Flash Fill in Excel, a
 |---|---|---|---|
 | A | Correct. The maintenance lock is also in the way. | `v0.8.0` | No |
 | B | Yes, lime-core owns the units, the menu, and the cursor | `v0.9.0` | Only the number: about 520 of the 1,593 lines are in use with Rust. DIME changes later, after a comparison. |
-| C | Yes. `cj`, `cj5`, and `dayi` keep their names. | `v0.8.0` | Yes. The scores of LIME and the order of DIME are two orders. We propose one rule. |
-| D | Correct | `v0.9.0` | The order, as in C |
+| C | Yes. `cj`, `cj5`, and `dayi` keep their names. | `v0.8.0` | No. The order is the order of DIME (section 5). |
+| D | Correct | `v0.9.0` | No |
 | E | Correct about the code | `v0.10.0` | Yes. Use the package functions of LIME, and do not port all of `dbserver`. |
 | F | Correct | `v0.10.0`. The names of the settings start in `v0.8.0`. | No |
 | G | Can wait | Open | No |
