@@ -25,10 +25,14 @@ fn best(db: &mut Words, before: &str, units: &[&str]) -> String {
         })
         .collect();
     // One unit for each key, as in the use.
-    let mut graph = Graph::default();
+    let mut graph = Graph { sentence: true, ..Graph::default() };
     for end in 1..=units.len() {
         graph.build(db, &wide(before), &units[..end], true).unwrap();
     }
+    text(&graph, &words)
+}
+
+fn text(graph: &Graph, words: &[Vec<Word>]) -> String {
     let mut found = graph.choices();
     found.sort_by_key(|c| c.position);
     found.iter().map(|c| String::from_utf16(&words[c.position][c.selected as usize]).unwrap()).collect()
@@ -64,6 +68,71 @@ fn the_best_score_is_first_without_evidence() {
     assert_eq!(best(&mut model(&RATES), "", &["乙甲"]), "甲");
 }
 
+/// The steps of DIME for each key of 注音. DIME adds a mark without a calculation, and then it makes a new graph that skips the
+/// text up to the mark (`revise`). A selection or a deletion makes one graph of all units (`reconsider`).
+#[test]
+fn a_new_calculation_keeps_the_text_after_a_mark() {
+    let rows = [&RATES[..], &[("^^", "乙", -1.0), ("甲", "丁", -0.4)]].concat();
+    let mut db = model(&rows);
+    let mut seed = 7u32;
+    for _ in 0..200 {
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % n
+        };
+        let units: Vec<&str> = (0..2 + next(9)).map(|_| ["甲乙", "丙丁", COMMA][next(3) as usize]).collect();
+        let whole = best(&mut db, "", &units);
+        let mut typed: Vec<char> = Vec::new();
+        let words: Vec<Vec<Word>> = units.iter().map(|u| u.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let list: Vec<_> = words
+            .iter()
+            .zip(&units)
+            .map(|(w, u)| Unit { words: w.iter().map(Vec::as_slice).collect(), value: &w[0], punctuation: *u == COMMA, ..Default::default() })
+            .collect();
+        for end in 1..=units.len() {
+            if units[end - 1] == COMMA {
+                typed.push('，');
+                continue;
+            }
+            let start = units[..end].iter().rposition(|u| *u == COMMA).map_or(0, |i| i + 1);
+            let mut graph = Graph { sentence: true, skipped: start, ..Graph::default() };
+            graph.build(&mut db, &[], &list[..end], true).unwrap();
+            typed.truncate(start);
+            typed.extend(text(&graph, &words).chars());
+        }
+        assert_eq!(typed.iter().collect::<String>(), whole, "{units:?}");
+    }
+}
+
+/// The end of a sentence has an effect only in a graph that gets the mark. So DIME must not skip the text before a mark.
+#[test]
+fn only_a_graph_with_the_mark_knows_the_end() {
+    let mut db = model(&[&RATES[..], &[("$$", "丁", -0.1)]].concat());
+    assert_eq!(best(&mut db, "", &["甲乙", "丙丁"]), "甲丙");
+    // DIME shows the first text also after the mark, until a graph gets all units.
+    assert_eq!(best(&mut db, "", &["甲乙", "丙丁", COMMA, "甲乙"]), "甲丁，甲");
+}
+
+#[test]
+fn an_unknown_text_before_the_units_starts_no_sentence() {
+    let mut db = model(&[&RATES[..], &[("^^", "乙", -1.0)]].concat());
+    let words = [["甲", "乙"].map(wide), [COMMA, "A"].map(wide)];
+    let choice = Unit { words: words[0].iter().map(Vec::as_slice).collect(), value: &words[0][0], ..Default::default() };
+    let mark = |i: usize| Unit { words: vec![&words[1][i]], value: &words[1][i], punctuation: i == 0, ..Default::default() };
+    let mut last = |sentence, before: &str, units: &[Unit]| {
+        let mut graph = Graph { sentence, ..Graph::default() };
+        graph.build(&mut db, &wide(before), units, true).unwrap();
+        graph.choices().iter().max_by_key(|c| c.position).unwrap().selected
+    };
+    assert_eq!(last(true, "", std::slice::from_ref(&choice)), 1);
+    assert_eq!(last(false, "", std::slice::from_ref(&choice)), 0);
+    assert_eq!(last(true, "戊", std::slice::from_ref(&choice)), 0);
+    // A mark in the units starts a sentence also if the text before them is unknown. A letter does not.
+    let again = || Unit { words: choice.words.clone(), value: choice.value, ..Default::default() };
+    assert_eq!(last(false, "", &[mark(0), again()]), 1);
+    assert_eq!(last(false, "", &[again(), mark(1), again()]), 0);
+}
+
 type Table<'a> = HashMap<&'a str, (Word, Vec<Word>, Vec<f64>)>;
 
 fn read_table(text: &str, two_key: bool) -> Table<'_> {
@@ -79,7 +148,9 @@ fn read_table(text: &str, two_key: bool) -> Table<'_> {
 
 /// Convert the keys of a file, and write one line for each line. `scripts/check_next_model_core.py` of DIME makes the files
 /// and compares the result. LIMITS_CASE has the paths of the model, the table, the keys and the output, and the method
-/// `phonetic`, `two-key` or `other`, with `|` between them. A comma follows each line, as in the comparison.
+/// `phonetic`, `two-key` or `other`, with `|` between them. A comma follows each line, as in the comparison. The key `，` is
+/// a mark in a line. The method `phonetic-dime` uses the steps of DIME: a mark has no calculation, and the next graph skips
+/// the text up to the mark.
 #[test]
 #[ignore = "needs a model and the files of the comparison"]
 fn convert_a_file() {
@@ -95,19 +166,27 @@ fn convert_a_file() {
         let mut units: Vec<_> = line
             .split(' ')
             .map(|key| {
+                if key == COMMA {
+                    return Unit { words: vec![&mark], value: &mark, punctuation: true, two_key: method == "two-key", ..Default::default() };
+                }
                 let (key, words, scores) = &table[key];
                 let words: Vec<_> = words.iter().map(Vec::as_slice).collect();
                 Unit { value: words[0], words, scores, key, two_key: method == "two-key", ..Default::default() }
             })
             .collect();
-        if method == "phonetic" || method == "two-key" {
+        let steps = method == "phonetic-dime";
+        if method != "other" {
             units.push(Unit { words: vec![&mark], value: &mark, punctuation: true, two_key: method == "two-key", ..Default::default() });
         }
-        let mut graph = Graph::default();
+        let mut graph = Graph { sentence: true, ..Graph::default() };
         for end in 1..=units.len() {
+            if steps && units[end - 1].punctuation {
+                graph = Graph { sentence: true, skipped: end, ..Graph::default() };
+                continue;
+            }
             let start = std::time::Instant::now();
             model.begin().unwrap();
-            graph.build(&mut model, &[], &units[..end], method == "phonetic").unwrap();
+            graph.build(&mut model, &[], &units[..end], method.starts_with("phonetic")).unwrap();
             let found = graph.choices();
             model.end().unwrap();
             times.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -153,7 +232,7 @@ fn one_correction_is_enough() {
             .collect();
         units.push(Unit { words: vec![&mark], value: &mark, punctuation: true, ..Default::default() });
         let mut convert = |model: &mut Model| {
-            let mut graph = Graph::default();
+            let mut graph = Graph { sentence: true, ..Graph::default() };
             graph.build(model, &[], &units, true).unwrap();
             for choice in graph.choices() {
                 let unit = &mut units[choice.position];
@@ -179,7 +258,7 @@ fn one_correction_is_enough() {
             (unit.locked, unit.span) = (false, 0);
         }
         let convert = |model: &mut Model| {
-            let mut graph = Graph::default();
+            let mut graph = Graph { sentence: true, ..Graph::default() };
             graph.build(model, &[], &units, true).unwrap();
             let mut found = graph.choices();
             found.sort_by_key(|c| c.position);

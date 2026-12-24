@@ -59,9 +59,18 @@ struct Buffer {
     count: usize,
     before: Text,
     cursor: usize,
+    /// 1 is 注音 and 0 is another method. The value 2 more means that a sentence starts at the first unit, see `sentence`.
     phonetic: i32,
 }
 impl Buffer {
+    /// Each other value is 注音, as before the value 2 had a meaning.
+    fn phonetic(&self) -> bool {
+        !matches!(self.phonetic, 0 | 2)
+    }
+    /// A caller of an older version never gives 2 or 3. For it, an empty `before` stays unknown.
+    fn sentence(&self) -> bool {
+        matches!(self.phonetic, 2 | 3)
+    }
     fn units(&self) -> Vec<Unit<'_>> {
         unsafe { slice(self.data, self.count) }
             .iter()
@@ -188,8 +197,9 @@ unsafe extern "C" fn lime_graph_build(
 ) -> i32 {
     boundary(0, || {
         g.skipped = state.skipped;
+        g.sentence = b.sentence();
         let ok = g
-            .build(&mut db, b.before.units(), &b.units(), b.phonetic != 0)
+            .build(&mut db, b.before.units(), &b.units(), b.phonetic())
             .is_ok();
         state.update(g);
         i32::from(ok)
@@ -217,6 +227,7 @@ unsafe extern "C" fn lime_session_recalculate(
     state: &mut State,
 ) -> i32 {
     boundary(0, || {
+        graph.sentence = buffer.sentence();
         let Some(model) = (unsafe { source.model.as_mut() }) else {
             return 0;
         };
@@ -229,7 +240,7 @@ unsafe extern "C" fn lime_session_recalculate(
                     &mut source,
                     buffer.before.units(),
                     &buffer.units(),
-                    buffer.phonetic != 0,
+                    buffer.phonetic(),
                 )
                 .is_ok()
         });
@@ -275,7 +286,8 @@ unsafe extern "C" fn lime_graph_menu(
             &mut b.units(),
             b.cursor,
             b.before.units(),
-            b.phonetic != 0,
+            b.phonetic(),
+            b.sentence(),
         ) else {
             return 0;
         };
@@ -327,7 +339,7 @@ unsafe extern "C" fn lime_graph_learning(
 ) -> i32 {
     boundary(0, || {
         let units = b.units();
-        let phonetic = b.phonetic != 0;
+        let phonetic = b.phonetic();
         if pairs != 0 {
             // 2 is one selection of the two-key mode, at the cursor, with the graph before the selection.
             // 3 is text without a selection.

@@ -76,7 +76,7 @@ impl Text {
         self.units().iter().map(|u| String::from_utf16(u.value).unwrap()).collect()
     }
     fn menu(&self, db: &mut Words, cursor: usize) -> Vec<String> {
-        let menu = Graph::menu(Some(db), &mut self.units(), cursor, &[], false).unwrap();
+        let menu = Graph::menu(Some(db), &mut self.units(), cursor, &[], false, false).unwrap();
         menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
     }
 }
@@ -147,7 +147,7 @@ fn the_graph_of_the_text_gives_the_same_menu() {
             let list = |menu: Vec<MenuItem>| -> Vec<_> {
                 menu.into_iter().map(|i| (i.word, i.start, i.indices)).collect()
             };
-            let wanted = Graph::menu(Some(&mut db), &mut text.units(), cursor, &before, false).unwrap();
+            let wanted = Graph::menu(Some(&mut db), &mut text.units(), cursor, &before, false, false).unwrap();
             assert_eq!(list(graph.current_menu(&text.units(), cursor).unwrap()), list(wanted));
         }
         // A fixed choice hides the other choices in the graph.
@@ -768,7 +768,7 @@ impl Readings {
             .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), scores: rows[i].2, key: &keys[i], value: &words[i][0], ..Default::default() })
             .collect();
         self.model.begin().unwrap();
-        let menu = Graph::menu(Some(&mut self.model), &mut units, 0, &[], true).unwrap();
+        let menu = Graph::menu(Some(&mut self.model), &mut units, 0, &[], true, false).unwrap();
         self.model.end().unwrap();
         menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
     }

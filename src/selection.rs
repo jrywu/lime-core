@@ -107,6 +107,12 @@ impl Unit<'_> {
         let index = if self.locked { self.selected as usize } else { 0 };
         self.two_key && self.words.get(index).is_some_and(|word| !single(word))
     }
+
+    /// A sentence can start after this unit. A letter or a digit without a mark does not end one.
+    fn ends_sentence(&self, phonetic: bool) -> bool {
+        let last = char::decode_utf16(self.value.iter().copied()).last();
+        phonetic && self.punctuation || self.mark() || last.is_some_and(|c| c.is_ok_and(|c| !c.is_alphanumeric()))
+    }
 }
 
 pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
@@ -338,7 +344,10 @@ pub struct Graph {
     phonetic: bool,
     generation: i32,
     limits: Option<Limits>,
-    /// No text is before the first layer, so its words start a sentence.
+    /// The caller knows that a sentence starts at the first unit. Without this, an empty text before the units can also
+    /// mean that the application does not give its text. Then the start of the buffer is not the start of a sentence.
+    pub sentence: bool,
+    /// The words of the first layer start a sentence.
     opening: bool,
 }
 pub struct Choice {
@@ -670,10 +679,14 @@ impl Graph {
         }
         if self.layers.is_empty() {
             self.limits = Limits::read(db)?;
+            // The caller can skip the units up to a mark. The next unit starts a sentence, as in a graph of all units.
+            self.opening = match self.skipped {
+                0 => self.sentence && tail(before, 1).is_empty(),
+                n => units.get(n - 1).is_some_and(|unit| unit.ends_sentence(phonetic)),
+            };
         }
         if self.layers.is_empty() && self.skipped == 0 {
             let mut rest = tail(before, 8);
-            self.opening = rest.is_empty();
             while !rest.is_empty() {
                 let ch = character(rest);
                 self.extend(
@@ -714,7 +727,7 @@ impl Graph {
                 self.layers.clear();
                 self.fixed = 0;
                 self.skipped = i + 1;
-                self.opening = true;
+                self.opening = unit.ends_sentence(phonetic);
             }
         }
         Ok(())
@@ -796,8 +809,9 @@ impl Graph {
         cursor: usize,
         before: &[u16],
         phonetic: bool,
+        sentence: bool,
     ) -> Result<Vec<MenuItem>> {
-        let mut graph = Graph::default();
+        let mut graph = Graph { sentence, ..Graph::default() };
         if let Some(db) = db
             && units.get(cursor).is_some_and(|u| !u.punctuation)
         {
