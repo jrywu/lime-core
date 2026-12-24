@@ -966,8 +966,7 @@ fn a_corrected_character_teaches_the_phrases_with_its_neighbors() {
 /// the hash of all results and all path scores of the code before the marks (commit 61b4f85).
 /// The scores of one learned character changed later, see `character_bonus`. With the old scores (`weak` = false and
 /// `CHARACTER_AFTER_WORD` = -0.1), the hash was still 4e49c9f8…, and with the new scores it was 1fa65077….
-/// Then the scores of an added phrase (`ADDED_SCORE`) and of a typed pair changed. With the old scores of these two, the hash is
-/// still 1fa65077….
+/// Then the score of an added phrase (`ADDED_SCORE`) changed. With the old score of -1.5, the hash is still 1fa65077….
 #[cfg(feature = "backup")]
 #[test]
 fn corrections_give_the_order_of_the_trial_version() {
@@ -1042,7 +1041,7 @@ fn corrections_give_the_order_of_the_trial_version() {
     };
     // The last bit of a logarithm depends on the system. The texts and the rounded scores do not.
     if cfg!(windows) {
-        assert_eq!(hash(0), "4cd653d5c63165fdfeccbae29d9791b6c3d2a1e84300f606ba0b53e3cd2fceff", "the hash of the texts: {}", hash(1));
+        assert_eq!(hash(0), "ec08bf8cd3074c59cc54fc245a3b5fdd9919632e5603a26e0eb07f09eef6864d", "the hash of the texts: {}", hash(1));
     }
     assert_eq!(hash(1), "e34f59dd5a1bd8e0bc6351e88710b9200c1dcb3307ccc02953480d93cb64d094");
 }
