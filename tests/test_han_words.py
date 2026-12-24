@@ -20,7 +20,7 @@ import build_han_words as script
 
 EXAMPLES = ROOT / 'txt/han_words_examples.txt'
 # The complete list and the necessary rows of each direction
-COUNTS = [(88841, 1804), (89506, 25118)]
+COUNTS = [(88998, 1944), (91105, 25772)]
 
 
 def rows_of(data):
@@ -114,6 +114,13 @@ class HanWords(unittest.TestCase):
                 self.assertEqual(converter.convert(word), result, word)
                 self.assertEqual(converter.convert(result), result, word)
 
+    def test_a_character_that_exists_only_in_traditional_stays(self):
+        """The person already typed 繁. 麽 is also a character of China (幺麽), so it is not in this group."""
+        simplified, traditional = characters.read_table()
+        both = simplified.keys() & traditional.keys()
+        self.assertEqual(len(both), 33)
+        self.assertEqual({old for old in both if self.converters[1].convert(old) != old}, {'麽'})
+
     def test_a_result_differs_from_opencc_only_with_a_reason(self):
         """Each difference is a pair of [forms], it is inside a word of words.txt, or it is in a name of TWVariantsPhrases."""
         simple, back, taiwan, taiwan_words, _ = [
@@ -153,7 +160,7 @@ class HanWords(unittest.TestCase):
                     old, _, new = entry.partition('>')
                     self.assertEqual(self.converters[part].convert(old), new or old)
                     counts[part] += 1
-        self.assertEqual(counts, [96, 266])
+        self.assertEqual(counts, [142, 404])
 
     def test_a_wrong_input_is_refused(self):
         head = '[簡 to 繁: words]\n'
