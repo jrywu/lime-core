@@ -35,6 +35,33 @@ pub(crate) fn take(ld: Handle, learning: &str) {
     assert_eq!(finish(ld, false).0.apply(learning, false), OK);
 }
 
+/// One use of a pair
+pub(crate) fn learn_pair(database: &str, first: &str, second: &str, waiting: bool) {
+    let mut batch = null_mut();
+    assert_eq!(unsafe { lime_learn_batch(Utf8::view(database), 1, &mut batch) }, OK);
+    let batch = Held(batch);
+    assert_eq!(unsafe { lime_learn_pair(batch.0, Utf8::view(first), Utf8::view(second)) }, OK);
+    assert_eq!(batch.apply(database, waiting), OK);
+}
+
+pub(crate) fn transfer(keyboard: &str, app: &str) {
+    let mut more = 1;
+    while more != 0 {
+        assert_eq!(unsafe { lime_learn_transfer(Utf8::view(keyboard), Utf8::view(app), &mut more) }, OK);
+    }
+}
+
+/// The keyboard takes a copy of the file of the app.
+pub(crate) fn take_copy(folder: &Fixture, app: &str, keyboard: &str) {
+    let copy = folder.path("snapshot.db");
+    let _ = std::fs::remove_file(&copy);
+    crate::common::run(&open(app), &format!("VACUUM INTO '{copy}'")).unwrap();
+    let mut more = 1;
+    while more != 0 {
+        assert_eq!(unsafe { lime_learn_take(Utf8::view(&copy), Utf8::view(keyboard), &mut more) }, OK);
+    }
+}
+
 fn learned(path: &str) -> Vec<String> {
     rows(&open(path), "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word")
 }
@@ -356,7 +383,7 @@ fn area_learning() {
                         typing.key(unit["code"].as_str().unwrap()).unwrap();
                         pick(&mut typing, unit["word"].as_str().unwrap(), unit["code"].as_str().unwrap().len(), 1);
                     }
-                    separate.push(Use { word: words.encode_utf16().collect(), generation: 0, known: true });
+                    separate.push(Use { word: words.encode_utf16().collect(), generation: 0, known: true, ..Use::default() });
                     continue;
                 }
                 let keys = |unit: &serde_json::Value| unit["code"].as_str().unwrap().to_string();
@@ -378,12 +405,12 @@ fn area_learning() {
         }
         let known_only = case.setting("learn_phrase") == Some(false);
         let mut uses: Vec<Use> = typing.take_ended().0.iter()
-            .map(|one| Use { word: one.text(), generation: 0, known: one.known || !known_only })
+            .map(|one| Use { word: one.text(), generation: 0, known: one.known || !known_only, ..Use::default() })
             .filter(|one| learn::learnable(&one.word)).collect();
         // LIME saves the related pair, and it gives the phrase if the score is more than 20.
         for (first, second, score) in case.related() {
             if score > 20 {
-                uses.push(Use { word: format!("{first}{second}").encode_utf16().collect(), generation: 0, known: true });
+                uses.push(Use { word: format!("{first}{second}").encode_utf16().collect(), generation: 0, known: true, ..Use::default() });
             }
         }
         // Without this call, the pair is not learned.

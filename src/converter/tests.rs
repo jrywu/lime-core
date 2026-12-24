@@ -62,7 +62,7 @@ fn fixed_cases() {
     let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     // One row of the model has a larger number already.
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
-    assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
+    assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3, own: 0 });
     let wanted = [
         "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
         "今天|的天氣很好|2", "你|好|8",
@@ -347,4 +347,44 @@ fn random_updates_keep_the_rules() {
             .map(|text| text.split_once('|').map(|(word, uses)| (word.to_string(), uses.parse::<i32>().unwrap())).unwrap()).collect();
         assert!(words.iter().zip(&wanted).all(|(word, row)| now.get(word).copied() == row.2));
     }
+}
+
+/// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.
+#[test]
+fn a_pair_that_the_user_made_without_a_use_is_not_lost() {
+    const PAIRS: &str = "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second";
+    let folder = Fixture::new();
+    let mut lime = files(&folder);
+    let supplied: Vec<_> = (0..2000).map(|i| format!("('前','{}',{},0)", char::from_u32(0x4e00 + i).unwrap(), 5000 - i)).collect();
+    run(&lime, &format!("INSERT INTO related(pword,cword,basescore,score) VALUES{}", supplied.join(","))).unwrap();
+    drop(lime);
+    merge::pairs::publish(&folder.path("lime.db"));
+    lime = open(&folder.path("lime.db"));
+    for sql in [
+        "INSERT INTO related(pword,cword,score) VALUES('自','訂',0),('自','OK',0),('用','過',3),('@','x',0),('','空',0),('自',NULL,0)",
+        // The user moved the first pair up, and the second one down.
+        "UPDATE related SET basescore=9999 WHERE _id=1000",
+        "UPDATE related SET basescore=1 WHERE _id=1001",
+        "UPDATE related SET score=4 WHERE _id=5",
+    ] {
+        run(&lime, sql).unwrap();
+    }
+    let raised = char::from_u32(0x4e00 + 999).unwrap();
+    let (counts, ..) = convert(&mut lime).unwrap().unwrap();
+    assert_eq!((counts.pairs, counts.own), (2, 3));
+    assert!(counts.words().ends_with(" own-pairs=3"));
+    let wanted = [format!("前|{raised}|0|0"), "自|OK|0|0".into(), "自|訂|0|0".into()];
+    assert_eq!(rows(&lime, PAIRS), wanted);
+    // Nothing is new. A deleted pair does not come back, also if the table still has it.
+    run(&lime, "UPDATE pair_decision SET removed=1,time=5 WHERE second='訂'").unwrap();
+    run(&lime, "DELETE FROM pair_decision WHERE second='OK'").unwrap();
+    let left = update(&mut lime).unwrap();
+    assert_eq!((left.added, left.changed, left.left), (0, 0, 0));
+    assert_eq!(rows(&lime, PAIRS), [wanted[0].clone(), "自|訂|1|5".into()]);
+    // A later pair without a use, and the first use of an earlier one
+    run(&lime, "INSERT INTO related(pword,cword,score) VALUES('後','來',0)").unwrap();
+    run(&lime, "UPDATE related SET score=2 WHERE cword='OK'").unwrap();
+    assert_eq!(update(&mut lime).unwrap().added, 1);
+    assert_eq!(rows(&lime, PAIRS), [wanted[0].clone(), "後|來|0|0".into(), "自|訂|1|5".into()]);
+    assert_eq!(rows(&lime, "SELECT userscore FROM ngram WHERE context='自' AND word='OK'"), ["2"]);
 }

@@ -1,0 +1,229 @@
+﻿//! The decisions of the user about pairs of texts: the pairs that the user deleted from the next words, and the pairs that the
+//! user added without a use. docs/DESIGN_NEXT_WORD.md, section 10, has the rules.
+//!
+//! The table `pair_decision` has one row for each such pair, with the last decision and its time. The uses of a pair are in
+//! `ngram`, as before. Only the next words read this table, so the conversion of keys does not depend on it.
+use crate::common::{exists, run};
+#[cfg(feature = "backup")]
+use crate::common::{self, LAST_TIME};
+use crate::sqlite::{Connection, Result};
+
+pub const TABLE: &str = "pair_decision";
+/// The largest number of characters of the two texts
+const LONGEST: [usize; 2] = [8, 64];
+/// The normal form of a time in SQL. An unknown time is older than each other time.
+const TIME: &str = "CASE WHEN typeof(time)='integer' THEN max(0,min(time,1073741824)) ELSE 0 END";
+
+/// One row of the table
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decision {
+    pub first: Vec<u16>,
+    pub second: Vec<u16>,
+    pub removed: bool,
+    pub time: i32,
+}
+
+fn wide(number: i32) -> Vec<u16> {
+    number.to_string().encode_utf16().collect()
+}
+
+/// The first text has 1 to 8 Chinese characters, and the second one has 1 to 64 characters. `ngram` uses some signs at the
+/// start of a word for other data.
+#[cfg(feature = "backup")]
+pub fn valid(first: &[u16], second: &[u16]) -> bool {
+    let read = |text: &[u16]| char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>().ok();
+    let (Some(first), Some(word)) = (read(first), read(second)) else { return false };
+    (1..=LONGEST[0]).contains(&first.len())
+        && first.into_iter().all(crate::phrases::ideograph)
+        && (1..=LONGEST[1]).contains(&word.len())
+        && !word.iter().any(|ch| ch.is_control())
+        && !crate::converter::reserved(second)
+}
+
+/// Create the table. The caller owns the transaction.
+fn create(db: &Connection) -> Result<()> {
+    run(
+        db,
+        "CREATE TABLE IF NOT EXISTS main.pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+        PRIMARY KEY(first, second)) WITHOUT ROWID",
+    )
+}
+
+/// The second texts with a decision after this text. True is a deleted pair, and false is an added one.
+pub fn after(db: &mut Connection, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+    let mut read = || {
+        let mut stmt = db.query(c"SELECT second,removed FROM main.pair_decision WHERE first=? AND removed IN (0,1)", &[first])?;
+        let mut found = Vec::new();
+        while stmt.next()? {
+            found.push((stmt.text(0)?, stmt.int(1) != 0));
+        }
+        Ok(found)
+    };
+    // The error 1 shows that the file has no table. Most files have none.
+    read().or_else(|error| if error == 1 { Ok(Vec::new()) } else { Err(error) })
+}
+
+/// The decision about this pair and its time
+fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, i32)>> {
+    if !exists(db, "main", TABLE)? {
+        return Ok(None);
+    }
+    let sql = std::ffi::CString::new(format!("SELECT removed,{TIME} FROM main.pair_decision WHERE first=? AND second=?")).map_err(|_| 1)?;
+    let mut stmt = db.query(&sql, &[first, second])?;
+    Ok(if stmt.next()? { Some((stmt.int(0) == 1, stmt.int(1))) } else { None })
+}
+
+/// Write a decision that the user makes now. `always` false: only change a deleted pair. Return true after a change. The caller
+/// owns the transaction.
+///
+/// The last decision can have a time in the future, as in `phrases::keep_time`. This one then gets the next second.
+#[cfg(feature = "backup")]
+pub fn decide(db: &mut Connection, first: &[u16], second: &[u16], removed: bool, always: bool) -> Result<bool> {
+    let last = find(db, first, second)?;
+    if !always && last.is_none_or(|last| last.0 == removed) {
+        return Ok(false);
+    }
+    let (now, last) = (common::clock(), last.map_or(0, |last| last.1));
+    let time = if last > now { last.saturating_add(1).min(LAST_TIME) } else { now };
+    set(db, &Decision { first: first.into(), second: second.into(), removed, time })?;
+    Ok(true)
+}
+
+#[cfg(feature = "backup")]
+fn set(db: &mut Connection, one: &Decision) -> Result<()> {
+    create(db)?;
+    db.query(
+        c"INSERT OR REPLACE INTO main.pair_decision(first,second,removed,time) VALUES(?,?,CAST(? AS INTEGER),CAST(? AS INTEGER))",
+        &[&one.first, &one.second, &wide(one.removed.into()), &wide(one.time)],
+    )?
+    .finish()
+}
+
+/// Keep the pairs that the user made in the table of LIME. Their time is not known, so each later decision wins, and a present one
+/// stays. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn keep<'a>(db: &mut Connection, pairs: impl Iterator<Item = &'a (Vec<u16>, Vec<u16>)>) -> Result<()> {
+    let mut pairs = pairs.peekable();
+    if pairs.peek().is_none() {
+        return Ok(());
+    }
+    create(db)?;
+    let mut stmt = db.once(c"INSERT OR IGNORE INTO main.pair_decision(first,second,removed,time) VALUES(?,?,0,0)")?;
+    for (first, second) in pairs {
+        stmt.again(&[first, second])?;
+    }
+    Ok(())
+}
+
+/// All decisions of the file, in the order of the pairs
+#[cfg(feature = "backup")]
+pub fn all(db: &mut Connection) -> Result<Vec<Decision>> {
+    if !exists(db, "main", TABLE)? {
+        return Ok(Vec::new());
+    }
+    let sql = std::ffi::CString::new(format!(
+        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1) ORDER BY first,second"
+    ));
+    let mut stmt = db.query(&sql.map_err(|_| 1)?, &[])?;
+    let mut found = Vec::new();
+    while stmt.next()? {
+        found.push(Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) });
+    }
+    Ok(found)
+}
+
+/// Take decisions of another file. For each pair, the later time wins, and with equal times the row here stays. Return the number of
+/// changes. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
+    let mut changes = 0;
+    for one in list {
+        if find(db, &one.first, &one.second)?.is_none_or(|(_, time)| one.time > time) {
+            set(db, one)?;
+            changes += 1;
+        }
+    }
+    Ok(changes)
+}
+
+/// The result of `merge`
+#[cfg(feature = "backup")]
+#[derive(Debug, Default, PartialEq)]
+pub struct Merged {
+    pub added: i32,
+    pub changed: i32,
+    /// The rows that are not usable
+    pub left: i32,
+}
+
+/// The same for the table of an attached file. The result is `None` if this file has no table with rows. The caller owns the
+/// transaction.
+#[cfg(feature = "backup")]
+pub fn merge(db: &Connection, from: &str) -> Result<Option<Merged>> {
+    if !common::filled(db, from, TABLE)? {
+        return Ok(None);
+    }
+    let rows = common::count(db, &format!("SELECT count(*) FROM {from}.{TABLE}"))?;
+    let names = ["first", "second", "removed", "time"];
+    if common::columns(db, from, TABLE, &names)?.len() < names.len() {
+        return Ok(Some(Merged { left: rows, ..Merged::default() }));
+    }
+    create(db)?;
+    // A package is untrusted, so a pair can be there two times.
+    run(db, "DROP TABLE IF EXISTS temp.decisions")?;
+    run(
+        db,
+        &format!(
+            "CREATE TEMP TABLE decisions AS SELECT first,second,removed,max({TIME}) AS time FROM {from}.{TABLE}
+            WHERE typeof(first)='text' AND typeof(second)='text' AND first<>'' AND second<>'' AND typeof(removed)='integer' AND removed IN (0,1)
+            GROUP BY first,second"
+        ),
+    )?;
+    let count = |sql: &str| common::count(db, sql);
+    let left = rows - count("SELECT count(*) FROM temp.decisions")?;
+    let before = count("SELECT count(*) FROM main.pair_decision")?;
+    let start = count("SELECT total_changes()")?;
+    run(
+        db,
+        &format!(
+            "INSERT INTO main.{TABLE}(first,second,removed,time) SELECT first,second,removed,time FROM temp.decisions WHERE true
+            ON CONFLICT(first,second) DO UPDATE SET removed=excluded.removed,time=excluded.time
+            WHERE excluded.time>CASE WHEN typeof({TABLE}.time)='integer' THEN max(0,{TABLE}.time) ELSE 0 END"
+        ),
+    )?;
+    let all = count("SELECT total_changes()")? - start;
+    let added = count("SELECT count(*) FROM main.pair_decision")? - before;
+    run(db, "DROP TABLE temp.decisions")?;
+    Ok(Some(Merged { added, changed: all - added, left }))
+}
+
+/// A pair for the list of the host
+#[cfg(feature = "backup")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub first: Vec<u16>,
+    pub second: Vec<u16>,
+    pub uses: i32,
+    /// True is a deleted pair, and false is an added one.
+    pub removed: Option<bool>,
+}
+
+/// All pairs that the user used, added, or deleted, in the order of the pairs
+#[cfg(feature = "backup")]
+pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
+    let mut found: std::collections::BTreeMap<_, _> =
+        all(db)?.into_iter().map(|one| ((one.first, one.second), (0, Some(one.removed)))).collect();
+    // The other rows of `ngram` have a sign at the start of the context.
+    let mut stmt = db.query(
+        c"SELECT context,word,userscore FROM main.ngram WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-') AND userscore>0
+        AND substr(context,1,4)<>'!#e/' AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)",
+        &[],
+    )?;
+    while stmt.next()? {
+        found.entry((stmt.text(0)?, stmt.text(1)?)).or_insert((0, None)).0 = stmt.int(2);
+    }
+    Ok(found.into_iter().map(|((first, second), (uses, removed))| Listed { first, second, uses, removed }).collect())
+}
+
+#[cfg(all(test, feature = "backup"))]
+mod tests;

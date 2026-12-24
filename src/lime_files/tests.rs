@@ -496,7 +496,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let copy = app.path("app.db");
     fs::copy(f.path("lime.db"), &copy).unwrap();
     let path = f.path("lime.db");
-    let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     learn::transfer(&path, &copy).unwrap();
     learn::apply(&path, &[use_one(), use_one()], true).unwrap();
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
@@ -1477,12 +1477,47 @@ fn a_new_model_without_the_supplied_pairs() {
     assert_eq!((pairs().len(), f.count("lime.db", "SELECT score FROM related WHERE cword='習'")), (3, 2));
 }
 
+/// Both sides have decisions about pairs.
+#[test]
+fn a_merge_and_a_package_keep_the_decisions_about_pairs() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    f.package();
+    const TABLE: &str = "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+        PRIMARY KEY(first, second)) WITHOUT ROWID";
+    for (name, rows) in [
+        ("lime.db", "('你','好',0,9),('你','舊',0,3)"),
+        ("dime.db", "('你','好',1,5),('你','舊',1,4),('你','新',1,4),('他','們',1,4)"),
+    ] {
+        sql_run(&f.open(name), TABLE).unwrap();
+        sql_run(&f.open(name), &format!("INSERT INTO pair_decision VALUES{rows}")).unwrap();
+    }
+    // The package also has a pair that it deleted.
+    sql_run(&f.open("dime.db"), "INSERT INTO related(pword,cword,score) VALUES('他','們',7),('留','下',7)").unwrap();
+    f.write_package("dime.db", "DIME");
+    let mut seen = Seen::default();
+    assert_eq!(f.merge(&mut seen), OK);
+    assert!(seen.lines.contains(&"5 0 pair_decision 2/1/0 merged".to_string()), "{:?}", seen.lines);
+    let own = |name: &str| crate::fixture::rows(&f.open(name), "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second");
+    let wanted = ["他|們|1|4", "你|好|0|9", "你|新|1|4", "你|舊|1|4"];
+    assert_eq!(own("lime.db"), wanted);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE cword='們'"), 0);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE cword='下'"), 1);
+    let none = || Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), none(), p("out.limedb"), None, None, c) });
+    assert_eq!(result, OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+    reader.extract(entry, &mut File::create(f.path("package.db")).unwrap()).unwrap();
+    assert_eq!(own("package.db"), wanted);
+}
+
 #[test]
 fn write_a_package_that_dime_can_read() {
     let f = Fixture::new();
     fs::write(f.path("prefs.json"), b"{}").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
-    let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     crate::learn::apply(&f.path("lime.db"), &[one], true).unwrap();
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };

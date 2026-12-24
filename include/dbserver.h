@@ -61,7 +61,7 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
 //   is Failed.
 //   unused: DIME only keeps the table for LIME.
-//   unknown-table: the package has a table with rows that this version does not know, for example "pair_decision". The status
+//   unknown-table: the package has a table with rows that this version does not know, for example a table of a later version. The status
 //   is Ignored, and nothing of the table got into the database. An unknown table without rows has no line.
 //   <reason>=<rows>, a warning: the rows that the table did not take. The status is Partial.
 //     other-table: the package has a different table for this input method.

@@ -78,6 +78,12 @@ mod next_ffi;
 #[cfg(feature = "backup")]
 mod package;
 #[cfg(any(windows, feature = "backup"))]
+// Without the merge and the functions for LIME, only a part is in use.
+#[cfg_attr(not(all(feature = "backup", feature = "continuous")), allow(dead_code))]
+mod pairs;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+mod pairs_ffi;
+#[cfg(any(windows, feature = "backup"))]
 mod phrases;
 #[cfg(feature = "backup")]
 mod phrases_ffi;

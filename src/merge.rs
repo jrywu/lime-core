@@ -6,6 +6,7 @@
 pub(crate) use crate::common::attach;
 use crate::common::{self, EXTRA, KEPT, LAST_TIME, NGRAM, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
+use crate::pairs as decisions;
 use crate::phrases::{self, TIMES};
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
@@ -369,6 +370,14 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             lines.push(line);
         }
     }
+    // The decisions come first, so that a deleted pair does not come into `related`.
+    if let Some(found) = decisions::merge(db, "pack")? {
+        let mut line = Line::new(decisions::TABLE, Outcome::Merged);
+        (line.added, line.changed) = (found.added, found.changed);
+        line.leave(found.left, "not-usable");
+        line.leave(unknown_columns(db, "pack", decisions::TABLE, &["first", "second", "removed", "time"])?, UNKNOWN_COLUMN);
+        lines.push(line);
+    }
     if !exists(db, "pack", "related")? {
         // There are no pairs to merge.
     } else if pairs::is_newer(db, "pack")? || pairs::is_newer(db, "main")? {
@@ -461,9 +470,9 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
 
 /// The package has a table with rows, and this version does not know the table.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 15] = [
+    const OTHER: [&str; 16] = [
         "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
-        "mapping", "metadata", "ngram", TIMES, "related", "emoji_user",
+        "mapping", "metadata", "ngram", TIMES, decisions::TABLE, "related", "emoji_user",
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
@@ -909,6 +918,13 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         c"DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.related AS t WHERE t.pword=pairs.pword AND t.cword=pairs.cword)",
         &[],
     )?;
+    if exists(db, "main", decisions::TABLE)? {
+        let deleted = changed(
+            db,
+            "DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.pair_decision AS d WHERE d.first=pairs.pword AND d.second=pairs.cword AND d.removed=1)",
+        )?;
+        line.note(deleted, "deleted-pairs");
+    }
     // Each pair that is not certainly a supplied one stays.
     line.added = changed(
         db,

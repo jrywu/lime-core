@@ -200,6 +200,10 @@ impl Dictionary for Phrases<'_> {
     fn blocked(&self, phrase: &[u16]) -> bool {
         self.0.blocked(phrase)
     }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        crate::pairs::after(&mut self.0.db, first)
+    }
 }
 
 impl Model {

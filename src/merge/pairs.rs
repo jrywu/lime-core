@@ -401,6 +401,42 @@ fn list(db: &Connection, schema: &str, last: i32) -> Result<List> {
     Ok(List::new(&rows))
 }
 
+/// The pairs of the LIME database that the user added or moved up. The score says nothing about them. A pair that can be
+/// a supplied one is not in the result, because the model has it. Without a table of LIME, the result is empty.
+pub fn of_user(db: &Connection) -> Result<Vec<(Vec<u16>, Vec<u16>)>> {
+    if !common::filled(db, "main", "related")? || common::columns(db, "main", "related", &["_id"])?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut base = match Base::find(db, "main", None) {
+        // This version cannot read the list of a later version.
+        Err(NEWER) => return Ok(Vec::new()),
+        base => base?,
+    };
+    base.exact = true;
+    let mut found = Vec::new();
+    pairs(db, "main", |id, first, second, number| {
+        let hash = hash(&first, &second);
+        // The table that the rows come from knows best. Each table has its own scale.
+        let largest = |list: &List| list.find(hash).iter().map(|entry| entry.1).max();
+        let supplied = || base.list.as_ref().and_then(largest).or_else(|| base.others.iter().filter_map(largest).max());
+        let added = || base.sure && base.list.as_ref().is_some_and(|list| list.find(hash).is_empty());
+        let wanted = match base.kind(id, &first, &second, number) {
+            Kind::Supplied => false,
+            // LIME writes no number for a pair that the user adds. The supplied rows of such a table have one.
+            _ if number <= 0 && base.sure && !base.bare => true,
+            Kind::Kept => false,
+            Kind::Added => true,
+            // Another supplied table can have a pair that the user made here.
+            Kind::Edited => number >= LARGEST || added() || supplied().is_none_or(|supplied| number > supplied),
+            Kind::Marked => base.mark(hash).is_some_and(|mark| mark.note == Note::Raised),
+        };
+        if wanted {
+            found.push((first.encode_utf16().collect(), second.encode_utf16().collect()));
+        }
+    })?;
+    Ok(found)
+}
+
 /// The list and the marks that a database carries. A damaged list has no effect, and damaged marks have no effect. A list
 /// or marks of a later version give the error `NEWER`.
 fn carried(db: &Connection, schema: &str) -> Result<Option<Carried>> {

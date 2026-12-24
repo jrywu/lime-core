@@ -6,6 +6,8 @@
 //! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
 //! `State`.
 use crate::common::{self, TABLES};
+use crate::merge;
+use crate::pairs;
 use crate::sqlite::{Connection, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -37,13 +39,16 @@ pub struct Counts {
     pub long: usize,
     /// Rows that start with a reserved sign.
     pub signs: usize,
+    /// Pairs that the user made or moved up and never used. They are in `pair_decision`.
+    pub own: usize,
 }
 
 impl Counts {
     /// The numbers for the report
     pub fn words(&self) -> String {
-        let Self { phrases, pairs, characters, long, signs } = self;
-        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}")
+        let Self { phrases, pairs, characters, long, signs, own } = self;
+        let own = if *own == 0 { String::new() } else { format!(" own-pairs={own}") };
+        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}{own}")
     }
 }
 
@@ -54,6 +59,8 @@ type Key = (Vec<u16>, Vec<u16>);
 #[derive(Default)]
 pub struct Learning {
     rows: HashMap<Key, i32>,
+    /// The pairs that the user made or moved up and never used
+    own: HashSet<Key>,
     skipped: Counts,
 }
 
@@ -69,7 +76,7 @@ fn characters(text: &[u16]) -> Option<usize> {
     Some(count)
 }
 
-fn reserved(text: &[u16]) -> bool {
+pub(crate) fn reserved(text: &[u16]) -> bool {
     text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
 }
 
@@ -139,11 +146,18 @@ impl Learning {
             while stmt.next()? {
                 result.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
+            drop(stmt);
+            for pair in merge::pairs::of_user(db)? {
+                let good = |text: &[u16]| matches!(characters(text), Some(1..)) && !reserved(text);
+                if good(&pair.0) && good(&pair.1) && !result.rows.contains_key(&pair) {
+                    result.own.insert(pair);
+                }
+            }
         }
         Ok(result)
     }
 
-    /// Write the rows into `ngram`. The caller owns the transaction. `basescore` and `customorder` stay.
+    /// Write the rows into `ngram`, and the pairs without a use into `pair_decision`. The caller owns the transaction. `basescore` and `customorder` stay.
     /// Return the numbers of new and of changed rows.
     pub fn write(&self, db: &mut Connection) -> Result<(i32, i32)> {
         let numbers = |db: &Connection| -> Result<[i32; 2]> {
@@ -160,6 +174,7 @@ impl Learning {
             .finish()?;
         }
         let after = numbers(db)?;
+        pairs::keep(db, self.own.iter())?;
         let added = after[0] - before[0];
         Ok((added, after[1] - before[1] - added))
     }
@@ -194,7 +209,7 @@ impl Learning {
 
     pub fn counts(&self) -> Counts {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
-        Counts { phrases, pairs: self.rows.len() - phrases, ..self.skipped }
+        Counts { phrases, pairs: self.rows.len() - phrases, own: self.own.len(), ..self.skipped }
     }
 }
 
@@ -346,6 +361,10 @@ impl State {
             let value = self.0.entry(hash(key)).or_default();
             *value = (*value).max(*score);
         }
+        // The score 0 is for a pair without a use.
+        for key in &rows.own {
+            self.0.entry(hash(key)).or_default();
+        }
     }
 
     /// A merge wrote its scores into the tables and also into `ngram`, so they are not new. A row that was
@@ -354,6 +373,8 @@ impl State {
         let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         let mut rows = Learning::read(lime)?;
         rows.rows.retain(|key, _| before.rows.get(key).is_none_or(|score| state.score(key).is_some_and(|old| *score <= old)));
+        // The next `update` takes the new pairs without a use.
+        rows.own.clear();
         let old = state.clone();
         state.raise(&rows);
         if state == old { Ok(()) } else { state.write(lime) }
@@ -390,7 +411,8 @@ pub fn update(db: &mut Connection) -> Result<Update> {
     let removed = removed(db)?;
     let mut new = Learning::default();
     for (key, score) in &rows.rows {
-        let before = state.as_ref().and_then(|state| state.score(key));
+        // A pair without a use has the score 0. Its first use is new.
+        let before = state.as_ref().and_then(|state| state.score(key)).filter(|score| *score > 0);
         if before.is_some_and(|before| *score <= before) || key.0.is_empty() && removed.contains(&key.1) {
             continue;
         }
@@ -406,6 +428,9 @@ pub fn update(db: &mut Connection) -> Result<Update> {
         if take {
             new.rows.insert(key.clone(), *score);
         }
+    }
+    if let Some(state) = &state {
+        new.own = rows.own.iter().filter(|key| state.score(key).is_none()).cloned().collect();
     }
     let mut written = (0, 0);
     if !new.rows.is_empty() || state.as_ref() != Some(&next) {

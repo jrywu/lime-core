@@ -300,8 +300,8 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
     let changes = [
         &LEARNING_ROWS[..],
         &[
-            "CREATE TABLE pair_decision(pword TEXT, cword TEXT, time INTEGER)",
-            "INSERT INTO pair_decision VALUES('你','們',5)",
+            "CREATE TABLE later_pairs(pword TEXT, cword TEXT, time INTEGER)",
+            "INSERT INTO later_pairs VALUES('你','們',5)",
             "CREATE TABLE later_empty(x)",
             "ALTER TABLE ngram ADD COLUMN \"place \"\" 1\" INTEGER NOT NULL DEFAULT 0",
             "UPDATE ngram SET \"place \"\" 1\"=3 WHERE word IN ('新詞','們')",
@@ -323,7 +323,7 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
             "Rows Partial ngram partial unknown-mark={number} unknown-column={} only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0",
             number * 2
         );
-        assert_eq!(found, [ngram.as_str(), "Rows Ignored pair_decision unknown-table"], "{place:?}");
+        assert_eq!(found, [ngram.as_str(), "Rows Ignored later_pairs unknown-table"], "{place:?}");
     }
     // A column in a table of LIME
     let folder = Folder::new();

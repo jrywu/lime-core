@@ -33,7 +33,12 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, known_only: i32, output: *mut
             (ended, lost, typing.generation())
         };
         let known_only = known_only != 0;
-        let uses = ended.iter().map(|one| Use { word: one.text(), generation: one.generation, known: one.known || !known_only });
+        let uses = ended.iter().map(|one| Use {
+            word: one.text(),
+            generation: one.generation,
+            known: one.known || !known_only,
+            ..Use::default()
+        });
         let uses = uses.filter(|one| learn::learnable(&one.word)).collect();
         let batch = Batch { uses, known_only, generation, done: false };
         unsafe { output.write(Box::into_raw(Box::new(batch))) };
@@ -70,13 +75,33 @@ unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8) -> FileR
         if batch.done || !learn::learnable(&word) {
             return fail(Code::Argument, "phrase");
         }
-        batch.uses.push(Use { word, generation: batch.generation, known: !batch.known_only });
+        batch.uses.push(Use { word, generation: batch.generation, known: !batch.known_only, ..Use::default() });
         Ok(())
     })
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf8) -> FileResult {
+    run(|| {
+        let batch = unsafe { open_batch(batch) }?;
+        let (context, word) = pair(first, second)?;
+        if batch.done {
+            return fail(Code::Argument, "batch");
+        }
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true });
+        Ok(())
+    })
+}
+
+/// The two texts of a pair
+pub(crate) fn pair(first: Utf8, second: Utf8) -> Result<(Vec<u16>, Vec<u16>)> {
+    let wide = |text: Utf8| Ok::<Vec<u16>, crate::failure::Failure>(text.text("pair")?.encode_utf16().collect());
+    let (first, second) = (wide(first)?, wide(second)?);
+    if crate::pairs::valid(&first, &second) { Ok((first, second)) } else { fail(Code::Argument, "pair") }
+}
+
 /// A live file. SQLite gives only a general error for a missing one.
-fn file(path: Utf8) -> Result<PathBuf> {
+pub(crate) fn file(path: Utf8) -> Result<PathBuf> {
     let path = path.path()?;
     if path.is_file() { Ok(path) } else { fail(Code::NoDatabase, "database") }
 }

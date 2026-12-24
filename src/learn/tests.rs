@@ -83,8 +83,13 @@ fn number(path: &str, text: &str) -> i32 {
 /// The learned rows: context, word, uses, and mark
 fn state(path: &str) -> Vec<String> {
     check_model(path);
-    read(&open_file(path), "SELECT context,word,userscore,customorder FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL
-        ORDER BY context,word")
+    let db = open_file(path);
+    let mut found = read(&db, "SELECT context,word,userscore,customorder FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL
+        ORDER BY context,word");
+    if exists(&db, "main", pairs::TABLE).unwrap() {
+        found.extend(read(&db, "SELECT 'pair',first,second,removed FROM pair_decision ORDER BY first,second"));
+    }
+    found
 }
 
 fn uses(path: &str, word: &str) -> i32 {
@@ -98,7 +103,7 @@ fn blocks(path: &str, word: &str) -> bool {
 
 fn try_learn(path: &str, words: &[&str]) -> Result<bool> {
     let generation = common::generation(&mut open_file(path))?;
-    let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true }).collect();
+    let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true, ..Use::default() }).collect();
     apply(path, &uses, true)
 }
 
@@ -177,7 +182,7 @@ fn a_batch_counts_each_use_one_time() {
     let folder = Fixture::new();
     let path = file(&folder, "learning.db");
     sql(&path, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1),('','匯入',7)");
-    let one = |word: &str, known| Use { word: wide(word), generation: 0, known };
+    let one = |word: &str, known| Use { word: wide(word), generation: 0, known, ..Use::default() };
     sql(&path, "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-5)");
     // The option "only known": the model or the learning has the phrase.
     let list = ["新的", "加入", "匯入", "模型", "移除"].map(|word| one(word, false));
@@ -247,6 +252,14 @@ fn busy_keyboard(folder: &Fixture) -> Vec<String> {
     learn(&keyboard, &["加入", "天氣"]);
     change(&keyboard, "天氣", true, Side::Keyboard);
     learn(&keyboard, &words[..30].iter().map(String::as_str).collect::<Vec<_>>());
+    // Deleted and added pairs, and a pair that comes back with a use
+    for (second, removed) in [("氣", true), ("空", true), ("OK", false)] {
+        let (first, second) = (wide("天"), wide(second));
+        let one = PairChange { first: &first, second: &second, removed, added: !removed, side: Side::Keyboard, generation: common::ANY_GENERATION };
+        one.write(&keyboard).unwrap();
+    }
+    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true };
+    assert_eq!(apply(&keyboard, &[one], true), Ok(true));
     vec![keyboard, app]
 }
 
@@ -256,6 +269,10 @@ fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
     for name in ["named", "rows", "rows sent", "mark", "marked", "receive", "received", "remove", "removed"] {
         assert!(names.iter().filter(|found| *found == name).count() > 1, "{name}: {names:?}");
     }
+    // All pairs go in one part.
+    for name in ["pairs", "pairs sent", "pairs done"] {
+        assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+    }
     let folder = Fixture::new();
     let files = busy_keyboard(&folder);
     let own = state(&files[0]);
@@ -264,6 +281,8 @@ fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
     assert_eq!((state(&files[0]), state(&files[1])), (own.clone(), own));
     assert_eq!((uses(&files[1], &word(0)), uses(&files[1], &word(PART - 11)), uses(&files[1], &word(PART))), (5, 4, 3));
     assert!(blocks(&files[1], "天氣") && !blocks(&files[1], "加入"));
+    let pairs = ["天|空|1|~", "pair|天|OK|0", "pair|天|氣|1", "pair|天|空|0"].map(String::from);
+    assert!(pairs.iter().all(|one| state(&files[1]).contains(one)), "{:?}", state(&files[1]).iter().rev().take(9).collect::<Vec<_>>());
 }
 
 /// The app has other learning, and the keyboard has entries that the copy does not have.

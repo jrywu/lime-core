@@ -218,6 +218,10 @@ impl Dictionary for Files {
     fn blocked(&self, phrase: &[u16]) -> bool {
         self.blocked.contains(phrase)
     }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Word, bool)>> {
+        crate::pairs::after(&mut self.db, first)
+    }
 }
 
 /// A row of the host. `used` tells if the user selected it before.

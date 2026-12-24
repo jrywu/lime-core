@@ -48,6 +48,11 @@ pub trait Dictionary {
     fn blocked(&self, _phrase: &[u16]) -> bool {
         false
     }
+    /// The decisions of the user about the pairs with this first text, see `pairs::after`. Only the next words use them.
+    #[cfg_attr(not(feature = "backup"), allow(dead_code))]
+    fn decisions(&mut self, _first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Default)]

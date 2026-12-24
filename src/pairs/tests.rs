@@ -1,0 +1,97 @@
+﻿use super::*;
+use crate::common::PRETENDED_TIME as TIME;
+use crate::fixture::{Fixture, open, rows};
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn decide_now(db: &mut Connection, first: &str, second: &str, removed: bool, always: bool) -> bool {
+    let mut changed = false;
+    db.write(|db| {
+        changed = decide(db, &wide(first), &wide(second), removed, always)?;
+        Ok(())
+    })
+    .unwrap();
+    changed
+}
+
+const ALL: &str = "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second";
+
+#[test]
+fn a_decision_has_its_time_and_an_allowed_pair_needs_a_row() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    TIME.set(Some(100));
+    // Nothing to allow. The file gets no table.
+    assert!(!decide_now(&mut db, "中華", "電信", false, false));
+    assert!(!exists(&db, "main", TABLE).unwrap());
+    assert_eq!(after(&mut db, &wide("中華")), Ok(vec![]));
+    assert!(decide_now(&mut db, "中華", "電信", true, true));
+    assert_eq!(after(&mut db, &wide("中華")), Ok(vec![(wide("電信"), true)]));
+    TIME.set(Some(101));
+    assert!(decide_now(&mut db, "中華", "電信", false, false));
+    assert!(!decide_now(&mut db, "中華", "電信", false, false));
+    assert!(decide_now(&mut db, "你", "好", false, true));
+    assert_eq!(rows(&db, ALL), ["中華|電信|0|101", "你|好|0|102"]);
+    // The last time is in the future.
+    run(&db, "UPDATE pair_decision SET time=500 WHERE first='你'").unwrap();
+    assert!(decide_now(&mut db, "你", "好", true, true));
+    assert_eq!(rows(&db, ALL)[1], "你|好|1|501");
+    TIME.set(None);
+}
+
+#[test]
+fn the_later_decision_wins_in_a_merge() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    let other = open(&folder.database("other.db"));
+    assert_eq!(merge(&db, "main"), Ok(None));
+    for (db, list) in [
+        (&db, "('a','own',1,5),('a','older',1,5),('a','newer',1,5),('a','equal',0,5),('a','unknown',1,0)"),
+        (&other, "('a','new',1,7),('a','older',0,4),('a','newer',0,6),('a','equal',1,5),('a','unknown',0,1),('a','text',1,'x'),('a','far',1,2000000000),
+            ('a','later',2,9),('','empty',1,9)"),
+    ] {
+        create(db).unwrap();
+        run(db, &format!("INSERT INTO pair_decision VALUES{list}")).unwrap();
+    }
+    drop(other);
+    common::attach(&db, "pack", &folder.path("other.db")).unwrap();
+    db.write(|db| {
+        assert_eq!(merge(db, "pack"), Ok(Some(Merged { added: 3, changed: 2, left: 2 })));
+        // The second merge changes nothing.
+        assert_eq!(merge(db, "pack"), Ok(Some(Merged { added: 0, changed: 0, left: 2 })));
+        Ok(())
+    })
+    .unwrap();
+    let expected = [
+        "a|equal|0|5", "a|far|1|1073741824", "a|new|1|7", "a|newer|0|6", "a|older|1|5", "a|own|1|5", "a|text|1|0", "a|unknown|0|1",
+    ];
+    assert_eq!(rows(&db, ALL), expected);
+    // The same rule for a list
+    let one = |time| Decision { first: wide("a"), second: wide("own"), removed: false, time };
+    db.write(|db| {
+        assert_eq!(take(db, &[one(5)]), Ok(0));
+        assert_eq!(take(db, &[one(6)]), Ok(1));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_pair_has_chinese_characters_and_a_text() {
+    for (first, second, good) in [
+        ("中華", "電信", true),
+        ("一二三四五六七八", "OK", true),
+        ("一二三四五六七八九", "好", false),
+        ("", "好", false),
+        ("A", "好", false),
+        ("中", "", false),
+        ("中", "@好", false),
+        ("中", "a\nb", false),
+    ] {
+        assert_eq!(valid(&wide(first), &wide(second)), good, "{first} {second}");
+    }
+    assert!(valid(&wide("中"), &wide(&"字".repeat(64))) && !valid(&wide("中"), &wide(&"字".repeat(65))));
+    assert!(!valid(&[0xd800], &wide("好")));
+}
