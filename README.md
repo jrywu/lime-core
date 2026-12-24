@@ -87,7 +87,7 @@ The table has 3,078 pairs for 繁 to 簡 and 3,873 pairs for 簡 to 繁. Each pa
 
 [scripts/build_han_table.py](scripts/build_han_table.py) makes the table from three files of OpenCC 1.4.2. Its header has the rules. The same input always gives the same bytes. To change a row, edit [src/han/corrections.txt](src/han/corrections.txt), and then run the commands below. The tests have the numbers of the accepted table, so change them too.
 
-[scripts/build_han_words.py](scripts/build_han_words.py) makes the words from five files of OpenCC 1.4.2 and from the rules in [src/han/words.txt](src/han/words.txt). The words need 218,984 bytes of read-only memory.
+[scripts/build_han_words.py](scripts/build_han_words.py) makes the words from five files of OpenCC 1.4.2 and from the rules in [src/han/words.txt](src/han/words.txt). The words need 225,676 bytes of read-only memory.
 
 [txt/han_check_official.txt](txt/han_check_official.txt) is a record of the check of 繁 to 簡 with the 通用规范汉字表 of China. [txt/han_official_variants.txt](txt/han_official_variants.txt) has the variants of that table that lime-core does not convert, with an opinion for each common one. [txt/han_check_common_words.txt](txt/han_check_common_words.txt) has the 簡 characters that no single 繁 result can make right in all common words.
 
