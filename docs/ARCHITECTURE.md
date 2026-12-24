@@ -163,7 +163,7 @@ The C functions for LIME return `LimeResult`: a code, and the SQLite code or 0. 
 | `LIME_BUSY`, `LIME_DATABASE_BUSY` | Try again later. Nothing changed. |
 | `LIME_OUTDATED` | The data changed after the list or the batch. Search again, or drop the batch. |
 | `LIME_CANCELLED` | The host stopped the work itself |
-| `LIME_READ_ONLY` from `lime_ld_open` | A process stopped during a write. Call `lime_learning_settle`. |
+| `LIME_READ_ONLY` from `lime_ld_open` | A process stopped during a write. Call `lime_learning_settle`. Apple systems do not give this error here. |
 | `LIME_DAMAGED`, `LIME_NEWER`, `LIME_OTHER_SCHEMA` | Do not use the file. Use the feature without it. |
 | `LIME_ARGUMENT` | A fault in the host, or a text that is not permitted |
 | `LIME_INTERNAL` | A panic in Rust. Use the feature without this result. |
