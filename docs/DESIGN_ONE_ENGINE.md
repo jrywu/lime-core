@@ -64,6 +64,18 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 - The 241 lists without tones are the same.
 - 快拼, `cj`, the next words, and 智慧選字 did not change in the other comparison.
 
+**Step 5, 2026-12-25.** The learning function of [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md) and the rows `@#table/code` change these results. The comparison had the library before the step (331cf1f) and after it:
+
+| Data of the user | 智慧選字 of DIME | 連打 and 快拼 of LIME |
+|---|---|---|
+| None | The same: 120 sentences in 注音, 二碼, and 行列 | Not compared alone |
+| Used phrases and pairs | The same: 120 sentences | The same: 649 lists |
+| 150 added phrases for each method | 27 of 120 sentences have another score or another result. The score is at least -2.5. Before, it was -1.5 | An added phrase gets a higher place. Without the added phrases, all lists are the same |
+| 150 corrected characters for each method | 注音 23 and 二碼 29 of 40 sentences: one correction has a smaller effect. 行列: the same | Not used |
+| Selections in the lists of `cj` | The same after the upgrade: 5,000 selections | The same |
+
+The test data has much more learning than a usual user, so the numbers show where a difference is possible. They do not show how often a user sees one.
+
 ### 3.1 The score of an added phrase (difference B)
 
 The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
@@ -116,7 +128,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
-| 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
+| 5 | One learning function | Yes, as the rule says, see section 3 | 4, and the measurements of the rule | On `jrywu/one-engine-places`. It waits for the complete tests |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | DIME: done for `cj` and `dayi`, see section 7. LIME: open |
 | 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
 | 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
