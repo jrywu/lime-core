@@ -182,6 +182,13 @@ LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
 enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 
+/* The most results of a list, for lime_ld_search and lime_ld_results. 0 is no limit, and a new session has none. The list then
+ * has the first results of the complete list, in the same order. A complete list can have more than 1,000 results, and each
+ * result costs a read of `ngram`, so ask for a short list for each key, for example 50. If the user opens the complete list, set
+ * a larger number and search for the same keys again: only the reads for the results are new work. The function never waits.
+ * LIME_ARGUMENT: the number is negative. */
+LimeResult lime_ld_limit(LimeLd *session, int32_t most);
+
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.
@@ -218,7 +225,7 @@ typedef struct {
     LimeUtf8 code;
 } LimeLdResult;
 
-/* The complete list. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and
+/* The complete list, or its start after lime_ld_limit. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and
  * only after a search without an error. The search is complete then, so the callback can call each function here. */
 typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t count);
 

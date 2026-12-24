@@ -301,6 +301,8 @@ pub struct Session {
     options: Options,
     /// The number of the last change of the table
     table: i32,
+    /// The most results of a list
+    pub most: usize,
 }
 
 impl Session {
@@ -311,6 +313,7 @@ impl Session {
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
+            most: usize::MAX,
         })
     }
 
@@ -393,7 +396,8 @@ impl Session {
         let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
         match code {
             Some(code) if self.files.index.is_some() => self.with_quick(host, list, keys, &code),
-            _ => list.into_iter().map(|one| self.found(host, one, keys)).collect(),
+            // Each result reads `ngram`, so the limit comes before that.
+            _ => list.into_iter().take(self.most).map(|one| self.found(host, one, keys)).collect(),
         }
     }
 
@@ -433,8 +437,8 @@ impl Session {
         let used = |word: &[u16]| table.get(word) == Some(&true);
         let files = &mut self.files;
         let list = quick::compose(list, self.search.results().0 == keys.len(), code, &phrases, learned, used, &mut |word| files.lookup(word))?;
-        let mut found = Vec::with_capacity(list.len());
-        for one in list {
+        let mut found = Vec::with_capacity(list.len().min(self.most));
+        for one in list.into_iter().take(self.most) {
             if one.kind != Kind::Quick {
                 found.push(self.found(host, one, keys)?);
                 continue;

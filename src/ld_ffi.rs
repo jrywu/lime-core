@@ -13,7 +13,7 @@ use crate::sqlite;
 use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -145,6 +145,8 @@ pub struct Ld {
     /// lime-core reads the table, so the host does not tell the longest code.
     own: bool,
     quick: i32,
+    /// The most results of a list. 0 is no limit.
+    most: AtomicI32,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
@@ -293,6 +295,7 @@ fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Re
         phonetic: settings.phonetic,
         own: matches!(origin, Origin::Table(_)),
         quick,
+        most: AtomicI32::new(0),
         stop: Stop::default(),
         typing: Mutex::new(Typing::new(settings.phonetic, generation)),
         inner: Mutex::new((session, origin)),
@@ -313,6 +316,19 @@ pub(crate) unsafe extern "C" fn lime_ld_quick(ld: *const Ld, state: *mut i32) ->
             return fail(Code::Argument, "state");
         }
         unsafe { state.write(ld.quick) };
+        Ok(())
+    })
+}
+
+/// It never waits, and it counts from the next search.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_ld_limit(ld: *const Ld, most: i32) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        if most < 0 {
+            return fail(Code::Argument, "most");
+        }
+        ld.most.store(most, Ordering::Release);
         Ok(())
     })
 }
@@ -351,6 +367,10 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
     // Read the number before the rows. A change during the search thus starts the next search again.
     let table = ld.table.load(Ordering::Acquire);
     let (session, caller) = busy.inner();
+    session.most = match ld.most.load(Ordering::Acquire) {
+        0 => usize::MAX,
+        most => most as usize,
+    };
     let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
         match error {
             HOST => Err(Failure { code: Code::Host, sqlite: caller.error(), detail: "callback".into() }),

@@ -136,6 +136,29 @@ fn a_keyboard_with_two_meanings_reads_the_table_itself() {
 }
 
 #[test]
+fn a_short_list_is_the_start_of_the_complete_one() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("ab", "明"), ("ab", "朋"), ("abc", "日"), ("abd", "月"), ("a", "木")] {
+        add(&db, "cj", code, word, 0, 0);
+    }
+    for (name, keys, quick) in [("phonetic", "su3cl3", 0), ("phonetic", "su", 1), ("cj", "ab", 0)] {
+        let ld = open(&database, name, Setup { quick, ..SETUP }).unwrap();
+        let limit = |most| unsafe { lime_ld_limit(ld.0, most) };
+        let all = ld.search(keys).unwrap();
+        assert!(all.len() > 2, "{name} {keys}");
+        // A larger number for the same keys gives the rest.
+        for most in [1, 2, all.len(), all.len() + 1] {
+            assert_eq!(limit(most as i32), OK);
+            assert_eq!(ld.search(keys).unwrap(), all[..most.min(all.len())], "{name} {keys} {most}");
+        }
+        assert_eq!(limit(-1).code, Code::Argument as i32);
+        assert_eq!((limit(0), ld.search(keys).unwrap()), (OK, all));
+        ld.close();
+    }
+}
+
+#[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();
     let argument = Err(FileResult { code: Code::Argument as i32, sqlite: 0 });
