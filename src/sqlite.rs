@@ -203,7 +203,16 @@ pub struct Connection {
 impl Connection {
     pub fn open(path: &str, read_only: bool) -> Result<Self> {
         // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create an empty database.
-        Self::with_flags(path, if read_only { 1 } else { 2 })
+        //
+        // On Apple systems, all connections of one process use the lock of the first reader. If this reader opened the file only
+        // for reading, a write of another connection fails at once with the error 10 (SQLITE_IOERR_LOCK, EBADF). So a reader
+        // opens the file for both there, and `query_only` stops each write. SQLite opens a file without write access only for reading.
+        let shared = cfg!(target_vendor = "apple");
+        let connection = Self::with_flags(path, if read_only && !shared { 1 } else { 2 })?;
+        if read_only && shared {
+            connection.execute(c"PRAGMA query_only=ON", &[])?;
+        }
+        Ok(connection)
     }
 
     /// Create a private copy target. Do not use this function for a live database.
@@ -491,6 +500,37 @@ impl Drop for Statement<'_> {
             } else {
                 (self.api.finalize)(self.raw);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture::Fixture;
+
+    /// LIME reads the learning file for a search and writes a use of a word at the same time, in one process.
+    #[test]
+    fn a_reader_does_not_stop_a_write_of_the_same_process() {
+        const WRITE: &CStr = c"INSERT INTO metadata VALUES('test','1')";
+        let folder = Fixture::new();
+        let path = folder.database("learning.db");
+        for reader_is_first in [true, false] {
+            let mut writer = (!reader_is_first).then(|| Connection::open(&path, false).unwrap());
+            let reader = Connection::open(&path, true).unwrap();
+            let writer = writer.get_or_insert_with(|| Connection::open(&path, false).unwrap());
+            reader.execute(c"BEGIN", &[]).unwrap();
+            assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(1));
+            writer.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
+            writer.execute(WRITE, &[]).unwrap();
+            // The end of the write waits for the reader.
+            assert_eq!(writer.execute(c"COMMIT", &[]), Err(5));
+            assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(1));
+            reader.execute(c"COMMIT", &[]).unwrap();
+            writer.execute(c"COMMIT", &[]).unwrap();
+            assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(2));
+            assert_eq!(reader.execute(WRITE, &[]), Err(8));
+            writer.execute(c"DELETE FROM metadata WHERE key='test'", &[]).unwrap();
         }
     }
 }
