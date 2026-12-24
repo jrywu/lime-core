@@ -468,6 +468,14 @@ The Windows adapter `src/RustSession.h` in DIME owns the candidate strings and a
 
 The prefix handler in `src/CandidateHandler.cpp` waits for the host to accept the range change. It removes the accepted text before it releases the range, even if focus changes during the call. If a callback replaces the composition, the handler stops without requesting a second commit. Windows still controls TSF ranges, display attributes, and the final application commit.
 
+**A new unit in a full buffer.** The host asks for the size of the first phrase with `Release`, sends this phrase, and then inserts the unit. Version 0.6.1 corrects a fault in this step. If the insertion point was inside the first phrase, `Release` moved it into the rest of the text. The new unit then went to the wrong place. For example, the phrases AB and CD with the insertion point after A gave ABCXD, and the correct text is AXBCD. The rules are now:
+
+1. `Release` gives no size if the insertion point is inside the first phrase. In 智慧選字, the end of the phrase is also inside, because this mode has no cursor before the first unit. In 二碼模式, the host can send a phrase that ends at the insertion point.
+2. The host then keeps the text and the cursor, and inserts the unit. It does the same if the application refuses to release the phrase. The buffer can grow to 64 units (`MaximumUnits`).
+3. At 64 units, the host inserts the unit first and then sends the complete text. If it sent the text before the insertion, the unit would go to the end of the text. `Caret` gives the insertion point in the text that the host sends.
+
+[session.h](../include/session.h) has these rules for the host. The library does not know the limit of the host, and it cannot do step 3 alone. The tests in [src/session.rs](../src/session.rs) use a host with these rules. They insert three units at each place of a buffer with 8 and with 64 units, for each size of the first phrase, in both modes. They do this with an application that accepts the release and with one that refuses it. The document is always the same as in a plain text editor.
+
 The session replay `src/tests/RustParity/selection_parity.cpp` in DIME adds insertion, deletion, marking limits, invalid corrections, UTF-16 offsets, and prefix decisions to the Stage 3 traces. The Windows integration test `src/tests/TSFCoreLogicIntegrationTest.cpp` exercises range rejection, acceptance, and focus loss during the range change and cleanup. It also checks text rejection and formatting errors after text acceptance.
 
 Before the follow-up fixes, Win32 and x64 passed all 715 tests in Debug and Release. Each run included the original 714 test identities and `SmartSessionPrefixRelease`. The reports showed no skips. The default C++ x64 Release build also passed the prefix and shared selection fixture tests. ARM64 tests and the ARM64X input method built in Debug and Release. Native ARM execution remains open.
