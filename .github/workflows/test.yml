@@ -93,15 +93,18 @@ jobs:
       - name: Test the emoji data
         run: python tests/test_emoji_data.py
 
-  # The tests without Windows parts. Linux uses the same SQLite source as Android, and macOS uses the system
-  # library, as iOS does.
+  # Linux uses the same SQLite source as Android and has no desktop parts. macOS uses the system library, as iOS does,
+  # and also tests the desktop parts: the model, the session, 倉頡, 大易, and the tables.
   unix:
-    name: Tests on ${{ matrix.os }}
+    name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - { os: ubuntu-latest, name: ubuntu-latest }
+          - { os: macos-latest, name: macos-latest, desktop: true }
+          - { os: macos-15-intel, name: macOS on Intel, desktop: true }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,6 +115,11 @@ jobs:
           rustup default "$RUST_VERSION"
       - name: Run the Rust tests
         run: cargo test --locked --all-features
+      - name: Run the Rust tests of the desktop parts alone
+        if: matrix.desktop
+        run: |
+          uname -m
+          cargo test --locked
       - name: Compile the headers for LIME as C and as C++
         run: |
           printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\n#include "lime_next.h"\n#include "lime_text.h"\n#include "lime_emoji.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
@@ -124,6 +132,38 @@ jobs:
             echo "#include \"$name.h\"" > "$RUNNER_TEMP/$name.cpp"
             c++ -std=c++17 -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/$name.cpp"
           done
+
+  # GitHub has no computer with macOS 13. This job builds the library for this version, and no computer runs it.
+  macos13:
+    name: Build for macOS 13, ${{ matrix.target }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST_VERSION"
+      - name: Build the library
+        run: |
+          cargo check --locked --target ${{ matrix.target }}
+          cargo build --locked --release --all-features --target ${{ matrix.target }}
+      # The functions of model.h, selection.h, and session.h use wchar_t with 16 bits. They are for Windows only.
+      - name: Check the version of macOS and the exported names
+        run: |
+          file=target/${{ matrix.target }}/release/liblime_core.dylib
+          xcrun vtool -show-build "$file" | tee /dev/stderr | grep -Eq '^ *minos 13\.0$'
+          names=$(nm -gUj "$file")
+          for name in _lime_merge_files _lime_ld_search _lime_han_convert _lime_next_words; do echo "$names" | grep -qx "$name"; done
+          if echo "$names" | grep -v '^_lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
+          for name in $names; do grep -qw "${name#_}" include/lime_*.h || { echo "$name is not in a header for LIME."; exit 1; }; done
 
   # This job compiles and links the library. No device runs it.
   mobile:

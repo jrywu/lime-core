@@ -77,7 +77,7 @@ fn call(ptr: *mut Model, invalidate: bool, op: impl FnOnce(&mut Model) -> Result
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_open(
     file: Text,
     seed: Text,
@@ -94,7 +94,7 @@ unsafe extern "C" fn lime_model_open(
 }
 
 /// Upgrade a personal database to the common tables of DIME and LIME.
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_upgrade(file: Text, seed: Text) -> i32 {
     boundary(0, || {
         let file = String::from_utf16_lossy(file.units());
@@ -107,24 +107,24 @@ unsafe extern "C" fn lime_model_upgrade(file: Text, seed: Text) -> i32 {
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_close(ptr: *mut Model) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_valid(ptr: *mut Model) -> i32 {
     i32::from(!ptr.is_null() && unsafe { (*ptr).valid })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_begin(ptr: *mut Model) -> i32 {
     call(ptr, false, Model::begin)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_end(ptr: *mut Model) {
     if !ptr.is_null() {
         let model = unsafe { &mut *ptr };
@@ -134,7 +134,7 @@ unsafe extern "C" fn lime_model_end(ptr: *mut Model) {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_lookup(
     ptr: *mut Model,
     context: Text,
@@ -179,7 +179,7 @@ unsafe fn publish(mut storage: Rows, data: *mut *const Row, count: *mut usize) -
     Box::into_raw(result)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_scan(
     ptr: *mut Model,
     context: Text,
@@ -208,19 +208,19 @@ unsafe extern "C" fn lime_model_scan(
     batch
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_free_rows(ptr: *mut Batch) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_generation(ptr: *mut Model) -> i32 {
     if ptr.is_null() { 0 } else { unsafe { (*ptr).generation } }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_add(
     ptr: *mut Model,
     reading: Text,
@@ -230,7 +230,7 @@ unsafe extern "C" fn lime_model_add(
     call(ptr, false, |m| m.add(reading.units(), word.units(), generation))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_learn(
     ptr: *mut Model,
     data: *const Pair,
@@ -251,7 +251,7 @@ unsafe extern "C" fn lime_model_learn(
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_sync(
     ptr: *mut Model,
     head: Text,
@@ -304,7 +304,7 @@ fn phrase_state(ptr: *mut Model, work: impl FnOnce(&mut Model) -> Result<phrases
     state
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_phrase_add(
     ptr: *mut Model,
     method: i32,
@@ -316,7 +316,7 @@ unsafe extern "C" fn lime_model_phrase_add(
     phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(Phrase::new, method, units, count) }?, Change::Add, options, generation))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_phrase_remove(
     ptr: *mut Model,
     method: i32,
@@ -328,14 +328,14 @@ unsafe extern "C" fn lime_model_phrase_remove(
     phrase_state(ptr, |m| m.change_phrase(&unsafe { phrase(Phrase::stored, method, units, count) }?, Change::Remove, options, generation))
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_phrase_state(ptr: *mut Model, method: i32, units: *const Pair, count: usize) -> i32 {
     phrase_state(ptr, |m| unsafe { phrase(Phrase::stored, method, units, count) }?.state(&mut m.db))
 }
 
 type PhraseVisit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, i32, *const Pair, usize);
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_phrase_list(
     ptr: *mut Model,
     visit: PhraseVisit,
@@ -365,7 +365,7 @@ pub(crate) struct NextWord {
 
 type NextVisit = unsafe extern "C" fn(*mut std::ffi::c_void, *const NextWord, usize);
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 pub(crate) unsafe extern "C" fn lime_model_next(
     ptr: *mut Model,
     text: Text,
@@ -386,11 +386,11 @@ pub(crate) unsafe extern "C" fn lime_model_next(
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_dayi_state(ptr: *mut Model, version: Text) -> i32 {
     dayi_state(ptr, |m| m.dayi_state(version.units()))
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_dayi_rule(ptr: *mut Model, rule: u32) -> i32 {
     dayi_state(ptr, |m| m.dayi_rule(rule))
 }
@@ -407,7 +407,7 @@ fn dayi_state(ptr: *mut Model, read: impl FnOnce(&mut Model) -> State) -> i32 {
     }
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_dayi_store(
     ptr: *mut Model,
     version: Text,
@@ -430,7 +430,7 @@ unsafe extern "C" fn lime_model_dayi_store(
 // The visitor must not throw and must not use the model.
 type Visit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, Text, Text);
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_dayi_rows(
     ptr: *mut Model,
     version: Text,
@@ -454,7 +454,7 @@ unsafe extern "C" fn lime_model_dayi_rows(
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_cj_ready(ptr: *mut Model) -> i32 {
     let mut ready = false;
     call(ptr, false, |m| {
@@ -464,7 +464,7 @@ unsafe extern "C" fn lime_model_cj_ready(ptr: *mut Model) -> i32 {
     i32::from(ready)
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_cj_rows(
     ptr: *mut Model,
     search: i32,
@@ -482,7 +482,7 @@ unsafe extern "C" fn lime_model_cj_rows(
 
 type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_dayi2_rows(
     ptr: *mut Model,
     rule: u32,
@@ -498,7 +498,7 @@ unsafe extern "C" fn lime_model_dayi2_rows(
     })
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_dayi2_table(rows: *const Pair, count: usize) -> *mut Table {
     boundary(null_mut(), || {
         let rows = unsafe { pairs(rows, count) };
@@ -506,13 +506,13 @@ unsafe extern "C" fn lime_dayi2_table(rows: *const Pair, count: usize) -> *mut T
         if table.len() == 0 { null_mut() } else { Box::into_raw(Box::new(table)) }
     })
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_dayi2_table_free(ptr: *mut Table) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_dayi2_table_rows(
     table: &Table,
     code: Text,
@@ -528,7 +528,7 @@ unsafe extern "C" fn lime_dayi2_table_rows(
 }
 
 /// The mark of a two-key code, or 0.
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 extern "C" fn lime_dayi2_mark(code: Text) -> u32 {
     boundary(0, || dayi2::mark(code.units()).map_or(0, u32::from))
 }
@@ -547,7 +547,7 @@ struct TwoKeyAction {
     value: u32,
 }
 
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 extern "C" fn lime_dayi2_key(state: TwoKeyState, kind: i32, value: u32) -> TwoKeyAction {
     let (kind, value) = boundary((0, 0), || {
         let state = dayi2::State {
@@ -606,13 +606,13 @@ extern "C" fn lime_dayi2_key(state: TwoKeyState, kind: i32, value: u32) -> TwoKe
 }
 
 #[cfg(feature = "model-tests")]
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_clear(ptr: *mut Model) -> i32 {
     call(ptr, false, Model::clear)
 }
 
 #[cfg(feature = "model-tests")]
-#[unsafe(no_mangle)]
+#[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_number(ptr: *mut Model, sql: *const std::ffi::c_char) -> i32 {
     let mut result = -1;
     call(ptr, false, |m| {
