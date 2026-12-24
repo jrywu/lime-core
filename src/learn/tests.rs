@@ -843,6 +843,89 @@ fn a_change_after_a_restore_is_later_than_the_backup() {
     assert_eq!((blocks(&app, "天氣"), blocks(&keyboard, "天氣")), (false, false));
 }
 
+/// A keyboard without Full Access reads the copies of the app and never makes a transfer. The app had a reset, and then it got a
+/// new file with the generation 0 and other words. This keyboard has the uses 天氣 3, 新詞 2, and two changes of the user.
+fn no_full_access(folder: &Fixture) -> [String; 2] {
+    let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+    // The generation of a reset comes from the clock. Here, all resets would be in the same second.
+    TIME.set(Some(1000));
+    learn(&keyboard, &["舊詞"]);
+    reset(&app).unwrap();
+    learn(&app, &["天氣"]);
+    change(&app, "公園", true, Side::App);
+    bring(folder, &app, &keyboard);
+    reset(&app).unwrap();
+    // The app has a use of its own. The keyboard gets it with the copy.
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1)");
+    change(&app, "公園", true, Side::App);
+    bring(folder, &app, &keyboard);
+    learn(&keyboard, &["天氣", "新詞", "天氣", "新詞"]);
+    change(&keyboard, "移除", true, Side::Keyboard);
+    change(&keyboard, "加入", false, Side::Keyboard);
+    assert_eq!((uses(&keyboard, "天氣"), uses(&keyboard, "舊詞"), blocks(&keyboard, "公園")), (3, 0, true));
+    std::fs::remove_file(&app).unwrap();
+    file(folder, "app.db");
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',1),('','後來',2)");
+    change(&app, "別的", true, Side::App);
+    // The copies of the new file look like old ones, so the keyboard keeps its words.
+    let before = state(&keyboard);
+    bring(folder, &app, &keyboard);
+    assert_eq!(state(&keyboard), before);
+    [keyboard, app]
+}
+
+#[test]
+fn a_reset_or_a_restore_reaches_a_keyboard_without_full_access() {
+    for restore in [false, true] {
+        let folder = Fixture::new();
+        let [keyboard, app] = no_full_access(&folder);
+        TIME.set(Some(2000));
+        if restore {
+            let backup = folder.path("backup.db");
+            std::fs::copy(&app, &backup).unwrap();
+            sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','晚的',1)");
+            restored(&backup, &app).unwrap();
+            std::fs::copy(&backup, &app).unwrap();
+        } else {
+            reset(&app).unwrap();
+        }
+        bring(&folder, &app, &keyboard);
+        assert_eq!(state(&keyboard), state(&app));
+        assert_eq!((uses(&keyboard, "新詞"), uses(&keyboard, "後來"), blocks(&keyboard, "別的")), (0, if restore { 2 } else { 0 }, restore));
+        // The next copies arrive too, and the words that the user learns now stay.
+        learn(&keyboard, &["天氣"]);
+        change(&app, "明天", true, Side::App);
+        bring(&folder, &app, &keyboard);
+        assert_eq!((blocks(&keyboard, "明天"), uses(&keyboard, "天氣")), (true, if restore { 2 } else { 1 }));
+    }
+}
+
+#[test]
+fn full_access_brings_all_words_to_a_new_file() {
+    let work = |files: &[String]| {
+        send(&files[0], &files[1]);
+        let copy = format!("{}.copy", files[1]);
+        std::fs::copy(&files[1], &copy).map_err(|_| 10)?;
+        all(|| take(&copy, &files[0]))
+    };
+    let folder = Fixture::new();
+    let files = no_full_access(&folder);
+    work(&files).unwrap();
+    for path in &files {
+        // The new file has one use of 天氣, and the keyboard has three. The larger number counts, together with the waiting uses.
+        assert_eq!(["天氣", "新詞", "後來"].map(|word| uses(path, word)), [3, 2, 2], "{path}");
+        assert_eq!(["移除", "公園", "別的", "加入"].map(|word| blocks(path, word)), [true, true, true, false], "{path}");
+    }
+    assert_eq!(state(&files[0]), state(&files[1]));
+    // Nothing comes a second time, and the exchange goes on.
+    work(&files).unwrap();
+    assert_eq!(uses(&files[1], "天氣"), 3);
+    learn(&files[0], &["天氣"]);
+    change(&files[1], "明天", true, Side::App);
+    work(&files).unwrap();
+    assert_eq!((uses(&files[1], "天氣"), blocks(&files[0], "明天"), state(&files[0])), (4, true, state(&files[1])));
+}
+
 /// The app has an older state of the same file. The keyboard saw later changes there, and these are gone.
 #[test]
 fn the_revision_of_the_keyboard_follows_an_older_app() {
