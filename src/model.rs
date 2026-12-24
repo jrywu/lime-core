@@ -52,6 +52,19 @@ impl Cache {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
+    /// Remove only the rows that `learn` changes. The long measurements keep the other rows.
+    #[cfg(test)]
+    pub(crate) fn clear_changed(&mut self, changes: &[(&[u16], &[u16])]) {
+        let contexts = changes.iter().flat_map(|(context, _)| match context.split_first() {
+            Some((&first, keys)) if first == u16::from(b'-') => [b'@', b'*', b'+'].map(|c| [&[u16::from(c)], keys].concat()).to_vec(),
+            _ => vec![context.to_vec()],
+        });
+        let contexts: HashSet<_> = contexts.collect();
+        let heads: HashSet<_> = changes.iter().filter(|(c, _)| c.is_empty()).map(|(_, w)| crate::selection::character(w).to_vec()).collect();
+        self.entries.retain(|(context, _), _| !contexts.contains(context));
+        self.scans.retain(|(context, head), _| if context.is_empty() { !heads.contains(head) } else { !contexts.contains(context) });
+        self.scanned = self.scans.values().map(|rows| rows.len() + 1).sum();
+    }
 }
 
 /// `scans` has no more rows than this. They use about 2 MB. An empty result counts as one row but uses more
