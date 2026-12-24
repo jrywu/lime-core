@@ -109,14 +109,26 @@ fn set(db: &mut Connection, one: &Decision) -> Result<()> {
 /// stays. The caller owns the transaction.
 #[cfg(feature = "backup")]
 pub fn keep<'a>(db: &mut Connection, pairs: impl Iterator<Item = &'a (Vec<u16>, Vec<u16>)>) -> Result<()> {
+    add_old(db, pairs, false)
+}
+
+/// The same for the supplied pairs that the user deleted there
+#[cfg(feature = "backup")]
+pub fn hide<'a>(db: &mut Connection, pairs: impl Iterator<Item = &'a (Vec<u16>, Vec<u16>)>) -> Result<()> {
+    add_old(db, pairs, true)
+}
+
+#[cfg(feature = "backup")]
+fn add_old<'a>(db: &mut Connection, pairs: impl Iterator<Item = &'a (Vec<u16>, Vec<u16>)>, removed: bool) -> Result<()> {
     let mut pairs = pairs.peekable();
     if pairs.peek().is_none() {
         return Ok(());
     }
     create(db)?;
-    let mut stmt = db.once(c"INSERT OR IGNORE INTO main.pair_decision(first,second,removed,time) VALUES(?,?,0,0)")?;
+    let mut stmt = db.once(c"INSERT OR IGNORE INTO main.pair_decision(first,second,removed,time) VALUES(?,?,CAST(? AS INTEGER),0)")?;
+    let removed = wide(removed.into());
     for (first, second) in pairs {
-        stmt.again(&[first, second])?;
+        stmt.again(&[first, second, &removed])?;
     }
     Ok(())
 }

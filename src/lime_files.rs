@@ -399,6 +399,10 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
+    // The new list of `related` hides which pairs the user deleted from the old one.
+    let mut db = open_live(database)?;
+    converter::Deleted::keep(&mut db)?;
+    db.close()?;
     match renew::renew_lime(text(database)?, text(supplied)?, options & WITHOUT_RELATED != 0) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
@@ -406,6 +410,9 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
     }
     // A file of an earlier version can lack tables of the common schema.
     common::complete_file(text(database)?)?;
+    let mut db = open_live(database)?;
+    converter::Deleted::hide(&mut db)?;
+    db.close()?;
     Ok(())
 }
 

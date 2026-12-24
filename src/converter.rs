@@ -41,14 +41,17 @@ pub struct Counts {
     pub signs: usize,
     /// Pairs that the user made or moved up and never used. They are in `pair_decision`.
     pub own: usize,
+    /// Supplied pairs that the user deleted. See `Deleted`.
+    pub deleted: usize,
 }
 
 impl Counts {
     /// The numbers for the report
     pub fn words(&self) -> String {
-        let Self { phrases, pairs, characters, long, signs, own } = self;
-        let own = if *own == 0 { String::new() } else { format!(" own-pairs={own}") };
-        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}{own}")
+        let Self { phrases, pairs, characters, long, signs, own, deleted } = self;
+        let more = |name: &str, count: usize| if count == 0 { String::new() } else { format!(" {name}={count}") };
+        let (own, deleted) = (more("own-pairs", *own), more("deleted-pairs", *deleted));
+        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}{own}{deleted}")
     }
 }
 
@@ -280,18 +283,89 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
     let rows = Learning::read(db)?;
     let mut state = State::default();
     state.raise(&rows);
+    let deleted = Deleted::find(db)?;
+    let hidden = deleted.pairs(db)?;
     let mut written = (0, 0);
     db.write(|db| {
         common::add_ngram(db)?;
         common::complete(db)?;
         written = rows.write(db)?;
+        pairs::hide(db, hidden.iter())?;
         state.write(db)?;
+        deleted.0.write_key(db, DELETED)?;
         write_identity(db)?;
         #[cfg(test)]
         tests::step("converted");
         Ok(())
     })?;
-    Ok(Some((rows.counts(), written.0, written.1)))
+    Ok(Some((Counts { deleted: deleted.0.0.len(), ..rows.counts() }, written.0, written.1)))
+}
+
+/// The supplied pairs that the user deleted in LIME 6. The model can have them, and a deleted pair stays away.
+///
+/// The library has no text of the supplied pairs, only their places in the list. `lime_core` keeps the place of each deleted pair and
+/// the number of rows of its list in the form of `State`. The text comes from the model, because only a pair of the model can
+/// appear. So this work is necessary again for each new model.
+pub struct Deleted(State);
+
+impl Deleted {
+    /// Read the places, or find them the first time. The table `related` must not have a later list yet.
+    fn find(db: &Connection) -> Result<Self> {
+        if let Some(known) = State::read_key(db, DELETED)? {
+            return Ok(Self(known));
+        }
+        let (rows, places) = merge::pairs::deleted_by_user(db)?;
+        Ok(Self(State(places.into_iter().map(|place| (place, rows as i32)).collect())))
+    }
+
+    /// The pairs of the model with these places: a row with a context, or two parts of a phrase. If two pairs fit one place, it is
+    /// not certain which one the user deleted, so both stay.
+    fn pairs(&self, db: &Connection) -> Result<Vec<Key>> {
+        let Some(rows) = self.0.0.values().next().map(|rows| *rows as u64) else { return Ok(Vec::new()) };
+        if !common::exists(db, "main", "ngram")? {
+            return Ok(Vec::new());
+        }
+        let mut found: HashMap<u64, HashSet<(String, String)>> = HashMap::new();
+        let mut look = |first: &str, second: &str| {
+            let place = merge::pairs::place_of(rows, first, second);
+            if self.0.0.contains_key(&place) {
+                found.entry(place).or_default().insert((first.into(), second.into()));
+            }
+        };
+        // The other contexts start with a sign.
+        let mut stmt = db.once(c"SELECT context,word FROM main.ngram WHERE context='' OR context>='\u{3400}'")?;
+        let mut number = 0_usize;
+        while stmt.next()? {
+            number += 1;
+            if number % 4096 == 0 {
+                crate::progress::again()?;
+            }
+            let (context, word) = (String::from_utf16_lossy(&stmt.text(0)?), String::from_utf16_lossy(&stmt.text(1)?));
+            if context.is_empty() {
+                word.char_indices().skip(1).for_each(|(at, _)| look(&word[..at], &word[at..]));
+            } else {
+                look(&context, &word);
+            }
+        }
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let single = found.into_values().filter(|pairs| pairs.len() == 1).flatten();
+        Ok(single.map(|(first, second)| (wide(&first), wide(&second))).filter(|(first, second)| pairs::valid(first, second)).collect())
+    }
+
+    /// Keep the places before an update changes `related`.
+    pub fn keep(db: &mut Connection) -> Result<()> {
+        if State::read_key(db, DELETED)?.is_some() || !common::filled(db, "main", "related")? {
+            return Ok(());
+        }
+        let deleted = Self::find(db)?;
+        db.write(|db| deleted.0.write_key(db, DELETED))
+    }
+
+    /// Hide the deleted pairs of a new model. A present decision stays.
+    pub fn hide(db: &mut Connection) -> Result<()> {
+        let hidden = Self(State::read_key(db, DELETED)?.unwrap_or_default()).pairs(db)?;
+        if hidden.is_empty() { Ok(()) } else { db.write(|db| pairs::hide(db, hidden.iter())) }
+    }
 }
 
 /// Write the marker of the conversion. The caller owns the transaction, and `lime_core` exists.
@@ -305,6 +379,10 @@ fn write_identity(db: &mut Connection) -> Result<()> {
 /// there. Keep the present scores as a base, so that only a later use counts, and mark the file as converted. The base never gets
 /// smaller. The caller owns the transaction.
 pub fn forget(db: &mut Connection) -> Result<()> {
+    if common::filled(db, "main", "related")? {
+        // The reset removed the decisions about the pairs too.
+        State::default().write_key(db, DELETED)?;
+    }
     let rows = Learning::read_all(db)?;
     if rows.rows.is_empty() && rows.own.is_empty() {
         return Ok(());
@@ -334,6 +412,8 @@ const STATE: &str = "1:";
 const SCORES: &str = "lime_scores";
 /// The key of the scores at the last reset, in the same form
 const BASE: &str = "lime_reset";
+/// The key of the pairs that the user deleted in LIME 6. See `Deleted`.
+const DELETED: &str = "lime_deleted";
 
 fn hash((context, word): &Key) -> u64 {
     let text = |text: &[u16]| String::from_utf16_lossy(text);

@@ -86,6 +86,7 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     larger-score: the target keeps its larger score. The package has a lower score for the same row.
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
 //     own-pairs: pairs without a use that the user made in `related`. They are in `pair_decision` now.
+//     deleted-pairs: supplied pairs that the user deleted in LIME 6. The next words do not give them.
 // A LIME package can have the rollback journal of a change that LIME did not complete. The line of this file says:
 //   Status::Done with "repaired": SQLite used the journal to repair the copy of the package before the merge.
 //   Status::Ignored with "interrupted-change": the journal was not safe or not usable. The merge continued without

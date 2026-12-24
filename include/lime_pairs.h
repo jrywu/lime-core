@@ -11,6 +11,9 @@
  * - The decision with the later time wins in a merge and between the two files of iOS. With equal times, the deletion wins.
  *   lime_convert_files keeps the pairs that the
  *   user made in the old table `related`, also a pair without a use. Their time is not known, so each other decision wins.
+ * - lime_convert_files and lime_model_renew also keep the supplied pairs that the user deleted in LIME 6. The model can have such a
+ *   pair, and it stays away as after lime_pair_remove. This is done only if the list of the file is certain: all rows come from one
+ *   released list, and each missing pair left a gap in `_id`. After an update of `related` in LIME 6, nothing counts as deleted.
  * - The paths have the rules of lime_learn.h. Call these functions in a worker.
  * - `first` has 1 to 8 Chinese characters. `second` has 1 to 64 characters and no control character. A `second` that starts with a
  *   sign that `ngram` uses for other data gives LIME_ARGUMENT, as each other wrong text.

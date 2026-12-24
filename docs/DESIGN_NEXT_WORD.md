@@ -279,6 +279,13 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 
 **The move from LIME 6.** The conversion moves the uses of `related` into `ngram`. A user can also have pairs without a use: the user added them, or moved a supplied pair up. The conversion compares the table with the known supplied tables and finds these pairs. Each of them gets a row with `removed` 0 and the time 0, so each later decision wins. The report has their number as "own-pairs".
 
+**Pairs that the user deleted in LIME 6.** The model can have such a pair, so the conversion writes a deletion with the time 0. It does this only if the list of the file is certain:
+
+- All supplied rows come from one released list. A file that LIME 6 updated to a later list has the deleted pairs again, so it says nothing.
+- Each missing pair left one gap in `_id`, and each other row of the range is in the list. A list of an unknown version does not pass this check.
+
+The library has only the places of the supplied pairs, without their text. `lime_core` keeps the places of the deleted pairs in the key `lime_deleted`. The text comes from the model, at the conversion and after each `lime_model_renew`. A pair that the model does not have cannot appear, so it needs no row. A reset of the learning also removes these places.
+
 ### 10.5 Merge, backup, and restore
 
 **Merge of two files.** For each pair:

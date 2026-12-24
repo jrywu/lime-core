@@ -437,6 +437,78 @@ pub fn of_user(db: &Connection) -> Result<Vec<(Vec<u16>, Vec<u16>)>> {
     Ok(found)
 }
 
+/// The first `_id` of the supplied rows in each released file. The rows follow without a gap. The file with the second list still
+/// counts from the end of the first one.
+const STARTS: [u64; 2] = [1, 64_327];
+
+/// The supplied pairs that the user deleted in LIME: the places in their list, and the number of rows of this list. The text is
+/// not known here.
+///
+/// A wrong list would make thousands of false deletions. So the result is empty if there is a doubt:
+/// - The rows must come from one released list. An update with this module or a mix of two lists says nothing.
+/// - Each missing pair must have left one gap in `_id`. All other rows of this range must be in the list, and SQLite must have
+///   used the complete range. So a similar list of another version does not fit.
+pub fn deleted_by_user(db: &Connection) -> Result<(u64, Vec<u64>)> {
+    let none = (0, Vec::new());
+    if !common::filled(db, "main", "related")? || exists(db, "main", TABLE)? || common::columns(db, "main", "related", &["_id"])?.is_empty() {
+        return Ok(none);
+    }
+    let base = Base::find(db, "main", None)?;
+    let Some(list) = base.list.as_ref().filter(|_| base.sure && !base.fits && !base.numbered && !base.unknown && !base.bare) else { return Ok(none) };
+    if base.mixed.contains(&true) {
+        return Ok(none);
+    }
+    let count = |sql: &str| common::count(db, sql);
+    let mut last = count("SELECT coalesce(max(_id),0) FROM main.related")?;
+    if exists(db, "main", "sqlite_sequence")? {
+        last = last.max(count("SELECT coalesce(max(CAST(seq AS INTEGER)),0) FROM main.sqlite_sequence WHERE name='related'")?);
+    }
+    let mut rows = Vec::new();
+    pairs(db, "main", |id, first, second, base| rows.push((id, hash(&first, &second), base)))?;
+    let present: HashSet<_> = rows.iter().map(|row| scale(list.rows, row.1)).collect();
+    let foreign = rows.iter().filter(|row| row.2 > 0 && list.find(row.1).is_empty() && base.others.iter().any(|other| !other.find(row.1).is_empty()));
+    if foreign.count() > 20 {
+        return Ok(none);
+    }
+    for start in STARTS {
+        // The list of LIME 6.1.38 is without one row of its file, because this row has no second word.
+        let wrong = format!(
+            "SELECT count(*) FROM main.related WHERE _id BETWEEN {start} AND {} AND NOT (typeof(pword)='text' AND typeof(cword)='text' AND pword<>'' AND cword<>'')",
+            start + list.rows
+        );
+        let length = list.rows + count(&wrong)? as u64;
+        let end = start + length - 1;
+        if (last as u64) < end {
+            continue;
+        }
+        let gaps = length - count(&format!("SELECT count(*) FROM main.related WHERE _id BETWEEN {start} AND {end}"))? as u64;
+        let supplied = |id: i32| (start..=end).contains(&(id.max(0) as u64));
+        if gaps > (list.rows / 20).max(20) || rows.iter().any(|row| supplied(row.0) && list.find(row.1).is_empty()) {
+            continue;
+        }
+        let mut there: HashMap<u64, usize> = HashMap::new();
+        rows.iter().filter(|row| supplied(row.0)).for_each(|row| *there.entry(scale(list.rows, row.1)).or_default() += 1);
+        let (mut missing, mut places) = (0, Vec::new());
+        for same in list.entries.chunk_by(|a, b| a.0 == b.0) {
+            let lost = same.len().saturating_sub(there.get(&same[0].0).copied().unwrap_or(0));
+            missing += lost as u64;
+            // The table can have a pair two times, and the user can have added a deleted one again.
+            if lost > 0 && !present.contains(&same[0].0) {
+                places.push(same[0].0);
+            }
+        }
+        if missing == gaps {
+            return Ok((list.rows, places));
+        }
+    }
+    Ok(none)
+}
+
+/// The place of a pair in a list with this number of rows. Two pairs can have one place.
+pub fn place_of(rows: u64, first: &str, second: &str) -> u64 {
+    place(rows, first, second)
+}
+
 /// The list and the marks that a database carries. A damaged list has no effect, and damaged marks have no effect. A list
 /// or marks of a later version give the error `NEWER`.
 fn carried(db: &Connection, schema: &str) -> Result<Option<Carried>> {
