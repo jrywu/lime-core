@@ -72,7 +72,7 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 | Used phrases and pairs | The same: 120 sentences | The same: 649 lists |
 | 150 added phrases for each method | 27 of 120 sentences have another score or another result. The score is at least -2.5. Before, it was -1.5 | An added phrase gets a higher place. Without the added phrases, all lists are the same |
 | 150 corrected characters for each method | 注音 23 and 二碼 29 of 40 sentences: one correction has a smaller effect. 行列: the same | Not used |
-| Selections in the lists of `cj` | The same after the upgrade: 5,000 selections | The same |
+| Selections in the lists of `cj` | The same after the upgrade: 5,000 selections | Not compared here. A test of the conversion checks that the order stays |
 
 The test data has much more learning than a usual user, so the numbers show where a difference is possible. They do not show how often a user sees one.
 
