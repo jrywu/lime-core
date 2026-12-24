@@ -58,6 +58,12 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 | D | Order at equal scores | The first path, so the order of the table | The front character, then the text | Measure how often it occurs. |
 | E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME. The present model has 111,226 pairs of characters, and none of them is outside the basic plane. So the change has no effect today. |
 
+**One change that is already in the branch.** `codes.rs` takes the place of a character only from the rows with the typed tone (`6689ece`). So 連打 with the table `phonetic` gives another order for characters with equal scores: `rm4` gives 據 before 据. We compared 586 lists of 50 random texts before and after the commits up to `da72b34`:
+
+- 134 of the 345 lists with tones have another order. Each of them has the same results as before. The first change is at place 10 or later in 113 lists, and at the first place in 1 list.
+- The 241 lists without tones are the same.
+- 快拼, `cj`, the next words, and 智慧選字 did not change in the other comparison.
+
 ### 3.1 The score of an added phrase (difference B)
 
 The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
