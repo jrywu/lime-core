@@ -109,6 +109,12 @@ The present exchange has tests for each stop. It can stay with these changes: it
 
 **macOS** has one process and one file.
 
+**The journal mode.** DIME and Android use the mode DELETE. The iPhone keeps the mode WAL until LIME measures the mode DELETE there. lime-core works with both and does not change the mode of the live file.
+
+- No connection opens `lime.db` only for reading while another connection of the same process writes. On Apple systems, this write fails.
+- After a change from WAL to DELETE, the SQLite of Apple leaves an empty file `-wal` and a file `-shm`. They have no data, and lime-core accepts them.
+- Without write access to the folder, a file in the mode WAL is only readable while its files `-wal` and `-shm` are there.
+
 ## 5. The model in the file of the user
 
 **First installation:** LIME copies the supplied `lime.db`.
@@ -172,7 +178,8 @@ On the iPhone, the keyboard sends its waiting entries first. This part waits for
 
 - The scores of the characters and the pairs in `related` stay.
 - Phrases that only `ngram` has are not visible in LIME 6. A new update to LIME 7 or a restore of the package in LIME 7 brings them back.
-- **Not tested yet:** a restore of the new package in LIME 6 on Android and on the iPhone. The test uses the file format and the code of LIME 6.
+- **Tested in lime-core:** the package has the names, the version, the columns, and the rows that the restore code of LIME 6.1.38 needs on Android and iOS. If the user types in LIME 6 after that, LIME 7 later takes the new uses, and the phrases from before are still there. The test is `lime_6_can_restore_a_package_and_come_back`.
+- **Not tested yet:** the application LIME 6 itself on a phone. LIME does this test.
 
 ## 9. Journal mode
 

@@ -1652,6 +1652,57 @@ fn two_devices_of_lime_join_their_learning() {
     }
 }
 
+/// The way back: LIME 6.1.38 restores the package, the user types there, and LIME 7 gets the file again. The restore of LIME 6 on
+/// Android and iOS takes each entry with the last name `lime.db`. It opens the file with `user_version` 105 without an upgrade. iOS
+/// refuses an entry that is more than 100 times larger than its packed data.
+#[test]
+fn lime_6_can_restore_a_package_and_come_back() {
+    let f = Fixture::new();
+    for text in ["INSERT INTO related(pword,cword,score,basescore) VALUES('他','們',7,3)", "INSERT INTO cj(code,word,score,basescore) VALUES('a','日',6,2)"] {
+        sql_run(&f.open("lime.db"), text).unwrap();
+    }
+    let tables = || common::TABLES.into_iter().chain(["related", "im", "keyboard"]);
+    let state = |name: &str| {
+        let db = f.open(name);
+        let form = "SELECT cid||name||type FROM pragma_table_info('";
+        let there = tables().filter(|table| common::exists(&db, "main", table).unwrap());
+        there.map(|table| (table, crate::fixture::rows(&db, &format!("{form}{table}')")), crate::fixture::rows(&db, table))).collect::<Vec<_>>()
+    };
+    let before = state("lime.db");
+    assert!(before.len() > 5);
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    for sql in ["INSERT INTO ngram(context,word,userscore) VALUES('','只有七',4)", "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-3)"] {
+        sql_run(&f.open("lime.db"), sql).unwrap();
+    }
+    fs::write(f.path("prefs.json"), "{}").unwrap();
+    let write = |f: &Fixture| f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), p("prefs.json"), p("out.limedb"), None, None, c) });
+    assert_eq!(write(&f), OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let last = |name: &str| name.rsplit(['/', '\\']).next().unwrap().to_string();
+    let found: Vec<_> = reader.entries.iter().filter(|entry| last(&entry.name) == "lime.db").collect();
+    assert_eq!(found.len(), 1);
+    assert!(!reader.entries.iter().any(|entry| ["lime.db-journal", "shared_prefs.bak"].contains(&&*last(&entry.name))));
+    assert!(reader.entries.iter().all(|entry| entry.size <= entry.packed * 100));
+    reader.extract(found[0], &mut File::create(f.path("six.db")).unwrap()).unwrap();
+    // LIME 6 finds its version, its tables with the same columns, and all rows.
+    assert_eq!(f.count("six.db", "PRAGMA user_version"), 105);
+    assert_eq!(f.count("six.db", "SELECT count(*) FROM sqlite_schema WHERE type IN ('view','trigger')"), 0);
+    assert_eq!(state("six.db"), before);
+    // The user types in LIME 6, which changes only its own tables. Then LIME 7 is there again.
+    for sql in ["UPDATE related SET score=9 WHERE cword='們'", "INSERT INTO related(pword,cword,score) VALUES('新','對',2)", "UPDATE ez SET score=score+5 WHERE word='詞語'"] {
+        sql_run(&f.open("six.db"), sql).unwrap();
+    }
+    fs::copy(f.path("six.db"), f.path("lime.db")).unwrap();
+    let old = f.count("lime.db", "SELECT userscore FROM ngram WHERE word='詞語'");
+    let update = || f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) });
+    for _ in 0..2 {
+        assert_eq!(update(), OK);
+        for (context, word, uses) in [("", "只有七", 4), ("他", "們", 9), ("新", "對", 2), ("", "詞語", old + 5)] {
+            assert_eq!(f.count("lime.db", &format!("SELECT userscore FROM ngram WHERE context='{context}' AND word='{word}'")), uses, "{context} {word}");
+        }
+    }
+}
+
 #[test]
 fn errors_have_stable_codes() {
     let f = Fixture::new();
