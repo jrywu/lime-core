@@ -116,6 +116,26 @@ One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.
 - DIME 2.0: a corrected single character changes less in other words, and a corrected phrase comes back sooner. All learned data stay valid, because the types of the rows are the same. DIME 2.0 can read the data of the new rule and can write into it.
 - LIME 6: the lists look the same after the move. Learned phrases and pairs stay. The order no longer moves when the user only takes the first result. Phrases with very large counts are easier to replace. A learned phrase works in all input methods.
 
-**Two notes for the hosts.** A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6. If the user imports a table without the old learning, the host must delete the rows of this table. No call does that yet.
-
 **Risks.** DIME 2.0 does not take a count away from the row with the empty context, so an accident from DIME 2.0 stays until the new version runs. A LIME 6 that gets a database with the new rows does not know `@#table/code`, so it shows its old order of characters.
+
+**10. The calls of a host program.** `include/lime_learn.h` and `include/lime_phrases.h` have all rules of the calls. The host collects the uses of one input in a batch, and `lime_learn_apply` writes the batch in one transaction. The switches of section 7 are the parameter `options` of the batch. In a private field, the host makes no batch and writes nothing.
+
+| Action of the user | 連打 and 快拼, with a session | Normal typing, with the list of the host |
+|---|---|---|
+| Takes the first result | `lime_ld_finish` after each input. The library sees that this pick teaches nothing | No call |
+| Takes another result | `lime_ld_finish`. The library adds the use | `lime_learn_batch`, then `lime_learn_place` with the table, the code and the text. For a phrase also `lime_learn_phrase` |
+| Rejects the first result | No call of its own. `lime_ld_finish` finds the first result for the same keys, and `lime_learn_apply` halves its count | No call. The new place of the picked text is enough |
+| Types a phrase that no source has | `lime_ld_finish`. It counts from the first time | `lime_learn_phrase` when the count of its pair is more than 20, as today |
+| Adds an own phrase in the settings | `lime_phrase_add`. It writes the mark, and no count | The same call |
+| Removes a phrase | `lime_phrase_block`. `lime_phrase_remove` is only the undo of an addition | The same calls |
+| Commits two words, one after the other | `lime_learn_pair` | `lime_learn_pair` |
+
+After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` frees it.
+
+**The lists and `lime_learn_place` must come in the same version of the host.** Today the list reads `score` in the table, and LIME writes `score`. In the new version, the list reads the rows `@#table/code`, and LIME writes them with `lime_learn_place`.
+- If only the list changes, a new pick has no effect until the next `lime_learning_update`.
+- If only the call changes, the list does not show the new pick.
+
+The move itself needs no new call. `lime_convert_files` and `lime_learning_update` write the rows from the old scores. DIME has its own tables and calls `take_places` for each of them.
+
+A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6. If the user imports a table without the old learning, the host must delete the rows of this table. No call does that yet.
