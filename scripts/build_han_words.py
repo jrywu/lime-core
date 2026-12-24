@@ -32,7 +32,6 @@
 import hashlib
 import struct
 import sys
-import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
@@ -40,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
 import build_han_table as characters
+from download_file import download
 
 DATA = ROOT / "src/han/words.bin"
 RULES = ROOT / "src/han/words.txt"
@@ -61,8 +61,7 @@ def sources(folder=None):
         if folder:
             data = (Path(folder) / name).read_bytes()
         else:
-            with urllib.request.urlopen(characters.ADDRESS + name, timeout=60) as answer:
-                data = answer.read()
+            data = download(characters.ADDRESS + name)
         if hashlib.sha256(data).hexdigest() != wanted:
             raise SystemExit(f"{name} is not the file of OpenCC 1.4.2.")
         texts.append(data.decode("utf-8"))

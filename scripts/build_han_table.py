@@ -16,8 +16,10 @@
 import hashlib
 import re
 import sys
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from download_file import download
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "src/han/table.rs"
@@ -53,8 +55,7 @@ def sources(folder=None):
         if folder:
             data = (Path(folder) / name).read_bytes()
         else:
-            with urllib.request.urlopen(ADDRESS + name, timeout=60) as answer:
-                data = answer.read()
+            data = download(ADDRESS + name)
         if hashlib.sha256(data).hexdigest() != wanted:
             raise SystemExit(f"{name} is not the file of OpenCC 1.4.2.")
         texts.append(data.decode("utf-8"))
