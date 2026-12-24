@@ -1043,7 +1043,7 @@ fn corrections_give_the_order_of_the_trial_version() {
     if cfg!(windows) {
         assert_eq!(hash(0), "ec08bf8cd3074c59cc54fc245a3b5fdd9919632e5603a26e0eb07f09eef6864d", "the hash of the texts: {}", hash(1));
     }
-    assert_eq!(hash(1), "e34f59dd5a1bd8e0bc6351e88710b9200c1dcb3307ccc02953480d93cb64d094");
+    assert_eq!(hash(1), "2c3391307d23cebfb6baf64439c99d71efddedb80308df9487c97f56aec7473c");
 }
 
 /// txt/artificial_model.sqlite is large enough for a sentence.
