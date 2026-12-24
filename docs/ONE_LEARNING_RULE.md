@@ -15,9 +15,28 @@ Date: 2026-12-25. Status: proposal, accepted by LIME with six points. This versi
 | Pick of the first result (Space or tap) | Nothing. It only confirms the order **M** |
 | Text that goes on without a pick | Nothing. Only 二碼 keeps its separate weak rows (`+`), with at most four uses |
 | Single corrected character | A small count for the character. In 注音, also the two phrases with its neighbors |
-| Added phrase | The mark -1 in `customorder`, no count. The phrase gets at least the score -6, as a learned phrase without uses. So it is before unknown phrases, and a more frequent phrase can stay before it |
+| Added phrase | The mark -1 in `customorder`, no count. The phrase gets the score of the model, and at least -2.5. This is a strong place, but not always the first one. The numbers are below |
 | Removed phrase or pair | A mark, no count. It learns nothing until the user adds it again |
 | Private fields: passwords, incognito and private windows, fields that forbid learning | No write of any kind, also no waiting entry |
+
+**The score of an added phrase** is measured in `docs/DESIGN_ONE_ENGINE.md`, section 3.1, on `jrywu/one-engine`. The user adds one phrase for each error in new texts. "Known" is a phrase that the model has, but it preferred another one. "Other places" are the characters outside the added phrases.
+
+| | Score | New phrase right in its sentence | Known phrase right in its sentence | Other places, worse / better |
+|---|---|---:|---:|---:|
+| 智慧選字, 注音 | -1.5, DIME today | 115 of 125 | 64 of 73 | 51 / 25 |
+| | **at least -2.5** | 102 of 125 | 63 of 73 | 30 / 23 |
+| | at least -6, LIME today | 34 of 125 | 0 of 73 | 2 / 0 |
+| 智慧選字, 二碼 | -1.5 | 54 of 57 | 45 of 47 | 50 / 6 |
+| | **at least -2.5** | 53 of 57 | 42 of 47 | 36 / 6 |
+| | at least -6 | 27 of 57 | 0 of 47 | 3 / 3 |
+| 連打 注音 without tones | -1.5 | 45 of 47 | 48 of 49 | 38 / 18 |
+| | **at least -2.5** | 44 of 47 | 47 of 49 | 26 / 13 |
+| | at least -6 | 20 of 47 | 0 of 49 | 3 / 0 |
+| 連打 注音 with tones | -1.5 | 43 of 46 | 29 of 39 | 14 / 15 |
+| | **at least -2.5** | 43 of 46 | 29 of 39 | 12 / 15 |
+| | at least -6 | 19 of 46 | 0 of 39 | 0 / 7 |
+
+With -6, a phrase that the model knows does not move at all. Many new phrases of the test are parts of a sentence and no real words, so the errors in other places are too high for a real user. 倉頡 is not measured, and 行列 had too few errors for a result. In 智慧選字 the mark belongs to the keys of the phrase, and in 連打 to its text.
 
 **3. One place for each count.** All counts are in `ngram.userscore`: the phrase with an empty context, the phrase for its keys (`@keys`), the word after a word (context = the first word). The order of single characters in a table gets the context `@#table/code`. lime-core already keeps such rows in a backup. `score` in the tables and `related` get no new counts.
 
