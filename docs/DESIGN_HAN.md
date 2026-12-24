@@ -134,13 +134,13 @@ To change a word: edit `words.txt` with a reason, run the script, change the num
 | | Single characters | With words |
 |---|---:|---:|
 | Read-only data | 55,608 bytes | 246,716 bytes more |
-| The library for DIME (x64, release) | 692,224 bytes | About 950,000 bytes |
-| 4 characters | 0.3 µs | 0.5 µs (繁 to 簡), 0.7 µs (簡 to 繁) |
-| 1,000 characters | 17 µs | 60 µs, 99 µs |
-| 1,000,000 characters | 18 ms | 64 ms, 102 ms |
-| The first call, 4 characters | Less than 15 µs | Less than 50 µs |
+| The library for DIME (x64, release) | 692,224 bytes | 991,232 bytes, the complete version 0.7.0 |
+| 4 characters | 0.2 µs | 0.3 µs (繁 to 簡), 0.5 µs (簡 to 繁) |
+| 1,000 characters | 11 µs | 42 µs, 78 µs |
+| 1,000,000 characters | 12 ms | 42 ms, 80 ms |
+| The first call, 4 characters | Less than 25 µs | Less than 75 µs |
 
-The times are from one PC (x64, release build), with 27,778 rows of words. The list now has 30,725 rows. The size of the library with words is the measured size of that build and the new data. **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 584 KB. LIME permits about 1 MB for them on the iPhone.
+The times are from one PC (x64, release build), with the 30,725 rows of words. The library of version 0.7.0 also has other new functions, for example the next words. So the words are only a part of the difference in its size. **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 584 KB. LIME permits about 1 MB for them on the iPhone.
 
 ### 3.5 Quality
 

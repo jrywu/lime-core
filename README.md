@@ -105,7 +105,7 @@ cargo test han::
 
 The scripts and the Python tests read the OpenCC files from GitHub and check their SHA-256. To work without a network, give the scripts a folder with the source of OpenCC, and set `LIME_OPENCC` to this folder for the tests.
 
-On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 16 microseconds, and 1,000,000 characters needed 18 milliseconds (x64, release build). With words, the numbers were less than 0.8 microseconds, 60 to 99 microseconds, and 64 to 102 milliseconds. No phone was measured. To measure again:
+On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 11 microseconds, and 1,000,000 characters needed 12 milliseconds (x64, release build). With words, the numbers were 0.3 to 0.5 microseconds, 42 to 78 microseconds, and 42 to 80 milliseconds. No phone was measured. To measure again:
 
 ```powershell
 cargo test --release measure_the_conversion -- --ignored --nocapture
