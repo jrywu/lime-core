@@ -370,6 +370,7 @@ State on 2026-12-24. The words are:
 | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) | Emoji |
 | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) | Next words after a committed text |
 | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) | Key, candidate, and text filters |
+| [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md) | One `lime.db` for LIME 7, planned for `v0.8.0` |
 | [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md) | The plan for LIME on macOS, with the versions |
 
 **Rules and results: still valid for the named part.**
