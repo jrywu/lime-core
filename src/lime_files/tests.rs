@@ -1448,11 +1448,42 @@ fn a_new_model_for_a_database_with_the_model() {
     assert_eq!(renew(&mut seen, "lime.db").code, Code::Argument as i32);
 }
 
+/// LIME 7 takes the next words from `ngram`. The table `related` then stays as it is.
+#[test]
+fn a_new_model_without_the_supplied_pairs() {
+    let f = Fixture::new();
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
+    sql_run(&f.open("dime.db"), "INSERT INTO related(pword,cword,basescore) VALUES('你','好',90),('我','們',80)").unwrap();
+    let renew = |options: u32| {
+        let (mut seen, supplied) = (Seen::default(), f.path("dime.db"));
+        let result = f.call(&mut seen, |p, c| unsafe {
+            lime_model_renew_with(p("lime.db"), Utf8::view(&supplied), options, Some(on_progress), Some(on_report), c)
+        });
+        (result, seen.lines)
+    };
+    let pairs = || crate::fixture::rows(&f.open("lime.db"), "SELECT * FROM related ORDER BY _id");
+    let before = pairs();
+    assert_eq!(renew(2).0.code, Code::Argument as i32);
+    assert_eq!(renew(1), (OK, vec!["5 0 ngram 0/2/0 replaced".to_string()]));
+    assert_eq!(pairs(), before);
+    let file = fs::read(f.path("lime.db")).unwrap();
+    assert_eq!(renew(1), (OK, vec![]));
+    assert!(fs::read(f.path("lime.db")).unwrap() == file);
+    // A call without the option still brings the pairs. The pair of the user stays.
+    let (result, lines) = renew(0);
+    assert_eq!(result, OK);
+    assert!(lines.iter().any(|line| line.contains(" related 2/")), "{lines:?}");
+    assert_eq!((pairs().len(), f.count("lime.db", "SELECT score FROM related WHERE cword='習'")), (3, 2));
+}
+
 #[test]
 fn write_a_package_that_dime_can_read() {
     let f = Fixture::new();
     fs::write(f.path("prefs.json"), b"{}").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
+    let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    crate::learn::apply(&f.path("lime.db"), &[one], true).unwrap();
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
         lime_package_write(p("lime.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)
@@ -1467,6 +1498,11 @@ fn write_a_package_that_dime_can_read() {
     assert_eq!(manifest.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ez", "related"]);
     let roles: Vec<_> = manifest.files.iter().map(|x| x.role.as_str()).collect();
     assert_eq!(roles, ["database", "settings"]);
+    let copy = f.path("package.db");
+    let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+    reader.extract(entry, &mut File::create(&copy).unwrap()).unwrap();
+    assert_eq!(f.count("package.db", "SELECT count(*) FROM sqlite_master WHERE name GLOB 'learn_*'"), 0);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM learn_waiting"), 1);
     // An existing file stays.
     let before = fs::read(f.path("out.limedb")).unwrap();
     assert_eq!(write(&mut Seen::default(), false).code, Code::Io as i32);

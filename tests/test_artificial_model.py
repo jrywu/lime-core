@@ -76,6 +76,11 @@ class ArtificialModel(unittest.TestCase):
             found = [new.execute(text).fetchall() for text in ('PRAGMA user_version', 'SELECT * FROM related', 'SELECT code,words FROM quick')]
             new.close()
             self.assertEqual(found, [[(105,)], [('天', '氣')], sorted(codes.items())])
+            quick.build(seed, table, output, True)
+            new = sqlite3.connect(output)
+            found = [new.execute(text).fetchall() for text in ('SELECT * FROM related', "SELECT value FROM metadata WHERE key='related_rows'")]
+            new.close()
+            self.assertEqual(found, [[], [('0',)]])
             with self.assertRaisesRegex(ValueError, 'other tables'):
                 quick.build(output, table, Path(folder) / 'again.sqlite')
             db.execute("UPDATE ngram SET userscore=1 WHERE word='天氣'")

@@ -3,7 +3,7 @@ use crate::fixture::{Fixture, make_common, open, rows};
 use std::cell::RefCell;
 use std::fs;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 type Hook = Box<dyn FnMut(&str)>;
 
@@ -72,7 +72,7 @@ impl Files {
     }
 
     fn renew(&self, part: usize) -> Result<Option<Renewal>> {
-        renew_parts(&self.old, &self.new, part, Duration::ZERO, false)
+        renew_parts(&self.old, &self.new, part, Duration::ZERO, false, false)
     }
 
     fn check(&self) {
@@ -284,6 +284,31 @@ fn old_texts(kind: &'static str) -> impl Iterator<Item = String> {
     (1..=6000).map(move |i| format!("old-{kind}-{i:06}-----------"))
 }
 
+/// A stopped call left a value for the free pages. The next call removes it.
+#[test]
+fn a_stop_during_the_work_on_free_pages() {
+    let files = Files::new();
+    only_supplied_pairs(&files);
+    let db = open(&files.old);
+    run(&db, "CREATE TABLE earlier AS SELECT zeroblob(3000000) AS x").unwrap();
+    run(&db, "DROP TABLE earlier").unwrap();
+    drop(db);
+    let hook = |name: &str| if name == "erase" { panic!("stop") };
+    assert!(std::panic::catch_unwind(|| with_hook(hook, || files.renew(1000))).is_err());
+    HOOK.take();
+    let state = || rows(&open(&files.old), "SELECT (SELECT count(*) FROM metadata WHERE key GLOB 'erase*'),(SELECT value FROM metadata WHERE key='ngram_data')");
+    assert_eq!(state().len(), 1);
+    assert!(state()[0].starts_with("1|"), "{:?}", state());
+    let steps = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = steps.clone();
+    let hook = move |name: &str| if name == "erase" { count.fetch_add(1, Ordering::Relaxed); };
+    with_hook(hook, || files.renew(1000)).unwrap().unwrap();
+    assert!(state()[0].starts_with("0|"), "{:?}", state());
+    // More than one short transaction
+    assert!(steps.load(Ordering::Relaxed) >= 2);
+    assert!(files.renew(1000).unwrap().is_none());
+}
+
 #[test]
 fn the_text_of_old_supplied_rows_does_not_stay_in_the_file() {
     // With a used pair, only a build with `backup` can replace the pairs.
@@ -313,7 +338,7 @@ fn the_text_of_old_supplied_rows_does_not_stay_in_the_file() {
         }
         let db = open(&files.old);
         assert_eq!(rows(&db, "SELECT userscore,basescore FROM ngram WHERE word LIKE 'old%'"), ["1|~"]);
-        assert_eq!(rows(&db, "SELECT count(*) FROM metadata WHERE key='erase'"), ["0"]);
+        assert_eq!(rows(&db, "SELECT count(*) FROM metadata WHERE key GLOB 'erase*'"), ["0"]);
         assert_eq!(rows(&db, "PRAGMA integrity_check"), ["ok"]);
     }
 }
@@ -469,7 +494,7 @@ fn a_stop_at_each_place_leaves_a_usable_database() {
                 }
             }
         };
-        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO, false));
+        let _ = with_hook(hook, || renew_parts(&old, &std::env::var("LIME_RENEW_NEW").unwrap(), 2, Duration::ZERO, false, false));
         return;
     }
     std::thread::scope(|scope| {
@@ -614,7 +639,7 @@ fn the_real_models() {
     });
     println!("without the step:");
     show([&reads, &before]);
-    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE, false).unwrap());
+    let (reads, writes, total, renewal) = measure(&|| renew_parts(&old, &new, part, PAUSE, false, false).unwrap());
     let renewal = renewal.unwrap();
     println!("part {part}: total {:.2} s, longest write {:.1} ms", total.as_secs_f64(), renewal.longest.as_secs_f64() * 1000.0);
     println!("{renewal:?}");
