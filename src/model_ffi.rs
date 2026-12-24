@@ -449,6 +449,26 @@ unsafe extern "C" fn lime_model_cj_rows(
     })
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_emoji_use(ptr: *mut Model, emoji: Text, seconds: i64) -> i32 {
+    call(ptr, false, |m| m.use_emoji(emoji.units(), seconds))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_emoji_recent(
+    ptr: *mut Model,
+    limit: usize,
+    visit: unsafe extern "C" fn(*mut std::ffi::c_void, Text, i64),
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        for (emoji, seconds) in m.recent_emoji(limit)? {
+            unsafe { visit(context, Text::view(&emoji), seconds) };
+        }
+        Ok(())
+    })
+}
+
 type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
 
 #[unsafe(no_mangle)]

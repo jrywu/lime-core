@@ -314,12 +314,13 @@ The table `emoji_user` in `lime.db` has the emoji, the last use in seconds, and 
 | Host | Who writes |
 |---|---|
 | LIME | LIME, with its own connection, as today. lime-core never opens `lime.db` of LIME. |
-| DIME | lime-core, because `lime_model_open` has the only connection. DIME needs the two functions below. They are not built yet. They come with the work in DIME. |
+| DIME | lime-core, because `lime_model_open` has the only connection. DIME uses the two functions below, in [src/emoji_use.rs](../src/emoji_use.rs). |
 
 ```cpp
 // model.h, for DIME only
 int lime_model_emoji_use(Model*, Text emoji, long long seconds);             // one more use
-Batch* lime_model_emoji_recent(Model*, size_t limit, const EmojiUse**, size_t*);
+typedef void (*EmojiUseVisit)(void* context, Text emoji, long long lastUsed);
+int lime_model_emoji_recent(Model*, size_t limit, EmojiUseVisit, void* context); // the last one first
 ```
 
 In an app container, DIME has only read access to the installed `lime.db`. `lime_model_emoji_use` then writes nothing and returns 0. DIME ignores this result.

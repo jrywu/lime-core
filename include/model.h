@@ -70,6 +70,13 @@ int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 // a selection from a list. It raises the score of this row by 1, in the same transaction.
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
+// The use of emoji in the table emoji_user. lime_emoji.h has the search. Seconds are the time since 1970.
+// Count one more use. Returns 0 for a read-only database, a database without the table, or an error. Then nothing changes.
+int lime_model_emoji_use(Model*, Text emoji, long long seconds);
+// List the last used emoji, the last one first. Give them to lime_emoji_set_used. Returns 0 after a failure, and the visitor
+// did not run. The visitor must not throw, and the text is valid until it returns.
+typedef void (*EmojiUseVisit)(void* context, Text emoji, long long lastUsed);
+int lime_model_emoji_recent(Model*, size_t limit, EmojiUseVisit, void* context);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
 // source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"
 // and identifies the source text. The metadata holds titles and values for the im table.
