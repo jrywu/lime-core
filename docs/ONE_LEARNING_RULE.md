@@ -73,12 +73,12 @@ The count at each commit stores words that the user only typed. So these conditi
 | No learning | 84.43 % | 99.14 % | 97.86 % | 1,208 | 886 | 92 |
 | Each pick or sent phrase counts | 87.42 % | 99.18 % | 97.89 % | 1,087 | 922 | 75 |
 | **The first result teaches nothing** | **87.74 %** | 99.18 % | 97.89 % | **1,037** | **858** | **71** |
-| The same, and a wrong first phrase loses one count | 87.68 % | 99.18 % | 97.89 % | 1,034 | 858 | 71 |
-| The same, and a limit of 10 | 87.61 % | 99.18 % | 97.89 % | not measured | not measured | not measured |
+| The first result teaches nothing, and a wrong first phrase loses one count | 87.68 % | 99.18 % | 97.89 % | 1,034 | 858 | 71 |
+| Both, and a limit of 10 | 87.61 % | 99.18 % | 97.89 % | not measured | not measured | not measured |
 
-In 倉頡, 智慧選字 has only 4 wrong characters with each rule except one. If each sent phrase counts, it has 5.
+In 倉頡, 智慧選字 has only 4 wrong characters with each rule except one. If each sent phrase counts, it has 5. A run with accidental picks and the final rule is still open.
 
-Old data of LIME: the first half of the texts was the old learning, and each pick counted 20 times. Then the second half has 88.36 % if each pick counts, 88.43 % with the rule, and only 87.10 % with a limit of 10. The limit makes old phrases equal, and then the wrong one can win.
+Old data of LIME: the first half of the texts was the old learning, and each pick counted 20 times. Then the second half has 88.36 % if each pick counts, 88.43 % if the first result teaches nothing and a wrong first phrase loses one count, and only 87.10 % with a limit of 10 in addition. The limit makes old phrases equal, and then the wrong one can win.
 
 One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 86.30 % with the rule and 86.52 % if each pick counts. News and technical texts gain more than this loss.
 
