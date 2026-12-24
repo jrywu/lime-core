@@ -84,6 +84,8 @@ Inventory every reader and writer of `lime.db`, including keyboard metadata, emo
 
 ## 2. First delivery — associated phrases
 
+lime-core has this function now. [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) describes it, and it replaces the open points about the order in this section.
+
 At DIME revision `f84aeda`, [CandidateHandler.cpp](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/CandidateHandler.cpp) passes the last character to [GetCandidateStringInConverted](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/CompositionProcessorEngine.cpp). The vocabulary completion helper in [SmartSelection.h](https://github.com/jrywu/DIME/blob/f84aeda5b4c9084240fd045a0c71d87eeea0ab8c/src/SmartSelection.h) is available only in unit tests. The production change needs a query path that also handles word transitions.
 
 Use the most recent confirmed text that the application permits the input method to read. Try the longest recognized suffix first. Fall back to shorter suffixes and finally the existing last-character lookup. Clear context when the user changes documents or moves to an unrelated insertion point.
