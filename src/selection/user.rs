@@ -1,0 +1,283 @@
+﻿//! A simulated user who corrects each error. The test measures what the corrections teach.
+use super::limits::read_table;
+use super::*;
+
+const COMMA: &str = "，";
+
+/// The state of one unit of the text. The table has its characters.
+#[derive(Clone, Default)]
+struct Cell {
+    selected: u32,
+    locked: bool,
+    span: usize,
+    boundary: bool,
+    end: bool,
+}
+
+struct Case<'a> {
+    phonetic: bool,
+    two_key: bool,
+    /// The key, the characters, and their shares
+    units: Vec<&'a (Word, Vec<Word>, Vec<f64>)>,
+    truth: Vec<Word>,
+}
+
+impl<'a> Case<'a> {
+    fn units<'b>(&'b self, cells: &[Cell], mark: &'b Word) -> Vec<Unit<'b>> {
+        let made = self.units.iter().zip(cells).map(|((key, words, scores), cell)| Unit {
+            words: words.iter().map(Vec::as_slice).collect(),
+            scores,
+            key,
+            value: &words[cell.selected as usize],
+            selected: cell.selected,
+            locked: cell.locked,
+            span: cell.span,
+            boundary: cell.boundary,
+            end: cell.end,
+            two_key: self.two_key,
+            ..Default::default()
+        });
+        let mark = Unit { words: vec![mark], value: mark, punctuation: true, two_key: self.two_key, ..Default::default() };
+        made.chain([mark]).collect()
+    }
+    fn convert(&self, model: &mut Model, cells: &mut [Cell]) -> Graph {
+        let mark = wide(COMMA);
+        let mut graph = Graph::default();
+        model.begin().unwrap();
+        let units = self.units(cells, &mark);
+        // 注音 and 二碼 keep the mark in the text. The other methods send the text before it.
+        let count = if self.phonetic || self.two_key { units.len() } else { units.len() - 1 };
+        graph.build(model, &[], &units[..count], self.phonetic).unwrap();
+        model.end().unwrap();
+        for choice in graph.choices() {
+            if let Some(cell) = cells.get_mut(choice.position) {
+                cell.end = choice.end;
+                // The host does not change a selection of the user.
+                if !cell.locked {
+                    cell.selected = choice.selected;
+                }
+            }
+        }
+        graph
+    }
+    fn wrong(&self, cells: &[Cell]) -> Vec<usize> {
+        (0..cells.len()).filter(|&i| self.units[i].1[cells[i].selected as usize] != self.truth[i]).collect()
+    }
+    fn text(&self, cells: &[Cell]) -> Vec<&'a Word> {
+        self.units.iter().zip(cells).map(|(unit, cell)| &unit.1[cell.selected as usize]).collect()
+    }
+    /// The list at a unit
+    fn menu(&self, model: &mut Model, cells: &[Cell], cursor: usize) -> Vec<MenuItem> {
+        let mark = wide(COMMA);
+        let mut units = self.units(cells, &mark);
+        units.pop();
+        model.begin().unwrap();
+        let menu = Graph::menu(Some(&mut *model), &mut units, cursor, &[], self.phonetic).unwrap();
+        model.end().unwrap();
+        menu
+    }
+    /// The entry with the most wrong characters that has only correct characters. With equal numbers, the first one has
+    /// the fewest keys. `single`: the user selects only characters.
+    fn pick(&self, menu: &[MenuItem], wrong: &[usize], single: bool) -> Option<usize> {
+        let repairs = |item: &MenuItem| {
+            let range = item.start..item.start + item.indices.len();
+            let correct = range.clone().zip(&item.indices).all(|(i, &n)| self.units[i].1[n as usize] == self.truth[i]);
+            let count = wrong.iter().filter(|i| range.contains(i)).count();
+            if correct && (!single || item.indices.len() == 1) { count } else { 0 }
+        };
+        let best = menu.iter().map(repairs).max().filter(|&n| n > 0)?;
+        menu.iter().position(|item| repairs(item) == best)
+    }
+}
+
+/// Session::choose
+fn choose(cells: &mut [Cell], item: &MenuItem, two_key: bool) {
+    let (start, count) = (item.start, item.indices.len());
+    // Session::split
+    for (i, cell) in cells[..start].iter_mut().rev().take(8).enumerate() {
+        if cell.span > i + 1 {
+            cell.span = 0;
+        }
+    }
+    for (cell, &n) in cells[start..].iter_mut().zip(&item.indices) {
+        (cell.selected, cell.locked, cell.span) = (n, true, 0);
+    }
+    cells[start].span = count;
+    if two_key && start > 0 && count > 1 {
+        cells[start - 1].boundary = true;
+        cells[start + count - 1].boundary = true;
+    }
+}
+
+struct Work {
+    cells: Vec<Cell>,
+    selections: usize,
+    keys: usize,
+    /// The unit and the character of the wrong selection
+    accident: Option<(usize, Word)>,
+}
+
+/// Correct the text. `right`: from the end of the text, because the cursor is there.
+fn correct(case: &Case, model: &mut Model, first: &[Cell], right: bool, single: bool, learn: bool, slip: bool) -> Work {
+    let mut work = Work { cells: first.to_vec(), selections: 0, keys: 0, accident: None };
+    let mark = wide(COMMA);
+    let mut place = case.units.len();
+    let mut slip = slip;
+    let mut accident = None;
+    loop {
+        let wrong: Vec<_> = case.wrong(&work.cells).into_iter().filter(|&i| Some(i) != accident).collect();
+        let Some(&cursor) = (if right { wrong.last() } else { wrong.first() }) else { break };
+        let menu = case.menu(model, &work.cells, cursor);
+        let mut item = case.pick(&menu, &wrong, single).expect("the list has each character");
+        if slip {
+            // The user takes the next character of the list and does not see it.
+            slip = false;
+            let near = [item + 1, item.wrapping_sub(1)].into_iter().find(|&i| menu.get(i).is_some_and(|m| m.indices.len() == 1));
+            if menu[item].indices.len() == 1
+                && let Some(near) = near
+            {
+                item = near;
+                accident = Some(cursor);
+            }
+        }
+        work.selections += 1;
+        work.keys += place.abs_diff(cursor) + 2 + item / 9;
+        place = menu[item].start + menu[item].indices.len() - 1;
+        let before = if case.two_key && learn { Some(case.convert(model, &mut work.cells.clone())) } else { None };
+        choose(&mut work.cells, &menu[item], case.two_key);
+        case.convert(model, &mut work.cells);
+        if let Some(before) = before {
+            let units = case.units(&work.cells, &mark);
+            let pairs = selection_choices(&units, menu[item].start, Some(&before));
+            write(model, &[], &pairs);
+        }
+        assert!(work.selections < 200);
+    }
+    work.accident = accident.map(|i| (i, case.units[i].1[work.cells[i].selected as usize].clone()));
+    if work.selections > 0 {
+        work.keys += case.units.len().abs_diff(place);
+    }
+    work
+}
+
+fn write(model: &mut Model, words: &[Word], pairs: &[(Word, Word)]) {
+    let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
+    if !rows.is_empty() {
+        let mut cache = std::mem::take(&mut model.cache);
+        model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+        cache.clear_changed(&rows);
+        model.cache = cache;
+    }
+}
+
+#[derive(Default)]
+struct Repeats(HashSet<(Word, Word, bool)>);
+impl Repeats {
+    fn pairs(truth: &[Word], i: usize) -> impl Iterator<Item = (Word, Word, bool)> {
+        let before = i.checked_sub(1).map(|j| (truth[i].clone(), truth[j].clone(), true));
+        before.into_iter().chain(truth.get(i + 1).map(|next| (truth[i].clone(), next.clone(), false)))
+    }
+    /// The errors that repeat an earlier error with the same character beside it. Then the new errors are known too.
+    fn count(&mut self, truth: &[Word], wrong: &[usize]) -> usize {
+        let again = wrong.iter().filter(|&&i| Self::pairs(truth, i).any(|pair| self.0.contains(&pair))).count();
+        self.0.extend(wrong.iter().flat_map(|&i| Self::pairs(truth, i)));
+        again
+    }
+}
+
+/// Type a text, correct each error with the fewest keys, and send each part. USER_CASE has the paths of a copy of the model,
+/// the table, the keys, the correct lines and the output, and the method `phonetic`, `two-key` or `other`, with `|` between
+/// them. USER_KIND has words: `off` (no learning), `single` (the user selects only single characters), and `slip=N` (each Nth
+/// corrected line has one wrong selection). The script
+/// `scripts/simulate_user_corrections.py` of DIME makes the files.
+#[test]
+#[ignore = "needs a model and the files of the simulation"]
+fn a_user_corrects_the_text() {
+    let case = std::env::var("USER_CASE").unwrap();
+    let [file, table, keys, truth, output, method] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
+    let kind = std::env::var("USER_KIND").unwrap_or_default();
+    let has = |name: &str| kind.split(' ').any(|word| word == name);
+    let number = |name: &str| kind.split(' ').find_map(|w| w.strip_prefix(name)).map_or(0, |n| n.parse::<usize>().unwrap());
+    let (learn, single, slip) = (!has("off"), has("single"), number("slip="));
+    let table = std::fs::read_to_string(table).unwrap();
+    let table = read_table(&table, method == "two-key");
+    let mut model = Model::open(file, "", false, false).unwrap();
+    model.db.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
+    model.db.execute(c"PRAGMA journal_mode=MEMORY", &[]).unwrap();
+    // The second file never learns.
+    let mut plain = Model::open(&format!("{file}.plain"), "", true, false).unwrap();
+    let mark = wide(COMMA);
+    let mut lines = String::new();
+    let [mut characters, mut errors, mut again, mut first, mut first_again, mut new, mut selections, mut keys_used, mut corrected, mut accidents, mut back, mut retyped] = [0; 12];
+    // The wrong selections: the key and the character
+    let mut wrongly: HashSet<(Word, Word)> = HashSet::new();
+    let (mut seen, mut seen_first) = (Repeats::default(), Repeats::default());
+    let (all, truths) = (std::fs::read_to_string(keys).unwrap(), std::fs::read_to_string(truth).unwrap());
+    for (keys, truth) in all.lines().zip(truths.lines()) {
+        let case = Case {
+            phonetic: method == "phonetic",
+            two_key: method == "two-key",
+            units: keys.split(' ').map(|key| &table[key]).collect(),
+            truth: truth.chars().map(|c| wide(&c.to_string())).collect(),
+        };
+        let blank = vec![Cell::default(); case.units.len()];
+        let (mut before, mut cells) = (blank.clone(), blank);
+        case.convert(&mut plain, &mut before);
+        let mut graph = case.convert(&mut model, &mut cells);
+        let (old, wrong) = (case.wrong(&before), case.wrong(&cells));
+        characters += case.units.len();
+        first += old.len();
+        errors += wrong.len();
+        let repeats = seen.count(&case.truth, &wrong);
+        again += repeats;
+        first_again += seen_first.count(&case.truth, &old);
+        new += wrong.iter().filter(|i| !old.contains(i)).count();
+        let chosen = |i: usize| (case.units[i].0.clone(), case.units[i].1[cells[i].selected as usize].clone());
+        back += wrong.iter().filter(|i| !old.contains(i) && wrongly.contains(&chosen(**i))).count();
+        let show = |cells: &[Cell]| String::from_utf16(&case.text(cells).into_iter().flatten().copied().collect::<Word>()).unwrap();
+        let start = [show(&before), show(&cells)];
+        if !wrong.is_empty() {
+            corrected += 1;
+            let slip = learn && slip > 0 && corrected % slip == 0;
+            let sides = [false, true].map(|right| {
+                let work = correct(&case, &mut model, &cells, right, single, false, false);
+                (work.keys, right)
+            });
+            let right = sides.into_iter().min().unwrap().1;
+            let work = correct(&case, &mut model, &cells, right, single, learn, slip);
+            selections += work.selections;
+            keys_used += work.keys;
+            if let Some((i, word)) = work.accident {
+                accidents += 1;
+                wrongly.insert((case.units[i].0.clone(), word));
+            }
+            cells = work.cells;
+            graph = case.convert(&mut model, &mut cells);
+        }
+        let units = case.units(&cells, &mark);
+        let mut pairs = Vec::new();
+        if learn {
+            let words = corrections(&units, case.phonetic);
+            pairs = context_choices(&units, case.phonetic, Some(&graph));
+            if case.two_key {
+                pairs.extend(accepted_choices(&units));
+            }
+            write(&mut model, &words, &pairs);
+        }
+        if !wrong.is_empty() {
+            // The user types the same text again at once. An error means that the correction is forgotten.
+            let mut same = vec![Cell::default(); case.units.len()];
+            case.convert(&mut model, &mut same);
+            let show = |cells: &[Cell]| case.text(cells).into_iter().cloned().collect::<Vec<_>>();
+            retyped += usize::from(show(&same) != show(&cells));
+        }
+        // The accident is in the sent text.
+        if start[0] != start[1] || !wrong.is_empty() {
+            let locked: String = cells.iter().map(|c| if c.span > 0 { 'S' } else if c.locked { 's' } else { '-' }).collect();
+            let pairs: Vec<_> = pairs.iter().map(|(c, w)| format!("{}>{}", String::from_utf16_lossy(c), String::from_utf16_lossy(w))).collect();
+            lines += &format!("{truth}\t{}\t{}\t{locked}\t{repeats}\t{}\t{}\n", start[0], start[1], show(&cells), pairs.join(" | "));
+        }
+    }
+    std::fs::write(output, lines).unwrap();
+    println!("user characters={characters} plain={first} plain_again={first_again} errors={errors} again={again} new={new} selections={selections} keys={keys_used} lines={corrected} accidents={accidents} back={back} retyped={retyped}");
+}

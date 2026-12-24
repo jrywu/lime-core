@@ -5,6 +5,8 @@ use crate::phrases;
 
 #[path = "limits.rs"]
 mod limits;
+#[path = "user.rs"]
+mod user;
 
 /// Unigrams and pairs in memory. The first text is the context.
 struct Words(BTreeMap<(Word, Word), f64>);
@@ -892,6 +894,8 @@ fn a_phrase_of_the_user_keeps_its_place_in_the_menu() {
 
 /// 300 random profiles with 6 selections each, half of them with added phrases of the trial version. The number is
 /// the hash of all results and all path scores of the code before the marks (commit 61b4f85).
+/// The scores of one learned character changed later, see `character_bonus`. With the old scores (`weak` = false and
+/// `CHARACTER_AFTER_WORD` = -0.1), the hash is still 4e49c9f8….
 #[cfg(feature = "backup")]
 #[test]
 fn corrections_give_the_order_of_the_trial_version() {
@@ -959,7 +963,7 @@ fn corrections_give_the_order_of_the_trial_version() {
         hash.update(line);
     }
     let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!(hash, "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
+    assert_eq!(hash, "1fa6507779edb8adcfee8ee68957565cf5d1e79d98b59eece1107e7e870605e8");
 }
 
 /// txt/artificial_model.sqlite is large enough for a sentence.

@@ -64,9 +64,9 @@ fn the_best_score_is_first_without_evidence() {
     assert_eq!(best(&mut model(&RATES), "", &["乙甲"]), "甲");
 }
 
-type Table<'a> = HashMap<&'a str, (Word, Vec<Word>, Vec<f64>)>;
+pub(super) type Table<'a> = HashMap<&'a str, (Word, Vec<Word>, Vec<f64>)>;
 
-fn read_table(text: &str, two_key: bool) -> Table<'_> {
+pub(super) fn read_table(text: &str, two_key: bool) -> Table<'_> {
     let row = |line| {
         let mut parts = str::split(line, '\t');
         let key = parts.next().unwrap();
