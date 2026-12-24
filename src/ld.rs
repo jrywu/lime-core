@@ -51,11 +51,55 @@ impl Stop {
     }
 }
 
+/// What a session can use of `ngram`. LIME searches at once after an update from LIME 6, before the model is there.
+#[derive(Clone, Copy, PartialEq)]
+enum Content {
+    /// The model and the learning
+    Complete,
+    /// lime_model_renew did not write the first model completely yet. Some phrases could be there and better ones not, so the
+    /// session sees only the rows of the user.
+    Learned,
+    /// The table is not there. The session has only the table of the input method.
+    Nothing,
+}
+
+impl Content {
+    fn read(db: &Connection) -> Result<Self> {
+        Ok(if !common::exists(db, "main", "ngram")? {
+            Self::Nothing
+        } else if common::ngram_schema(db)? != 0 && common::ngram_data(db)? == 0 {
+            Self::Learned
+        } else {
+            Self::Complete
+        })
+    }
+
+    /// A temporary view hides the table from this connection. No transaction may be open, because its end would remove the view.
+    fn show(self, db: &Connection) -> Result<()> {
+        // See Connection::open: a connection that only reads cannot make a temporary view.
+        let only_reads = db.number(c"PRAGMA query_only")?;
+        db.execute(c"PRAGMA query_only=OFF", &[])?;
+        let made = db.execute(c"DROP VIEW IF EXISTS temp.ngram", &[]).and_then(|()| match self {
+            Self::Complete => Ok(()),
+            Self::Learned => db.execute(c"CREATE TEMP VIEW ngram AS SELECT context,word,NULL AS basescore,userscore,customorder
+                FROM main.ngram WHERE userscore<>0 OR customorder IS NOT NULL", &[]),
+            Self::Nothing => db.execute(c"CREATE TEMP VIEW ngram AS SELECT '' AS context,'' AS word,NULL AS basescore,0 AS userscore,
+                NULL AS customorder WHERE 0", &[]),
+        });
+        if only_reads != 0 {
+            db.execute(c"PRAGMA query_only=ON", &[])?;
+        }
+        made
+    }
+}
+
 /// The model of `lime.db` for one session of LIME, with a stop and the index of 快拼. The marks of the user apply to the
 /// text, in each input method.
 pub(crate) struct Files {
     stop: Stop,
     model: Model,
+    /// What the connection shows of `ngram`. It is none after an error in `show`, so the next search does it again.
+    content: Option<Content>,
     /// The state of the model that the index belongs to
     version: [i32; 2],
     /// The host wants 快拼.
@@ -71,24 +115,44 @@ impl Files {
     pub(crate) fn open(database: &str, quick: bool) -> Result<Self> {
         let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
+        let content = Content::read(&db)?;
+        content.show(&db)?;
+        // An error here shows a table of another form.
         let mut model = Model::with(db, true, PathBuf::new())?;
         (model.placed, model.keep) = (false, false);
-        let index = if quick { quick::Index::open(&mut model.db)? } else { None };
+        let index = if quick && content == Content::Complete { quick::Index::open(&mut model.db)? } else { None };
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
-        Ok(Self { stop, model, version, quick, index, learned: Vec::new(), learned_version })
+        Ok(Self { stop, model, content: Some(content), version, quick, index, learned: Vec::new(), learned_version })
     }
 
     /// Start to read one state of the database.
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.model.begin()?;
-        // `blocked` can come before the first row.
-        self.model.read_blocked()?;
-        if self.model.state() != self.version {
-            // A renewal of the model can have changed or removed the index.
-            self.index = if self.quick { quick::Index::open(&mut self.model.db)? } else { None };
-            self.version = self.model.state();
+        let mut tries = 3;
+        loop {
+            self.model.begin()?;
+            if self.model.state() == self.version {
+                break;
+            }
+            // The first model can be complete now, or a restore took it away.
+            let content = Content::read(&self.model.db)?;
+            if self.content == Some(content) {
+                // A renewal of the model can have changed or removed the index.
+                let quick = self.quick && content == Content::Complete;
+                self.index = if quick { quick::Index::open(&mut self.model.db)? } else { None };
+                self.version = self.model.state();
+                break;
+            }
+            self.model.end()?;
+            tries -= 1;
+            if tries == 0 {
+                return Err(5); // SQLITE_BUSY. The next search asks again.
+            }
+            self.content = None;
+            content.show(&self.model.db)?;
+            self.content = Some(content);
         }
-        Ok(())
+        // `blocked` can come before the first row.
+        self.model.read_blocked()
     }
 
     fn read_generation(&mut self) -> Result<i32> {

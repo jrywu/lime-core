@@ -26,6 +26,7 @@ fn common_file() -> (Fixture, String) {
     let (folder, database) = files();
     let db = open_file(&database);
     common::create(&db, |_| Ok(())).unwrap();
+    sql(&db, "INSERT OR REPLACE INTO metadata(key,value) VALUES('ngram_data','1')").unwrap();
     for (code, word) in ROWS {
         add(&db, "phonetic", code, word, 0, 0);
     }
@@ -156,6 +157,27 @@ fn a_short_list_is_the_start_of_the_complete_one() {
         assert_eq!((limit(0), ld.search(keys).unwrap()), (OK, all));
         ld.close();
     }
+}
+
+/// The user updates from LIME 6 and types at once. The same session has the phrases as soon as the model is complete.
+#[test]
+fn the_rows_are_there_before_the_model() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for step in ["ALTER TABLE ngram RENAME TO later", "DROP TABLE metadata"] {
+        sql(&db, step).unwrap();
+    }
+    let ld = open(&database, "phonetic", Setup { quick: 1, ..SETUP }).unwrap();
+    let from_model = |ld: Handle| ld.search("su3cl3").unwrap().iter().filter(|one| one.source & 2 != 0).count();
+    assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0));
+    sql(&db, "ALTER TABLE later RENAME TO ngram").unwrap();
+    sql(&db, "CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)").unwrap();
+    sql(&db, "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','0')").unwrap();
+    assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0), "the first start still works");
+    sql(&db, "UPDATE metadata SET value='1' WHERE key='ngram_data'").unwrap();
+    assert!(from_model(ld) > 0);
+    assert_eq!(ld.texts("su3cl3")[0], "你好");
+    ld.close();
 }
 
 #[test]

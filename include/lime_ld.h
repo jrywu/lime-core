@@ -114,8 +114,9 @@ typedef struct {
 } LimeLdOptions;
 
 /* Open a session. Another table, another keyboard, or another file needs a new session. `session` is null after an
- * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: it has no table `ngram`. Call
- * lime_model_renew for a file of LIME 6 first. A session works also while lime_model_renew adds the model. */
+ * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: its table `ngram` has
+ * another form. A session works at once with a file of LIME 6, also without `ngram`, and while lime_model_renew adds the model.
+ * Until the first model is complete, the list has the rows of the table and the learning, and no phrase of the model. */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 
 /* The options of lime_ld_open_table. The fields with the same names as in LimeLdOptions have the same meaning. */

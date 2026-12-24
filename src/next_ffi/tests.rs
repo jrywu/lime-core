@@ -154,6 +154,9 @@ fn wrong_arguments_are_errors_and_the_callback_does_not_run() {
     let missing = folder.path("missing.db");
     let code = |path: &str| open_next(path).err().unwrap();
     assert_eq!(code(""), WRONG);
+    // A file of LIME 6 has no model yet, so it has no next word. A table of another form is an error.
+    assert_eq!(open_next(&other).unwrap().words("天", 0, &[], 10), Ok(vec![]));
+    sql(&open(&other), "CREATE TABLE ngram(a)").unwrap();
     assert_eq!(code(&other).code, Code::OtherSchema as i32);
     assert_eq!(code(&missing), FileResult { code: Code::Sqlite as i32, sqlite: 14 });
     assert!(!std::path::Path::new(&missing).exists());
