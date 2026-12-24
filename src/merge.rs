@@ -335,13 +335,15 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         // The last unit is the work after this loop.
         tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
         let kept = KEPT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
+            // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
+            (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
         // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
-        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         if input && common::is_supplied(db, "pack", from)? {
             continue;
         }
