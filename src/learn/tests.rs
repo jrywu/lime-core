@@ -267,6 +267,8 @@ fn a_copy_is_known_by_its_time_and_size() {
         // The app counts uses without a revision, and the size of the file stays.
         sql(&app, &format!("UPDATE ngram SET userscore={uses_in_app} WHERE word='天氣' AND context=''"));
         let _ = std::fs::remove_file(&copy);
+        // Some systems have a clock of 10 ms for the time of a file. Real copies of the app are never so close.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         sql(&app, &format!("VACUUM INTO '{copy}'"));
         all(|| take(&copy, &keyboard)).unwrap();
         assert_eq!(uses(&keyboard, "天氣"), uses_in_app);
