@@ -212,6 +212,9 @@ fn the_last_of_several_tones_counts() {
         assert_eq!(texts(&found), texts(&expected), "{typed}");
         assert_eq!(found[0].keys, expected[0].keys + typed.len() - one.len(), "{typed}");
     }
+    // LIME confirmed this result. The list goes back from 好 to 豪, because no character has the last tone.
+    let texts_of = |list: &[Candidate]| list.first().map(|one| (plain(&one.text), one.keys)).unwrap();
+    assert_eq!((texts_of(&run("cl63")), texts_of(&run("cl637"))), (("好".into(), 4), ("豪".into(), 5)));
     // Tones before the first syllable have no effect.
     assert_eq!(texts(&run("63cl3")), texts(&run("cl3")));
     // The keys before the last syllable are no complete syllables. The tone then has no effect, as before.
