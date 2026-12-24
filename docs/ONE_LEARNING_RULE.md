@@ -1,6 +1,6 @@
 ﻿# One rule for learning in DIME and LIME
 
-Date: 2026-12-25. Status: proposal, accepted by LIME with six points. This version has the points. Points marked **M** wait for a measurement with the simulated user. No code of this rule exists yet, except the weaker single character on `jrywu/learn-corrections`.
+Date: 2026-12-25. Status: accepted by LIME with six points. This version has the points, and each measured point has its result in section 9. The code is on `jrywu/learn-corrections`: `src/uses.rs` is the common function, and `include/lime_learn.h` has the calls of LIME. LIME still writes the scores in its tables until the search reads the rows `@#table/code`, see section 3.
 
 **1. One meaning.** `userscore` in a row of `ngram` is the number of times that the user decided for this text in this place. A decision is a pick that changes the offered text, or a text that no model and no table knows. It is not the number of times that the user typed the text.
 
@@ -10,7 +10,7 @@ Date: 2026-12-25. Status: proposal, accepted by LIME with six points. This versi
 |---|---|
 | Correction in 智慧選字, or a pick in 連打 or 快拼 that is not the first result | +1 for the phrase, for its keys, and for its place after the previous word. The rejected phrases for the same keys lose their count in the rows with keys, as in DIME 2.0 |
 | Phrase of two to four characters that no model and no table has: from two or more picks, or built by the engine and taken whole | +1, also if it was the first result and one pick (Space, Enter or tap). From then on it is a known phrase |
-| Two words, one after the other, that the model does not have as a pair | +1 for the pair at each commit, see section 6 **M** |
+| Two words, one after the other, that the model does not have as a pair | +1 for the pair at each commit, see section 6 |
 | Picked suggestion of a next word that was not the first one | +1 for the pair |
 | Pick of the first result (Space or tap) | Nothing. It only confirms the order. Measured, see section 9 |
 | Text that goes on without a pick | Nothing. Only 二碼 keeps its separate weak rows (`+`), with at most four uses |
@@ -38,9 +38,11 @@ Date: 2026-12-25. Status: proposal, accepted by LIME with six points. This versi
 
 With -6, a phrase that the model knows does not move at all. Many new phrases of the test are parts of a sentence and no real words, so the errors in other places are too high for a real user. 倉頡 is not measured, and 行列 had too few errors for a result. In 智慧選字 the mark belongs to the keys of the phrase, and in 連打 to its text.
 
-**3. One place for each count.** All counts are in `ngram.userscore`: the phrase with an empty context, the phrase for its keys (`@keys`), the word after a word (context = the first word). The order of single characters in a table gets the context `@#table/code`, always with the full name of the table, for example `@#cj/ab`. DIME uses one letter there (`@#c/ab`) for the corrections in 智慧選字, and a row with this letter changes its result. lime-core already keeps such rows in a backup. `ngram_schema` stays 3, see `DESIGN_ONE_DATABASE.md`, section 1.1. `score` in the tables and `related` get no new counts.
+**3. One place for each count.** All counts are in `ngram.userscore`: the phrase with an empty context, the phrase for its keys (`@keys`), the word after a word (context = the first word). The place of a row in the list of one table gets the context `@#table/code`, always with the full name of the table, for example `@#cj/ab`. DIME uses one letter there (`@#c/ab`) for the corrections in 智慧選字, and a row with this letter changes its result. lime-core already keeps such rows in a backup. `ngram_schema` stays 3, see `DESIGN_ONE_DATABASE.md`, section 1.1. `score` in the tables and `related` get no new counts.
 
-At the move, the largest old `score` of a phrase becomes its count, and `related` becomes a pair, as the converter does today. The character scores must follow as `@#table/code` rows. This part is new. It runs one time for each database. The old columns stay unchanged, so an old backup stays readable, but nobody reads them for the order after the move.
+A phrase in a table thus has two counts with different meanings. The count with the empty context is for 連打, 快拼, 智慧選字 and the next words, and all input methods share it. The count `@#table/code` is only for the list of this code in normal typing. A pick in normal typing adds one to both. With only one count, the lists of a LIME 6 user would change at the move: a phrase with 40 uses in 倉頡 would go up in the list of 注音, where its score is 0.
+
+At the move, the largest old `score` of a phrase becomes its count, and `related` becomes a pair, as the converter does today. Each `score` also becomes the row `@#table/code` of its table, for characters and for phrases. So each list keeps exactly the old numbers, also the large ones. This part is new. It runs one time for each database. The old columns stay unchanged, so an old backup stays readable, but nobody reads them for the order after the move.
 
 Only `score` moves. `basescore` is supplied and never becomes a count. The move must not change an order: the list of each code has the same characters in the same order before and after it, and learned phrases of the same keys and learned pairs of the same first word keep their order. A test with a used database of LIME 6 must compare all lists. In DIME, a choice does not change the order of the characters in 行列 and 注音, as today.
 
@@ -48,7 +50,7 @@ Only `score` moves. `basescore` is supplied and never becomes a count. The move 
 
 **5. How the ranking uses the count**
 - A phrase gets log10(1 + 30 × count), as today: +1.5 for one use, +1.8 for two, +2.5 for ten. There is no limit for the count. A limit of 10 made 連打 worse, see section 9.
-- A large old count, for example 300 from LIME 6, can hide new corrections. Proposal: if the user rejects a phrase that is first, it keeps half of its count, and a count of one stays one **M**.
+- A large old count, for example 300 from LIME 6, can hide new corrections. So a phrase that was first and that the user did not want keeps half of its count, and a count of one stays one. This rule is for the pick in 連打. Section 9 has the measurement. The exchange between the two files on iOS never lowers a count, so there the larger count can come back from the app.
 - A single character in 注音 and 二碼 gets only 0.3 for each use, up to the same limit. This is measured: wrong characters go from 2,355 to 2,071 in 注音, and from 2,108 to 1,976 in 二碼.
 - One accidental pick needs no rule of its own. The first result teaches nothing, so the accident has one use, and the correction gives one use to the usual text. Then the better score of the model decides, and the usual text is first again. The proposal "the rejected first phrase loses one count" gave no gain, so it is not in the rule. In 智慧選字 the rejected phrases for the same keys still lose their count in the rows with keys, as in DIME 2.0.
 
@@ -58,15 +60,15 @@ The count at each commit stores words that the user only typed. So these conditi
 
 - **DIME:** this part belongs to the switch for pairs. The switch is off in DIME until the owner decides. DIME 2.0 does not store such pairs. If the switch comes to DIME, the README must say what DIME stores: two words that the user typed one after the other, and how often.
 - **Content:** both words have only Chinese characters. A pair with a digit, Latin text or a sign is never stored. A mark, a new line or a change of the field ends the pair. Private fields store nothing.
-- **Limit:** at most 5,000 pairs that are not in the model. The number is a proposal. If there are more, the pairs with the smallest count leave first. Rows with keys and pairs that the user marked are not in this limit. A merge applies the limit at its end.
+- **Limit:** about 20,000 pairs that are not in the model. If there are more, the pairs with the smallest count leave first. Rows with keys are not in this limit. The program checks it after each 500 new pairs. The number is high, because the old pairs of a LIME 6 user must not leave at the move.
 
-智慧選字 must not take such a pair for a correction. Today it gives each used pair the strong score -0.1. Rows with keys (`@keys:word`) stay strong, because only a correction writes them. A pair without keys gets a bonus on its usual score instead **M**. This also corrects the pairs that a LIME backup brings to DIME.
+智慧選字 must not take such a pair for a correction. Today it gives each used pair the strong score -0.1. Rows with keys (`@keys:word`) stay strong, because only a correction writes them. A pair without keys gets a bonus on its usual score instead. This also corrects the pairs that a LIME backup brings to DIME.
 
-DIME 2.0 does not have this correction. It takes each used pair as a strong correction, also a typed pair from a package of LIME. If the measurement shows harm, the typed pairs get a new table, because DIME 2.0 leaves a new table out and reports it **M**.
+DIME 2.0 does not have this correction. It takes each used pair as a strong correction, also a typed pair from a package of LIME. The harm is very small: 注音 has 1,046 wrong characters and not 1,037, and 二碼 and 行列 have fewer. So the typed pairs need no table of their own.
 
 **7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: no new phrases, and no forced learning. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
 
-**8. Condition.** A point with **M** becomes a rule only if it is not worse than today for 注音, 倉頡 and 行列, in 連打 and in normal typing. One case is a test: the user takes the first character many times and one time the second one by accident. After one correction, the first character is first again.
+**8. Condition.** A proposal becomes a rule only if it is not worse than today for 注音, 倉頡 and 行列, in 連打 and in normal typing. One case is a test: the user takes the first character many times and one time the second one by accident. After one correction, the first character is first again.
 
 **9. Measurements.** The programs are the real searches of lime-core with the model of DIME 2.0 and development texts. A simulated user picks each phrase in 連打 (22,487 phrases), or corrects each error in 智慧選字 (36,061 characters).
 

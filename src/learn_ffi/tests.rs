@@ -25,6 +25,9 @@ impl Held {
     fn phrase(&self, text: &str) -> i32 {
         unsafe { lime_learn_phrase(self.0, Utf8::view(text)) }.code
     }
+    fn place(&self, table: &str, code: &str, text: &str) -> i32 {
+        unsafe { lime_learn_place(self.0, Utf8::view(table), Utf8::view(code), Utf8::view(text)) }.code
+    }
     fn apply(&self, learning: &str, waiting: bool) -> FileResult {
         unsafe { lime_learn_apply(Utf8::view(learning), self.0, waiting.into()) }
     }
@@ -246,7 +249,23 @@ fn a_batch_needs_no_session() {
     assert_eq!(old.apply(&database, false).code, Code::Outdated as i32);
     let (_, new) = batch(&database, 0);
     assert_eq!((new.phrase("妳號"), new.apply(&database, true), learned(&database)), (0, OK, vec!["妳號|1".into()]));
+    // The order of the characters, with the switches
+    for options in [NO_ORDER, 0] {
+        let (_, new) = batch(&database, options);
+        assert_eq!((new.place("cj", "ab", "明"), new.apply(&database, true)), (0, OK));
+    }
+    let order = "SELECT context,word,userscore FROM ngram WHERE context LIKE '@#%'";
+    assert_eq!(rows(&open(&database), order), ["@#cj/ab|明|1"]);
+    let app = folder.path("app.db");
+    std::fs::copy(files().1, &app).unwrap();
+    transfer(&database, &app);
+    assert_eq!(rows(&open(&app), order), ["@#cj/ab|明|1"]);
     // Wrong inputs
+    let (_, new) = batch(&database, 0);
+    for [table, code, text] in [["", "a", "明"], ["C j", "a", "明"], ["cj", "", "明"], ["cj", "a", ""], ["cj", "a\n", "明"]] {
+        assert_eq!(new.place(table, code, text), Code::Argument as i32, "{table} {code} {text}");
+    }
+    assert_eq!(batch(&database, 8).0.code, Code::Argument as i32);
     let missing = folder.path("missing.db");
     let (result, held) = batch(&missing, 0);
     assert_eq!((result.code, held.0.is_null()), (Code::NoDatabase as i32, true));
@@ -406,7 +425,7 @@ fn area_learning() {
         }
         let known_only = case.setting("learn_phrase") == Some(false);
         let mut uses: Vec<Use> = typing.take_ended().0.iter()
-            .map(|one| Use { word: one.text(), generation: 0, known: one.known || !known_only, ..Use::default() })
+            .map(|one| Use { word: one.text(), generation: 0, known: one.known, ..Use::default() })
             .filter(|one| learn::learnable(&one.word)).collect();
         // LIME saves the related pair, and it gives the phrase if the score is more than 20.
         for (first, second, score) in case.related() {
@@ -416,10 +435,10 @@ fn area_learning() {
         }
         // Without this call, the pair is not learned.
         let single: Vec<String> = separate.iter().map(|one| String::from_utf16(&one.word).unwrap()).collect();
-        learn::apply(&path, &uses, false).unwrap();
+        learn::apply(&path, &uses, false, Switches { phrases: !known_only, ..Switches::ON }).unwrap();
         let before: Vec<String> = rows(&open(&path), "SELECT word FROM ngram");
         assert!(single.iter().all(|word| !before.contains(word)), "{id}: {before:?}");
-        learn::apply(&path, &separate, false).unwrap();
+        learn::apply(&path, &separate, false, Switches::ON).unwrap();
         let mut expected: Vec<String> = case.saved().into_iter().filter(|word| word.chars().count() > 1).collect();
         expected.sort();
         expected.dedup();

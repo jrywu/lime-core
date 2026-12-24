@@ -79,6 +79,12 @@ pub fn is_removed(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<
     Ok(find(db, first, second)?.is_some_and(|last| last.0))
 }
 
+/// The user added this pair.
+#[cfg(feature = "backup")]
+pub fn is_added(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bool> {
+    Ok(find(db, first, second)?.is_some_and(|last| !last.0))
+}
+
 /// Write a decision that the user makes now. `always` false: only change a deleted pair. Return true after a change. The caller
 /// owns the transaction.
 ///

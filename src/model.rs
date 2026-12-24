@@ -7,7 +7,7 @@ pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
 use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
-use crate::{cj, phrases};
+use crate::{cj, phrases, uses};
 use crate::sqlite::{Connection, Result};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -456,12 +456,7 @@ impl Model {
                     )?
                     .finish()?;
                 }
-                db.query(
-                    c"INSERT INTO ngram(context,word,userscore) VALUES(?,?,1)
-                    ON CONFLICT(context,word) DO UPDATE SET userscore=min(userscore+1,1000000)",
-                    &[context, word],
-                )?
-                .finish()?;
+                uses::add(db, context, word, 1)?;
             }
             Ok(())
         })

@@ -160,12 +160,6 @@ fn known(e: Entry) -> f64 {
 
 #[cfg(test)]
 thread_local! {
-    /// A used pair without keys gets a bonus on its usual score. Only the simulated users set it.
-    pub(crate) static WEAK_PAIRS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-#[cfg(test)]
-thread_local! {
     /// A lower limit for the base score of a learned phrase. Only the measurement `learned` sets it.
     pub(crate) static PHRASE_LIMIT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
@@ -295,7 +289,11 @@ impl Layer {
                     return;
                 }
                 let value = node.score
-                    + if pair.uses != 0 {
+                    + if pair.uses != 0 && next[0] != b'@' as u16 {
+                        // The user only typed the two words one after the other. That is no correction, so the pair gets a
+                        // bonus on its usual score.
+                        score(pair).min(-0.1)
+                    } else if pair.uses != 0 {
                         // `@keys:` and one character
                         let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| next[0] == b'@' as u16);
                         let character = keys.is_some_and(|i| single(&next[i + 1..])) && (phonetic || next[1..].starts_with(&TWO_KEY));
@@ -303,8 +301,6 @@ impl Layer {
                     } else {
                         score(pair)
                     };
-                #[cfg(test)]
-                let value = if WEAK_PAIRS.get() && pair.uses != 0 && !next.starts_with(&[b'@' as u16]) { node.score + score(pair).min(-0.1) } else { value };
                 if pair.uses != 0 {
                     if next.starts_with(&[b'@' as u16]) {
                         // Only the two-key mode has these keys. The other modes compare the uses.

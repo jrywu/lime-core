@@ -511,7 +511,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let path = f.path("lime.db");
     let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     learn::transfer(&path, &copy).unwrap();
-    learn::apply(&path, &[use_one(), use_one()], true).unwrap();
+    learn::apply(&path, &[use_one(), use_one()], true, crate::uses::Switches::ON).unwrap();
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
@@ -1531,7 +1531,7 @@ fn write_a_package_that_dime_can_read() {
     fs::write(f.path("prefs.json"), b"{}").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
-    crate::learn::apply(&f.path("lime.db"), &[one], true).unwrap();
+    crate::learn::apply(&f.path("lime.db"), &[one], true, crate::uses::Switches::ON).unwrap();
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
         lime_package_write(p("lime.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)

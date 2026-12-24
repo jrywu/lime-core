@@ -160,6 +160,11 @@ fn correct(case: &Case, model: &mut Model, first: &[Cell], right: bool, single: 
     work
 }
 
+/// The rows with a use, for the output
+fn used(model: &Model) -> Vec<String> {
+    crate::fixture::rows(&model.db, "SELECT context||'>'||word||'='||userscore FROM ngram WHERE userscore>0 ORDER BY 1").into_iter().map(|row| row.replace(' ', "_")).collect()
+}
+
 fn write(model: &mut Model, words: &[Word], pairs: &[(Word, Word)]) {
     let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
     if !rows.is_empty() {
@@ -192,7 +197,7 @@ impl Repeats {
 /// `lose`: a phrase that was wrong because the user corrected a part of it loses one count. `pairs`: two words of the sent text that the model does not have as a pair count at each sending.
 /// `accident`: in each line, the user replaces one correct unit by accident, sends the line, types it again, corrects it, and
 /// sends it. `errors` counts the lines that the accident changed, and `retyped` the lines that are not as before after that.
-/// `weak`: a used pair without keys gets only a bonus on its usual score. The script
+/// The script
 /// `scripts/simulate_user_corrections.py` of DIME makes the files.
 #[test]
 #[ignore = "needs a model and the files of the simulation"]
@@ -204,7 +209,6 @@ fn a_user_corrects_the_text() {
     let number = |name: &str| kind.split(' ').find_map(|w| w.strip_prefix(name)).map_or(0, |n| n.parse::<usize>().unwrap());
     let (learn, single, slip) = (!has("off"), has("single"), number("slip="));
     let (confirm, lose) = (has("confirm"), has("lose"));
-    WEAK_PAIRS.set(has("weak"));
     let table = std::fs::read_to_string(table).unwrap();
     let table = read_table(&table, method == "two-key");
     let mut model = Model::open(file, "", false, false).unwrap();
@@ -258,11 +262,16 @@ fn a_user_corrects_the_text() {
             case.convert(&mut model, &mut cells);
             if !case.wrong(&cells).is_empty() {
                 errors += 1;
+                let show = |cells: &[Cell]| String::from_utf16(&case.text(cells).into_iter().flatten().copied().collect::<Word>()).unwrap();
+                let (accident, learned) = (show(&cells), used(&model));
                 let mut cells = correct(&case, &mut model, &cells, true, false, true, false).cells;
                 send(&mut model, &mut cells);
                 let mut cells = blank.clone();
                 case.convert(&mut model, &mut cells);
-                retyped += usize::from(!case.wrong(&cells).is_empty());
+                if !case.wrong(&cells).is_empty() {
+                    retyped += 1;
+                    lines += &format!("{}\t{accident}\t{}\t{}\t{}\n", show(&start), show(&cells), learned.join(" "), used(&model).join(" "));
+                }
             }
             model.db.execute(c"DELETE FROM ngram WHERE basescore IS NULL AND userscore>0", &[]).unwrap();
             model.db.execute(c"UPDATE ngram SET userscore=0 WHERE userscore>0", &[]).unwrap();

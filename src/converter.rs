@@ -1,8 +1,8 @@
 ﻿//! The converter for old LIME learning: scores of phrase rows and `related` pairs become learned rows
 //! of `ngram`. It never changes the LIME rows.
 //!
-//! The score of a single character belongs to its code in one table. Its row has the context `@#table/code` with the full name
-//! of the table, for example `@#cj/ab`. The raw score is the count, so the order of a list stays the same. DIME 2.0 keeps such
+//! The score of a row also gives its place in the list of its code. This number gets a row with the context `@#table/code` and the
+//! full name of the table, for example `@#cj/ab`. It is the old score, so the order of a list stays the same. DIME 2.0 keeps such
 //! rows and no search there reads them. DIME itself uses one letter (`@#c/ab`) for the corrections of 智慧選字.
 //!
 //! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
@@ -13,6 +13,7 @@ use crate::common::{self, TABLES};
 use crate::merge;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
+use crate::uses;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
@@ -28,9 +29,6 @@ pub const LIMIT: i32 = 1_000_000;
 const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
 /// The start `!#e/` of a phrase that the user replaced in the two-key mode. A table can have other text after `!`.
 const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
-/// The start of the context for the order of the characters. The name of the table and the code follow. A pair never has such a
-/// context, because its first word would start with a reserved sign.
-const ORDER: &str = "@#";
 /// The only supplied phrases with a score in the packages of LIME: code, word, and score. They are in
 /// `scj.limedb`, which a user can import into each table.
 const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000", 500)];
@@ -104,15 +102,13 @@ impl Learning {
         if score <= 0 {
             return;
         }
+        // The place in the list of this code. Each list keeps its own numbers, so no order changes.
+        if characters(word).is_some_and(|count| count > 0) && characters(code).is_some_and(|count| count > 0) {
+            self.raise(&uses::order(table, code), word, score);
+        }
         match characters(word) {
             None | Some(0) => {}
-            Some(1) => {
-                self.skipped.characters += 1;
-                if !matches!(characters(code), None | Some(0)) {
-                    let context: Vec<_> = format!("{ORDER}{table}/").encode_utf16().chain(code.iter().copied()).collect();
-                    self.raise(&context, word, score);
-                }
-            }
+            Some(1) => self.skipped.characters += 1,
             Some(2..=4) if reserved(word) => self.skipped.signs += 1,
             Some(2..=4) => self.raise(&[], word, score),
             Some(_) => self.skipped.long += 1,
@@ -237,9 +233,8 @@ impl Learning {
 
     pub fn counts(&self) -> Counts {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
-        let order: Vec<_> = ORDER.encode_utf16().collect();
-        let characters = self.rows.keys().filter(|(context, _)| context.starts_with(&order)).count();
-        Counts { phrases, pairs: self.rows.len() - phrases - characters, own: self.own.len(), ..self.skipped }
+        let places = self.rows.keys().filter(|(context, _)| uses::is_order(context)).count();
+        Counts { phrases, pairs: self.rows.len() - phrases - places, own: self.own.len(), ..self.skipped }
     }
 }
 

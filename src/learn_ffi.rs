@@ -7,40 +7,53 @@ use crate::ld_ffi::{Ld, lock, run, session};
 use crate::learn::{self, Use};
 use crate::lime_files::{FileResult, Utf8};
 use crate::sqlite::Connection;
+use crate::uses::{self, Switches};
 use std::path::PathBuf;
 
-/// The phrases of some inputs. It needs no session.
+/// The switches of the user in `options`
+const KNOWN_ONLY: i32 = 1;
+const NO_PAIRS: i32 = 2;
+const NO_ORDER: i32 = 4;
+
+fn switches(options: i32) -> Result<Switches> {
+    if options & !(KNOWN_ONLY | NO_PAIRS | NO_ORDER) != 0 {
+        return fail(Code::Argument, "options");
+    }
+    let on = |bit| options & bit == 0;
+    Ok(Switches { order: on(NO_ORDER), phrases: on(KNOWN_ONLY), pairs: on(NO_PAIRS) })
+}
+
+/// The uses of some inputs. It needs no session.
 pub struct Batch {
     uses: Vec<Use>,
-    /// Drop a text that no source knows.
-    known_only: bool,
+    switches: Switches,
     generation: i32,
     /// The uses are in the file.
     done: bool,
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_ld_finish(ld: *const Ld, known_only: i32, output: *mut *mut Batch, dropped: *mut usize) -> FileResult {
+unsafe extern "C" fn lime_ld_finish(ld: *const Ld, options: i32, output: *mut *mut Batch, dropped: *mut usize) -> FileResult {
     run(|| {
         if output.is_null() {
             return fail(Code::Argument, "batch");
         }
         unsafe { output.write(std::ptr::null_mut()) };
-        let ld = unsafe { session(ld) }?;
+        let (ld, switches) = (unsafe { session(ld) }?, switches(options)?);
         let (ended, lost, generation) = {
             let mut typing = lock(&ld.typing);
             let (ended, lost) = typing.take_ended();
             (ended, lost, typing.generation())
         };
-        let known_only = known_only != 0;
-        let uses = ended.iter().filter(|one| one.teaches()).map(|one| Use {
+        let uses = ended.into_iter().filter(|one| one.teaches()).map(|one| Use {
             word: one.text(),
+            rejected: one.rejected.clone(),
             generation: one.generation,
-            known: one.known || !known_only,
+            known: one.known,
             ..Use::default()
         });
         let uses = uses.filter(|one| learn::learnable(&one.word)).collect();
-        let batch = Batch { uses, known_only, generation, done: false };
+        let batch = Batch { uses, switches, generation, done: false };
         unsafe { output.write(Box::into_raw(Box::new(batch))) };
         if !dropped.is_null() {
             unsafe { dropped.write(lost) };
@@ -50,14 +63,15 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, known_only: i32, output: *mut
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_batch(database: Utf8, known_only: i32, output: *mut *mut Batch) -> FileResult {
+unsafe extern "C" fn lime_learn_batch(database: Utf8, options: i32, output: *mut *mut Batch) -> FileResult {
     run(|| {
         if output.is_null() {
             return fail(Code::Argument, "batch");
         }
         unsafe { output.write(std::ptr::null_mut()) };
+        let switches = switches(options)?;
         let generation = crate::common::generation(&mut Connection::open(text(&file(database)?)?, true)?)?;
-        let batch = Batch { uses: Vec::new(), known_only: known_only != 0, generation, done: false };
+        let batch = Batch { uses: Vec::new(), switches, generation, done: false };
         unsafe { output.write(Box::into_raw(Box::new(batch))) };
         Ok(())
     })
@@ -75,7 +89,7 @@ unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8) -> FileR
         if batch.done || !learn::learnable(&word) {
             return fail(Code::Argument, "phrase");
         }
-        batch.uses.push(Use { word, generation: batch.generation, known: !batch.known_only, ..Use::default() });
+        batch.uses.push(Use { word, generation: batch.generation, ..Use::default() });
         Ok(())
     })
 }
@@ -88,7 +102,23 @@ unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf
         if batch.done {
             return fail(Code::Argument, "batch");
         }
-        batch.uses.push(Use { context, word, generation: batch.generation, known: true });
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true, rejected: None });
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8, word: Utf8) -> FileResult {
+    run(|| {
+        let batch = unsafe { open_batch(batch) }?;
+        let (table, code, word) = (table.text("table")?, code.text("code")?, word.text("word")?);
+        let name = !table.is_empty() && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_');
+        let wrong = |text: &str| text.is_empty() || text.contains(char::is_control);
+        if batch.done || !name || wrong(&code) || wrong(&word) {
+            return fail(Code::Argument, "place");
+        }
+        let context = uses::order(&table, &code.encode_utf16().collect::<Vec<_>>());
+        batch.uses.push(Use { context, word: word.encode_utf16().collect(), generation: batch.generation, known: true, rejected: None });
         Ok(())
     })
 }
@@ -114,7 +144,7 @@ unsafe extern "C" fn lime_learn_apply(database: Utf8, batch: *mut Batch, waiting
         if batch.done {
             return Ok(());
         }
-        let present = learn::apply(text(&path)?, &batch.uses, waiting != 0)?;
+        let present = learn::apply(text(&path)?, &batch.uses, waiting != 0, batch.switches)?;
         batch.done = true;
         if present { Ok(()) } else { fail(Code::Outdated, "generation") }
     })

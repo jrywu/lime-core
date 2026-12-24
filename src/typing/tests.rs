@@ -176,3 +176,34 @@ fn the_first_result_teaches_only_an_unknown_phrase() {
     let ended = typing.take_ended().0;
     assert!(ended[0].known && ended[0].teaches());
 }
+
+/// The first result for the same keys lost against the text of the user.
+#[test]
+fn the_rejected_phrase_has_the_same_keys() {
+    let list = || vec![found("田", 3), found("天器", 6), found("天氣", 6)];
+    let rejected = |work: &dyn Fn(&mut Typing)| {
+        let mut typing = Typing::new(true, 0);
+        typing.key("wu0fu4").unwrap();
+        typing.show(typing.revision(), 7, 0, list()).unwrap();
+        work(&mut typing);
+        typing.take_ended().0.iter().map(|one| one.rejected.as_ref().map(|text| String::from_utf16_lossy(text))).collect::<Vec<_>>()
+    };
+    let choose = |typing: &mut Typing, index: usize| {
+        let edit = typing.pick(typing.revision(), 7, index).unwrap();
+        typing.confirm(edit.action, true).unwrap();
+    };
+    assert_eq!(rejected(&|typing| choose(typing, 1)), [None]);
+    assert_eq!(rejected(&|typing| choose(typing, 2)), [Some("天器".to_string())]);
+    // The user makes the phrase from its characters.
+    assert_eq!(rejected(&|typing| {
+        choose(typing, 0);
+        pick(typing, "氣", 3);
+    }), [Some("天器".to_string())]);
+    // More keys came after the first pick, so the phrase has other keys.
+    assert_eq!(rejected(&|typing| {
+        choose(typing, 0);
+        typing.key("cp3").unwrap();
+        pick(typing, "氣", 3);
+        pick(typing, "很", 3);
+    }), [None]);
+}

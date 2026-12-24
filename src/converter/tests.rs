@@ -369,11 +369,11 @@ fn the_order_of_each_list_stays() {
                 let score = [0, 1, 1 + next(5), 1 + next(400), 900_000 + next(90_000)][next(5) as usize];
                 values.push(format!("('{}','{word}',{score},{})", code.replace('\'', "\'\'"), next(3) * 100));
             }
-            // Phrases of the same code. Only one table has them, so the count is the score of this table.
-            for i in 0..6 {
-                let word = format!("{table}{i}");
-                let word: String = word.chars().map(|c| char::from_u32(0x5000 + u32::from(c)).unwrap()).take(2).chain([char::from_u32(0x6000 + i).unwrap()]).collect();
-                values.push(format!("('{}','{word}{}',{},0)", code.replace('\'', "\'\'"), char::from_u32(0x7000 + next(9000)).unwrap(), next(300)));
+            // Each table has the same phrases with other scores, also 0. So the largest score of a phrase does not give its place.
+            for i in 0..30 {
+                let word: String = [0x5000 + i, 0x6000 + i, 0x7000 + i].into_iter().take(2 + i as usize % 2).map(|c| char::from_u32(c).unwrap()).collect();
+                let score = [0, 0, 1 + next(5), next(300), 900_000 + next(90_000)][next(5) as usize];
+                values.push(format!("('{}','{word}',{score},{})", code.replace('\'', "\'\'"), next(3) * 100));
             }
         }
         run(&lime, &format!("INSERT INTO [{table}](code,word,score,basescore) VALUES{}", values.join(","))).unwrap();
@@ -384,7 +384,7 @@ fn the_order_of_each_list_stays() {
     let before = tables.map(|table| list(&lime, table, "coalesce(score,0)"));
     convert(&mut lime).unwrap().unwrap();
     for (table, before) in tables.iter().zip(before) {
-        let count = format!("coalesce((SELECT userscore FROM ngram WHERE context=CASE WHEN length(t.word)=1 THEN '@#{table}/'||t.code ELSE '' END AND word=t.word),0)");
+        let count = format!("coalesce((SELECT userscore FROM ngram WHERE context='@#{table}/'||t.code AND word=t.word),0)");
         assert!(before.len() > 200);
         assert_eq!(list(&lime, table, &count), before, "{table}");
     }
