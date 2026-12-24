@@ -228,9 +228,23 @@ pub struct HostRow {
     pub used: bool,
 }
 
-/// Read all rows for these codes. The rows of one code are in the order of the host.
+/// The source of the table rows
 pub trait Host {
+    /// Read all rows for these codes. The rows of one code are in the order of the host.
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>>;
+
+    /// Look for a change of the table before a search. The host told these two values: a number that is another one after
+    /// each change, and the longest code of one character. The result has the values that apply.
+    fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
+        Ok((told, longest))
+    }
+
+    /// The rows with a longer code that starts with these keys, in the order of the table. Each word is there one time.
+    /// The callback cannot search for the start of a code, so it has no such rows.
+    #[allow(dead_code)] // The list of the unfinished codes will use it.
+    fn longer(&mut self, _keys: &[u16], _limit: usize) -> Result<Vec<HostRow>> {
+        Ok(Vec::new())
+    }
 }
 
 /// The rows that the host gave. They stay until the table changes.
@@ -351,6 +365,7 @@ impl Session {
     pub fn search(&mut self, host: &mut impl Host, table: i32, longest: usize, stop: Stop, keys: &str) -> Result<Vec<Found>> {
         stop.check()?;
         self.files.stop = stop;
+        let (table, longest) = host.refresh(table, longest)?;
         if table != self.table {
             self.cache = Cache { longest, ..Cache::default() };
             self.table = table;
@@ -461,5 +476,6 @@ impl Session {
     }
 }
 
+pub mod table;
 #[cfg(test)]
 mod tests;
