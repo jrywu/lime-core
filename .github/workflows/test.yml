@@ -172,6 +172,8 @@ jobs:
     env:
       TARGET: x86_64-linux-android
       IMAGE: system-images;android-25;google_apis;x86_64
+      # Without this value, avdmanager and the emulator can use different folders.
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,6 +190,7 @@ jobs:
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$tools/sdkmanager" --licenses > "$RUNNER_TEMP/licenses.log"
           "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > "$RUNNER_TEMP/sdk.log"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd --name test --package "$IMAGE"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -203,7 +206,7 @@ jobs:
       # The user `root` can make a hard link. An app of Android cannot, see `rename_new` in src/model.rs.
       - name: Run the tests
         run: |
-          timeout 600 adb wait-for-device
+          timeout 300 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
           timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
           adb root
           timeout 60 adb wait-for-device
