@@ -232,6 +232,9 @@ fn special_texts() {
     let sources = sources();
     let Some(mut lime) = Lime::of_sources("FTS4", &sources) else { return };
     let (host, names) = (Host::new(), Names::new(&sources));
+    // Some builds of SQLite have only the simple query syntax of FTS4. There, OR comes before the AND between the parts of
+    // a word with `_`, so the results for several words are different.
+    let simple = crate::common::count(&lime.db, "SELECT NOT sqlite_compileoption_used('ENABLE_FTS3_PARENTHESIS')") == Ok(1);
     let mut found = 0;
     for text in [
         "AND", "OR", "NOT", "NEAR", "cat AND dog", "and or", "not cat", "cat_face", "CAT_FACE", "face_cat", "ca_face", "cat_", "_cat", "cat_face red",
@@ -240,6 +243,7 @@ fn special_texts() {
     ]
     .into_iter()
     .chain(usual_names().map(|(name, _)| name))
+    .filter(|text| !simple || !(text.contains('_') && text.contains(' ')))
     {
         for mode in [CANDIDATE, PANEL] {
             found += usize::from(check(&host, &mut lime, mode, text, 1_000, &names, &[]));
