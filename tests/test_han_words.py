@@ -20,7 +20,7 @@ import build_han_words as script
 
 EXAMPLES = ROOT / 'txt/han_words_examples.txt'
 # The complete list and the necessary rows of each direction
-COUNTS = [(88998, 1944), (91105, 25772)]
+COUNTS = [(89003, 1950), (96094, 28713)]
 
 
 def rows_of(data):
@@ -160,7 +160,7 @@ class HanWords(unittest.TestCase):
                     old, _, new = entry.partition('>')
                     self.assertEqual(self.converters[part].convert(old), new or old)
                     counts[part] += 1
-        self.assertEqual(counts, [142, 404])
+        self.assertEqual(counts, [149, 549])
 
     def test_a_wrong_input_is_refused(self):
         head = '[簡 to 繁: words]\n'
