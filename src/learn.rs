@@ -4,6 +4,9 @@
 //! On iOS, the keyboard and the app have one learning file each. The keyboard saves each change two times in one
 //! transaction: in `ngram`, and as an entry in `learn_waiting`. `transfer` brings the entries to the app one time each.
 //! `take` merges a copy of the file of the app into the file of the keyboard. The new tables are only in these two files.
+//!
+//! Both files have the time of the last decision about each phrase in `phrase_time`. A waiting addition or removal has no
+//! time of its own. Its time is in this table of the keyboard. If more entries wait for one phrase, only the last one counts.
 use crate::common::{self, attach, count, exists, run, uri};
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
@@ -111,6 +114,10 @@ struct Entry {
     uses: i32,
     revision: i32,
     generation: i32,
+    /// The time of the last decision about this phrase in the keyboard. 0: unknown, or a use.
+    time: i32,
+    /// No later addition or removal of this phrase waits, so the time belongs to this entry.
+    last: bool,
 }
 
 /// A row of `ngram` without its base score
@@ -120,6 +127,8 @@ struct Row {
     uses: i32,
     /// 0 is no mark and no import order.
     order: i32,
+    /// The time of the mark. 0: unknown, or no mark.
+    time: i32,
 }
 
 fn wide(text: impl ToString) -> Vec<u16> {
@@ -231,16 +240,37 @@ fn mark(db: &mut Connection, context: &[u16], word: &[u16], order: i32) -> Resul
     .finish()
 }
 
-/// The change of the user in the file: an added phrase is not blocked, and a removed phrase has no other mark. The file of the
-/// keyboard on iOS keeps no time, because it is in no backup.
-fn set_mark(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16], keep_time: bool) -> Result<()> {
+/// The change of the user in the file: an added phrase is not blocked, and a removed phrase has no other mark. The caller
+/// writes the time.
+fn set_mark(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16]) -> Result<()> {
     if kind == Kind::Add {
         phrases::mark(db, context, word)?;
     } else {
         clear_marks(db, word, 0)?;
         mark(db, context, word, BLOCKED)?;
     }
-    if keep_time { phrases::keep_time(db, word) } else { Ok(()) }
+    Ok(())
+}
+
+/// The present decision about this phrase: Some(true) is a removal, and Some(false) is an addition.
+fn decision(db: &mut Connection, word: &[u16]) -> Result<Option<bool>> {
+    let mut stmt = db.query(
+        c"SELECT count(*),max(customorder=-2) FROM main.ngram WHERE customorder IS NOT NULL AND substr(context,1,1)='@' AND word=?",
+        &[word],
+    )?;
+    stmt.next()?;
+    Ok((stmt.int(0) != 0).then(|| stmt.int(1) != 0))
+}
+
+/// The file has the other decision about this phrase, and it is newer than the one with this time. A merge of a backup
+/// changes no revision, so only the times show it.
+fn has_newer(db: &mut Connection, word: &[u16], block: bool, time: i32) -> Result<bool> {
+    Ok(time > 0 && phrases::time(db, "main", word)? > time && decision(db, word)?.is_some_and(|there| there != block))
+}
+
+/// Keep the larger time.
+fn raise_time(db: &mut Connection, word: &[u16], time: i32) -> Result<()> {
+    if time > phrases::time(db, "main", word)? { phrases::set_time(db, word, time) } else { Ok(()) }
 }
 
 /// Keep a change for the file of the app. The number and the entry are in one transaction, so two processes never use
@@ -354,7 +384,8 @@ impl Change<'_> {
             common::current(db, self.generation)?;
             before = phrases::state(db, self.context, self.word)?;
             let kind = if self.block { Kind::Remove } else { Kind::Add };
-            set_mark(db, kind, self.context, self.word, self.side != Side::Keyboard)?;
+            set_mark(db, kind, self.context, self.word)?;
+            phrases::keep_time(db, self.word)?;
             let used = self.count_use && before != State::Added;
             if used {
                 add_uses(db, &[], self.word, 1)?;
@@ -404,7 +435,18 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
             uses: stmt.int(5),
             revision: stmt.int(6),
             generation: stmt.int(7),
+            time: 0,
+            last: false,
         });
+    }
+    drop(stmt);
+    for entry in result.iter_mut().filter(|entry| entry.kind != Some(Kind::Use)) {
+        entry.time = phrases::time(db, "main", &entry.word)?;
+        entry.last = !db.query(
+            c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind<>1 AND number>CAST(? AS INTEGER)",
+            &[&entry.word, &wide(entry.number)],
+        )?
+        .next()?;
     }
     Ok(result)
 }
@@ -420,15 +462,18 @@ fn rows(db: &mut Connection, schema: &str, after: &[Vec<u16>; 2]) -> Result<Vec<
     let mut stmt = db.query(sql, &[&after[0], &after[1], &wide(limits().0)])?;
     let mut result = Vec::new();
     while stmt.next()? {
-        result.push(Row { context: stmt.text(0)?, word: stmt.text(1)?, uses: stmt.int(2), order: stmt.int(3) });
+        result.push(Row { context: stmt.text(0)?, word: stmt.text(1)?, uses: stmt.int(2), order: stmt.int(3), time: 0 });
+    }
+    drop(stmt);
+    for row in result.iter_mut().filter(|row| is_mark(row)) {
+        row.time = phrases::time(db, schema, &row.word)?;
     }
     Ok(result)
 }
 
-/// The app has a mark for this word, or the user changed it in the app.
-fn has_mark(db: &mut Connection, word: &[u16]) -> Result<bool> {
-    let changed = db.query(c"SELECT 1 FROM main.learn_changed WHERE word=?", &[word])?.next()?;
-    Ok(changed || db.query(c"SELECT 1 FROM main.ngram WHERE customorder IS NOT NULL AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
+/// The user changed this word in the app.
+fn has_change(db: &mut Connection, word: &[u16]) -> Result<bool> {
+    db.query(c"SELECT 1 FROM main.learn_changed WHERE word=?", &[word])?.next()
 }
 
 fn is_mark(row: &Row) -> bool {
@@ -646,8 +691,18 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
                 continue;
             }
             raise(db, row, row.uses)?;
-            if is_mark(row) && !has_mark(db, &row.word)? {
+            if !is_mark(row) {
+                continue;
+            }
+            // A change of the user in the new file stays. But the file can also have an older decision from a backup.
+            let there = decision(db, &row.word)?;
+            let older = there.is_some_and(|there| there != (row.order == BLOCKED)) && row.time > phrases::time(db, "main", &row.word)?;
+            if !has_change(db, &row.word)? && (there.is_none() || older) {
+                clear_marks(db, &row.word, 0)?;
                 mark(db, &row.context, &row.word, row.order)?;
+                phrases::set_time(db, &row.word, row.time)?;
+            } else if there == Some(row.order == BLOCKED) {
+                raise_time(db, &row.word, row.time)?;
             }
         }
         // A complete list needs no place.
@@ -690,15 +745,20 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
                     c"SELECT 1 FROM main.learn_changed WHERE word=? AND revision>CAST(? AS INTEGER)",
                     &[&entry.word, &wide(entry.revision)],
                 )?;
-                // A later change of the user in the app is newer.
+                // A later change of the user in the app is newer. A backup can have a newer one too.
                 let newer = stmt.next()?;
                 drop(stmt);
+                let newer = newer || has_newer(db, &entry.word, kind == Kind::Remove, entry.time)?;
                 if !newer {
                     decided.push(&entry.word[..]);
                     if new {
-                        set_mark(db, kind, &entry.context, &entry.word, true)?;
+                        set_mark(db, kind, &entry.context, &entry.word)?;
+                        raise_time(db, &entry.word, entry.time)?;
                         changed = true;
                     }
+                } else if entry.last && decision(db, &entry.word)? == Some(kind == Kind::Remove) {
+                    // The user made the same decision on both sides.
+                    raise_time(db, &entry.word, entry.time)?;
                 }
             }
             _ => {}
@@ -884,9 +944,16 @@ fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<(
         )?;
         let same = stmt.next()?;
         drop(stmt);
-        if !same && !waits(db, &row.word, revision)? && !decided(db, &row.word, revision)? {
+        if same && !reset {
+            raise_time(db, &row.word, row.time)?;
+        } else if !waits(db, &row.word, revision)? && !decided(db, &row.word, revision)? {
+            // `transfer` did not see this new file of the app yet. It compares the times later.
+            if revision < 0 && phrases::time(db, "main", &row.word)? > row.time {
+                return Ok(());
+            }
             clear_marks(db, &row.word, if row.order == BLOCKED { 0 } else { BLOCKED })?;
             mark(db, &row.context, &row.word, row.order)?;
+            phrases::set_time(db, &row.word, row.time)?;
         }
     } else if row.order > 0 {
         // The order of an imported phrase. An own number of the keyboard stays.
@@ -920,7 +987,9 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
         c"DELETE FROM main.ngram WHERE context=? AND word=? AND userscore=0 AND customorder IS NULL AND basescore IS NULL",
         &[&row.context, &row.word],
     )?
-    .finish()
+    .finish()?;
+    // The text of a phrase without a mark does not stay in the table of the times.
+    if is_mark(row) && decision(db, &row.word)?.is_none() { phrases::set_time(db, &row.word, 0) } else { Ok(()) }
 }
 
 /// Remove all learning. The generation shows that older entries, batches, and copies are invalid.
@@ -949,19 +1018,11 @@ pub fn restored(copy: &str, live: &str) -> Result<()> {
     })
 }
 
-/// The seconds since 2020. A generation from the clock is larger than the one of each earlier file, also if this file is gone.
-fn clock() -> i32 {
-    #[cfg(test)]
-    if let Some(time) = tests::pretended_time() {
-        return time;
-    }
-    common::clock()
-}
-
-/// A new generation after this one, a new name, and no waiting entries. The numbers go on.
+/// A new generation after this one, a new name, and no waiting entries. The numbers go on. A generation from the clock is
+/// larger than the one of each earlier file, also if this file is gone.
 fn restart(db: &mut Connection, last: i32) -> Result<()> {
     let own = common::generation(db)?;
-    new_generation(db, own.max(last).max(clock()).saturating_add(1))?;
+    new_generation(db, own.max(last).max(common::clock()).saturating_add(1))?;
     if exists(db, "main", "learn_waiting")? {
         run(db, "DELETE FROM main.learn_waiting")?;
     }

@@ -377,6 +377,12 @@ impl World {
         }
         assert_eq!((&keyboard, &app), (&self.truth, &self.truth));
         assert_eq!(number(&self.keyboard, "SELECT count(*) FROM learn_waiting"), 0);
+        // Both files have the same time for each decision, and no text without a decision.
+        for (i, word) in DECIDED.iter().enumerate() {
+            let times = [&self.keyboard, &self.app].map(|path| time_of(path, word));
+            assert_eq!(times[0], times[1], "the time {i}");
+            assert_eq!(times[0] > 0, app.marks[i] != 0, "the time {i}: {times:?}");
+        }
     }
 }
 
