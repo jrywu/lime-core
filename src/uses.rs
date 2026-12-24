@@ -95,12 +95,13 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
     Ok(done)
 }
 
-/// The user did not want this phrase, although it was the first result for the keys. It keeps half of its uses, and one use stays.
-/// Without this rule, a large count of LIME 6 hides a new phrase for a long time. On iOS, a copy of the app brings the larger count
+/// The user did not want this phrase, although it was the first result for the keys. It keeps half of its uses, rounded down.
+/// So one correction is enough after one accidental pick, also if the model does not have the accidental phrase, and a large count
+/// of LIME 6 does not hide a new phrase for a long time. On iOS, a copy of the app brings the larger count
 /// back, because the exchange never lowers a count.
 #[cfg(feature = "backup")]
 pub fn reject(db: &mut Connection, word: &[u16]) -> Result<()> {
-    db.query(c"UPDATE main.ngram SET userscore=userscore-userscore/2 WHERE context='' AND word=? AND userscore>1", &[word])?.finish()
+    db.query(c"UPDATE main.ngram SET userscore=userscore/2 WHERE context='' AND word=? AND userscore>0", &[word])?.finish()
 }
 
 #[cfg(feature = "backup")]

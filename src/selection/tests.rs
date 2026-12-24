@@ -1040,7 +1040,7 @@ fn corrections_give_the_order_of_the_trial_version() {
     };
     // The last bit of a logarithm depends on the system. The texts and the rounded scores do not.
     if cfg!(windows) {
-        assert_eq!(hash(0), "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
+        assert_eq!(hash(0), "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078", "the hash of the texts: {}", hash(1));
     }
     assert_eq!(hash(1), "42e5e4a63435ed559b7b83cf9d234399ad9b19d7a09af29faefa6f8c8ae03203");
 }

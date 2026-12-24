@@ -138,3 +138,41 @@ fn a_user_types_phrases() {
     }
     println!("user typed={typed} first={first} five={five} built={built} again={again} accidents={accidents} back={back}");
 }
+
+/// A rare phrase of the model is first. The user picks a phrase that the model does not have, one time by accident. Then one
+/// correction is enough in each input method, also after a large old count.
+#[test]
+#[cfg(feature = "backup")]
+fn one_accident_needs_one_correction() {
+    use crate::uses::{Switches, count, reject};
+    for (phonetic, codes) in [(true, ["su3", "cl3"]), (false, ["ab", "cd"]), (false, ["1a", "2b"])] {
+        for old in [0, 1, 300] {
+            let folder = Fixture::new();
+            let path = folder.database("learning.db");
+            let mut db = Connection::open(&path, false).unwrap();
+            run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore) VALUES('','甲乙',-7,{old}),('','甲',-3,0),('','乙',-3,0),
+                ('','丙',-3.5,0),('','丁',-3.5,0)")).unwrap();
+            let toneless = |code: &str| wide(if phonetic { code.trim_end_matches('3') } else { code });
+            let row = |code: &str, words: [&str; 2]| (toneless(code), words.map(|word| (wide(code), wide(word))).to_vec());
+            let mut host = Table([row(codes[0], ["甲", "丙"]), row(codes[1], ["乙", "丁"])].into_iter().collect());
+            let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false };
+            let mut session = Session::open(&path, options, 3).unwrap();
+            let keys = String::from_utf16(&codes.map(toneless).concat()).unwrap();
+            let mut first = || {
+                let list = session.search(&mut host, 1, 3, Stop::default(), &keys).unwrap();
+                list.into_iter().find(|one| one.keys == keys.len()).map(|one| String::from_utf16(&one.text).unwrap()).unwrap()
+            };
+            assert_eq!(first(), "甲乙", "{codes:?} {old}");
+            // The user picked it in two parts.
+            count(&mut db, &[], &wide("丙丁"), false, Switches::ON).unwrap();
+            if old == 0 {
+                assert_eq!(first(), "丙丁", "{codes:?}");
+            }
+            if first() != "甲乙" {
+                count(&mut db, &[], &wide("甲乙"), true, Switches::ON).unwrap();
+                reject(&mut db, &wide("丙丁")).unwrap();
+            }
+            assert_eq!(first(), "甲乙", "{codes:?} {old}");
+        }
+    }
+}

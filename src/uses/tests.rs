@@ -45,7 +45,7 @@ fn a_rejected_phrase_keeps_half_of_its_uses() {
     let folder = Fixture::new();
     let mut db = database(&folder);
     add(&mut db, &[], &wide("天氣"), 300).unwrap();
-    for wanted in [150, 75, 38, 19, 10, 5, 3, 2, 1, 1] {
+    for wanted in [150, 75, 37, 18, 9, 4, 2, 1, 0, 0] {
         reject(&mut db, &wide("天氣")).unwrap();
         assert_eq!(rows(&db, "SELECT userscore FROM ngram WHERE word='天氣'"), [wanted.to_string()]);
     }
