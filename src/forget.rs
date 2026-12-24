@@ -27,7 +27,7 @@ pub fn is_name(table: &str) -> bool {
     !table.is_empty() && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
 }
 
-/// The markers of a file. Another text after the start of the key is from a later version.
+/// The markers of a file, the time as text. Another text after the start of the key is from a later version.
 pub fn markers(db: &Connection, schema: &str) -> Result<Markers> {
     let mut result = Markers::new();
     if !common::exists(db, schema, "lime_core")? {

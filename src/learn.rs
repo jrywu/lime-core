@@ -988,12 +988,11 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         let part = rows(db, if second { "main" } else { "app" }, &place)?;
         for row in &part {
-            // The copy can be from before a deletion of the places of a table.
-            if second {
-                drop_old(db, row)?;
-            } else if !forget::is_old(&row.context, &theirs, &own) {
-                merge(db, row, reset, revision)?;
+            // The copy is from before a deletion of the places of this table, so it says nothing about them.
+            if forget::is_old(&row.context, &theirs, &own) {
+                continue;
             }
+            if second { drop_old(db, row)? } else { merge(db, row, reset, revision)? }
         }
         let full = part.len() == limits().0;
         let last = part.into_iter().last().map(|row| [row.context, row.word]).unwrap_or(place);

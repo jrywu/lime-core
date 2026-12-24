@@ -473,6 +473,8 @@ fn a_package_brings_deleted_places_back() {
     f.write_package("dime.db", "DIME");
     assert_eq!(f.merge(&mut Seen::default()), OK);
     assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/zz' AND word='回來'"), 6);
+    // The package also has scores in the table.
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/a'"), 9);
 }
 
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.

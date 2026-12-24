@@ -130,7 +130,9 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  *   table itself. If it still has old scores, lime_learning_update counts only a larger score from now on.
  * - Later uses count from zero. Write or free the older batches first, because a batch does not know the deletion.
  * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take, and its
- *   uses from before that call have no effect. No copy and no waiting use brings the rows back.
+ *   uses from before that call have no effect, also if they are later than the deletion, because a waiting use has no time. No copy
+ *   and no waiting use brings the rows back. If the app gets a new or an older file without lime_learning_restored, it deletes
+ *   its rows of this table at the next lime_learn_transfer, also places that the user learned in this file.
  * - A merge of a package and a restore can bring the rows back, also from DIME 2.0. The user starts them on purpose.
  * - lime_learn_transfer gives LIME_DATABASE_BUSY if the deletion comes during its work. The next call continues.
  *

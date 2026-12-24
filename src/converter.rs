@@ -135,12 +135,19 @@ impl Learning {
     pub fn read(db: &Connection) -> Result<Self> {
         let mut result = Self::read_all(db)?;
         if let Some(base) = State::read_key(db, BASE)? {
-            let later = |key: &Key, score: &mut i32| {
+            result.rows.retain(|key, score| {
                 *score -= base.score(key).unwrap_or(0);
                 *score > 0
-            };
-            result.rows.retain(later);
-            result.places.retain(later);
+            });
+        }
+        // The key has the context, so the base of a table fits only its own places.
+        for table in TABLES {
+            if let Some(base) = State::read_key(db, &places_key(table))? {
+                result.places.retain(|key, score| {
+                    *score -= base.score(key).unwrap_or(0);
+                    *score > 0
+                });
+            }
         }
         Ok(result)
     }
@@ -427,8 +434,14 @@ pub fn forget(db: &mut Connection) -> Result<()> {
     if converted(db)? { Ok(()) } else { write_identity(db) }
 }
 
+/// The key of the scores of a table at the last deletion of its places, in the form of `State`
+fn places_key(table: &str) -> String {
+    format!("lime_forgotten_scores/{table}")
+}
+
 /// The user deleted the places of one table, see `crate::forget`. If the table still has scores, they become the base, so that only
-/// a larger score counts later. The caller owns the transaction.
+/// a larger score counts later. The phrases have another base (`BASE`), because their count is for all tables. The caller owns the
+/// transaction.
 pub fn forget_places(db: &mut Connection, table: &str) -> Result<()> {
     let mut rows = Learning::default();
     for source in [table, &format!("{table}_user")] {
@@ -437,12 +450,32 @@ pub fn forget_places(db: &mut Connection, table: &str) -> Result<()> {
     if rows.places.is_empty() {
         return Ok(());
     }
-    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
-    for (key, score) in &rows.places {
-        let value = base.0.entry(hash(key)).or_default();
+    let key = places_key(table);
+    let mut base = State::read_key(db, &key)?.unwrap_or_default();
+    for (place, score) in &rows.places {
+        let value = base.0.entry(hash(place)).or_default();
         *value = (*value).max(*score);
     }
-    base.write_key(db, BASE)
+    base.write_key(db, &key)
+}
+
+/// The user merges the package in `schema` on purpose. If it has scores for a table, they count, also after a deletion. The caller
+/// owns the transaction.
+pub fn allow_places(db: &mut Connection, schema: &str) -> Result<()> {
+    for table in TABLES {
+        if State::read_key(db, &places_key(table))?.is_none() {
+            continue;
+        }
+        // DIME keeps the table of a LIME user with the start `lime_`.
+        for source in [table, &format!("lime_{table}")] {
+            if common::columns(db, schema, source, &["score"])?.len() == 1
+                && common::count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.[{source}] WHERE typeof(score)='integer' AND score>0)"))? != 0
+            {
+                db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&places_key(table).encode_utf16().collect::<Vec<_>>()])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.
