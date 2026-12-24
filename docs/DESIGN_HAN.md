@@ -106,7 +106,7 @@ All other files are from OpenCC 1.4.2. The header of [the script](../scripts/bui
 | `TWVariants.txt`, `TWVariantsPhrases.txt` | 41, 12 | The forms of Taiwan in the results of 簡 to 繁, and names that keep another form, for example 林杰樑 |
 | `TWVariantsRevPhrases.txt` | 1,128 | 著 in 繁 to 簡, for example 著作 and 顯著. The other rows are vocabulary and have no effect here. |
 | `TWPhrases.txt` | 818 | **Not used.** It changes the vocabulary, for example U盤 to 隨身碟. The rows with the same characters add nothing. |
-| [words.txt](../src/han/words.txt) | 817 entries, 2,710 products | The rules of lime-core. Each group has its reason. |
+| [words.txt](../src/han/words.txt) | 980 entries, 5,249 products | The rules of lime-core. Each group has its reason. |
 
 The project wrote each entry of `words.txt`. The dictionary of the 教育部 (重編國語辭典修訂本), the 第一批异形词整理表 of China (2001), and the 通用规范汉字表 (2013) are the reasons for many of them. The script reads none of them, and no list was copied. The word list of DIME was only a check. No row comes from Apple.
 
@@ -119,7 +119,13 @@ The project wrote each entry of `words.txt`. The dictionary of the 教育部 (�
 | One character, only for the conversion with words | 藉 to 借, 荧 to 螢, 余 to 余 | The words of the list have the other result, so the character alone is now right in more texts |
 | Each entry on the left with each one on the right | 頭, 長, 白 … before 发表 | Two words with a common character. 外头发表 must not become 外頭髮表. A new short word often needs such a rule: 配制 is 配製, but 分配制度 is 分配制度. |
 
-**Only the necessary words are in the library.** The complete lists have 88,998 words (繁 to 簡) and 91,105 words (簡 to 繁). A word stays out if the shorter words and the single characters give the same result, and if no wrong word can start inside it. The library has 1,967 and 25,811 rows. A test checks that each word of the complete lists has its result.
+**A short word can break its neighbour.** The conversion reads from the left to the right, so a short word can take the first character of the next word. 手表 is 手錶, and 歌手表演 became 歌手錶演. The normal word 表演 has the same result as its single characters, so the library does not have it, and it cannot stop 手表. Version 0.7.0 has more rules for this:
+
+- A longer word starts at the same place as the short word, for example 手表演 and 染发生. It wins, because the longest word wins. This is the usual rule. The products make these words from the frequent beginnings of the next word: 发生, 发展, 系统, 台湾, 出口.
+- A short word that is rare in real text gets the other result: 群后 is 群後, 元后 is 元後, and 上签 is 上簽. The old meaning stays in a longer word: 上上签 is 上上籤.
+- A word on the left does not always help. In 这里面包括, the list has 这里, and the next word starts at 面. So 面包括 has its own row.
+
+**Only the necessary words are in the library.** The complete lists have 89,003 words (繁 to 簡) and 96,094 words (簡 to 繁). A word stays out if the shorter words and the single characters give the same result, and if no wrong word can start inside it. The library has 1,973 and 28,752 rows. A test checks that each word of the complete lists has its result.
 
 To change a word: edit `words.txt` with a reason, run the script, change the numbers in the tests, and run the tests. The script refuses an entry that has no effect.
 
@@ -127,14 +133,14 @@ To change a word: edit `words.txt` with a reason, run the script, change the num
 
 | | Single characters | With words |
 |---|---:|---:|
-| Read-only data | 55,608 bytes | 225,676 bytes more |
-| The library for DIME (x64, release) | 692,224 bytes | 928,768 bytes |
+| Read-only data | 55,608 bytes | 246,716 bytes more |
+| The library for DIME (x64, release) | 692,224 bytes | About 950,000 bytes |
 | 4 characters | 0.3 µs | 0.5 µs (繁 to 簡), 0.7 µs (簡 to 繁) |
 | 1,000 characters | 17 µs | 60 µs, 99 µs |
 | 1,000,000 characters | 18 ms | 64 ms, 102 ms |
 | The first call, 4 characters | Less than 15 µs | Less than 50 µs |
 
-The times are from one PC (x64, release build). **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 563 KB. LIME permits about 1 MB for them on the iPhone.
+The times are from one PC (x64, release build), with 27,778 rows of words. The list now has 30,725 rows. The size of the library with words is the measured size of that build and the new data. **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 584 KB. LIME permits about 1 MB for them on the iPhone.
 
 ### 3.5 Quality
 
@@ -156,8 +162,20 @@ The test compares real text with a known result. An error is a character that ha
 - The rules in `words.txt` were made with other parts of the first texts and with the first half of TED. A few general rules came after a look at the errors in the table, for example 范 and 余 as surnames. So these numbers can be a little too good.
 - The texts with "Test only" were not used to find rules. The first measurement showed two new errors, 找个赞助商 and 其一只是. They were corrected, and the table has the numbers after that.
 - The second group of rules, after a comparison of LIME with Apple, changed the errors in TED from 3,356 (0.067%) to 3,147. 241 characters became right, and 19 became different from the text. Most of the 19 have two forms in Taiwan, for example 箇中 and 個中, or 壽司卷 and 壽司捲. The corrected words are rare in normal text, so the effect there is small.
+- The table has the numbers from before the third group of rules (the neighbours of short words). The next table has the effect of that group.
 - A text that already has the wanted form (1,575,249 characters): in 繁, 1,730 characters changed with the single characters and 353 with words. In 簡, 206 and 21. Seven of the 21 are 份 in words such as 成份. China writes 分 there.
 - The texts are not in the repository. Some of them have a license with share-alike.
+
+The third group of rules is for the neighbours of short words. A **neighbour error** is a character that is right with the single characters and wrong with the words. The count leaves out words with two accepted forms, for example 答復 and 答覆. All texts have only 繁, and the test converts them to 簡 and back.
+
+| Text, 簡 to 繁 | Characters | Neighbour errors before | After | All errors before | After |
+|---|---:|---:|---:|---:|---:|
+| Texts for the rules: texts of public offices of Taiwan, the first half of TED, Global Voices | 37,088,238 | 3,318 | 1,467 | 44,084 | 42,059 |
+| **Test only:** other texts of the same offices, texts of other offices, the second half of TED | 27,242,753 | 2,108 | 1,083 | 28,291 | 27,207 |
+
+- In the texts with "Test only", 1,105 characters became right, and 21 became different from the text. Ten of the 21 are 游走, which Taiwan also writes 遊走. 151 of the 1,105 are only two terms (依托咪酯 and 金發局).
+- "All errors" uses a shorter list of free forms than the table above, so the two tables cannot be compared. The most frequent kinds are names (游, 鍾, 里, 杰, 于, 郁) and words with two forms (答復 and 答覆).
+- The first measurement of the texts with "Test only" showed two bad rules. They were removed, and the table has the numbers after that.
 
 The words of LIME that Apple converts in another way (954 words) were a second check. 559 of them now have the result of Apple. In nearly all others, lime-core is right, or both are right. A few have no single answer, because they are a part of a word (去游) or have two meanings (水里, a place, or 水裡). Examples: 俱樂部 to 俱乐部 (Apple: 具乐部), 噁心 to 恶心, 發明了 to 發明了 (Apple: 發明瞭), and 了解, which the dictionary of the 教育部 has beside 瞭解.
 
@@ -174,7 +192,8 @@ The words of LIME that Apple converts in another way (954 words) were a second c
 | 杯 in the name of a cup | 莱德杯 stays 杯. Taiwan also writes 盃. |
 | 借 and 藉, 制 and 製, 注 and 註, 赞 and 讚 | Some sentences need the meaning: 借宗教之名 |
 | 卷 and 捲, 個中 and 箇中, 盡可能 and 儘可能 | Both forms are common in Taiwan. The conversion gives 肉捲, 個中, and 盡可能. |
-| Two words with a common character | 广告里加上 becomes 廣告里加上, because 里加 (Riga) is a word |
+| Two words with a common character | 某些州里 becomes 某些州里, because 州里 is a word. The rules cover the frequent cases. About 40 characters in one million stay wrong for this reason. |
+| 干了 | 干了 becomes 幹了. It is 乾了 after the nouns in `words.txt`, for example 衣服干了 and 油漆干了. After another noun, it can be wrong. |
 
 In 繁 to 簡, few errors remain. A character with two results in China, such as 像 and 象, or 鍊 to 炼 and 链, can be wrong in a rare word.
 
