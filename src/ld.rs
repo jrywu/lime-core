@@ -97,7 +97,7 @@ impl Stop {
 }
 
 /// The model and the learning file as one dictionary
-struct Files {
+pub(crate) struct Files {
     stop: Stop,
     model: Connection,
     learning: Option<Connection>,
@@ -114,7 +114,7 @@ struct Files {
 }
 
 impl Files {
-    fn open(model: &str, learning: Option<&str>, quick: bool) -> Result<Self> {
+    pub(crate) fn open(model: &str, learning: Option<&str>, quick: bool) -> Result<Self> {
         let mut model = Connection::open_immutable(model)?;
         // An error here shows a file that is no model.
         exact(&mut model, &[])?;
@@ -132,7 +132,7 @@ impl Files {
     }
 
     /// Start to read one state of the learning file.
-    fn begin(&mut self) -> Result<()> {
+    pub(crate) fn begin(&mut self) -> Result<()> {
         let Some(db) = &mut self.learning else { return Ok(()) };
         db.execute(c"BEGIN", &[])?;
         let generation = common::generation(db)?;
@@ -160,7 +160,7 @@ impl Files {
         self.learning.as_mut().map_or(Ok(-1), common::generation)
     }
 
-    fn end(&mut self) {
+    pub(crate) fn end(&mut self) {
         if let Some(db) = &self.learning {
             // Without a transaction, this statement is an error without an effect.
             let _ = db.execute(c"ROLLBACK", &[]);

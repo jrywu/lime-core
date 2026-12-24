@@ -71,6 +71,10 @@ mod merge;
 mod model;
 #[cfg(windows)]
 mod model_ffi;
+#[cfg(any(windows, all(feature = "backup", feature = "continuous")))]
+mod next;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+mod next_ffi;
 #[cfg(feature = "backup")]
 mod package;
 #[cfg(any(windows, feature = "backup"))]

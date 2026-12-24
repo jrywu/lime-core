@@ -70,6 +70,18 @@ int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 // a selection from a list. It raises the score of this row by 1, in the same transaction.
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
+// The texts that can follow a committed text, for 提示聯想字詞. docs/DESIGN_NEXT_WORD.md describes the order: words and pairs with a use
+// of the user, the phrases of Phrase.cin and the added phrases, then the results of the model. The function writes nothing.
+// `text` is the text before the cursor, or only the last commit. The function uses the Chinese characters at its end, at most 8.
+// `last` is the number of characters of the last commit, or 0. A surrogate pair is one character. After a word of two or more
+// characters, the words that follow it come before the completions. `limit` is 1 to 1,000.
+// `before` is the number of committed characters that a result continues. After a pick, give lime_model_learn the word of these
+// characters and the result for a Completion, and the pair for a Following.
+// The visitor gets the complete list in one call, also an empty one. It must not throw or use the model. Returns 0 after a failure.
+enum NextKind : int { NextLearned = 1, NextOwn = 2, NextCompletion = 4, NextFollowing = 8 }; // Bits of `kind`
+struct NextWord { Text text; int before, kind; };
+typedef void (*NextVisit)(void* context, const NextWord* words, size_t count);
+int lime_model_next(Model*, Text text, int last, int limit, NextVisit, void* context);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
 // source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"
 // and identifies the source text. The metadata holds titles and values for the im table.
