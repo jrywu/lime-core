@@ -46,6 +46,9 @@ mod ld_ffi;
 mod learn_ffi;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod quick;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]
+#[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
+mod rank;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod typing;
 #[cfg(all(windows, feature = "backup"))]
