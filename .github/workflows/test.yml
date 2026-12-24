@@ -19,11 +19,14 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows ${{ matrix.arch }}
+    name: Windows ${{ matrix.arch }}, ${{ matrix.part }}
     runs-on: windows-latest
+    # Each part needs a long time, so the parts run at the same time.
     strategy:
       fail-fast: false
       matrix:
+        arch: [x64, x86]
+        part: [all features, debug, release]
         include:
           - arch: x64
             target: x86_64-pc-windows-msvc
@@ -41,21 +44,23 @@ jobs:
           rustup default $env:RUST_VERSION
           if ($LASTEXITCODE) { throw 'The Rust toolchain was not selected.' }
           rustc --version
-      - name: Run the Rust tests
-        shell: pwsh
-        run: |
-          cargo test --locked --target ${{ matrix.target }}
-          if ($LASTEXITCODE) { throw 'The Rust tests failed.' }
       - name: Run the Rust tests with the test functions of the store
+        if: matrix.part == 'all features'
         shell: pwsh
         run: |
           cargo test --locked --all-features --target ${{ matrix.target }}
           if ($LASTEXITCODE) { throw 'The Rust tests with all features failed.' }
-      # The script builds the debug and release libraries and runs the C++ client.
-      - name: Build the library and test the C interface
+      # The script builds the library, runs the Rust tests without the features, and runs the C++ client. It uses no network, so
+      # the first command gets the packages.
+      - name: Run the Rust tests and test the C interface
+        if: matrix.part != 'all features'
         shell: pwsh
-        run: ./scripts/test_binding.ps1 -Architecture ${{ matrix.arch }}
+        run: |
+          cargo fetch --locked --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { throw 'Cargo did not get the packages.' }
+          ./scripts/test_binding.ps1 -Architecture ${{ matrix.arch }} -Configuration ${{ matrix.part }}
       - name: Check the exported names
+        if: matrix.part == 'release'
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
