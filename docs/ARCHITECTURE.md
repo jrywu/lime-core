@@ -321,19 +321,19 @@ No test runs on a phone. The hosts test the features in their own applications.
 
 State on 2026-12-24. The words are:
 
-- **Released:** in the tag `v0.4.0`. It does not say that a released app uses the feature.
+- **Released:** in the tag in brackets, `v0.4.0` or `v0.5.0`, and in all later tags. It does not say that a released app uses the feature.
 - **On a branch:** finished on a branch, not in a tag.
 - **Designed:** designed, not built.
 - **Open:** open decision of the owner of DIME and LIME.
 
 | Feature | State | Design |
 |---|---|---|
-| 智慧選字 for DIME: graph, menu, learning, added phrases | Released | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md) |
-| 二碼模式 of 大易 | Released | [Rules](LIME_CORE_DAYI2.md), [place in the graph](DESIGN_SMART_IM.md#7-二碼模式) |
-| 連打 for LIME, with 智慧組詞, session, and learning | Released | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
-| Exchange of the two learning files on the iPhone | Released | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#53-the-two-files-on-the-iphone) |
-| Backup, restore, merge, new model rows | Released | [README](../README.md#backup-and-restore) |
-| 快拼 for the table `phonetic` | On the branch `jrywu/lime7-quick`. It becomes v0.5.0. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
+| 智慧選字 for DIME: graph, menu, learning, added phrases | Released (`v0.4.0`) | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md) |
+| 二碼模式 of 大易 | Released (`v0.4.0`) | [Rules](LIME_CORE_DAYI2.md), [place in the graph](DESIGN_SMART_IM.md#7-二碼模式) |
+| 連打 for LIME, with 智慧組詞, session, and learning | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
+| Exchange of the two learning files on the iPhone | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#53-the-two-files-on-the-iphone) |
+| Backup, restore, merge, new model rows | Released (`v0.4.0`) | [README](../README.md#backup-and-restore) |
+| 快拼 for the table `phonetic` | Released (`v0.5.0`). LIME keeps it off until there are measurements on a phone. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
 | 繁簡 conversion, scores for an import | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji search | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
 | Use of emoji in the store of DIME | Designed | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#7-emoji-in-dime) |

@@ -12,11 +12,11 @@ This document describes the continuous input of LIME in lime-core: the search, t
 | Part | State |
 |---|---|
 | 連打: search, typing session, learning, exchange on the iPhone | Released in `v0.4.0` |
-| 快拼 | Finished on the branch [`jrywu/lime7-quick`](https://github.com/jrywu/lime-core/tree/jrywu/lime7-quick), not in a tag. It becomes v0.5.0 after two corrections: an unfinished longer phrase never comes first, and a damaged index switches only 快拼 off. Both are on the branch. |
+| 快拼 | Released in [`v0.5.0`](https://github.com/jrywu/lime-core/tree/v0.5.0) |
 | 連打 for 許氏 and 倚天 26 | Open decision of the owner |
 | 連打 in DIME | Designed, not built. DIME has [智慧選字](DESIGN_SMART_IM.md). |
 
-LIME 7 is written for v0.4.0. Its switches for this search are off, and nothing with v0.4.0 has been built there yet. It will use the search for the table `phonetic` with 標準 or 倚天 41 first. All other tables and keyboards keep the search of LIME.
+LIME 7 is written for v0.4.0. Its switches for this search are off, and nothing with v0.4.0 has been built there yet. It will use the search for the table `phonetic` with 標準 or 倚天 41 first. All other tables and keyboards keep the search of LIME. LIME keeps 快拼 off (`quick` 0, section 6.2) until there are measurements on a phone.
 
 **Terms**
 
@@ -91,6 +91,8 @@ Otherwise:
 4. The other phrases
 5. All other characters
 6. The results with another tone
+
+**Decided by the owner (2026-12-24):** `56j4` gives 植物, 職務, 直, 植, 職. 直 is the first character of the table, and 植 and 職 start the first two phrases. Without a typed tone, the characters keep the order of the table. The [comparison](LIME_LD_RESULTS.md#the-characters-that-start-the-first-phrases) has the reason.
 
 Rules inside the phrases:
 
@@ -238,7 +240,7 @@ sequenceDiagram
 
 ## 6. 快拼
 
-This section describes the branch `jrywu/lime7-quick`. Nothing of it is in `v0.4.0`. Its header [lime_ld.h](https://github.com/jrywu/lime-core/blob/jrywu/lime7-quick/include/lime_ld.h) has the exact rules, and [src/quick.rs](https://github.com/jrywu/lime-core/blob/jrywu/lime7-quick/src/quick.rs) has the code.
+This section describes the tag `v0.5.0`. Nothing of it is in `v0.4.0`. Its header [lime_ld.h](https://github.com/jrywu/lime-core/blob/v0.5.0/include/lime_ld.h) has the exact rules, and [src/quick.rs](https://github.com/jrywu/lime-core/blob/v0.5.0/src/quick.rs) has the code.
 
 ### 6.1 Input and data
 
@@ -247,7 +249,7 @@ This section describes the branch `jrywu/lime7-quick`. Nothing of it is in `v0.4
 - The phrases come from three places: an index in the model file, the learning file, and rows of the table with exactly these keys.
 - **The index is a part of the model file.** A script on a developer's computer makes it, so the phone calculates nothing, and a wrong pair of model and index is not possible. DIME does not get it.
 
-### 6.2 C interface (new in the branch)
+### 6.2 C interface (new in v0.5.0)
 
 | Name | Meaning |
 |---|---|
@@ -259,7 +261,7 @@ This section describes the branch `jrywu/lime7-quick`. Nothing of it is in `v0.4
 `LimeLdOptions` is larger than in `v0.4.0`. This is the case of [the rule about equal headers](ARCHITECTURE.md#41-the-header-and-the-library-must-be-equal).
 
 ```c
-#include "lime_ld.h" /* the header of the branch */
+#include "lime_ld.h" /* the header of v0.5.0 */
 
 /* 0: use the search of LIME for the short codes. 連打 works in both cases. */
 int has_quick(LimeLd *session)
@@ -283,11 +285,11 @@ The same keys can be 快拼 or the start of 連打. The list has both.
 
 **Exception.** If the user is probably in the middle of 連打, the first ten results stay in their places. This is so if 連打 has a result for fewer keys, and the first syllable has two or more keys (`suc`) or all keys are complete codes (`5u`). The learned phrases of number 2 still come before them. In all other cases, the best character of the first key follows the first three phrases.
 
-**Why the exception:** with the strict order, 100 phrases would come before 你 for the keys `suc`. The [results on the branch](https://github.com/jrywu/lime-core/blob/jrywu/lime7-quick/docs/LIME_LD_RESULTS.md) have the comparison. The numbers ten and three can change after a test with a real keyboard.
+**Why the exception:** with the strict order, 100 phrases would come before 你 for the keys `suc`. The [results in v0.5.0](https://github.com/jrywu/lime-core/blob/v0.5.0/docs/LIME_LD_RESULTS.md#快拼) have the comparison. The numbers ten and three can change after a test with a real keyboard.
 
-### 6.4 The two corrections
+### 6.4 Two corrections before the tag
 
-| Fault | Now on the branch |
+| Fault | In `v0.5.0` |
 |---|---|
 | A longer unfinished phrase could be first, for example 時間表 for `gru01` | Unfinished phrases follow the phrases of 快拼 (group 7) |
 | A damaged page in the index stopped the complete search | The errors of the index switch only 快拼 off. If only a part is damaged, only its codes have no phrases of the model. |
@@ -348,4 +350,4 @@ A search never changes a file. So an error in a search cannot make the damage wo
 | [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs) | The callback, busy and damaged files, cancel, threads |
 | [src/learn/tests.rs](../src/learn/tests.rs), [src/learn/tests/random.rs](../src/learn/tests/random.rs) | Learning, the two files, stops at each step, random work |
 | [src/learn_ffi/tests.rs](../src/learn_ffi/tests.rs) | Batches and errors in C |
-| `src/quick/tests.rs`, only on the branch | The order of 快拼, and a damaged index |
+| [src/quick/tests.rs](https://github.com/jrywu/lime-core/blob/v0.5.0/src/quick/tests.rs), in `v0.5.0` | The order of 快拼, and a damaged index |
