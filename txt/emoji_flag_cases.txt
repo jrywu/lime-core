@@ -1,0 +1,69 @@
+﻿# The test list for the two rules of LIME 7 and DIME for flags. docs/LIME_CORE_EMOJI_FILTERS.md describes them, section 2.1.
+# LIME 6 does not have these rules. src/emoji/tests/flags.rs reads this file. The tests of a host can read it too.
+# A separate calculation made the lists, and not the library.
+# Fields with a tab between them:
+#   the list: candidate or panel
+#   the typed text
+#   the emoji that the user picked, the last use first, or "-"
+#   "flags" if the device cannot show the flags of countries and regions, or "-"
+#   the first eight emoji of the result, or "-"
+candidate	日本	-	-	🗾 🇯🇵 🏣 🎎 👘 🔰 ➰ ➿
+candidate	Japan	-	-	🍙 🇯🇵 🍡 🗾 🏣 🏯 🎋 🎍
+candidate	JAPAN	-	-	🍙 🇯🇵 🍡 🗾 🏣 🏯 🎋 🎍
+candidate	台灣	-	-	🧋 🇹🇼 🕎
+candidate	Taiwan	-	-	🇹🇼
+candidate	美國	-	-	🇺🇸 🇺🇲 💅 🧜 🧜‍♀️ 💇 🦙 🦋
+candidate	法國	-	-	🥖 🇫🇷 🥘 🧑‍⚖️ 👨‍⚖️ 👩‍⚖️ 👮 👮‍♀️
+candidate	印度	-	-	🪷 🇮🇳 🫓 🛕 🕉️ 🪯 🖨️ 🇮🇩
+candidate	墨西哥	-	-	🌮 🇲🇽 🌯 🫔 🪅 😎 🕶️
+candidate	荷蘭	-	-	🇳🇱 🇧🇶 🍳 👛 🇦🇼 🇸🇽
+candidate	中國	-	-	🐉 🇨🇳 🇭🇰 🇲🇴 🫠 😍 🥵 😣
+candidate	南非	-	-	🇿🇦 🐧 🪷 🫓 🥧 🎃 ↘️ ⬇️
+candidate	英國	-	-	🇬🇧 🦸 🦸‍♂️ 🦸‍♀️ 🌼 💷 🇮🇴 🇻🇬
+candidate	澳洲	-	-	🦘 🇦🇺 🌏 🪃
+candidate	United States	-	-	🇺🇸 🇦🇪 🇬🇧 🇺🇳
+candidate	united kingdom	-	-	🇬🇧 🇦🇪 🇺🇳 🇺🇸
+candidate	New Zealand	-	-	👶 🇳🇿 👩‍🍼 👨‍🍼 🧑‍🍼 🐥 🍼 🗽
+candidate	Guinea-Bissau	-	-	🇬🇼
+candidate	Timor-Leste	-	-	🇹🇱
+candidate	turkiye	-	-	🇹🇷
+candidate	Türkiye	-	-	🇹🇷
+candidate	cote d'ivoire	-	-	🇨🇮
+candidate	St. Lucia	-	-	😅 🇱🇨 🤩 😛 😜 😝 🫣 😐
+candidate	El Salvador	-	-	🧓 🇸🇻 👴 👵 🧑‍🔧 👨‍🔧 👩‍🔧 🧝
+candidate	日	-	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
+candidate	日本人	-	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
+candidate	日本國	-	-	🥳 🧑‍🎄 🎂 🗾 🏣 🏯 🌄 🌇
+candidate	jap	-	-	🍙 🍡 🗾 🏣 🏯 🎋 🎍 🎎
+candidate	japanese	-	-	🍙 🍡 🏣 🏯 🎋 🎍 🎎 🎴
+candidate	國旗	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+candidate	旗子	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+candidate	國	-	-	🫅 🐉 🥘 🏞️
+candidate	國中	-	-	🫅 🐉 🥘 🏞️
+candidate	國語	-	-	🫅 🐉 🥘 🏞️
+candidate	國際	-	-	🫅 🐉 🥘 🏞️
+candidate	國家	-	-	🏞️ 🫅 🐉 🥘
+candidate	國王	-	-	🫅 🐉 🥘 🏞️
+candidate	國旗歌	-	-	🫅 🐉 🥘 🏞️
+candidate	日本 cat	-	-	😺 😸 😹 😻 😼 😽 🙀 😿
+candidate	國旗 cat	-	-	😺 😸 😹 😻 😼 😽 🙀 😿
+candidate	日本	🎌	-	🎌 🇯🇵 🗾 🏣 🎎 👘 🔰 ➰
+candidate	日本	🇯🇵 🎌	-	🇯🇵 🎌 🗾 🏣 🎎 👘 🔰 ➰
+candidate	日本	🎌 🇯🇵 👘	-	🎌 🇯🇵 👘 🗾 🏣 🎎 🔰 ➰
+candidate	美國	🇺🇲	-	🇺🇲 🇺🇸 💅 🧜 🧜‍♀️ 💇 🦙 🦋
+candidate	國旗	🇹🇼 🇯🇵	-	🇹🇼 🇯🇵 🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬
+candidate	國中	🇹🇼	-	🫅 🐉 🥘 🏞️
+candidate	日本	-	flags	🗾 🏣 🎎 👘 🔰 ➰ ➿ 🎌
+candidate	美國	-	flags	💅 🧜 🧜‍♀️ 💇 🦙 🦋 🍴 🌎
+candidate	國旗	-	flags	🏳️‍⚧️ 🎏 ⛳ 🏁 🚩 🎌 🏴 🏳️
+candidate	Taiwan	-	flags	-
+candidate	國中	-	flags	🫅 🐉 🥘 🏞️
+panel	日本	-	-	🗾 🏣 🎎 👘 🔰 ➰ ➿ 🎌
+panel	Japan	-	-	🍙 🍡 🗾 🏣 🏯 🎋 🎍 🎎
+panel	國旗	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+panel	旗子	-	-	🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮 🇦🇱
+panel	國	-	-	🫅 🐉 🥘 🏞️
+panel	國中	-	-	-
+panel	國旗 日本	-	-	🇯🇵
+panel	國旗	🇹🇼	-	🇹🇼 🏳️‍⚧️ 🇦🇨 🇦🇩 🇦🇪 🇦🇫 🇦🇬 🇦🇮
+panel	國旗	-	flags	🏳️‍⚧️

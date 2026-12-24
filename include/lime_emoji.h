@@ -99,10 +99,16 @@ enum {
  *   word, and all its parts must match. Other punctuation in a word has no effect.
  * - Panel: all typed words must match.
  * - Candidate: one matching word is sufficient. One single letter from A to Z finds nothing. A word that starts with a
- *   Chinese character also finds the words that start with this character, so 國旗 also finds the emoji of 國.
+ *   Chinese character also finds the words that start with this character, so 國中 also finds the emoji of 國.
  *   The first group has the emoji of the whole typed word. The second group has the emoji that match only its first
  *   character. So 飛機 gives the emoji of 飛機 first, and then the others of 飛. A recent emoji of the second group stays
  *   behind the first group. `limit` counts both groups together.
+ * - Candidate, flags: the complete name of a country or region, for example 日本 or Japan, puts its flag at place 2, behind the
+ *   first emoji. Case, accents, spaces, and punctuation have no effect. The flag has place 1 if the first emoji is the flag of
+ *   another country, or if no other emoji matches the whole word. A recent emoji of the first group stays the first one. A flag
+ *   that the device cannot show gets no place. txt/emoji_flag_cases.txt has examples for a test of the host.
+ * - The complete word 國旗 counts as 旗子, for both modes. Other words that start with 國 do not change.
+ * - LIME 6 does not have the two rules for flags.
  * - AND, OR, and NOT are normal words.
  *
  * Give the original text of a candidate, and not the text after the 繁簡 conversion. */

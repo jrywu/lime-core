@@ -38,6 +38,7 @@ This repository contains no dictionary and no language model. The library contai
 | [src/han/scores.rs](src/han/scores.rs) | The same scores for an import in LIME 7, from the model file (feature `backup`) |
 | [src/emoji.rs](src/emoji.rs), [src/emoji/data.rs](src/emoji/data.rs), [include/lime_emoji.h](include/lime_emoji.h) | The search for emoji, the check of the emoji data, and the C interface |
 | [src/emoji/emoji.bin](src/emoji/emoji.bin), [scripts/build_emoji_data.py](scripts/build_emoji_data.py), [tests/test_emoji_data.py](tests/test_emoji_data.py), [txt/emoji_rows.txt](txt/emoji_rows.txt) | The emoji data for the hosts, the script that makes it, its test, and the same rows as text for the tests |
+| [txt/emoji_flag_cases.txt](txt/emoji_flag_cases.txt) | The test list for the flags in the candidate bar. The tests of a host can use it too. |
 | [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion changes in LIME for Android |
 | [src/ffi.rs](src/ffi.rs) | The types of the C interface for LIME |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
@@ -115,7 +116,7 @@ cargo test --features backup emoji::
 
 The script and the Python test read the three files from the network. To work without a network, give the script a folder with these files, and set `LIME_EMOJI` to this folder for the test. The Rust tests compare the search with the search of SQLite in the same data, because LIME used it before (FTS4 on Android, FTS5 on the iPhone).
 
-On one PC, the open needed 0.4 milliseconds, a search less than 4 microseconds on average, and the slowest search about 0.2 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
+On one PC, the open needed 0.4 milliseconds, a search less than 6 microseconds on average, and the slowest search about 0.2 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
 
 ```powershell
 cargo test --release measure_the_emoji -- --ignored --nocapture

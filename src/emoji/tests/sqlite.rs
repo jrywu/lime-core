@@ -1,6 +1,7 @@
 ﻿//! Released LIME searches with the full-text search of SQLite: FTS4 on Android, FTS5 on the iPhone. These tests make the
 //! same tables from the names and tags of emojibase, and they compare both searches with the C functions. The queries
 //! are the queries of LimeDB.java and LimeDB.swift. `check` describes the comparison of the new order of the candidates.
+use super::flags::Names;
 use super::*;
 use crate::common::run;
 use crate::sqlite::Connection;
@@ -79,10 +80,11 @@ impl Lime {
     }
 }
 
-/// `sanitizedEmojiTokens` in LimeDB.java
+/// `sanitizedEmojiTokens` in LimeDB.java, and the rule of LIME 7 for 國旗
 fn tokens(text: &str) -> Vec<String> {
     let good = |ch: &char| ch.is_alphanumeric() || *ch == '_';
-    text.split_ascii_whitespace().map(|part| part.chars().filter(good).collect::<String>()).filter(|part| !part.is_empty()).collect()
+    let parts = text.split_ascii_whitespace().map(|part| part.chars().filter(good).collect::<String>());
+    parts.filter(|part| !part.is_empty()).map(|part| if part == "國旗" { "旗子".into() } else { part }).collect()
 }
 
 /// `buildEmojiPanelSearchQuery` and `buildEmojiCandidateQuery`. Without `characters`, the query for the candidates has only the
@@ -108,7 +110,10 @@ fn query(mode: i32, text: &str, characters: bool) -> String {
 /// The panel has the order of released LIME. The candidates have a new order, so their comparison has two steps. First, the
 /// set of all matches is the set of released LIME. Then, the list is the list of a separate calculation: SQLite finds the
 /// whole words alone, and the rest of its matches follows. SQLite also gives the order inside both parts.
-fn check(host: &Host, lime: &mut Lime, mode: i32, text: &str, limit: usize) -> bool {
+///
+/// Flags have two more rules, which LIME 6 does not have. The query takes 旗子 for the complete word 國旗, and `names` changes
+/// the list for the complete name of a flag.
+fn check(host: &Host, lime: &mut Lime, mode: i32, text: &str, limit: usize, names: &Names, used: &[(&str, i64)]) -> bool {
     let all = query(mode, text, true);
     if mode == PANEL {
         let wanted = lime.find(&all, limit);
@@ -122,6 +127,7 @@ fn check(host: &Host, lime: &mut Lime, mode: i32, text: &str, limit: usize) -> b
     let mut wanted = if whole == all { matches.clone() } else { lime.find(&whole, ALL) };
     let first = set(&wanted);
     wanted.extend(matches.into_iter().filter(|emoji| !first.contains(emoji)));
+    let wanted = names.change(text, wanted, first.len(), used);
     assert_eq!(found, wanted, "{} {text}", lime.name);
     assert_eq!(host.search(mode, text, limit), wanted[..limit.min(wanted.len())], "{} {text}", lime.name);
     !wanted.is_empty()
@@ -136,7 +142,7 @@ fn used(sources: &[Source]) -> Vec<(&str, i64)> {
 /// Compare each text in both versions of the search. The limits are the limits of LIME.
 fn compare(mode: i32, texts: &BTreeSet<String>, name: &str) {
     let sources = sources();
-    let used = used(&sources);
+    let (used, names) = (used(&sources), Names::new(&sources));
     let limit = if mode == PANEL { 80 } else { 8 };
     let mut engines = 0;
     for engine in ["FTS4", "FTS5"] {
@@ -146,7 +152,7 @@ fn compare(mode: i32, texts: &BTreeSet<String>, name: &str) {
         host.set_used(&used);
         let mut found = 0;
         for text in texts {
-            found += usize::from(check(&host, &mut lime, mode, text, limit));
+            found += usize::from(check(&host, &mut lime, mode, text, limit, &names, &used));
         }
         println!("{name}, {engine}: {} searches, {found} with a result, no difference", texts.len());
         assert!(found * 10 > texts.len() * 9);
@@ -209,7 +215,7 @@ fn the_panel_for_two_words() {
 fn special_texts() {
     let sources = sources();
     let Some(mut lime) = Lime::of_sources("FTS4", &sources) else { return };
-    let host = Host::new();
+    let (host, names) = (Host::new(), Names::new(&sources));
     let mut found = 0;
     for text in [
         "AND", "OR", "NOT", "NEAR", "cat AND dog", "and or", "not cat", "cat_face", "CAT_FACE", "face_cat", "ca_face", "cat_", "_cat", "cat_face red",
@@ -217,7 +223,7 @@ fn special_texts() {
         "24", "é", "太陽 臉", "國旗 cat", "國 旗", "❤️", "❤️heart", "👍🏽 cat", "👨‍👩‍👧family", "cat👍🏽", "1️⃣", "a", "a b", "s cat", "ㄅ", "字字", "\u{20bb7}家",
     ] {
         for mode in [CANDIDATE, PANEL] {
-            found += usize::from(check(&host, &mut lime, mode, text, 1_000));
+            found += usize::from(check(&host, &mut lime, mode, text, 1_000, &names, &[]));
         }
     }
     assert!(found > 50, "{found}");
@@ -233,11 +239,11 @@ fn the_real_data_of_lime() {
     let texts = std::fs::read_to_string(std::env::var("LIME_WORDS").unwrap()).unwrap();
     let texts: Vec<_> = texts.lines().collect();
     let sources = sources();
-    let used = used(&sources);
+    let (used, names) = (used(&sources), Names::new(&sources));
     std::thread::scope(|scope| {
         for engine in ["FTS4", "FTS5"] {
             for part in texts.chunks(texts.len().div_ceil(4)) {
-                let (path, used) = (&path, &used);
+                let (path, used, names) = (&path, &used, &names);
                 scope.spawn(move || {
                     let mut lime = Lime::new(engine, |db| {
                         let old = Connection::open(path, true).unwrap();
@@ -260,7 +266,7 @@ fn the_real_data_of_lime() {
                     let mut found = 0;
                     for text in part {
                         for (mode, limit) in [(CANDIDATE, 8), (PANEL, 80)] {
-                            found += usize::from(check(&host, &mut lime, mode, text, limit));
+                            found += usize::from(check(&host, &mut lime, mode, text, limit, names, used));
                         }
                     }
                     println!("{engine}: {} searches, {found} with a result, no difference", part.len() * 2);
