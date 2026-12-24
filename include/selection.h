@@ -19,6 +19,8 @@ struct Input
     unsigned selected;
     int locked, punctuation, kind;
 };
+// `phonetic` is 1 for 注音 and 0 for another method. Add 2 if the caller knows that a sentence starts at the first unit:
+// no text or a mark is directly before it. Without 2, an empty `before` means that the text before the units is unknown.
 struct Buffer { const Input* data; size_t count; Text before; size_t cursor; int phonetic; };
 using Visitor = int (*)(void*, Text, Entry);
 struct Source

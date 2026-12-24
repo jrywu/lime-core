@@ -108,7 +108,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 |---:|---|---|---|---|
 | 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | Done, see section 6.1 |
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
-| 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done in part, see section 6.3 |
+| 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
 | 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | Open |
@@ -158,11 +158,12 @@ Done on 2026-12-25.
 
 ### 6.3 Step 3: one ranking
 
-Done on 2026-12-25, except the points that wait for other branches.
+Done on 2026-12-25, together with the merge of `jrywu/sentence-limits`.
 
-- `rank.rs` has the score of an unknown word and the rest after a word. 連打 uses both. 智慧選字 uses the first one.
-- 智慧選字 calculates the rest itself until `jrywu/sentence-limits` and `jrywu/learn-corrections` are merged. Both change this line. `score` and `highest` stay in `selection.rs` for the same reason.
-- The comparison of section 6.2 includes this step.
+- `rank.rs` has the score of a word, the score of an unknown word, the choice between a pair and the word alone, and the rest after a word. Both searches use it.
+- `jrywu/learn-corrections` changes `score`. That change now belongs in `rank.rs`.
+- The rules for the start and the end of a sentence are only in 智慧選字. They have no effect with a model that has no rows for them. Step 7 decides about 連打.
+- The comparison with the state before step 2 used a model without these rows: 5,848 lists of LIME, and 8,039 results and menus of DIME. None was different.
 
 ### 6.4 Step 4: one model object
 

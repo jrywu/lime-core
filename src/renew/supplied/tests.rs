@@ -1,7 +1,5 @@
 ﻿use super::*;
 use crate::common::PLACED;
-#[cfg(feature = "backup")]
-use crate::common::ARRAY40;
 use crate::fixture::{Fixture, make_common, open as open_file, rows};
 use crate::model::Model;
 use crate::reader::{self, Order, Search, Source, State};
@@ -231,7 +229,7 @@ fn a_removed_table_and_an_old_form() {
     files.check();
 }
 
-#[cfg(feature = "backup")]
+#[cfg(all(windows, feature = "backup"))]
 #[test]
 fn a_package_has_only_the_tables_of_the_user() {
     let files = Files::new();
@@ -242,7 +240,7 @@ fn a_package_has_only_the_tables_of_the_user() {
     assert_eq!(rows(&db, "SELECT count(*) FROM array"), ["3"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM phonetic"), ["0"]);
     assert_eq!(rows(&db, "SELECT DISTINCT code FROM im ORDER BY code"), ["array", "cj"]);
-    for table in PLACED.into_iter().chain([ARRAY40]) {
+    for table in PLACED.into_iter().chain([common::ARRAY40]) {
         assert_eq!(common::exists(&db, "main", table), Ok(false));
     }
 }

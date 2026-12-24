@@ -7,8 +7,8 @@
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
 use crate::codes::{Codes, Match, SPACE, Word};
 use crate::entry::Result;
-use crate::rank::{UNKNOWN, base, rest};
-use crate::selection::{Dictionary, character, highest, score};
+use crate::rank::{UNKNOWN, base, highest, rest, score};
+use crate::selection::{Dictionary, character};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

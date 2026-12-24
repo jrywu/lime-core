@@ -271,7 +271,6 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
     Ok(())
 }
 
-#[cfg(any(windows, test))]
 const DESKTOP: &str = include_str!("common/desktop.sql");
 
 /// Create the missing input tables of the desktop programs, without rows. The caller owns the transaction.

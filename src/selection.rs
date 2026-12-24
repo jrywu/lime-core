@@ -33,7 +33,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
-use crate::rank::{UNKNOWN, unknown};
+use crate::rank::{UNKNOWN, highest, rest, score, unknown};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -48,6 +48,36 @@ pub trait Dictionary {
     /// The user removed this phrase. No search offers it. The caller read a row before, with `lookup` or `scan`.
     fn blocked(&self, _phrase: &[u16]) -> bool {
         false
+    }
+    /// The supplied score of one word. -100 if the model does not have the row.
+    fn supplied(&mut self, context: &[u16], word: &[u16]) -> Result<f64> {
+        if context.is_empty() {
+            return Ok(self.lookup(word)?.base);
+        }
+        Ok(self.scan(context, &[])?.into_iter().find(|(w, _)| w == word).map_or(-100.0, |(_, e)| e.base))
+    }
+}
+
+/// The context of the words that start a sentence. A typed `^` is only one character, so it does not read these rows.
+/// The word `^` after `END` has the share of the starts without a row.
+const START: [u16; 2] = [b'^' as u16; 2];
+/// The context of the words that end a sentence. The word `$` after it has the share of all words that end one.
+const END: [u16; 2] = [b'$' as u16; 2];
+
+/// The model has scores for the start and the end of a sentence. A model before them keeps the rules of 0.6.0.
+#[derive(Clone, Copy)]
+struct Limits {
+    start: f64,
+    end: f64,
+}
+impl Limits {
+    fn read(db: &mut impl Dictionary) -> Result<Option<Self>> {
+        let end = db.supplied(&END, &END[..1])?;
+        if end <= -100.0 {
+            return Ok(None);
+        }
+        let start = db.supplied(&END, &START[..1])?;
+        Ok((start > -100.0).then_some(Self { start, end }))
     }
 }
 
@@ -77,6 +107,12 @@ impl Unit<'_> {
     fn mark(&self) -> bool {
         let index = if self.locked { self.selected as usize } else { 0 };
         self.two_key && self.words.get(index).is_some_and(|word| !single(word))
+    }
+
+    /// A sentence can start after this unit. A letter or a digit without a mark does not end one.
+    fn ends_sentence(&self, phonetic: bool) -> bool {
+        let last = char::decode_utf16(self.value.iter().copied()).last();
+        phonetic && self.punctuation || self.mark() || last.is_some_and(|c| c.is_ok_and(|c| !c.is_alphanumeric()))
     }
 }
 
@@ -112,15 +148,6 @@ pub(crate) fn character(s: &[u16]) -> &[u16] {
     }
 }
 
-pub(crate) fn score(e: Entry) -> f64 {
-    let base = if (e.order != 0 || e.uses != 0) && e.base < -10.0 {
-        -6.0
-    } else {
-        e.base
-    };
-    base + (1.0 + 30.0 * f64::from(e.uses.max(0))).log10()
-}
-
 #[cfg(test)]
 thread_local! {
     /// A lower limit for the base score of a learned phrase. Only the measurement `learned` sets it.
@@ -137,13 +164,10 @@ fn limited(word: &[u16], e: Entry) -> Entry {
     }
 }
 
-pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
-    let fallback = unigram + backoff;
-    if bigram > fallback { bigram } else { fallback }
-}
-
 /// The added score of a word in the list of readings.
 const READING_BONUS: f64 = 0.75;
+/// The same for a model with `Limits`. The start and the end of a sentence do a part of the work of the bonus.
+const LIMITS_READING_BONUS: f64 = 0.4;
 /// A reading with a smaller share (1/3, as a logarithm) is rare.
 const RARE_READING: f64 = -0.478;
 
@@ -176,6 +200,17 @@ fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
     valid && rest.is_empty()
 }
 
+/// The deductions of a word for its reading.
+#[derive(Clone, Copy, Default)]
+struct Cost {
+    /// For the word.
+    share: f64,
+    /// For a pair. A pair that the user taught has no deduction.
+    pair: f64,
+    /// The score already has the choice of the user.
+    chosen: bool,
+}
+
 struct Path {
     word: Word,
     score: f64,
@@ -184,6 +219,8 @@ struct Path {
     linked: bool,
     /// The user imported or learned this word.
     personal: bool,
+    /// The user imported, learned, or selected this word. The end of a sentence does not lower its score.
+    chosen: bool,
 }
 struct Partial {
     word: Word,
@@ -215,6 +252,10 @@ pub struct Layer {
     boundary: bool,
     pub fallback: f64,
     prior: usize,
+    /// For each path, the share of the next words that have no pair. `prepare` sets it.
+    rests: Vec<f64>,
+    /// A mark, for example a comma. The next word starts a sentence.
+    mark: bool,
 }
 
 impl Layer {
@@ -223,7 +264,6 @@ impl Layer {
             return Ok(());
         }
         for (i, node) in self.paths.iter().enumerate() {
-            let mut mass = 0.0;
             let mut transition = |next: Word, pair: Entry| {
                 if next.starts_with(&[b'@' as u16]) && pair.uses == 0 {
                     return;
@@ -258,10 +298,9 @@ impl Layer {
                     *hit = (value, i, pair.uses != 0);
                 }
             };
-            for (word, e) in db.scan(&node.word, &[])? {
-                if e.base > -100.0 {
-                    mass += 10f64.powf(e.base);
-                }
+            let rows = db.scan(&node.word, &[])?;
+            let rest = rest(&rows);
+            for (word, e) in rows {
                 transition(word, e);
             }
             if node.word.len() == 1 {
@@ -269,7 +308,8 @@ impl Layer {
                     transition(word, e);
                 }
             }
-            let value = node.score + (1.0 - mass).max(0.001).log10();
+            self.rests.push(rest);
+            let value = node.score + rest;
             if i == 0 || value > self.fallback {
                 self.fallback = value;
                 self.prior = i;
@@ -287,6 +327,12 @@ pub struct Graph {
     pub skipped: usize,
     phonetic: bool,
     generation: i32,
+    limits: Option<Limits>,
+    /// The caller knows that a sentence starts at the first unit. Without this, an empty text before the units can also
+    /// mean that the application does not give its text. Then the start of the buffer is not the start of a sentence.
+    pub sentence: bool,
+    /// The words of the first layer start a sentence.
+    opening: bool,
 }
 pub struct Choice {
     pub position: usize,
@@ -300,8 +346,6 @@ pub struct MenuItem {
     pub score: f64,
 }
 impl Graph {
-    /// `share` is the deduction of the word, and `reading` is the deduction of a pair. A pair that the user
-    /// taught has no deduction.
     fn add(
         &mut self,
         db: &mut impl Dictionary,
@@ -309,15 +353,14 @@ impl Graph {
         start: usize,
         word: &[u16],
         e: Entry,
-        share: f64,
-        reading: f64,
+        cost: Cost,
     ) -> Result<()> {
         if start < out.barrier {
             return Ok(());
         }
         #[cfg(test)]
         let e = limited(word, e);
-        let base = if unknown(e) { UNKNOWN } else { score(e) + share };
+        let base = if unknown(e) { UNKNOWN } else { score(e) + cost.share };
         let mut path = Path {
             word: word.to_vec(),
             score: base,
@@ -325,6 +368,7 @@ impl Graph {
             prior: 0,
             linked: false,
             personal: e.order != 0 || e.uses != 0,
+            chosen: cost.chosen || e.order != 0 || e.uses != 0,
         };
         if start != 0 {
             self.layers[start - 1].prepare(db)?;
@@ -353,8 +397,8 @@ impl Graph {
                 hit = prev.transitions.get(&query).copied().or(hit);
             }
             if let Some((mut value, mut index, learned)) = hit {
-                if !learned && reading < 0.0 {
-                    value += reading;
+                if !learned && cost.pair < 0.0 {
+                    value += cost.pair;
                     if let Some(&taught) = prev.taught.get(word)
                         && taught.0 > value
                     {
@@ -368,6 +412,21 @@ impl Graph {
                     path.prior = index;
                     path.linked = true;
                 }
+            }
+        }
+        if let Some(limits) = self.limits
+            && (if start == 0 { self.opening } else { self.layers[start - 1].mark })
+        {
+            let listed = db.supplied(&START, word)?;
+            // A start of a sentence is no evidence, because each sentence has one.
+            if path.chosen {
+                // The choice of the user has no deduction, and it gets the same advantage as the other words.
+                let usual = db.supplied(&[], word)?;
+                if usual > -100.0 {
+                    path.score += (listed - usual).max(0.0);
+                }
+            } else {
+                path.score = (path.score + limits.start).max(listed + cost.pair);
             }
         }
         out.evidence |= start < self.layers.len() || e.uses != 0;
@@ -391,8 +450,9 @@ impl Graph {
             },
             ..Layer::default()
         };
-        if unit.two_key {
-            // The table order of a two-key code has no meaning for the user.
+        if unit.two_key || self.phonetic && self.limits.is_some() {
+            // The table order of a two-key code has no meaning for the user. With `Limits`, the best score of a
+            // 注音 reading is better than the table order.
             out.evidence = true;
         }
         // `add` needs all choices of the unit.
@@ -416,7 +476,7 @@ impl Graph {
             if e.base <= -100.0 || e.uses != 0 || e.order != 0 {
                 share = 0.0;
             }
-            self.add(db, &mut out, end, word, e, share, deduction(share))?;
+            self.add(db, &mut out, end, word, e, Cost { share, pair: deduction(share), chosen: false })?;
         }
         if out.paths.is_empty() {
             return Ok(false);
@@ -482,7 +542,7 @@ impl Graph {
                 } else if original.uses != 0 {
                     ignored.insert((start, word.clone()), original);
                 }
-                self.add(db, &mut out, start, &word, e, reading, reading)?;
+                self.add(db, &mut out, start, &word, e, Cost { share: reading, pair: reading, chosen: false })?;
             }
         }
         let mut query = Vec::new();
@@ -514,8 +574,9 @@ impl Graph {
                 }
                 // The word has this reading, so its uses without keys count here too.
                 if let Some(&original) = ignored.get(&(start, word.clone())) {
-                    self.add(db, &mut out, start, &word, original, 0.0, 0.0)?;
+                    self.add(db, &mut out, start, &word, original, Cost::default())?;
                 }
+                let chosen = e.uses != 0 || e.order != 0;
                 if e.uses != 0 {
                     e.base = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
                     e.uses = 0;
@@ -523,11 +584,11 @@ impl Graph {
                 } else if e.order != 0 {
                     e.base = -1.5;
                 } else {
-                    e.base += READING_BONUS;
+                    e.base += self.reading_bonus();
                 }
                 // This score already has the choice of the user.
                 e.order = 0;
-                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
+                self.add(db, &mut out, start, &word, e, Cost { chosen, ..Cost::default() })?;
             }
             if !unit.two_key {
                 continue;
@@ -542,7 +603,7 @@ impl Graph {
                 let mut e = db.lookup(&word)?;
                 let old = replaced.get(&(start, word.clone())).copied().unwrap_or(0);
                 e.uses = (e.uses - old).max(corrected.uses);
-                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
+                self.add(db, &mut out, start, &word, e, Cost::default())?;
             }
             // Text that the user sent without a selection. A selection for the same keys has priority.
             // The shared uses have their own path, so they do not count here again.
@@ -558,7 +619,7 @@ impl Graph {
                 e.uses = 0;
                 e.base = score(e) + accepted_bonus(accepted.uses);
                 e.order = 0;
-                self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
+                self.add(db, &mut out, start, &word, e, Cost { chosen: true, ..Cost::default() })?;
             }
         }
         self.layers.push(out);
@@ -596,6 +657,14 @@ impl Graph {
             self.layers.clear();
             self.fixed = 0;
         }
+        if self.layers.is_empty() {
+            self.limits = Limits::read(db)?;
+            // The caller can skip the units up to a mark. The next unit starts a sentence, as in a graph of all units.
+            self.opening = match self.skipped {
+                0 => self.sentence && tail(before, 1).is_empty(),
+                n => units.get(n - 1).is_some_and(|unit| unit.ends_sentence(phonetic)),
+            };
+        }
         if self.layers.is_empty() && self.skipped == 0 {
             let mut rest = tail(before, 8);
             while !rest.is_empty() {
@@ -617,8 +686,10 @@ impl Graph {
             .skip(self.skipped + self.layers.len() - self.fixed)
         {
             if phonetic && unit.punctuation || unit.mark() {
+                let prior = self.last_word(db)?;
                 let mut boundary = Layer {
                     evidence: true,
+                    mark: true,
                     ..Default::default()
                 };
                 boundary.choices.insert(unit.value.to_vec(), unit.selected);
@@ -626,18 +697,44 @@ impl Graph {
                     word: unit.value.to_vec(),
                     score: 0.0,
                     start: self.layers.len(),
-                    prior: self.layers.last().map_or(0, |l| l.best),
+                    prior,
                     linked: false,
                     personal: false,
+                    chosen: false,
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
                 self.layers.clear();
                 self.fixed = 0;
                 self.skipped = i + 1;
+                self.opening = unit.ends_sentence(phonetic);
             }
         }
         Ok(())
+    }
+
+    fn reading_bonus(&self) -> f64 {
+        if self.limits.is_some() { LIMITS_READING_BONUS } else { READING_BONUS }
+    }
+
+    /// The best path of the last layer if a mark follows it. With `Limits`, its last word ends a sentence.
+    /// The user can still type a word after the last word of the text, so the end has an effect only here.
+    fn last_word(&mut self, db: &mut impl Dictionary) -> Result<usize> {
+        let Some(layer) = self.layers.last_mut() else { return Ok(0) };
+        let Some(limits) = self.limits.filter(|_| !layer.mark) else { return Ok(layer.best) };
+        layer.prepare(db)?;
+        let mut result = (f64::NEG_INFINITY, layer.best);
+        for (i, path) in layer.paths.iter().enumerate() {
+            let end = if path.chosen {
+                0.0
+            } else {
+                db.supplied(&END, &path.word)?.max(limits.end + layer.rests[i])
+            };
+            if path.score + end > result.0 {
+                result = (path.score + end, i);
+            }
+        }
+        Ok(result.1)
     }
 
     fn best_path(&self) -> impl Iterator<Item = (usize, &Path)> {
@@ -692,8 +789,9 @@ impl Graph {
         cursor: usize,
         before: &[u16],
         phonetic: bool,
+        sentence: bool,
     ) -> Result<Vec<MenuItem>> {
-        let mut graph = Graph::default();
+        let mut graph = Graph { sentence, ..Graph::default() };
         if let Some(db) = db
             && units.get(cursor).is_some_and(|u| !u.punctuation)
         {
@@ -729,7 +827,7 @@ impl Graph {
         let mut seen = HashSet::new();
         // The words in the list of readings have a bonus. A word of the user gets the same bonus in the menu,
         // so it keeps its place.
-        let list_score = |path: &Path| path.score + if graph.phonetic && path.personal { READING_BONUS } else { 0.0 };
+        let list_score = |path: &Path| path.score + if graph.phonetic && path.personal { graph.reading_bonus() } else { 0.0 };
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
