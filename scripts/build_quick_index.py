@@ -1,0 +1,118 @@
+# Purpose: add the index of 快拼 (the first key of each character) to a copy of the language model, for LIME only.
+#   DIME does not use this file: scripts/build_common_seed.py does not accept a model with the index.
+# Use: python scripts/build_quick_index.py <model> <table> <output>
+#   <model>   The language model, with the tables ngram and metadata. The script does not change it.
+#   <table>   A database with the table `phonetic` of LIME. The script reads the first keys of the characters from it.
+#   <output>  The new file. It has all rows of the model and the index.
+# The index has two tables, and the metadata row `quick` with the version of their form:
+#   quick(code, words)       For each short code, its phrases with 2 to 8 characters. The best phrase is first. A space
+#                            divides two phrases.
+#   quick_keys(word, keys)   For each character, the first keys of its codes.
+# docs/LIME_CORE_LD_QP.md, section 15.5, has the reasons and the measurements.
+import argparse
+import os
+import sqlite3
+import sys
+from itertools import islice, product
+from pathlib import Path
+
+VERSION = 1
+LONGEST = 8
+# A phrase with many characters that have several readings has at most this number of codes.
+CODES = 64
+# The deduction for a code that no reading of the model has, for example ㄉㄑ for 大氣 from the reading ㄉㄞˋ of 大.
+OTHER_READING = 0.5
+
+
+def first_keys(rows):
+    """The first keys of each character, from rows with a code and a word."""
+    keys = {}
+    for code, word in rows:
+        if code and word and len(word) == 1:
+            keys.setdefault(word, set()).add(code[0])
+    return {word: ''.join(sorted(found)) for word, found in keys.items()}
+
+
+def index(rows, keys):
+    """The phrases of each code, the best phrase first. `rows` has the context, the word, and the score of the model."""
+    scores, readings = {}, {}
+    for context, word, score in rows:
+        if context == '':
+            scores[word] = score
+        elif context[0] == '@' and 2 <= len(word) <= LONGEST:
+            parts = context[1:].split(' ')
+            if len(parts) == len(word) and all(parts):
+                readings.setdefault(word, set()).add(''.join(part[0] for part in parts))
+    found = {}
+    for word, score in scores.items():
+        if not 2 <= len(word) <= LONGEST or ' ' in word:
+            continue
+        known = readings.get(word, set())
+        codes = set(known)
+        if all(character in keys for character in word):
+            codes.update(map(''.join, islice(product(*(keys[character] for character in word)), CODES)))
+        # Phrases with equal scores: the one with the more frequent characters is first.
+        characters = sum(scores.get(character, -10) for character in word)
+        for code in codes:
+            value = score - (OTHER_READING if known and code not in known else 0)
+            found.setdefault(code, []).append((-value, -characters, word))
+    return {code: [word for _, _, word in sorted(words)] for code, words in sorted(found.items())}
+
+
+def add(db, keys):
+    """Add the index to an open model."""
+    codes = index(db.execute("SELECT context,word,basescore FROM ngram WHERE context='' OR context LIKE '@%'"), keys)
+    db.execute('CREATE TABLE quick(code TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID')
+    db.execute('CREATE TABLE quick_keys(word TEXT PRIMARY KEY, keys TEXT NOT NULL) WITHOUT ROWID')
+    db.executemany('INSERT INTO quick VALUES(?,?)', [(code, ' '.join(words)) for code, words in codes.items()])
+    db.executemany('INSERT INTO quick_keys VALUES(?,?)', sorted(keys.items()))
+    db.execute("INSERT INTO metadata VALUES('quick',?)", (str(VERSION),))
+    return codes
+
+
+def build(model, table, output):
+    source = sqlite3.connect(f'{table.resolve().as_uri()}?mode=ro', uri=True)
+    try:
+        keys = first_keys(source.execute('SELECT code,word FROM phonetic'))
+    finally:
+        source.close()
+    if not keys:
+        raise ValueError('the table phonetic has no characters')
+    new = output.with_name(output.name + '.tmp')
+    new.unlink(missing_ok=True)
+    db = sqlite3.connect(f'{model.resolve().as_uri()}?mode=ro', uri=True, isolation_level=None)
+    try:
+        tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if tables != {'ngram', 'metadata'}:
+            raise ValueError('the model has other tables')
+        db.execute('VACUUM INTO ?', (str(new),))
+        db.close()
+        db = sqlite3.connect(new, isolation_level=None)
+        db.execute('BEGIN')
+        codes = add(db, keys)
+        db.execute('COMMIT')
+        if db.execute('PRAGMA integrity_check').fetchone() != ('ok',):
+            raise ValueError('the new file has an error')
+        db.close()
+        os.replace(new, output)
+    finally:
+        db.close()
+        new.unlink(missing_ok=True)
+    return codes, keys
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Add the index of 快拼 to a copy of the language model.')
+    for name in ('model', 'table', 'output'):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    sys.stdout.reconfigure(encoding='utf-8')
+    if args.output.resolve() in (args.model.resolve(), args.table.resolve()):
+        parser.error('the output is an input file')
+    codes, keys = build(args.model, args.table, args.output)
+    print(f'{args.output.name}: {len(codes):,} codes, {sum(map(len, codes.values())):,} pairs, {len(keys):,} characters, '
+          f'{args.model.stat().st_size:,} -> {args.output.stat().st_size:,} bytes')
+
+
+if __name__ == '__main__':
+    main()

@@ -8,7 +8,7 @@ The user types 飛機 and gets ✈️ among the candidates. LIME also has a pane
 
 | Part | State |
 |---|---|
-| Data file, search, groups, recent emoji (`lime_emoji.h`) | Finished on the branch `jrywu/lime-text`, not in a tag. It comes after v0.5.0. |
+| Data file, search, groups, recent emoji (`lime_emoji.h`) | Released in `v0.6.0` |
 | Places of the flags, 國旗, other names of countries, 臺 and 祕 | The same. Only for LIME 7 and DIME. |
 | The merge of the use counts, also for unknown emoji | The same |
 | Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
@@ -133,12 +133,12 @@ These rules are for LIME 7 and DIME. LIME 6 takes only the list of the other nam
 - Capital letters and accents have no effect. Punctuation around the name and after its first word also has none. So `「日本」` and Timor-Leste work, but `日-本` does not.
 - A flag that the device cannot show gets no place. If the device shows no flag of a country, 國旗 finds nothing. This is so in DIME.
 - 國旗 has the order of the letters of the flags, and a recent flag comes first. So 🇹🇼 is one of the first eight only after the user picked it.
-- The other usual names are 19 rows in [emoji_country_names.txt](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/txt/emoji_country_names.txt). The library contains the file. The rows 臺灣 and 祕魯 have no effect there, because rule 1 finds them already. LIME 6 needs them.
+- The other usual names are 19 rows in [emoji_country_names.txt](../txt/emoji_country_names.txt). The library contains the file. The rows 臺灣 and 祕魯 have no effect there, because rule 1 finds them already. LIME 6 needs them.
 - **Only the complete word counts**, for the names and for 國旗. All other words that start with 國 stay the same.
 
 **Why place 2:** the first emoji often fits better than the flag. The name of 🗾 is exactly 日本.
 
-**Why a list and no search words:** a search also takes the first character of a word. With 中華民國 as a search word, a user who picked 🇹🇼 before would see it for 中午 too. [The filter document](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/docs/LIME_CORE_EMOJI_FILTERS.md#21-search-rules) has all names, examples, and measurements.
+**Why a list and no search words:** a search also takes the first character of a word. With 中華民國 as a search word, a user who picked 🇹🇼 before would see it for 中午 too. [The filter document](LIME_CORE_EMOJI_FILTERS.md#21-search-rules) has all names, examples, and measurements.
 
 ### 4.4 Speed and the length of the text
 
@@ -267,7 +267,7 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 |---|---|
 | [src/emoji/tests.rs](../src/emoji/tests.rs) | Rules, order, the expected lists of LIME, limits, recent emoji, threads, memory. Each changed byte and each cut of the data gives an error. |
 | [src/emoji/tests/sqlite.rs](../src/emoji/tests/sqlite.rs) | The same searches with FTS4 and FTS5 of SQLite |
-| [src/emoji/tests/flags.rs](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/src/emoji/tests/flags.rs), [txt/emoji_flag_cases.txt](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/txt/emoji_flag_cases.txt) | The rules for flags, 臺, and 祕, with a list of 108 searches. A host can use the list too. |
+| [src/emoji/tests/flags.rs](../src/emoji/tests/flags.rs), [txt/emoji_flag_cases.txt](../txt/emoji_flag_cases.txt) | The rules for flags, 臺, and 祕, with a list of 108 searches. A host can use the list too. |
 | [tests/test_emoji_data.py](../tests/test_emoji_data.py) | The file is equal to a new one from the sources |
 | [txt/emoji_rows.txt](../txt/emoji_rows.txt) | The rows as text, for the tests |
 | [src/merge/tests.rs](../src/merge/tests.rs) | The use counts in a merge |

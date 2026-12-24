@@ -30,6 +30,11 @@ impl Held {
     }
 }
 
+/// Learn the phrases that ended.
+pub(crate) fn take(ld: Handle, learning: &str) {
+    assert_eq!(finish(ld, false).0.apply(learning, false), OK);
+}
+
 fn learned(path: &str) -> Vec<String> {
     rows(&open(path), "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word")
 }

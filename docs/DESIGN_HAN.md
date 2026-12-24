@@ -8,7 +8,7 @@ The user types with 繁體 candidates and sends 簡體 to the application, or th
 
 | Part | State |
 |---|---|
-| The table and `lime_han_convert`, `lime_han_convert_utf16` | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
+| The table and `lime_han_convert`, `lime_han_convert_utf16` | Released in `v0.6.0` |
 | Scores for an import (`lime_scores_*`) | The same |
 | The file with scores for LIME 6 | The same. A script makes it. The library is not necessary. |
 | Use in DIME and in LIME 7 | Not built. No host calls these functions yet. |

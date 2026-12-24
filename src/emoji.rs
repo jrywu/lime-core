@@ -25,6 +25,10 @@ const ACCENTS: [&str; 25] = [
     "rŕŗřȑȓṙṛṝṟ", "sśŝşšșṡṣṥṧṩ", "tţťțṫṭṯṱẗ", "uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự", "vṽṿ", "wŵẁẃẅẇẉẘ", "xẋẍ", "yýÿŷȳẏẙỳỵỷỹ", "zźżžẑẓẕ",
 ];
 
+/// Other usual names in Taiwan for countries and regions. The file has one name and its flag in each line, with a tab between
+/// them. Its other lines are comments without a tab.
+const USUAL_NAMES: &str = include_str!("../txt/emoji_country_names.txt");
+
 /// A set of rows, one bit for each row
 #[derive(Clone)]
 struct Rows(Vec<u64>);
@@ -63,15 +67,18 @@ pub struct Session {
     host: Mutex<Host>,
 }
 
-/// A small letter without its accent
+/// A small letter without its accent. For LIME 7 and DIME, 臺 and 台 are the same character, and also 祕 and 秘. The function
+/// `fold` of scripts/build_emoji_data.py does the same with the data.
 fn fold(character: char) -> impl Iterator<Item = char> {
     character
         .to_lowercase()
         // A letter can have its accent as a character of its own.
         .filter(|letter| !matches!(letter, '\u{300}'..='\u{36f}'))
-        .map(|letter| {
-            let place = if letter < '\u{c0}' { None } else { ACCENTS.iter().find(|list| list.contains(letter)) };
-            place.map_or(letter, |list| list.chars().next().unwrap())
+        .map(|letter| match letter {
+            '臺' => '台',
+            '祕' => '秘',
+            '\u{c0}'..='\u{1eff}' => ACCENTS.iter().find(|list| list.contains(letter)).map_or(letter, |list| list.chars().next().unwrap()),
+            _ => letter,
         })
 }
 
@@ -100,8 +107,42 @@ fn rows_with(data: &Data, word: &str) -> Option<Rows> {
     result
 }
 
-/// The rows that match the text, in two groups. The list has the first group before the second one, and `ordered` gives the
-/// order inside each group. A row can be in both groups. Then it belongs to the first one.
+/// The name of a country or region, in English and in Chinese, if the row is its flag. Only these flags have such names.
+fn country<'a>(row: &Row<'a>) -> Option<[&'a str; 2]> {
+    Some([row.name_en.strip_prefix("flag: ")?, row.name_tw.strip_prefix("旗子：")?])
+}
+
+/// The flag with this name of `USUAL_NAMES`. No other emoji has such a word, so the flag is the first one without a rule for its
+/// place. Only the complete name counts. If the start of a name was sufficient, each word that starts with 中 could show the flag
+/// for 中華民國.
+fn usual(data: &Data, text: &str) -> Option<usize> {
+    let is_name = |name: &str| name.chars().flat_map(fold).eq(text.chars().flat_map(fold));
+    let (_, flag) = USUAL_NAMES.lines().filter_map(|line| line.split_once('\t')).find(|(name, _)| is_name(name))?;
+    (0..data.row_count()).find(|&row| data.row(row).emoji == flag)
+}
+
+/// The flag of the country or region whose complete name is the text. Capital letters and accents have no effect, and
+/// also punctuation around the name and after its first word. LIME 7 and DIME have this rule, and LIME 6 does not have it.
+fn flag_of(data: &Data, text: &str) -> Option<usize> {
+    fn letters(text: &str) -> impl Iterator<Item = char> {
+        text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(fold)
+    }
+    // The first word finds the few rows that can have the name. `fold` removes an accent that is a character of its own.
+    let ends = |letter: char| !letter.is_alphanumeric() && !matches!(letter, '\u{300}'..='\u{36f}');
+    let word: String = text.split(ends).find(|word| !word.is_empty())?.chars().flat_map(fold).collect();
+    let is_name = |&row: &usize| country(&data.row(row)).is_some_and(|names| names.iter().any(|name| letters(name).eq(letters(text))));
+    data.places(data.find(&word, true)).find(is_name)
+}
+
+/// The result of a search, before the order
+struct Found {
+    /// The list has the first group before the second one. A row can be in both groups. Then it belongs to the first one.
+    groups: [Rows; 2],
+    /// The flag whose complete name is the text. `ordered` gives it a place at the start of the list.
+    flag: Option<usize>,
+}
+
+/// The rows that match the text, in two groups. `ordered` gives the order inside each group.
 ///
 /// Panel: the first group has the rows that match all words, and the second one is empty.
 /// Candidate: the first group has the rows that match one of the typed words. The second one has the rows that match only
@@ -109,7 +150,12 @@ fn rows_with(data: &Data, word: &str) -> Option<Rows> {
 ///
 /// The matches are the matches of LIME, `buildEmojiCandidateQuery` and `buildEmojiPanelSearchQuery` in LimeDB.java. The two
 /// groups of the candidates are a decision of the owner. The complete rule for them is in this function.
-fn search(data: &Data, panel: bool, text: &str) -> [Rows; 2] {
+///
+/// LIME 7 and DIME have more rules for flags, and LIME 6 does not have them:
+/// - The complete word 國旗 finds only the flags of countries and regions. It has no second group.
+/// - A name of `USUAL_NAMES` finds its flag.
+/// - `flag_of` gives the flag of a complete name, for the candidates.
+fn search(data: &Data, panel: bool, text: &str) -> Found {
     let (mut words, mut characters) = (None::<Rows>, Rows::new(data.row_count(), false));
     for word in text.split_whitespace() {
         let word: String = word.chars().filter(|&ch| ch == '_' || ch.is_alphanumeric()).collect();
@@ -118,8 +164,13 @@ fn search(data: &Data, panel: bool, text: &str) -> [Rows; 2] {
         if !panel && !more && first.is_some_and(|letter| letter.is_ascii_alphabetic()) {
             continue;
         }
-        let Some(found) = rows_with(data, &word) else { continue };
-        if let Some(first) = first.filter(|&first| !panel && more && is_chinese(first)) {
+        let Some(mut found) = rows_with(data, &word) else { continue };
+        usual(data, &word).into_iter().for_each(|flag| found.add(flag));
+        let flags = word == "國旗";
+        if flags {
+            (0..data.row_count()).filter(|&row| country(&data.row(row)).is_some()).for_each(|flag| found.add(flag));
+        }
+        if let Some(first) = first.filter(|&first| !panel && more && !flags && is_chinese(first)) {
             characters.join(&rows_with(data, first.encode_utf8(&mut [0; 4])).unwrap(), |a, b| a | b);
         }
         match &mut words {
@@ -127,7 +178,11 @@ fn search(data: &Data, panel: bool, text: &str) -> [Rows; 2] {
             None => words = Some(found),
         }
     }
-    [words.unwrap_or_else(|| Rows::new(data.row_count(), false)), characters]
+    let mut words = words.unwrap_or_else(|| Rows::new(data.row_count(), false));
+    let flag = if panel { None } else { flag_of(data, text) };
+    // The words of a name with a hyphen, for example Timor-Leste, do not find its flag.
+    flag.into_iter().for_each(|flag| words.add(flag));
+    Found { groups: [words, characters], flag }
 }
 
 /// An emoji can occur with and without U+FE0F.
@@ -162,10 +217,14 @@ impl Session {
 
     /// The first rows of a search. Each group has the recent emoji first, and then the others in the order of Unicode. The
     /// limit counts all groups together.
-    fn ordered(&self, groups: [Rows; 2], limit: usize) -> Vec<usize> {
+    ///
+    /// The flag whose complete name is the text has the second place, because the first emoji can fit better: 🗾 has exactly
+    /// the name 日本. But the flag of another country does not fit better, so the flag then has the first place. It also has the
+    /// first place if no other emoji matches the whole word. A recent emoji of the first group stays the first one.
+    fn ordered(&self, found: Found, limit: usize) -> Vec<usize> {
         let host = self.host();
         let mut rows = Vec::new();
-        for mut found in groups {
+        for mut found in found.groups {
             found.join(&host.shown, |a, b| a & b);
             rows.iter().for_each(|&row| found.remove(row));
             let recent = rows.len();
@@ -173,6 +232,15 @@ impl Session {
             rows[recent..].iter().for_each(|&row| found.remove(row));
             let left = limit - rows.len();
             rows.extend((0..self.data.row_count()).filter(|&row| found.has(row)).take(left));
+        }
+        if let (Some(flag), Some(&first)) = (found.flag.filter(|&flag| host.shown.has(flag)), rows.first()) {
+            let leads = first != flag && (host.used.contains(&first) || country(&self.data.row(first)).is_none());
+            let place = usize::from(leads);
+            if place < limit {
+                rows.retain(|&row| row != flag);
+                rows.insert(place, flag);
+                rows.truncate(limit);
+            }
         }
         rows
     }

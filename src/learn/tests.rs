@@ -1056,6 +1056,28 @@ fn the_keyboard_keeps_no_text_after_a_reset() {
     }
 }
 
+/// Only the file of the app goes into a backup, so only this file has the times.
+#[test]
+fn the_app_keeps_the_time_of_a_decision() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let there = |path: &str| exists(&open_file(path), "main", phrases::TIMES).unwrap();
+    let times = || read(&open_file(&app), "SELECT word,time>0 FROM phrase_time ORDER BY word");
+    change(&keyboard, "天氣", true, Side::Keyboard);
+    send(&keyboard, &app);
+    change(&app, "明天", false, Side::App);
+    bring(&folder, &app, &keyboard);
+    assert_eq!((times(), there(&keyboard)), (vec!["天氣|1".to_string(), "明天|1".to_string()], false));
+    assert!(blocks(&keyboard, "天氣") && blocks(&app, "天氣"));
+    // A restored copy keeps the times, and a reset removes them.
+    let copy = folder.path("backup.db");
+    std::fs::copy(&app, &copy).unwrap();
+    restored(&copy, &app).unwrap();
+    assert_eq!(number(&copy, "SELECT count(*) FROM phrase_time"), 2);
+    reset(&app).unwrap();
+    assert_eq!(times().len(), 0);
+}
+
 /// 10,000 rows of the app. The parts are small, so each write is short.
 #[test]
 fn ten_thousand_rows_come_in_small_parts() {

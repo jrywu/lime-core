@@ -166,8 +166,8 @@ fn the_words_of_a_search() {
     assert_eq!(candidates(&host, "a cat"), candidates(&host, "cat"));
     assert!(!candidates(&host, "é").is_empty() && !candidates(&host, "1").is_empty());
     // A Chinese word also finds its first character, but only for a candidate.
-    assert!(panel(&host, "國旗").is_empty());
-    let country = candidates(&host, "國旗");
+    assert!(panel(&host, "國中").is_empty());
+    let country = candidates(&host, "國中");
     assert_eq!(country, panel(&host, "國"));
     assert!(["🫅", "🐉", "🏞️"].iter().all(|emoji| country.contains(&emoji.to_string())));
     // The operators of the search of SQLite are normal words.
@@ -207,7 +207,7 @@ fn the_whole_word_comes_before_its_first_character() {
     }
     // One word of several is sufficient for the first group. One character alone is a whole word.
     assert_eq!(candidates(&host, "飛"), panel(&host, "飛"));
-    assert_eq!(candidates(&host, "飛 國旗"), joined(&["飛", "國"]));
+    assert_eq!(candidates(&host, "飛 國中"), joined(&["飛", "國"]));
     let (cat, dog) = (panel(&host, "貓咪"), panel(&host, "cat"));
     let both = candidates(&host, "貓咪 cat");
     let first: HashSet<_> = cat.iter().chain(&dog).collect();
@@ -589,6 +589,8 @@ fn words(sources: &[Source]) -> BTreeSet<String> {
     texts.flat_map(|text| text.split(|ch: char| !ch.is_alphanumeric())).filter(|word| !word.is_empty()).map(str::to_lowercase).collect()
 }
 
+/// The rules for flags, with an own test list
+mod flags;
 /// The same searches with SQLite, as released LIME does them
 #[cfg(feature = "backup")]
 mod sqlite;

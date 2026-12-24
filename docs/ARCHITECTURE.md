@@ -52,6 +52,7 @@ flowchart TB
         continuous["continuous<br/>search and list"]
         codes["codes<br/>syllables and tones"]
         keys["keys<br/>key maps"]
+        quick["quick<br/>快拼"]
         learn["learn<br/>learning, exchange on iOS"]
     end
     subgraph files["Files (feature backup)"]
@@ -75,6 +76,7 @@ flowchart TB
     typing --> ldm
     ldm --> continuous
     ldm --> keys
+    ldm --> quick
     ldm --> sqlite
     continuous --> codes
     continuous --> selection
@@ -298,7 +300,7 @@ Three rules are visible here, and they are true for all features:
 | Random | `src/learn/tests/random.rs` | The exchange of two learning files with stops and restores |
 | Several processes | `src/dbserver/tests/safety.rs` | A restore while others read and write |
 | Python | [tests/](../tests/) | The scripts that make data. They read public sources from the network. |
-| Headers | The workflow | Compile the headers for LIME as C99 and as C++ |
+| Headers | The workflow | Compile the headers for LIME as C99 and as C++, and each header for DIME alone as C++ |
 | C++ client | [tests/binding.cpp](../tests/binding.cpp) | Load, use, and unload the DLL |
 
 ```sh
@@ -321,8 +323,7 @@ No test runs on a phone. The hosts test the features in their own applications.
 
 State on 2026-12-24. The words are:
 
-- **Released:** in the tag in brackets, `v0.4.0` or `v0.5.0`, and in all later tags. It does not say that a released app uses the feature.
-- **On a branch:** finished on a branch, not in a tag.
+- **Released:** in the tag in brackets, `v0.4.0`, `v0.5.0`, or `v0.6.0`, and in all later tags. It does not say that a released app uses the feature.
 - **Designed:** designed, not built.
 - **Open:** open decision of the owner of DIME and LIME.
 
@@ -333,10 +334,10 @@ State on 2026-12-24. The words are:
 | 連打 for LIME, with 智慧組詞, session, and learning | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
 | Exchange of the two learning files on the iPhone | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#53-the-two-files-on-the-iphone) |
 | Backup, restore, merge, new model rows | Released (`v0.4.0`) | [README](../README.md#backup-and-restore) |
-| Blocked phrases in 智慧選字 and in a merge | On the branch `jrywu/lime7-quick`, after v0.5.0 | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) |
+| Blocked phrases in 智慧選字 and in a merge | Released (`v0.6.0`) | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) |
 | 快拼 for the table `phonetic` | Released (`v0.5.0`). LIME keeps it off until there are measurements on a phone. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
-| 繁簡 conversion, scores for an import | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_HAN.md](DESIGN_HAN.md) |
-| Emoji search | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
+| 繁簡 conversion, scores for an import | Released (`v0.6.0`) | [DESIGN_HAN.md](DESIGN_HAN.md) |
+| Emoji search | Released (`v0.6.0`) | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
 | Use of emoji in the store of DIME | Designed | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#7-emoji-in-dime) |
 | Key filter for all searches, with 許氏 and 倚天 26 | Designed | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |
 | 連打 for 許氏 and 倚天 26 | Open | [DESIGN_FILTERS.md](DESIGN_FILTERS.md#8-open-decisions) |

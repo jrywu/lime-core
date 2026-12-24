@@ -225,6 +225,7 @@ The `dayi` table in `lime.db` holds the full Windows Dayi table and the generate
 [src/dayi.rs](../src/dayi.rs) creates, writes, and reads the table. These rules apply:
 
 - The SQL text of the `dayi` table, the `dayi_idx_code` index, and the `im` table is identical to `Database/lime.db` in LIME v105. The index `dayi_idx_code3r` on `dayi(code3r)` is an addition. LIME v105 has such an index only for `phonetic`.
+- The searches for an exact code, for a shortcut, and for the start of a code need `dayi_idx_code`. SQLite 3.41.0 and later versions use it. SQLite 3.34.1, 3.35.5, 3.39.4, and 3.40.1 do not use it. They make a temporary index for each search. The results are the same, but a search can be slower. These versions were tested with the small table of the Rust tests.
 - `code` holds the key in lowercase. `word` holds the text.
 - `code3r` holds the two-key code for a later 二碼模式. It is the code itself for one or two keys, and the first key plus the last key for three or more keys. The function `short_code` calculates it for the source rows and the user rows with one character. It is NULL for a generated shortcut and for a row with more than one character. No lookup reads it.
 - `_id` starts at 1 and keeps the source order. The source rows are first. The shortcuts follow them. Rows after the shortcuts belong to the user.

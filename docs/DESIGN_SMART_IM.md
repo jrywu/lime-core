@@ -11,7 +11,7 @@ One code of an input method often has several characters. 智慧選字 uses the 
 | 智慧選字 | DIME | The user types complete codes. lime-core converts the whole text again after each code. The user can correct each character before the text goes to the application. | Released in `v0.4.0` |
 | 智慧組詞 | LIME | An option of 連打: lime-core also joins known words to a new phrase | Released in `v0.4.0` |
 | Forced learning (加入詞庫) | DIME, LIME | The user adds a phrase | Released in `v0.4.0` |
-| Blocked phrase | LIME | The user removes a phrase, and it stays away | Released in `v0.4.0` for 連打. The rules for 智慧選字 and for a merge are on the branch `jrywu/lime7-quick`, see [section 6](#6-forced-learning-and-blocked-phrases). |
+| Blocked phrase | LIME | The user removes a phrase, and it stays away | Released in `v0.4.0` for 連打, and in `v0.6.0` for 智慧選字 and for a merge. See [section 6](#6-forced-learning-and-blocked-phrases). |
 
 - LIME does not use the graph of this document for a composition. It uses the same scores inside [連打](DESIGN_LD_QP.md).
 - The functions of `model.h`, `selection.h`, and `session.h` exist only in a Windows build.
@@ -127,6 +127,8 @@ flowchart LR
 
 A locked unit has only the selected candidate. A phrase boundary of the user stops all words that would cross it.
 
+The `Model` keeps the rows that the graph read, because the next key needs most of them again. They use about 2 MB, and at most about 5 MB. A change of the data clears them.
+
 ### 4.2 Score
 
 The best path has the largest sum. The numbers are logarithms, so a sum is a product of probabilities.
@@ -206,12 +208,12 @@ The field `build` of `LimeLdOptions` is this setting.
 - The 連打 search does not give the text, for all keys. It also does not build it from its parts. The blocked text can still be the start of a longer phrase.
 - The learning never counts a use of it.
 - Only `lime_phrase_add` brings it back. There is no function that restores the state before the block. An undo button (復原) is later work.
-- `lime_phrase_state` gives `LIME_PHRASE_RESERVED` for it. The branch `jrywu/lime7-quick` adds the name `LIME_PHRASE_BLOCKED` with the same number.
+- `lime_phrase_state` gives `LIME_PHRASE_BLOCKED` for it. Before `v0.6.0`, the only name of this number was `LIME_PHRASE_RESERVED`. Both names are correct.
 - A single character is never hidden, because the table has it.
 
 **The mark -2 outside 連打**
 
-| | `v0.4.0` and `v0.5.0` | Branch `jrywu/lime7-quick`, after `v0.5.0` |
+| | `v0.4.0` and `v0.5.0` | `v0.6.0` |
 |---|---|---|
 | 智慧選字 | The graph handles the row as an added phrase | The graph and the menu do not offer the phrase, for all keys. The user can still get the same characters one by one. |
 | Merge between LIME and DIME | The mark stays out, with the reason `unknown-mark` | The mark goes in both directions |
@@ -220,7 +222,7 @@ The field `build` of `LimeLdOptions` is this setting.
 - The table `phrase_time` has the time of the last decision about each phrase: an addition or a removal. A decision without a time comes from an earlier version and counts as older. If both sides have no time or the same time, the decision of the target stays.
 - On the iPhone, the file of the keyboard has no times, because no text may stay there after a reset. The app has them.
 - DIME has no function that writes the mark -2. It can get the mark only with a merge.
-- A version without this change still leaves the mark out of a merge. It ignores the table `phrase_time`.
+- An earlier version still leaves the mark out of a merge. It can open and write a file with `phrase_time`, but it writes no times.
 
 ## 7. 二碼模式
 
@@ -244,7 +246,6 @@ Differences in the graph (bit 8 of `Input::kind`):
 The host has at least one unit in `inputs`, and `before` has the text before the composition. The model is open.
 
 ```cpp
-#include <cstddef>  // before the headers: up to v0.5.0, model.h uses size_t without it
 #include "selection.h"
 using namespace LimeStore;
 
@@ -289,7 +290,7 @@ Keep the `Graph` and the `State` for the next key of the same composition. Relea
 | Data | One database | Model, learning file, and rows from LIME |
 | Learns | Corrections | Picked phrases of two to four characters |
 | Choices for keys | Yes | No, only for the text |
-| Blocked phrases | On the branch `jrywu/lime7-quick`: a phrase that came with a merge is not offered | Yes |
+| Blocked phrases | A phrase that came with a merge is not offered | Yes |
 
 ## 11. Reasons
 
