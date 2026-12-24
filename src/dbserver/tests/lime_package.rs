@@ -198,6 +198,11 @@ const NGRAM: &str = "CREATE TABLE ngram(context TEXT NOT NULL,word TEXT NOT NULL
 
 /// A package of LIME 7. `changes` go into each database with learning. The tables have the identity of the conversion.
 fn lime_seven(folder: &Folder, place: Place, changes: &[&str]) -> PathBuf {
+    lime_seven_with(folder, place, changes, &[])
+}
+
+/// The same. `other` goes only into the learning file.
+fn lime_seven_with(folder: &Folder, place: Place, changes: &[&str], other: &[&str]) -> PathBuf {
     let (source, model) = (folder.join("source.db"), folder.join("model.db"));
     lime(&source);
     converter::convert(&mut open(&source)).unwrap().unwrap();
@@ -213,6 +218,7 @@ fn lime_seven(folder: &Folder, place: Place, changes: &[&str]) -> PathBuf {
             split(&copy, &model);
         }
     }
+    other.iter().for_each(|text| sql(&model, text));
     let (data, learned) = (fs::read(&source).unwrap(), fs::read(&model).unwrap_or_default());
     let extra: &[(&str, &str, &[u8])] = &[("databases/learning.sqlite", package::LEARNING, &learned)];
     let extra = if place == Place::Database { &[] } else { extra };
@@ -273,6 +279,113 @@ fn the_learning_of_lime_can_be_in_one_database() {
     }
 }
 
+/// The decisions of the user and their times in the personal database
+const DECISIONS: &str = "SELECT context,word,customorder,time FROM ngram JOIN phrase_time USING(word) WHERE customorder<0 ORDER BY context";
+
+/// `txt/lime7_package.limedb` is from the C functions of the branch jrywu/one-database (b9e34b9), with generated data only.
+/// The functions converted the tables, learned phrases, added and removed phrases in the app and in the keyboard, sent the
+/// changes of the keyboard to the app, and wrote the package.
+#[test]
+fn a_package_from_the_writer_of_lime_seven() {
+    let folder = Folder::new();
+    let file = folder.join("seven.limedb");
+    fs::write(&file, include_bytes!("../../../txt/lime7_package.limedb")).unwrap();
+    let computer = upgraded(&[("天氣", 40), ("植物", 4)]);
+    let live = computer.path("data/lime.db");
+    let supplied = "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL ORDER BY context,word";
+    let before = (rows(&open(&live), supplied), common::ngram_data(&open(&live)));
+    let mut first = None;
+    for _ in 0..2 {
+        let (result, lines) = computer.restore(&file);
+        result.unwrap();
+        // The tables learn_taken, learn_changed, and learn_files have rows, and nothing of the learning stayed out.
+        let wanted = [
+            "Safety Done safety.limedb",
+            "Rows Done ngram merged phrases=0 pairs=0 characters=0 long=0 signs=0",
+            "Rows Kept cj not-in-package",
+            "Rows Kept dayi not-in-package",
+            "Rows Done phonetic added unused",
+            "Rows Done related merged",
+            "Database Done lime.db",
+            "Package Ignored lime_prefs.json",
+        ];
+        let lines: Vec<_> = lines.iter().map(|line| line.replace("phonetic merged", "phonetic added")).collect();
+        assert_eq!(lines, wanted);
+        let db = open(&live);
+        let uses = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word";
+        assert_eq!(rows(&db, uses), ["|你好|5", "|刪除|5", "|天氣|40", "|手機|3", "|新詞|2", "|植物|4", "你|好|5"]);
+        let time = 220_299_027;
+        let marks = [("@5j/ q06", "鍵盤", -1), ("@g4 tj06", "刪除", -2), ("@w96 fu4", "天氣", -2), ("@y4 yl4", "自造", -1)];
+        assert_eq!(rows(&db, DECISIONS), marks.map(|(keys, word, mark)| format!("{keys}|{word}|{mark}|{time}")));
+        assert_eq!((rows(&db, supplied), common::ngram_data(&db)), before);
+        let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "phonetic"));
+        assert_eq!(*first.get_or_insert_with(|| after.clone()), after);
+    }
+    // The search does not offer a removed phrase, also if it has uses.
+    let mut model = Model::open(live.to_str().unwrap(), "", true, false).unwrap();
+    model.lookup(&[], &wide("你好")).unwrap();
+    assert_eq!(["刪除", "天氣", "你好", "自造"].map(|word| model.blocked(&wide(word))), [true, true, false, false]);
+}
+
+/// A stop of LIME or an older learning file can leave two different places. The larger number and the newer decision count.
+#[test]
+fn different_learning_in_two_places() {
+    let database = [
+        "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('','庫中',NULL,2,NULL),('你','們',NULL,1,NULL),
+            ('@a b','先加',NULL,0,-1),('@a c','先刪',NULL,0,-2)",
+        "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
+        "INSERT INTO phrase_time VALUES('先加',5),('先刪',6)",
+    ];
+    let file = [
+        "UPDATE ngram SET userscore=9 WHERE word='新詞'", "DELETE FROM ngram WHERE word='庫中'",
+        "INSERT INTO ngram VALUES('','檔中',NULL,3,NULL)", "UPDATE ngram SET userscore=4 WHERE word='們'",
+        "UPDATE ngram SET customorder=-2 WHERE word='先加'", "UPDATE ngram SET customorder=-1 WHERE word='先刪'",
+        "UPDATE phrase_time SET time=8",
+    ];
+    // The times of the file are newer, and then older.
+    let cases = [("", ["@a b|先加|-2|8", "@a c|先刪|-1|8"]), ("UPDATE phrase_time SET time=2", ["@a b|先加|-1|5", "@a c|先刪|-2|6"])];
+    for (change, wanted) in cases {
+        let folder = Folder::new();
+        let mut other = file.to_vec();
+        other.extend((!change.is_empty()).then_some(change));
+        let package = lime_seven_with(&folder, Place::Both, &database, &other);
+        let computer = upgraded(&[("天氣", 40)]);
+        for _ in 0..2 {
+            computer.restore(&package).0.unwrap();
+            let db = open(&computer.path("data/lime.db"));
+            let uses = "SELECT word,userscore FROM ngram WHERE word IN ('新詞','庫中','檔中','們') ORDER BY userscore";
+            assert_eq!(rows(&db, uses), ["庫中|2", "檔中|3", "們|4", "新詞|9"]);
+            assert_eq!(rows(&db, DECISIONS), wanted, "{change}");
+        }
+    }
+}
+
+/// The tables have a score for a phrase that the user removed, and no conversion ran. The use comes, and the phrase stays away.
+#[test]
+fn a_score_in_a_table_does_not_bring_a_removed_phrase_back() {
+    let changes = [
+        "INSERT INTO ngram VALUES('@su3 cl3','你好',NULL,0,-2)",
+        "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('你好',6)",
+    ];
+    for missing in ["metadata", "lime_core"] {
+        let folder = Folder::new();
+        lime_seven(&folder, Place::Database, &changes);
+        let source = folder.join("source.db");
+        sql(&source, &format!("DELETE FROM {missing} WHERE key='lime_learning'"));
+        let file = folder.join("backup.zip");
+        build(&file, &[("databases/lime.db", &fs::read(&source).unwrap())]);
+        let computer = upgraded(&[("天氣", 40)]);
+        let live = computer.path("data/lime.db");
+        for _ in 0..2 {
+            computer.restore(&file).0.unwrap();
+            assert_eq!((computer.uses("你好"), rows(&open(&live), DECISIONS)), (5, vec!["@su3 cl3|你好|-2|6".to_string()]), "{missing}");
+            let mut model = Model::open(live.to_str().unwrap(), "", true, false).unwrap();
+            model.lookup(&[], &wide("你好")).unwrap();
+            assert!(model.blocked(&wide("你好")));
+        }
+    }
+}
+
 /// Without the identity, no conversion ran. A use can then be in the tables and in the model, and it counts one time.
 #[test]
 fn a_use_in_two_places_counts_one_time() {
@@ -303,6 +416,9 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
             "CREATE TABLE pair_decision(pword TEXT, cword TEXT, time INTEGER)",
             "INSERT INTO pair_decision VALUES('你','們',5)",
             "CREATE TABLE later_empty(x)",
+            // The exchange between the app and the keyboard of iOS. Its uses are in ngram too.
+            "CREATE TABLE learn_waiting(x)", "INSERT INTO learn_waiting VALUES(1)",
+            "CREATE TABLE learn_decided(x)", "INSERT INTO learn_decided VALUES(1)",
             "ALTER TABLE ngram ADD COLUMN \"place \"\" 1\" INTEGER NOT NULL DEFAULT 0",
             "UPDATE ngram SET \"place \"\" 1\"=3 WHERE word IN ('新詞','們')",
             "ALTER TABLE ngram ADD COLUMN unused TEXT DEFAULT ''",

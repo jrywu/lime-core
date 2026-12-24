@@ -100,6 +100,9 @@ mod phrases_ffi;
 #[cfg(feature = "backup")]
 mod progress;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+#[allow(dead_code)] // Each program uses only some of the searches.
+mod reader;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod renew;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]

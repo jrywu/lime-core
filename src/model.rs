@@ -312,6 +312,17 @@ impl Model {
         self.cache.blocked.as_ref().is_some_and(|words| words.contains(phrase))
     }
 
+    /// Run the work in one read transaction. If the caller has one, use it.
+    pub fn read<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.reading {
+            return work(self);
+        }
+        self.begin()?;
+        let result = work(self);
+        let _ = self.end();
+        result
+    }
+
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.read_blocked()?;
         if !self.reading || !self.keep {

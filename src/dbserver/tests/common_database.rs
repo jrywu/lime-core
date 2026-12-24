@@ -134,6 +134,7 @@ fn a_package_without_a_model_gets_the_supplied_rows() {
         sql(&seed, "UPDATE metadata SET value='9' WHERE key='ngram_data'");
         computer
     };
+    let index = "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ngram' AND sql IS NOT NULL";
     for (version, said, more, base) in [
         (3, false, "SELECT 1", "-2.5"),
         (3, true, "SELECT 1", "-2.5"),
@@ -156,6 +157,9 @@ fn a_package_without_a_model_gets_the_supplied_rows() {
                 ["匯入|0|1", "新詞|7|~", "自造|0|-1"]);
             assert_eq!(common::ngram_data(&live), Ok(9));
             assert!(common::is_common(&live).unwrap());
+            // The package has no index, and the search for the marks of the user needs it.
+            assert_eq!(rows(&open(&folder.join("source.db")), index), Vec::<String>::new());
+            assert_eq!(rows(&live, index), ["imported"]);
         }
         // The model of the live database is ready, so the usual upgrade has nothing to do.
         let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p).to_str().unwrap().to_string());

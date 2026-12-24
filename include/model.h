@@ -105,6 +105,32 @@ int lime_model_cj_ready(Model*);
 // Word: all codes of a word. The visitor must not throw or use the model. Returns 0 after a failure.
 enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
 int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
+// The input tables. A name is one of the tables of LIME ("array", "phonetic", ...), "array40", or one of the tables with
+// places: "array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase",
+// "phonetic_symbol". Only 行列 can use array_phrase (license of its source).
+// Table: the supplied order, and a selection of the user changes nothing. Selected: the selections come first. Lime: the
+// order of LIME for an exact match. Entered: the order of the rows only.
+enum class TableOrder : int { Table, Selected, Lime, Entered };
+// supplied: a table of the user with the same name counts as missing.
+struct TableSource { Text name; TableOrder order; int supplied; };
+// Exact: one code. Toneless: one code without its tones. Codes: a pattern with * and ?, sorted by code. Pattern: the same,
+// in the order of the table. Word: all codes of a word. Beginning: the longer codes with this start.
+enum class TableSearch : int { Exact, Toneless, Codes, Pattern, Word, Beginning };
+// table is the place in the list of the call. text is 0. place counts the rows of a code from 1, or it is 0 in a table
+// without places. An empty place of array_shortcode has the word U+2394. score has the selections, and base the order.
+struct TableRow { size_t table, text; int id, place, score, base; Text code, word; };
+// Return 0 to stop. The visitor must not throw or use the model.
+typedef int (*TableVisit)(void* context, const TableRow*);
+// Missing: a table does not exist, has no rows, or an upgrade fills it now. Failed: a wrong argument, or a busy or damaged
+// database. In both cases, ignore the visited rows, use another source, and try again later.
+enum class TableState : int { Failed = -1, Missing, Complete };
+// Visit the rows of the first table, then the rows of the second one. Codes are in lowercase. Without a visitor, the
+// function gives only the state.
+TableState lime_model_table_rows(Model*, const TableSource*, size_t count, TableSearch, Text text, TableVisit,
+    void* context);
+// Give one value of a table in `im`, such as "imkeys" or "imkeynames", to the visitor. Returns 1, or 0 if the table does not
+// have this value, or -1 after a failure.
+int lime_model_table_info(Model*, Text name, Text title, void (*visit)(void* context, Text value), void* context);
 // The Dayi 二碼模式. docs/LIME_CORE_DAYI2.md defines the behavior.
 typedef void (*DayiWord)(void* context, Text word);
 // The characters of a two-key code from the column code3r. Returns 0 if the table does not have this

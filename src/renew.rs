@@ -21,6 +21,7 @@ use crate::sqlite::{Connection, Result};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub mod supplied;
 pub mod table;
 
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.
@@ -173,6 +174,8 @@ pub fn fill(path: &str, seed: &str) -> Result<()> {
     check_seed(&mut db)?;
     let number = number(&db, "seed", "ngram_data")?;
     db.write(|db| {
+        // Without this index, the search for the marks of the user reads all rows.
+        run(db, "CREATE INDEX IF NOT EXISTS main.imported ON ngram(customorder) WHERE customorder IS NOT NULL")?;
         // A copy can have a few rows of another model.
         run(db, "DELETE FROM main.ngram WHERE basescore IS NOT NULL AND userscore=0 AND customorder IS NULL")?;
         run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
