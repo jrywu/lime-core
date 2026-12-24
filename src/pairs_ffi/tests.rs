@@ -142,3 +142,12 @@ fn the_keyboard_and_the_app_have_the_same_pairs() {
     assert_eq!(list(&app), ["天|天|0|2"]);
     TIME.set(None);
 }
+
+/// The numbers of the header are the numbers of the library.
+#[test]
+fn the_header_has_the_same_numbers() {
+    let header = include_str!("../../include/lime_pairs.h");
+    let wanted = format!("enum {{ LIME_PAIR_ADDED = {ADDED}, LIME_PAIR_KEYBOARD = {KEYBOARD}, LIME_PAIR_APP = {APP} }};");
+    assert!(header.contains(&wanted), "{wanted}");
+    assert!(header.contains("enum { LIME_PAIR_LEARNED = 0, LIME_PAIR_OF_USER = 1, LIME_PAIR_REMOVED = 2 };"));
+}

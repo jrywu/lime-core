@@ -137,7 +137,7 @@ The [table in the README](../README.md#c-interface) lists each header with its f
 | Family | Headers | Language and text | For |
 |---|---|---|---|
 | Windows | [model.h](../include/model.h), [selection.h](../include/selection.h), [session.h](../include/session.h), [dbserver.h](../include/dbserver.h) | C++, namespace `LimeStore`, UTF-16 | DIME |
-| LIME | [lime_files.h](../include/lime_files.h), [lime_phrases.h](../include/lime_phrases.h), [lime_ld.h](../include/lime_ld.h), [lime_learn.h](../include/lime_learn.h), [lime_next.h](../include/lime_next.h) | C99, UTF-8 | LIME |
+| LIME | [lime_files.h](../include/lime_files.h), [lime_phrases.h](../include/lime_phrases.h), [lime_ld.h](../include/lime_ld.h), [lime_learn.h](../include/lime_learn.h), [lime_next.h](../include/lime_next.h), [lime_pairs.h](../include/lime_pairs.h) | C99, UTF-8 | LIME |
 | Shared | [lime_text.h](../include/lime_text.h), [lime_emoji.h](../include/lime_emoji.h) | C99, UTF-8. `lime_han_convert_utf16` and `lime_han_convert_words_utf16` have UTF-16. | All |
 | Test | [lime_core.h](../include/lime_core.h) | C99, UTF-16 | Tests of the binding |
 

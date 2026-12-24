@@ -79,12 +79,13 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     only-in-lime-table: the rows are in lime_cj, lime_cj5, or lime_dayi, and not in the table of DIME.
 //     windows-table: the rows are from the Windows Dayi table.
 //     supplied-pairs: pairs of the supplied LIME table without learning.
-//     deleted-pairs: new supplied pairs that stay out, because the user deleted them before.
+//     deleted-pairs: pairs of the package or new supplied pairs that stay out, because the user deleted them before.
 //     placed-pairs: pairs that got a new basescore for their old place.
-//       Only lime_related_update and lime_model_renew use these words.
+//       Only lime_related_update and lime_model_renew use this word.
 //     removed, kept-for-user: supplied rows that a new model does not have. Only lime_model_renew uses these words.
 //     larger-score: the target keeps its larger score. The package has a lower score for the same row.
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
+//     own-pairs: pairs without a use that the user made in `related`. They are in `pair_decision` now.
 // A LIME package can have the rollback journal of a change that LIME did not complete. The line of this file says:
 //   Status::Done with "repaired": SQLite used the journal to repair the copy of the package before the merge.
 //   Status::Ignored with "interrupted-change": the journal was not safe or not usable. The merge continued without

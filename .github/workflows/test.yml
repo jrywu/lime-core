@@ -121,7 +121,7 @@ jobs:
           cargo test --locked
       - name: Compile the headers for LIME as C and as C++
         run: |
-          printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\n#include "lime_next.h"\n#include "lime_text.h"\n#include "lime_emoji.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
+          printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\n#include "lime_next.h"\n#include "lime_pairs.h"\n#include "lime_text.h"\n#include "lime_emoji.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
           cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
           c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
       # DIME uses these headers with MSVC. MSVC knows size_t without a header, so only this step finds a missing include.

@@ -10,7 +10,8 @@
  * - The rules for lime.db are the same as in lime_ld.h. Other connections can change the file while a handle is open. The next
  *   call sees the change. Close the handle before you replace or delete the file.
  * - No function keeps a lock on the file after it returns.
- * - LIME gives the pairs of its table `related` in the call.
+ * - The function reads the pairs of the user in lime.db: the uses, the added pairs, and the deleted pairs (lime_pairs.h). A host that
+ *   still has pairs in its own table can give them in the call.
  * - A handle can be used in each thread. A second call waits for the first one. No call can run at the same time as
  *   lime_next_close, or after it. Do not call lime_next_words in the thread of the user interface.
  * - LIME checks the field first. Do not give the text of a private field, for example of a password. */
