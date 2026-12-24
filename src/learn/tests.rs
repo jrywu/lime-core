@@ -1437,3 +1437,52 @@ fn the_lost_file_can_come_back() {
     send(&keyboard, &app);
     assert!(uses(&app, "新詞") > 0);
 }
+
+/// Two decisions in one second. The later one wins in the app, and with equal times of two devices the removal wins on both.
+#[test]
+fn decisions_in_one_second_end_equal() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    for list in [&[true, false][..], &[false, true, false], &[true, false, true]] {
+        for sent in [true, false] {
+            for &block in list {
+                // Each decision has this second in the clock.
+                TIME.set(Some(2000));
+                change(&keyboard, "天氣", block, Side::Keyboard);
+                if sent {
+                    send(&keyboard, &app);
+                }
+            }
+            send(&keyboard, &app);
+            bring(&folder, &app, &keyboard);
+            let last = *list.last().unwrap();
+            assert_eq!([&app, &keyboard].map(|path| blocks(path, "天氣")), [last; 2], "{list:?} {sent}");
+            assert_eq!(time_of(&app, "天氣"), time_of(&keyboard, "天氣"));
+        }
+    }
+    TIME.set(None);
+    for (own, other) in [(-1, -2), (-2, -1)] {
+        let (path, backup) = (backup_with(&folder, own, 7000 + own), backup_with(&folder, other, 7000 + own));
+        merge_backup(&path, &backup);
+        assert!(blocks(&path, "天氣"), "{own}");
+    }
+}
+
+/// The app was reset. The old scores in the tables of the keyboard do not come back.
+#[test]
+fn a_reset_of_the_app_counts_for_the_tables_of_the_keyboard() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    sql(&keyboard, "CREATE TABLE cj(_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+    sql(&keyboard, "INSERT INTO cj(code,word,score) VALUES('a','舊詞',900)");
+    crate::converter::convert(&mut open_file(&keyboard)).unwrap();
+    bring(&folder, &app, &keyboard);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    assert_eq!(uses(&keyboard, "舊詞"), 0);
+    sql(&keyboard, "UPDATE cj SET score=901");
+    crate::converter::update(&mut open_file(&keyboard)).unwrap();
+    assert_eq!(uses(&keyboard, "舊詞"), 1);
+}

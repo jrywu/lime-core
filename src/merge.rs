@@ -226,7 +226,7 @@ fn has_times(db: &Connection, schema: &str) -> Result<bool> {
 }
 
 /// A phrase can be added on one side and removed on the other side. The newer decision of the user wins. A decision without a
-/// time is older than one with a time, and equal times keep the decision of the target. A time in the
+/// time is older than one with a time. With equal times the removal wins, so two devices always get the same result. A time in the
 /// future stays as it is: the next decision of the user in the target gets a later time, so the same backup cannot win again.
 ///
 /// Remove the older marks from the target, and give the number of removed rows. `temp.older` gets the phrases with an
@@ -250,7 +250,7 @@ fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
     run(
         db,
         &format!(
-            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
+            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time OR p.time=m.time AND p.blocked AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
             WHERE p.blocked<>m.blocked"
         ),
     )?;

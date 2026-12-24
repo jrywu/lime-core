@@ -8,7 +8,8 @@
  * - lime.db keeps the uses of a pair in `ngram`, and the decisions of the user in `pair_decision`. LIME does not read or write
  *   these tables itself. lime_learn_pair in lime_learn.h counts the uses.
  * - Only lime_next_words reads the decisions. The conversion of keys does not depend on them.
- * - The decision with the later time wins in a merge and between the two files of iOS. lime_convert_files keeps the pairs that the
+ * - The decision with the later time wins in a merge and between the two files of iOS. With equal times, the deletion wins.
+ *   lime_convert_files keeps the pairs that the
  *   user made in the old table `related`, also a pair without a use. Their time is not known, so each other decision wins.
  * - The paths have the rules of lime_learn.h. Call these functions in a worker.
  * - `first` has 1 to 8 Chinese characters. `second` has 1 to 64 characters and no control character. A `second` that starts with a

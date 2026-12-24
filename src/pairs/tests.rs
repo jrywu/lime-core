@@ -34,6 +34,12 @@ fn a_decision_has_its_time_and_an_allowed_pair_needs_a_row() {
     assert!(!decide_now(&mut db, "中華", "電信", false, false));
     assert!(decide_now(&mut db, "你", "好", false, true));
     assert_eq!(rows(&db, ALL), ["中華|電信|0|101", "你|好|0|102"]);
+    // With equal times the deletion wins in a merge, so the second decision in one second gets the next one.
+    for (removed, wanted) in [(true, "你|好|1|103"), (false, "你|好|0|104")] {
+        TIME.set(Some(102));
+        assert!(decide_now(&mut db, "你", "好", removed, true));
+        assert_eq!(rows(&db, ALL)[1], wanted);
+    }
     // The last time is in the future.
     run(&db, "UPDATE pair_decision SET time=500 WHERE first='你'").unwrap();
     assert!(decide_now(&mut db, "你", "好", true, true));
@@ -48,8 +54,8 @@ fn the_later_decision_wins_in_a_merge() {
     let other = open(&folder.database("other.db"));
     assert_eq!(merge(&db, "main"), Ok(None));
     for (db, list) in [
-        (&db, "('a','own',1,5),('a','older',1,5),('a','newer',1,5),('a','equal',0,5),('a','unknown',1,0)"),
-        (&other, "('a','new',1,7),('a','older',0,4),('a','newer',0,6),('a','equal',1,5),('a','unknown',0,1),('a','text',1,'x'),('a','far',1,2000000000),
+        (&db, "('a','own',1,5),('a','older',1,5),('a','newer',1,5),('a','equal',0,5),('a','same',1,5),('a','unknown',1,0),('a','both',0,0)"),
+        (&other, "('a','new',1,7),('a','older',0,4),('a','newer',0,6),('a','equal',1,5),('a','same',0,5),('a','unknown',0,1),('a','both',1,0),('a','text',1,'x'),('a','far',1,2000000000),
             ('a','later',2,9),('','empty',1,9)"),
     ] {
         create(db).unwrap();
@@ -58,14 +64,15 @@ fn the_later_decision_wins_in_a_merge() {
     drop(other);
     common::attach(&db, "pack", &folder.path("other.db")).unwrap();
     db.write(|db| {
-        assert_eq!(merge(db, "pack"), Ok(Some(Merged { added: 3, changed: 2, left: 2 })));
+        assert_eq!(merge(db, "pack"), Ok(Some(Merged { added: 3, changed: 4, left: 2 })));
         // The second merge changes nothing.
         assert_eq!(merge(db, "pack"), Ok(Some(Merged { added: 0, changed: 0, left: 2 })));
         Ok(())
     })
     .unwrap();
     let expected = [
-        "a|equal|0|5", "a|far|1|1073741824", "a|new|1|7", "a|newer|0|6", "a|older|1|5", "a|own|1|5", "a|text|1|0", "a|unknown|0|1",
+        "a|both|1|0", "a|equal|1|5", "a|far|1|1073741824", "a|new|1|7", "a|newer|0|6", "a|older|1|5", "a|own|1|5", "a|same|1|5", "a|text|1|0",
+        "a|unknown|0|1",
     ];
     assert_eq!(rows(&db, ALL), expected);
     // The same rule for a list
@@ -73,6 +80,8 @@ fn the_later_decision_wins_in_a_merge() {
     db.write(|db| {
         assert_eq!(take(db, &[one(5)]), Ok(0));
         assert_eq!(take(db, &[one(6)]), Ok(1));
+        assert_eq!(take(db, &[Decision { removed: true, ..one(6) }]), Ok(1));
+        assert_eq!(take(db, &[one(6)]), Ok(0));
         Ok(())
     })
     .unwrap();

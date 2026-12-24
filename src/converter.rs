@@ -115,8 +115,20 @@ impl Learning {
         }
     }
 
-    /// Read a LIME database. The number of columns is different on Android and iOS.
+    /// Read the learning of a LIME database. The scores from before the last reset do not count. See `forget`.
     pub fn read(db: &Connection) -> Result<Self> {
+        let mut result = Self::read_all(db)?;
+        if let Some(base) = State::read_key(db, BASE)? {
+            result.rows.retain(|key, score| {
+                *score -= base.score(key).unwrap_or(0);
+                *score > 0
+            });
+        }
+        Ok(result)
+    }
+
+    /// Read all scores. The number of columns is different on Android and iOS.
+    fn read_all(db: &Connection) -> Result<Self> {
         let mut result = Self::default();
         for table in TABLES {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
@@ -266,7 +278,7 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
         return Ok(None);
     }
     let rows = Learning::read(db)?;
-    let (identity, mut state) = (new_identity(), State::default());
+    let mut state = State::default();
     state.raise(&rows);
     let mut written = (0, 0);
     db.write(|db| {
@@ -274,13 +286,39 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
         common::complete(db)?;
         written = rows.write(db)?;
         state.write(db)?;
-        db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;
-        db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])?;
+        write_identity(db)?;
         #[cfg(test)]
         tests::step("converted");
         Ok(())
     })?;
     Ok(Some((rows.counts(), written.0, written.1)))
+}
+
+/// Write the marker of the conversion. The caller owns the transaction, and `lime_core` exists.
+fn write_identity(db: &mut Connection) -> Result<()> {
+    let identity = new_identity();
+    db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;
+    db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
+}
+
+/// A reset removed the learning from `ngram`. The scores in the tables stay, because they also give the order of the words
+/// there. Keep the present scores as a base, so that only a later use counts, and mark the file as converted. The base never gets
+/// smaller. The caller owns the transaction.
+pub fn forget(db: &mut Connection) -> Result<()> {
+    let rows = Learning::read_all(db)?;
+    if rows.rows.is_empty() && rows.own.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
+    for (key, score) in &rows.rows {
+        let value = base.0.entry(hash(key)).or_default();
+        *value = (*value).max(*score);
+    }
+    base.write_key(db, BASE)?;
+    // The score 0 shows that the row was there, so a pair of the user without a use does not come back.
+    let keys = rows.rows.keys().chain(&rows.own);
+    State(keys.map(|key| (hash(key), 0)).collect()).write(db)?;
+    if converted(db)? { Ok(()) } else { write_identity(db) }
 }
 
 /// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.
@@ -292,6 +330,10 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
 pub struct State(BTreeMap<u64, i32>);
 
 const STATE: &str = "1:";
+/// The key of the present state in `lime_core`
+const SCORES: &str = "lime_scores";
+/// The key of the scores at the last reset, in the same form
+const BASE: &str = "lime_reset";
 
 fn hash((context, word): &Key) -> u64 {
     let text = |text: &[u16]| String::from_utf16_lossy(text);
@@ -302,10 +344,16 @@ fn hash((context, word): &Key) -> u64 {
 impl State {
     /// Return `None` for a database without a state, for example after a conversion by lime-core 0.2.0, and for damaged data.
     pub fn read(lime: &Connection) -> Result<Option<Self>> {
+        Self::read_key(lime, SCORES)
+    }
+
+    fn read_key(lime: &Connection, key: &str) -> Result<Option<Self>> {
         if !common::exists(lime, "main", LIME_TABLE)? {
             return Ok(None);
         }
-        let mut stmt = lime.once(c"SELECT value FROM main.lime_core WHERE key='lime_scores' AND typeof(value)='text'")?;
+        let sql = format!("SELECT value FROM main.lime_core WHERE key='{key}' AND typeof(value)='text'");
+        let sql = CString::new(sql).map_err(|_| 1)?;
+        let mut stmt = lime.once(&sql)?;
         Ok(if stmt.next()? { Self::parse(&String::from_utf16_lossy(&stmt.text(0)?)) } else { None })
     }
 
@@ -348,9 +396,14 @@ impl State {
 
     /// The caller owns the transaction.
     fn write(&self, lime: &mut Connection) -> Result<()> {
+        self.write_key(lime, SCORES)
+    }
+
+    fn write_key(&self, lime: &mut Connection, key: &str) -> Result<()> {
         lime.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
         let text: Vec<_> = self.text().encode_utf16().collect();
-        lime.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_scores',?)", &[&text])
+        let key: Vec<_> = key.encode_utf16().collect();
+        lime.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES(?,?)", &[&key, &text])
     }
 
     fn score(&self, key: &Key) -> Option<i32> {

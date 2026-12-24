@@ -93,7 +93,8 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
  *   the state of the app in it. It does not read the complete file. Do not set the time of a copy to an older time. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 
-/* Remove all learning from `ngram`. The rows of the model stay. The scores in the tables of LIME stay too. On iOS, call it for the file of the app. The keyboard follows with
+/* Remove all learning from `ngram`. The rows of the model stay. The scores in the tables of LIME stay too, but
+ * lime_convert_files and lime_learning_update count only the uses after the reset. On iOS, call it for the file of the app. The keyboard follows with
  * lime_learn_take. Older batches and waiting changes have no effect after it.
  * One limit: the reset uses the clock of the phone. If the clock was wrong at a reset or a restore, and the app then got a new
  * file, a reset before the next lime_learn_transfer can have no effect in the keyboard. The keyboard then sends its phrases

@@ -287,7 +287,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 |---|---|---|
 | No row | A row | The row of the package, with its time |
 | A row | No row | The row of the target |
-| Two rows | | The later time wins, for `removed` and `time` together. With equal times, the target stays. |
+| Two rows | | The later time wins, for `removed` and `time` together. With equal times, the deletion wins. |
 
 - A time that is not a number or that is not larger than 0 counts as older than each other time. A time over the limit of `phrase_time` becomes the limit.
 - The merge of `related` comes after this step. It does not add a pair of the package that is deleted now. The rows of the target stay. The mark hides them, and their uses count again when the pair comes back.

@@ -82,7 +82,7 @@ pub fn is_removed(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<
 /// Write a decision that the user makes now. `always` false: only change a deleted pair. Return true after a change. The caller
 /// owns the transaction.
 ///
-/// The last decision can have a time in the future, as in `phrases::keep_time`. This one then gets the next second.
+/// The last decision can have this second or a time in the future, as in `phrases::keep_time`. This one then gets the next second.
 #[cfg(feature = "backup")]
 pub fn decide(db: &mut Connection, first: &[u16], second: &[u16], removed: bool, always: bool) -> Result<bool> {
     let last = find(db, first, second)?;
@@ -90,7 +90,7 @@ pub fn decide(db: &mut Connection, first: &[u16], second: &[u16], removed: bool,
         return Ok(false);
     }
     let (now, last) = (common::clock(), last.map_or(0, |last| last.1));
-    let time = if last > now { last.saturating_add(1).min(LAST_TIME) } else { now };
+    let time = if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now };
     set(db, &Decision { first: first.into(), second: second.into(), removed, time })?;
     Ok(true)
 }
@@ -138,13 +138,13 @@ pub fn all(db: &mut Connection) -> Result<Vec<Decision>> {
     Ok(found)
 }
 
-/// Take decisions of another file. For each pair, the later time wins, and with equal times the row here stays. Return the number of
+/// Take decisions of another file. For each pair, the later time wins, and with equal times the deletion. Return the number of
 /// changes. The caller owns the transaction.
 #[cfg(feature = "backup")]
 pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
     let mut changes = 0;
     for one in list {
-        if find(db, &one.first, &one.second)?.is_none_or(|(_, time)| one.time > time) {
+        if find(db, &one.first, &one.second)?.is_none_or(|(removed, time)| (one.time, one.removed) > (time, removed)) {
             set(db, one)?;
             changes += 1;
         }
@@ -180,9 +180,10 @@ pub fn merge(db: &Connection, from: &str) -> Result<Option<Merged>> {
     run(
         db,
         &format!(
-            "CREATE TEMP TABLE decisions AS SELECT first,second,removed,max({TIME}) AS time FROM {from}.{TABLE}
-            WHERE typeof(first)='text' AND typeof(second)='text' AND first<>'' AND second<>'' AND typeof(removed)='integer' AND removed IN (0,1)
-            GROUP BY first,second"
+            "CREATE TEMP TABLE decisions AS SELECT first,second,rank%2 AS removed,rank/2 AS time FROM (
+                SELECT first,second,max({TIME}*2+removed) AS rank FROM {from}.{TABLE}
+                WHERE typeof(first)='text' AND typeof(second)='text' AND first<>'' AND second<>'' AND typeof(removed)='integer' AND removed IN (0,1)
+                GROUP BY first,second)"
         ),
     )?;
     let count = |sql: &str| common::count(db, sql);
@@ -194,7 +195,7 @@ pub fn merge(db: &Connection, from: &str) -> Result<Option<Merged>> {
         &format!(
             "INSERT INTO main.{TABLE}(first,second,removed,time) SELECT first,second,removed,time FROM temp.decisions WHERE true
             ON CONFLICT(first,second) DO UPDATE SET removed=excluded.removed,time=excluded.time
-            WHERE excluded.time>CASE WHEN typeof({TABLE}.time)='integer' THEN max(0,{TABLE}.time) ELSE 0 END"
+            WHERE excluded.time*2+excluded.removed>CASE WHEN typeof({TABLE}.time)='integer' THEN max(0,{TABLE}.time) ELSE 0 END*2+{TABLE}.removed"
         ),
     )?;
     let all = count("SELECT total_changes()")? - start;

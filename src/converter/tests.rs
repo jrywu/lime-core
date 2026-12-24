@@ -388,3 +388,53 @@ fn a_pair_that_the_user_made_without_a_use_is_not_lost() {
     assert_eq!(rows(&lime, PAIRS), [wanted[0].clone(), "後|來|0|0".into(), "自|訂|1|5".into()]);
     assert_eq!(rows(&lime, "SELECT userscore FROM ngram WHERE context='自' AND word='OK'"), ["2"]);
 }
+
+/// The scores of the tables stay after a reset, but only the uses after it count.
+#[test]
+fn a_reset_stays_with_each_later_function() {
+    for converted_before in [true, false] {
+        let folder = Fixture::new();
+        let mut lime = files(&folder);
+        let path = folder.path("lime.db");
+        add(&lime, "cj", &[("a", "舊詞", 900), ("b", "別的", 5)]);
+        run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',70),('自','訂',0)").unwrap();
+        if converted_before {
+            convert(&mut lime).unwrap().unwrap();
+            // A use before the reset that no update saw
+            run(&lime, "UPDATE cj SET score=901 WHERE word='舊詞'").unwrap();
+        }
+        drop(lime);
+        for _ in 0..2 {
+            crate::learn::reset(&path).unwrap();
+            lime = open(&path);
+            assert!(convert(&mut lime).unwrap().is_none(), "{converted_before}");
+            let found = update(&mut lime).unwrap();
+            assert_eq!((found.added, found.changed, found.left), (0, 0, 0), "{converted_before}");
+            assert_eq!(rows(&lime, LEARNED), Vec::<String>::new());
+            assert_eq!(rows(&lime, "SELECT count(*) FROM sqlite_schema WHERE name='pair_decision'").len(), 1);
+            if common::exists(&lime, "main", pairs::TABLE).unwrap() {
+                assert_eq!(count(&lime, "SELECT count(*) FROM pair_decision").unwrap(), 0);
+            }
+            drop(lime);
+        }
+        lime = open(&path);
+        // One use in both places, one only in the table, and one of a pair
+        run(&lime, "INSERT INTO ngram(context,word,userscore) VALUES('','舊詞',1)").unwrap();
+        run(&lime, "UPDATE cj SET score=score+1").unwrap();
+        run(&lime, "UPDATE related SET score=score+2").unwrap();
+        let found = update(&mut lime).unwrap();
+        assert_eq!((found.added, found.changed, found.left), (3, 0, 0), "{converted_before}");
+        assert_eq!(rows(&lime, LEARNED), ["|別的|1", "|舊詞|1", "你|好|2", "自|訂|2"]);
+        assert_eq!(update(&mut lime).unwrap().added, 0);
+        // The package of this file has no old learning.
+        let learned = merge::Learned::read(&mut lime, None).unwrap();
+        assert!(learned.rows.is_none() && learned.behind == 0);
+        // A second reset takes the present scores as the new base.
+        drop(lime);
+        crate::learn::reset(&path).unwrap();
+        lime = open(&path);
+        run(&lime, "UPDATE cj SET score=score+1 WHERE word='別的'").unwrap();
+        update(&mut lime).unwrap();
+        assert_eq!(rows(&lime, LEARNED), ["|別的|1"]);
+    }
+}

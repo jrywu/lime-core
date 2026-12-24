@@ -789,13 +789,16 @@ fn the_newer_decision_of_the_user_wins() {
         (add(6), block(5), "@a|3|-1"),
         (block(5), add(6), "@b|0|-1"),
         (block(6), add(5), "@a|3|-2"),
-        // A decision of an earlier version has no time. Without two different times, nothing changes.
+        // A decision of an earlier version has no time.
         (add(0), block(5), "@b|0|-2"),
         (block(5), add(0), "@a|3|-2"),
-        (add(0), block(0), "@a|3|-1"),
+        // With equal times, the removal wins on both sides.
+        (add(0), block(0), "@b|0|-2"),
+        (block(0), add(0), "@a|3|-2"),
+        (add(5), block(5), "@b|0|-2"),
         (block(5), add(5), "@a|3|-2"),
         // A clock can be wrong.
-        (add(far), block(far), "@a|3|-1"),
+        (add(far), block(far), "@b|0|-2"),
         (add(5), block(-7), "@a|3|-1"),
         (block(5), NONE, "@a|3|-2"),
         (add(5), NONE, "@a|3|-1"),

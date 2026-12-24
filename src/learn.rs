@@ -10,6 +10,7 @@
 //! Both files have the time of the last decision about each phrase in `phrase_time`. A waiting addition or removal has no
 //! time of its own. Its time is in this table of the keyboard. If more entries wait for one phrase, only the last one counts.
 use crate::common::{self, attach, count, exists, run, uri};
+use crate::converter;
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
@@ -263,10 +264,11 @@ fn decision(db: &mut Connection, word: &[u16]) -> Result<Option<bool>> {
     Ok((stmt.int(0) != 0).then(|| stmt.int(1) != 0))
 }
 
-/// The file has the other decision about this phrase, and it is newer than the one with this time. A merge of a backup
-/// changes no revision, so only the times show it.
+/// The file has the other decision about this phrase, and it is newer than the one with this time. With equal times, the removal
+/// wins. A merge of a backup changes no revision, so only the times show it.
 fn has_newer(db: &mut Connection, word: &[u16], block: bool, time: i32) -> Result<bool> {
-    Ok(time > 0 && phrases::time(db, "main", word)? > time && decision(db, word)?.is_some_and(|there| there != block))
+    let there = phrases::time(db, "main", word)?;
+    Ok(time > 0 && (there > time || there == time && !block) && decision(db, word)?.is_some_and(|there| there != block))
 }
 
 /// Keep the larger time.
@@ -509,12 +511,14 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
     }
     drop(stmt);
     for entry in result.iter_mut().filter(|entry| entry.kind != Some(Kind::Use)) {
-        entry.time = phrases::time(db, "main", &entry.word)?;
         entry.last = !db.query(
             c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind<>1 AND number>CAST(? AS INTEGER)",
             &[&entry.word, &wide(entry.number)],
         )?
         .next()?;
+        // The file has only the time of the last decision. An earlier one must not have the same time, because a removal would
+        // then win against a later addition.
+        entry.time = (phrases::time(db, "main", &entry.word)? - i32::from(!entry.last)).max(0);
     }
     Ok(result)
 }
@@ -774,7 +778,9 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
             // decision from a backup does not.
             let there = decision(db, &row.word)?;
             let (changed, time) = (has_change(db, &row.word)?, phrases::time(db, "main", &row.word)?);
-            let older = there.is_some_and(|there| there != (row.order == BLOCKED)) && row.time > time;
+            // With equal times, the removal wins.
+            let wins = row.time > time || row.time == time && row.order == BLOCKED;
+            let older = there.is_some_and(|there| there != (row.order == BLOCKED)) && wins;
             if there.is_none() && !changed || older && (time > 0 || !changed) {
                 clear_marks(db, &row.word, 0)?;
                 mark(db, &row.context, &row.word, row.order)?;
@@ -928,6 +934,8 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             if exists(db, "main", pairs::TABLE)? {
                 db.execute(c"DELETE FROM main.pair_decision WHERE time<=CAST(? AS INTEGER)", &[&wide(generation)])?;
             }
+            // The tables of the keyboard have the uses from before it.
+            converter::forget(db)?;
         } else if old == NO_APP {
             link(db, generation)?;
         }
@@ -1033,8 +1041,11 @@ fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<(
             raise_time(db, &row.word, row.time)?;
         } else if !waits(db, &row.word, revision)? && !decided(db, &row.word, revision)? {
             // `transfer` did not see this new file of the app yet. It compares the times later.
-            if revision < 0 && phrases::time(db, "main", &row.word)? > row.time {
-                return Ok(());
+            if revision < 0 {
+                let time = phrases::time(db, "main", &row.word)?;
+                if time > row.time || time == row.time && row.order != BLOCKED && blocked(db, &row.word)? {
+                    return Ok(());
+                }
             }
             clear_marks(db, &row.word, if row.order == BLOCKED { 0 } else { BLOCKED })?;
             mark(db, &row.context, &row.word, row.order)?;
@@ -1094,6 +1105,7 @@ pub fn reset(path: &str) -> Result<()> {
             }
         }
         restart(db, 0)?;
+        converter::forget(db)?;
         step("reset")
     })
 }

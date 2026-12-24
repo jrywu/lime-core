@@ -151,7 +151,8 @@ A package has one `lime.db`, the settings, and the manifest. **It has no `learni
 Rules for each merge:
 
 - **Uses:** the larger number counts. So the second restore of the same package changes nothing.
-- **Added and removed phrases, deleted pairs:** the later time wins. With equal times or without times, the target stays.
+- **Added and removed phrases, deleted pairs:** the later time wins. With equal times or without times, the removal wins. So two devices always get the same result.
+- **After a reset of the learning:** the scores in the tables stay, because they give the order of the words. `lime_core` keeps them as a base in the key `lime_reset`, and only the part above the base counts as learning.
 - **Two versions of the model:** the merge takes only `userscore`, `customorder`, and the times. It never takes `basescore`. A word that is supplied on one side only becomes a learned word on the other side.
 - **Converted tables:** if `lime_core` and `metadata` of the package have the same value `lime_learning`, the scores of the old tables are already in `ngram`. The restore does not read them again. Otherwise a deleted phrase comes back.
 - **A LIME package never has the product name DIME.** DIME restores such a package completely. Without model rows, DIME then has no model. A test with the core of DIME 2.0 showed this.
