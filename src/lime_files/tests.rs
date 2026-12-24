@@ -1588,3 +1588,24 @@ fn the_artificial_model_is_a_supplied_model() {
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL"), supplied);
     assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='天氣'"), 7);
 }
+
+/// The order rows of LIME went into DIME 2.0 and come back in its package. ORDER_ROWS_PACKAGE is the path of the package. The test
+/// the_order_rows_of_lime_survive_a_backup of lime-core ddc733a makes it.
+#[test]
+#[ignore = "needs a package of DIME 2.0"]
+fn the_order_rows_come_back_from_dime() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    fs::copy(std::env::var("ORDER_ROWS_PACKAGE").unwrap(), f.path("backup.limedb")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(f.merge(&mut Seen::default()), OK);
+        let mut wanted: Vec<_> = crate::common::TABLES
+            .iter()
+            .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
+            .collect();
+        wanted.sort();
+        let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");
+        found.sort();
+        assert_eq!(found, wanted);
+    }
+}
