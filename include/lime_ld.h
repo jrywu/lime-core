@@ -16,7 +16,8 @@
  *   read or to copy it. On Android, this includes the SQLite of the system. A session keeps the file open. Close each
  *   session before a function of lime_files.h uses the file, or before you replace or delete it. The functions of
  *   lime_phrases.h can work while a session is open.
- *   A write of another connection waits until a search ends its read of the file. The functions that write wait up to 1 second.
+ *   A write of another connection waits until a search ends its read of the file: up to 1 second in lime_phrases.h, and about
+ *   0.1 seconds in lime_learn.h. Then the function returns LIME_DATABASE_BUSY and writes nothing. Call it again.
  *   No function keeps a lock on the file after it returns. iOS ends a process that has a lock on a file of a shared folder when
  *   the process stops in the background. So let each call end before. lime_ld_cancel makes a search short.
  *   On iOS, the keyboard without full access can only read the shared folder. A session works there. A write in this process
