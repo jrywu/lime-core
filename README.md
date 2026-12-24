@@ -2,7 +2,7 @@
 
 lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) and [LIME](https://github.com/lime-ime/limeime) input methods. It contains the language model store, the smart selection engine, and the desktop composition session. Each host application supplies the key events, the candidates from its dictionaries, the file locations, and the user interface.
 
-DIME for Windows is the first client. DIME 2.0 has a commit of lime-core in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME 7 will use the core. The present version of the core is 0.6.0.
+DIME for Windows is the first client. DIME 2.0 has a commit of lime-core in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME 7 will use the core. The present version of the core is 0.6.1.
 
 LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
 
@@ -80,9 +80,11 @@ The four C++ headers declare their types in the `LimeStore` namespace. They use 
 
 `lime_han_convert` changes a text before it goes to the application. The host gives it only the output. The search, the learning, and the context use the original text. The functions have no state, so each thread can call them. They need no file at run time.
 
-The table has 3,064 pairs for 繁 to 簡 and 3,880 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,552 bytes of read-only memory.
+The table has 3,078 pairs for 繁 to 簡 and 3,880 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,664 bytes of read-only memory.
 
 [scripts/build_han_table.py](scripts/build_han_table.py) makes the table from three files of OpenCC 1.4.2. Its header has the rules. The same input always gives the same bytes. To change a row, edit [src/han/corrections.txt](src/han/corrections.txt), and then run the commands below. The tests have the numbers of the accepted table, so change them too.
+
+[txt/han_check_official.txt](txt/han_check_official.txt) is a record of the check of 繁 to 簡 with the 通用规范汉字表 of China. [txt/han_official_variants.txt](txt/han_official_variants.txt) has the variants of that table that lime-core does not convert, with an opinion for each common one.
 
 ```powershell
 python -I scripts\build_han_table.py
@@ -330,7 +332,7 @@ Add the repository as a Git submodule and pin it to a tagged commit.
 
 ```powershell
 git submodule add https://github.com/jrywu/lime-core.git <path>
-git -C <path> switch --detach v0.6.0
+git -C <path> switch --detach v0.6.1
 git add .gitmodules <path>
 ```
 

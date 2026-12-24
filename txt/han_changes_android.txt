@@ -1,13 +1,13 @@
 ﻿# The characters whose conversion changes in LIME for Android with the new 繁簡 table. The owner accepted both lists on
 # 2026-12-24. src/han/tests.rs reads this file. Each pair has the character and its new result. Two equal characters mean
 # that the character does not change now. For 繁 to 簡, the list is also correct for DIME.
+# Version 0.6.1 took 23 characters out of the first list, because they have the result of the old table again. It also
+# changed the result of 讌 and 艸. src/han/corrections.txt has the reasons.
 
 [繁 to 簡]
-衹衹 纔才 郃郃 攷攷 檔档 炤炤 傚傚 糢糢 伕伕 揹揹 訢䜣 闇暗 俬私 瘉瘉 阯阯 迺迺 瀋沈 拚拼 珮珮 餬糊
-煖煖 搧扇 讌䜩 琍琍 醣糖 祐祐 鵰雕 琱雕 婬婬 薰薰 剎刹 疊叠 捱挨 泝溯 吶呐 殭僵 踰逾 扞捍 槃槃 篠筿
-頫頫 矽矽 郤郤 甦甦 朮术 颺飏 骯肮 艸艸 傌㐷 儸㑩 勦勦 煇煇 磐磐 甯甯 睪睾 玆玆 爿爿 糸糸 彊彊 蔘参
-搵揾 迆迆 啣啣 啗啗 弒弑 槤梿 凈净 佘佘 痾疴 冑胄 扡扡 薴苧 遶绕 喎㖞 奼姹 醯醯 襬摆 涗涚 穭穞 偑㐽
-鎌镰 嘓啯 潚㴋 濔濔 椲㭏 螘螘 縳䌸 嬾嬾 玨玨 鉲鉲 儅儅 酇酂 哢哢 羢羢
+纔才 郃郃 檔档 炤炤 訢䜣 闇暗 俬私 阯阯 迺迺 瀋沈 拚拼 珮珮 餬糊 搧扇 讌宴 琍琍 醣糖 祐祐 鵰雕 琱雕 薰薰 剎刹 疊叠 捱挨 泝溯
+吶呐 殭僵 踰逾 槃槃 頫頫 矽矽 郤郤 朮术 颺飏 骯肮 艸草 傌㐷 儸㑩 煇煇 磐磐 甯甯 睪睾 爿爿 糸糸 蔘参 搵揾 弒弑 槤梿 凈净 佘佘
+痾疴 冑胄 扡扡 薴苧 遶绕 喎㖞 奼姹 醯醯 襬摆 涗涚 偑㐽 鎌镰 嘓啯 潚㴋 濔濔 椲㭏 縳䌸 鉲鉲 儅儅 酇酂 哢哢
 
 [簡 to 繁]
 个個 出出 只只 家家 台台 发發 面面 系系 回回 球球 别別 管管 表表 合合 考考 并並 向向 强強 参參 修修

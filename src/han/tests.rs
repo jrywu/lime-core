@@ -7,7 +7,7 @@ const TRADITIONAL: i32 = 2;
 /// The FNV-1a value of the new UTF-8 text for a text with each character of Unicode in the order of the numbers.
 /// tests/test_han_table.py calculates the same values with its own converter. The tests of a host can use them too.
 const EVERY_CHARACTER: [(i32, u64); 3] =
-    [(0, 0x957cc0987e6013e5), (SIMPLIFIED, 0x8efbb97a0c33df97), (TRADITIONAL, 0x157d5fe85caba0d9)];
+    [(0, 0x957cc0987e6013e5), (SIMPLIFIED, 0xb92e4acc0714e3b4), (TRADITIONAL, 0x157d5fe85caba0d9)];
 
 fn view(text: &[u8]) -> Utf8 {
     Utf8 { data: text.as_ptr(), size: text.len() }
@@ -41,7 +41,7 @@ fn converted(direction: i32, text: &str) -> String {
 
 #[test]
 fn the_table_has_the_accepted_rows() {
-    assert_eq!((TO_SIMPLIFIED.len(), TO_TRADITIONAL.len()), (3064, 3880));
+    assert_eq!((TO_SIMPLIFIED.len(), TO_TRADITIONAL.len()), (3078, 3880));
     for (direction, rows) in [(SIMPLIFIED, &TO_SIMPLIFIED[..]), (TRADITIONAL, &TO_TRADITIONAL[..])] {
         assert!(rows.is_sorted_by(|a, b| a.0 < b.0));
         for &(key, result) in rows {
@@ -82,13 +82,24 @@ fn the_accepted_changes_of_lime_for_android() {
             }
         }
     }
-    assert_eq!(counts, [0, 94, 250]);
+    assert_eq!(counts, [0, 71, 250]);
 }
 
 #[test]
 fn words_and_other_characters() {
     for (text, simplified) in [("檔案發展", "档案发展"), ("著名的軟體", "着名的软体"), ("頭髮", "头发"), ("綪", "綪")] {
         assert_eq!(converted(SIMPLIFIED, text), simplified);
+    }
+    // The check with the official tables: another form of a character has the 簡 character of the common form.
+    for (text, simplified) in [
+        ("揹包", "背包"), ("甦醒", "苏醒"), ("車伕", "车夫"), ("糢糊", "模糊"), ("鉋刀", "刨刀"), ("彊化", "强化"), ("頴", "颖"),
+        ("篠田", "筱田"), ("衹", "只"),
+    ] {
+        assert_eq!(converted(SIMPLIFIED, text), simplified);
+    }
+    // A standard character and a character for names do not change. No word becomes another word.
+    for text in ["蒜薹", "扞格", "矽", "鍅", "甘迺迪", "甯", "孟頫", "林碧炤", "煇", "佐祐", "碕"] {
+        assert_eq!(converted(SIMPLIFIED, text), text);
     }
     for (text, traditional) in [("发展", "發展"), ("个别", "個別"), ("出版", "出版"), ("台湾", "台灣"), ("里", "裡")] {
         assert_eq!(converted(TRADITIONAL, text), traditional);
