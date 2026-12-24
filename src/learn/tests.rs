@@ -1079,3 +1079,47 @@ fn ten_thousand_rows_come_in_small_parts() {
     assert_eq!((parts, number(&keyboard, "SELECT count(*) FROM ngram")), (10_000 / PART + 1, 10_001));
     println!("{parts} parts, the longest one {:.1} ms", longest * 1000.0);
 }
+
+/// A restored phone has a file of the app from before a reset, and a file of the keyboard from after it. The older file has a
+/// smaller generation, and it knows the keyboard already.
+#[test]
+fn an_older_file_from_before_a_reset_gets_all_rows() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    learn(&keyboard, &["天氣"]);
+    change(&keyboard, "移除", true, Side::Keyboard);
+    send(&keyboard, &app);
+    std::fs::copy(&old, &app).unwrap();
+    send(&keyboard, &app);
+    assert_eq!((uses(&app, "天氣"), blocks(&app, "移除")), (1, true));
+}
+
+/// The app has a new file, and then the first file comes back. Its copies must count again.
+#[test]
+fn the_lost_file_can_come_back() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    let first = folder.path("first.db");
+    std::fs::copy(&app, &first).unwrap();
+    std::fs::remove_file(&app).unwrap();
+    file(&folder, "app.db");
+    send(&keyboard, &app);
+    std::fs::copy(&first, &app).unwrap();
+    for _ in 0..2 {
+        send(&keyboard, &app);
+        bring(&folder, &app, &keyboard);
+        learn(&keyboard, &["新詞"]);
+    }
+    send(&keyboard, &app);
+    assert!(uses(&app, "新詞") > 0);
+}

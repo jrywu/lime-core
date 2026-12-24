@@ -210,6 +210,26 @@ fn an_unfinished_phrase_has_a_flag() {
     ld.close();
 }
 
+/// Many syllables without tones, and then two tones. The rule of the last tone asks the host for no part that is longer than
+/// a syllable.
+#[test]
+fn the_last_tone_of_many_syllables_needs_no_request() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(ROWS);
+    let ld = desk.open(&model, &learning, true);
+    let mut keys = String::new();
+    for key in "suclwu0suclwu0sucl6".chars() {
+        keys.push(key);
+        ld.search(&keys).unwrap();
+    }
+    let requests = desk.requests.len();
+    let found = ld.search(&(keys + "3")).unwrap();
+    ld.close();
+    assert_eq!(desk.requests[requests..], [[""; 0]; 0]);
+    // The second tone counts.
+    assert_eq!(found[0].keys, 20);
+}
+
 /// The setting 智慧組詞 is off.
 #[test]
 fn a_session_can_give_only_known_phrases() {
