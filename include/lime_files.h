@@ -231,6 +231,8 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  *   numbers are equal, the call only writes the list of the supplied pairs.
  * - The change has many short transactions. After an error or a stop, the rule for private copies does not apply:
  *   `database` is usable, with old and new scores, and the next call continues.
+ * The function does not change the index of 快拼 (see lime_ld_quick). Do not use it for a model with this index, because the old
+ * index then stays with the new rows. Replace the file of the model.
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 

@@ -145,6 +145,94 @@ fn a_model_without_the_index_still_works() {
     ld.close();
 }
 
+/// A missing or damaged table of the index is as no index.
+#[test]
+fn a_damaged_index_does_not_stop_ld() {
+    let (_folder, model, learning) = files();
+    index(&model, &[("wf", "天氣 提前")]);
+    learn(&learning, "天氣", 1);
+    let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "氣"), ("wf", "提前"), ("sj", "你我")]);
+    let ld = desk.open(&model, &learning, true);
+    let lists = |ld: Handle| ["wf", "sj", "wu0f"].map(|keys| ld.search(keys).unwrap());
+    let before = lists(ld);
+    ld.close();
+    let good = std::fs::read(&model).unwrap();
+    for sql_text in ["DROP TABLE quick", "DROP TABLE quick_keys", "ALTER TABLE quick RENAME COLUMN words TO other"] {
+        std::fs::write(&model, &good).unwrap();
+        sql(&open(&model), sql_text).unwrap();
+        let ld = start(&mut desk, &model, &learning);
+        assert_eq!((state(ld), lists(ld)), (2, before.clone()), "{sql_text}");
+        ld.close();
+    }
+    for table in ["quick", "quick_keys"] {
+        std::fs::write(&model, &good).unwrap();
+        let page = crate::common::count(&open(&model), &format!("SELECT rootpage FROM sqlite_master WHERE name='{table}'")).unwrap() as usize;
+        let mut bytes = good.clone();
+        bytes[(page - 1) * 4096..page * 4096].fill(0xff);
+        std::fs::write(&model, bytes).unwrap();
+        let ld = start(&mut desk, &model, &learning);
+        assert_eq!((state(ld), lists(ld)), (2, before.clone()), "{table}");
+        ld.close();
+    }
+}
+
+/// A later search finds a damaged page. The other codes keep their phrases, and this code has none.
+#[test]
+fn a_damaged_page_has_no_phrases() {
+    let (_folder, model, learning) = files();
+    index(&model, &[("wf", "天氣 提前")]);
+    learn(&learning, "你好", 1);
+    let db = open(&model);
+    for i in 0..300 {
+        let text = char::from_u32(0x5000 + i).unwrap().to_string().repeat(20);
+        sql(&db, &format!("INSERT INTO quick VALUES('A{i:03}','{text}')")).unwrap();
+        sql(&db, &format!("INSERT INTO quick_keys VALUES('{}','{}')", char::from_u32(0x4000 + i).unwrap(), "a".repeat(40))).unwrap();
+    }
+    // Each text is then in the file one time.
+    sql(&db, "VACUUM").unwrap();
+    drop(db);
+    let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "氣"), ("sj", "你我")]);
+    let ld = desk.open(&model, &learning, true);
+    let lists = |ld: Handle| ["wf", "sc", "sj"].map(|keys| ld.texts(keys));
+    let without = lists(ld);
+    ld.close();
+    let ld = start(&mut desk, &model, &learning);
+    let good = lists(ld);
+    ld.close();
+    assert_eq!((&good[0][..2], &good[1][..1]), (&["天氣".to_string(), "提前".into()][..], &["你好".to_string()][..]));
+    let bytes = std::fs::read(&model).unwrap();
+    // The last page of each table has these texts.
+    for (row, damaged) in [("wf天氣 提前", 0), ("你s", 1)] {
+        let mut bytes = bytes.clone();
+        let place = bytes.windows(row.len()).position(|part| part == row.as_bytes()).unwrap() / 4096 * 4096;
+        bytes[place..place + 4096].fill(0xff);
+        std::fs::write(&model, bytes).unwrap();
+        let ld = start(&mut desk, &model, &learning);
+        assert_eq!(state(ld), 1);
+        let expected: [_; 3] = std::array::from_fn(|i| if i == damaged { without[i].clone() } else { good[i].clone() });
+        assert_eq!(lists(ld), expected, "{row}");
+        ld.close();
+    }
+}
+
+/// The first syllable has one key, and the last one is not complete. The phrase that the user typed stays before a longer one.
+#[test]
+fn an_unfinished_phrase_is_not_before_the_typed_one() {
+    let (_folder, model, learning) = files();
+    index(&model, &[("wf", "天氣")]);
+    for (word, score) in [("時間", -3), ("時間表", -5)] {
+        sql(&open(&model), &format!("INSERT INTO ngram(context,word,basescore) VALUES('','{word}',{score})")).unwrap();
+    }
+    let mut desk = Desk::new(&[("g6", "時"), ("ru0", "間"), ("1ul3", "表")]);
+    let ld = desk.open(&model, &learning, true);
+    let before = ld.search("gru01").unwrap();
+    assert_eq!(before.iter().map(|one| &one.text[..]).collect::<Vec<_>>(), ["時間", "時", "時間表"]);
+    ld.close();
+    let ld = start(&mut desk, &model, &learning);
+    assert_eq!(ld.search("gru01").unwrap(), before);
+    ld.close();
+}
+
 #[test]
 fn the_list_has_one_hundred_phrases_of_the_model() {
     let (_folder, model, learning) = files();
@@ -164,8 +252,8 @@ fn the_list_has_one_hundred_phrases_of_the_model() {
 #[test]
 fn a_phrase_has_two_to_eight_characters() {
     let (_folder, model, learning) = files();
-    index(&model, &[("wfc", "天氣好"), ("wfcwfcwf", "天氣好天氣很天氣")]);
-    let mut desk = Desk::new(&[("wu0", "天")]);
+    index(&model, &[("wfc", "天氣好"), ("wfcwfcwf", "天氣好天氣很天氣"), ("wf", "提前"), ("sj", "你我")]);
+    let mut desk = Desk::new(&[("wu0", "天"), ("sj3", "努")]);
     for word in ["天氣很好嗎", "天氣很天氣很天氣", "天氣很天氣很天氣很", "天"] {
         learn(&learning, word, 1);
     }
@@ -173,8 +261,12 @@ fn a_phrase_has_two_to_eight_characters() {
     assert_eq!(ld.search("wfc").unwrap(), [one("天氣好", 3, &[1, 1, 1], MODEL, QUICK)]);
     assert_eq!(ld.texts("wfcca"), ["天氣很好嗎"]);
     assert_eq!(ld.texts("wfcwfcwf"), ["天氣很天氣很天氣", "天氣好天氣很天氣"]);
-    // One key, nine keys, a tone, and a Space at the start give no short code.
-    for keys in ["w", "wfcwfcwfc", "wf4", " wf", "4f"] {
+    assert_eq!(ld.texts("sj"), ["努", "你我"]);
+    // A tone that no character has is without an effect. It belongs to the character before it.
+    assert_eq!(ld.search("wf4").unwrap(), [one("提前", 3, &[1, 2], MODEL, QUICK)]);
+    assert_eq!(ld.search("w4f").unwrap()[0], one("提前", 3, &[2, 1], MODEL, QUICK));
+    // One key, nine keys, a tone that a character has, and a tone or a Space at the start give no short code.
+    for keys in ["w", "wfcwfcwfc", "sj3", " wf", "4f"] {
         assert!(ld.search(keys).unwrap().iter().all(|one| one.flags & QUICK == 0), "{keys}");
     }
     ld.close();

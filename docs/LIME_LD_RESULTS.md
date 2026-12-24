@@ -172,6 +172,18 @@ One use of 你好 makes it the first result for `sc`.
 - The examples of LIME give the same results with one more difference: `15` and Space start with 幫助, in the file 標準. This is the order of the model. `sc` now finds 你好 after its use.
 - The missing phrases are at the same places or earlier.
 
+**The last syllable is not complete.** The inputs above end with a complete syllable. An independent review typed two frequent phrases key by key, without tones. The table has the share of the inputs with the wanted first character in the first eight places, with `phonetic`.
+
+| Moment | Without 快拼 | 快拼 |
+|---|---:|---:|
+| All syllables complete | 78.3% | 78.3% |
+| Last syllable open, first syllable with two or more keys | 68.3% | 68.3% |
+| Last syllable open, first syllable with one key | 64.4% | 47.7% |
+
+- The last line is a result of the agreed rule: only one character stays, and it follows three phrases. The next key brings the other characters back.
+- The review found a fault: a longer, unfinished phrase became the first result, for example 時間表 for `gru01`. This occurred in 18 of 688 inputs with `phonetic` and in 17 of 641 with `phoneticcomplete`. After the correction, it occurs in 0 of 687 and 0 of 641 inputs.
+- With 10,000 learned phrases, up to three of them follow the first result. After one complete syllable, the wanted character is then in the first three places in 62.4% of the inputs. Without 快拼, it is 66.9%.
+
 **Time and memory.** For 1,002 short codes, one search needs 0.64, 4.43, 9.69 ms (median, 95%, maximum) with `phonetic`, and 0.72, 4.66, 10.00 ms with `phoneticcomplete`. Without 快拼, the values are 0.53, 4.23, 10.69 ms and 0.69, 4.52, 9.85 ms. With 10,000 learned phrases, they are 0.86, 5.67, 11.60 ms and 0.96, 5.51, 10.77 ms, and the first search needs 6 to 11 ms. For the sentences of the section above, the difference is smaller than the difference between two runs. The memory at the end is 10 to 13 MB with and without 快拼.
 
 ## SQLite versions

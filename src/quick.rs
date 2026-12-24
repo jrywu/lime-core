@@ -46,19 +46,32 @@ impl Index {
     /// Without an index that this version can read, the result is none.
     pub fn open(model: &mut Connection) -> Result<Option<Self>> {
         let form = model.query(FORM, &[]).and_then(|mut stmt| Ok(stmt.next()?.then(|| stmt.text(0)).transpose()?));
+        let mut index = Self::default();
+        // One read of each table shows a missing or damaged one.
+        let tables = |index: &mut Self, model: &mut Connection| -> Result<()> {
+            index.read_phrases(model, &[SPACE])?;
+            index.read_keys(model, &[SPACE]).map(drop)
+        };
         match form {
-            Ok(Some(form)) if form == VERSION => Ok(Some(Self::default())),
-            // SQLite has the general error 1 for a file without the table.
-            Ok(_) | Err(1) => Ok(None),
-            Err(error) => Err(error),
+            Ok(Some(form)) if form == VERSION => usable(tables(&mut index, model).map(|()| Some(index)), None),
+            form => usable(form.map(|_| None), None),
         }
     }
 
     /// The phrases of the model for this code, the best one first
     pub fn phrases(&self, model: &mut Connection, code: &[u16]) -> Result<Vec<Word>> {
+        usable(self.read_phrases(model, code), Vec::new())
+    }
+
+    fn read_phrases(&self, model: &mut Connection, code: &[u16]) -> Result<Vec<Word>> {
         let mut stmt = model.query(WORDS, &[code])?;
         let words = if stmt.next()? { stmt.text(0)? } else { Word::new() };
         Ok(words.split(|&unit| unit == SPACE).filter(|word| !word.is_empty()).map(<[u16]>::to_vec).collect())
+    }
+
+    fn read_keys(&self, model: &mut Connection, character: &[u16]) -> Result<Word> {
+        let mut stmt = model.query(KEYS, &[character])?;
+        if stmt.next()? { stmt.text(0) } else { Ok(Word::new()) }
     }
 
     /// Can each character of the phrase start with its key?
@@ -66,9 +79,7 @@ impl Index {
         let mut keys = code.iter();
         for character in characters(word) {
             if !self.keys.contains_key(character) {
-                let mut stmt = model.query(KEYS, &[character])?;
-                let found = if stmt.next()? { stmt.text(0)? } else { Word::new() };
-                drop(stmt);
+                let found = usable(self.read_keys(model, character), Word::new())?;
                 self.keys.insert(character.to_vec(), found);
             }
             if !keys.next().is_some_and(|key| self.keys[character].contains(key)) {
@@ -76,6 +87,15 @@ impl Index {
             }
         }
         Ok(keys.next().is_none())
+    }
+}
+
+/// 連打 works without the index, so a missing or damaged index gives `other` and no error. These are the errors of SQLite for a
+/// missing table or a wrong value, a damaged page, and a file that is no database.
+fn usable<T>(result: Result<T>, other: T) -> Result<T> {
+    match result {
+        Err(1 | 11 | 26) => Ok(other),
+        result => result,
     }
 }
 
@@ -164,7 +184,8 @@ pub fn compose(
     // The results of 連打 for all keys come first. If the user can also be in the middle of 連打, its first results stay in their
     // places. This is so if the first syllable has two or more keys, or if all keys are complete codes. Otherwise the character
     // for the first key follows the first phrases, as in 連打. LIME_LD_RESULTS.md has the measurement.
-    // A row of the table with the short code of the first keys is no result of 連打.
+    // A row of the table with the short code of the first keys is no result of 連打. Without the exception, an unfinished phrase
+    // follows the phrases. Otherwise `gru01` would give 時間表 before 時間, because 時間 takes fewer keys.
     let front = |one: &Candidate| one.keys < keys && !one.cuts.is_empty();
     let started = list.iter().any(|one| front(one) && (one.cuts[0] > 1 || complete));
     // A phrase of the user follows the first result for all keys.
@@ -178,7 +199,7 @@ pub fn compose(
         if short {
             // Its place goes to the best phrase.
             result.extend(if early { phrases.next() } else { None });
-        } else if early || one.keys == keys {
+        } else if early || one.keys == keys && (started || one.kind != Kind::Completed) {
             result.push(one);
         } else {
             last.push(one);

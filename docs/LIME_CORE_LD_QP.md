@@ -1509,7 +1509,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 
 `src/quick.rs` has the rules, and [lime_ld.h](../include/lime_ld.h) describes the option `quick` and the function `lime_ld_quick`.
 
-**Rule.** Each key is the first key of one character. The input has two to eight keys. The results that take all keys come before the results that take fewer keys. The next section has the exception. The order of the results for all keys is:
+**Rule.** Each key is the first key of one character. The input has two to eight keys. The results that take all keys come before the results that take fewer keys. An exception follows below. The order of the results for all keys is:
 
 1. The first character of this code.
 2. At most three learned phrases, in the order of their score.
@@ -1522,6 +1522,8 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 - For `wf`, 天氣 is first. The table `phoneticcomplete` alone would give 特區 first.
 - If the keys also have results of 連打, for example `5j`, these results come before number 4.
 - A Space without an effect does not change the list. A Space that is the first tone ends 快拼, for example `5j` and Space.
+- The same rule applies to the other tones. A tone that a character has ends 快拼. A tone that no character has is without an effect, so `wf4` gives the phrases of `wf`. In the same way, `cl637` keeps the list of `cl6`.
+- An unfinished phrase of rule 39 follows the phrases, together with the results that take fewer keys. For example, `gru01` gives 時間 before 時間表. In the exception below, it keeps its place.
 
 **Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, 100 phrases would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
 
@@ -1529,21 +1531,25 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
   - The first syllable has two or more keys, for example in `suc` and `sucl`.
   - All keys are complete codes, for example in `5u`.
 - The first ten results then stay in the places that they have without 快拼. The rows of the table with the short code have places there too. The best phrases of 快拼 take these places.
+- The learned phrases of number 2 also come before the ten results. A row of the table that is a phrase and takes fewer keys leaves the ten places, for example 農業 for `suc`.
 - If no condition is true, for example in `5c`, the best character of the first key comes after the first three phrases. This is the rule of LIME for 連打.
 - LIME agreed to both rules (2026-12-24). The numbers ten and three are the constants `OPENING` and `BEFORE_FIRST_KEY` in `src/quick.rs`. A test with a real keyboard can change them.
 
 **Data.** The table that DIME and LIME share has only characters. So the file of the model also has an index: for each short code, the phrases in the order of their score, and for each character, its first keys. The phone builds nothing.
 
-- The index and the model are one file, so a wrong pair is not possible.
+- The index and the model are one file, so LIME cannot install a wrong pair. `lime_model_renew` does not change the index, so do not use it for a model with an index.
 - The rows of one code are next to each other in the file. One search then reads only a few pages.
 - `scripts/build_quick_index.py` makes the file. Its inputs are the model and the table `phonetic` of LIME. The table gives the first keys of the characters.
 - The table `quick` has one row for each code, with all its phrases in the order of the model. The table `quick_keys` has the first keys of each character. The key `quick` in `metadata` has the version of this form.
 - With the model `36a4ebf5`, the index has 46,502 codes, 258,496 pairs, and 27,527 characters. The file grows from 19,255,296 to 21,274,624 bytes (2.0 MB). Section 5.8 estimated 4.4 MB with one row for each pair.
 - A character can have several first keys. The index then has each combination, 64 at most. If the model has a reading of the phrase, and the reading has another code, the score of the phrase is 0.5 lower for this code. So 大氣 (ㄉㄞˋ or ㄉㄚˋ) stays behind the usual phrases of another code.
 - A model without the index works. `lime_ld_quick` then gives `LIME_LD_QUICK_NO_INDEX`, and the list is the same as without 快拼. LIME can use its own search for 快拼 in this case.
+- A damaged index does not stop 連打. The open reads each table of the index one time. If this fails, the state is `LIME_LD_QUICK_NO_INDEX`. If a later search finds a damaged page, this code has no phrases of the model.
 - DIME does not get the index. `scripts/build_common_seed.py` refuses a model with it.
 - On iOS, the model has a cache of 512 KB and no memory map.
 - The learned phrases use the first keys of their characters, so a new phrase is available at once.
+- One limit: 56 of the 258,496 pairs never become learned phrases for their code. Their code comes from a reading that the model has and the table does not have. For example, after a pick of 主耶穌 for `5uj`, the learning file has the use, but the phrase keeps its place in the list. All these phrases are rare.
+- The learning takes phrases with two to four characters. A pick of a phrase with five to eight characters does not teach it.
 - Hsu and ETEN26 have no 快拼 in lime-core at first. LIME keeps its present search for them.
 
 **Measurement of the short codes with two characters.** `phoneticcomplete` has 22,714 different rows of this kind for 811 codes, so one code has 28 phrases on average. The model `36a4ebf5` finds 22,081 of them (97.2%). The place is the place among the phrases of the model, without the results before them. The second column has the plain scores, and the third one has the lower score for another reading. The index uses the third one.
@@ -1561,7 +1567,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 
 - The low share in the first places comes from the code. With 811 codes, at most 811 rows can be first, and at most 4,055 can be in the first five.
 - 天氣 is first for `wf`. 提前 and 提起 follow.
-- The model has more phrases for each code than the table: 90 for the median code and 913 for the largest one. So the median place is 30. A user finds a rare phrase faster with 連打.
+- The model has more phrases for each code than the table. The median of the 811 codes is 137 phrases. The index has 993 codes with two keys. Their median is 90 phrases, and the largest code is `rr` with 914. The median place of a row is 30. A user finds a rare phrase faster with 連打.
 - The rows that are not found are mostly joined words, for example 該區, 還想, and 聽我.
 - One learned use moves a phrase to the learned phrases near the start. This corrects the place for the phrases of the user.
 
