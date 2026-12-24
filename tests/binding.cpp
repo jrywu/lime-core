@@ -5,6 +5,7 @@
 #include "../include/lime_core.h"
 // A bridging header of LIME can include all of them.
 #include "../include/lime_phrases.h"
+#include "../include/lime_text.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr); return 1; } } while (0)
 
@@ -53,6 +54,32 @@ int main()
         CHECK(create(&a) == LIME_TEXT_OK);
         CHECK(release(a) == LIME_TEXT_OK);
         CHECK(release(b) == LIME_TEXT_OK);
+
+        auto convert = resolve<decltype(&lime_han_convert)>(library, "lime_han_convert");
+        auto convert16 = resolve<decltype(&lime_han_convert_utf16)>(library, "lime_han_convert_utf16");
+        CHECK(convert && convert16);
+        // 發展, then an emoji. Both sizes do not change.
+        const char han[] = "\xe7\x99\xbc\xe5\xb1\x95\xf0\x9f\x91\x8d", simplified[] = "\xe5\x8f\x91\xe5\xb1\x95\xf0\x9f\x91\x8d";
+        char bytes[11] = {};
+        LimeResult result = convert(LIME_HAN_TO_SIMPLIFIED, {han, 10}, nullptr, 0, &length);
+        CHECK(result.code == LIME_ARGUMENT && length == 10);
+        result = convert(LIME_HAN_TO_SIMPLIFIED, {han, 10}, bytes, 9, &length);
+        CHECK(result.code == LIME_ARGUMENT && length == 10 && bytes[0] == 0);
+        result = convert(LIME_HAN_TO_SIMPLIFIED, {han, 10}, bytes, 10, &length);
+        CHECK(result.code == LIME_OK && length == 10 && !std::strcmp(bytes, simplified));
+        result = convert(LIME_HAN_TO_TRADITIONAL, {simplified, 10}, bytes, 10, &length);
+        CHECK(result.code == LIME_OK && length == 10 && !std::strcmp(bytes, han));
+        result = convert(LIME_HAN_TO_SIMPLIFIED, {han, 5}, bytes, 10, &length);
+        CHECK(result.code == LIME_ARGUMENT && length == 0 && !std::strcmp(bytes, han));
+
+        const uint16_t wide[] = {0x767c, 0x5c55, 0xd83d, 0xdc4d}, wide_simplified[] = {0x53d1, 0x5c55, 0xd83d, 0xdc4d};
+        uint16_t units[4] = {};
+        result = convert16(LIME_HAN_TO_SIMPLIFIED, wide, 4, units, 3, &length);
+        CHECK(result.code == LIME_ARGUMENT && length == 4 && units[0] == 0);
+        result = convert16(LIME_HAN_TO_SIMPLIFIED, wide, 4, units, 4, &length);
+        CHECK(result.code == LIME_OK && length == 4 && std::equal(units, units + 4, wide_simplified));
+        result = convert16(LIME_HAN_TO_SIMPLIFIED, wide, 3, units, 4, &length);
+        CHECK(result.code == LIME_ARGUMENT && length == 0);
         CHECK(FreeLibrary(library));
     }
     std::puts("Passed 32 library load and unload cycles.");

@@ -6,7 +6,7 @@ DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule 
 
 LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
 
-This repository contains source code only. It contains no dictionary, language model, or other data file.
+This repository contains no dictionary and no language model. The library contains the 繁簡 table, which is made from the data of OpenCC.
 
 ## Contents
 
@@ -32,6 +32,10 @@ This repository contains source code only. It contains no dictionary, language m
 | [src/learn.rs](src/learn.rs), [src/learn_ffi.rs](src/learn_ffi.rs), [include/lime_learn.h](include/lime_learn.h) | The learning for LIME, the exchange between the two learning files of iOS, and the C interface (features `backup` and `continuous`) |
 | [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
+| [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, and its C interface |
+| [scripts/build_han_table.py](scripts/build_han_table.py), [src/han/corrections.txt](src/han/corrections.txt), [tests/test_han_table.py](tests/test_han_table.py) | The script that makes the 繁簡 table from OpenCC, the accepted corrections, and the check with another converter |
+| [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion changes in LIME for Android |
+| [src/ffi.rs](src/ffi.rs) | The types of the C interface for LIME |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
 | [include/](include/) | The headers for C and C++ callers |
 | [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs), [src/cj/tests.rs](src/cj/tests.rs) | The unit tests for the store and for the tables `dayi` and `cj` |
@@ -46,7 +50,7 @@ This repository contains source code only. It contains no dictionary, language m
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The four headers for LIME use UTF-8 with a length in bytes. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The five headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
@@ -59,8 +63,31 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
+| [lime_text.h](include/lime_text.h) | C | `lime_han_convert`, `lime_han_convert_utf16` | The 繁簡 conversion of a text for the application, for LIME and DIME. Each build has it. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
+
+### 繁簡 conversion
+
+`lime_han_convert` changes a text before it goes to the application. The host gives it only the output. The search, the learning, and the context use the original text. The functions have no state, so each thread can call them. They need no file at run time.
+
+The table has 3,064 pairs for 繁 to 簡 and 3,880 pairs for 簡 to 繁. Each pair turns one character into one character. All other characters do not change. No character of the BMP becomes a character outside the BMP, because many systems have no font for such a character. The table needs 55,552 bytes of read-only memory.
+
+[scripts/build_han_table.py](scripts/build_han_table.py) makes the table from three files of OpenCC 1.4.2. Its header has the rules. The same input always gives the same bytes. To change a row, edit [src/han/corrections.txt](src/han/corrections.txt), and then run the commands below. The tests have the numbers of the accepted table, so change them too.
+
+```powershell
+python -I scripts\build_han_table.py
+python tests\test_han_table.py
+cargo test han::
+```
+
+The script and the Python test read the OpenCC files from GitHub and check their SHA-256. To work without a network, give the script a folder with the source of OpenCC, and set `LIME_OPENCC` to this folder for the test.
+
+On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 16 microseconds, and 1,000,000 characters needed 18 milliseconds (x64, release build). No phone was measured. To measure again:
+
+```powershell
+cargo test --release measure_the_conversion -- --ignored --nocapture
+```
 
 ### Dayi table
 
@@ -248,7 +275,7 @@ The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface and the functions of `lime_text.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
@@ -276,7 +303,7 @@ These documents record the completed work and the plan for the remaining work.
 
 ## Third-party notices
 
-[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notices of the crates in a build with the feature `backup`.
+[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notice of OpenCC, whose data is in the 繁簡 table of each build, and the notices of the crates in a build with the feature `backup`.
 
 A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 

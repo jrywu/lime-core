@@ -1,0 +1,68 @@
+﻿# The corrections of the 繁簡 table. scripts/build_han_table.py reads this file.
+#
+# The owner of LIME and DIME accepted these 41 rows on 2026-12-24. Section 2.6 of the LIME document "繁簡 and emoji
+# through lime-core" has the measurements for them.
+#
+# A line with [ ] starts a direction. Each row has a character, a tab, and its new result. Two equal characters mean that
+# the character does not change. Each group has a reason. The script refuses a row that has no effect.
+
+[繁 to 簡]
+
+# Reason: LIME converts these characters today, on Android and on the iPhone. OpenCC does not: it has these pairs only in
+# TWVariants.txt, in the other direction. Without the rows, the characters would stay 繁.
+著	着
+簷	檐
+痺	痹
+
+# Reason: the same as above, but only the iPhone converts this character today.
+睪	睾
+
+# Reason: these characters are other forms of common characters. OpenCC does not convert them. LIME converts them today, on
+# Android and on the iPhone, and both give the same result.
+砲	炮
+暱	昵
+燄	焰
+徬	彷
+籐	藤
+燿	耀
+姪	侄
+歛	敛
+瑯	琅
+銲	焊
+賸	剩
+搾	榨
+慇	殷
+搆	构
+倣	仿
+濬	浚
+鼇	鳌
+餽	馈
+毬	球
+燐	磷
+櫺	棂
+嬝	袅
+隄	堤
+撚	捻
+勗	勖
+跼	局
+唚	吣
+沍	冱
+
+[簡 to 繁]
+
+# Reason: OpenCC has several results for each of these characters. The words in the tables of LIME and the conversion of
+# Apple agree on another choice than the first one.
+干	乾
+钟	鐘
+杆	桿
+签	簽
+艳	艷
+
+# Reason: these characters are also normal 繁 characters. OpenCC would change them in a text that is already 繁 (臺, 巖, 汙).
+台	台
+岩	岩
+污	污
+
+# Reason: 溼 and 濕 are two forms of one character. OpenCC gives 溼. The words in the tables of LIME and the conversion of
+# Apple have 濕.
+湿	濕

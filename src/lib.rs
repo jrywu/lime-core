@@ -47,10 +47,12 @@ mod dbserver;
 mod dbserver_ffi;
 #[cfg(feature = "backup")]
 mod failure;
+mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
 #[cfg(all(test, any(windows, feature = "backup")))]
 mod fixture;
+mod han;
 #[cfg(feature = "backup")]
 #[cfg_attr(not(feature = "continuous"), allow(dead_code))] // The functions of learn_ffi.rs need the session.
 mod learn;
