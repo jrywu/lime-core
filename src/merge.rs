@@ -21,7 +21,7 @@ mod scores;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
     Dime,
-    /// LIME fills its words and emoji before the merge.
+    /// LIME fills its words before the merge.
     Lime,
 }
 
@@ -287,7 +287,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         own.take_marks(db, &changes)?;
         lines.push(line);
     }
-    merge_use(db, target, &mut lines)?;
+    merge_use(db, &mut lines)?;
     if exists(db, "pack", "im")? && !has(db, "pack", "im", &["code", "title", "desc"])? {
         lines.push(Line::new("im", Outcome::Failed));
     }
@@ -913,10 +913,12 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
     Ok(Some(line))
 }
 
-/// Merge the use of English words and emoji.
-fn merge_use(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
-    // LIME shows the use only for an emoji that it has. DIME has no emoji and keeps the rows for LIME.
-    let known = if target == Target::Lime { "value IN (SELECT value FROM main.emoji_data)" } else { "1" };
+/// The table of LIME, without its reference to `emoji_data`. LIME 7 does not need that table.
+const EMOJI_USER: &str = "CREATE TABLE main.emoji_user(value TEXT PRIMARY KEY,last_used INTEGER,use_count INTEGER NOT NULL DEFAULT 0)";
+
+/// Merge the use of English words and emoji. The use of an emoji stays, also if `emoji_data` does not have the emoji or does
+/// not exist. LIME leaves an unknown emoji out of its lists, and a later version can know it.
+fn merge_use(db: &Connection, lines: &mut Lines) -> Result<()> {
     let word = "typeof(word)='text' AND word<>'' AND typeof(score)='integer' AND score>0";
     let emoji = "typeof(value)='text' AND value<>'' AND typeof(use_count)='integer' AND use_count>0";
     let time = |name: &str| format!("CASE WHEN typeof({name})='integer' THEN {name} END");
@@ -935,7 +937,7 @@ fn merge_use(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
         (
             "emoji_user",
             ["value", "last_used", "use_count"],
-            format!("{emoji} AND {known}"),
+            emoji.to_string(),
             "use_count",
             format!(
                 "INSERT INTO main.emoji_user(value,last_used,use_count) SELECT value,{0},use_count FROM pack.emoji_user WHERE {{rule}}
@@ -948,6 +950,10 @@ fn merge_use(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
     ] {
         if !filled(db, "pack", table)? {
             continue;
+        }
+        // LIME makes this table at the first use of an emoji.
+        if table == "emoji_user" && !exists(db, "main", table)? {
+            run(db, EMOJI_USER)?;
         }
         let mut line = Line::new(table, Outcome::Merged);
         if !has(db, "pack", table, &columns)? || !has(db, "main", table, &columns)? {

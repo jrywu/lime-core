@@ -8,6 +8,24 @@ pub struct Utf8 {
     pub(crate) size: usize,
 }
 
+impl Utf8 {
+    pub(crate) fn view(text: &str) -> Self {
+        Self { data: text.as_ptr(), size: text.len() }
+    }
+
+    /// The text, also an empty one. None: a null pointer with a size, or no correct UTF-8.
+    ///
+    /// # Safety
+    /// The host keeps the text alive during `'a`.
+    pub(crate) unsafe fn read<'a>(&self) -> Option<&'a str> {
+        match self.size {
+            0 => Some(""),
+            size if self.data.is_null() || size > isize::MAX as usize => None,
+            size => std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.data, size) }).ok(),
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Debug, PartialEq)]
 pub struct FileResult {
@@ -15,6 +33,8 @@ pub struct FileResult {
     pub sqlite: i32,
 }
 
-/// `Code::Argument` in failure.rs has the same number. That file needs the feature `backup`.
+/// `Code` in failure.rs has the same numbers. That file needs the feature `backup`.
+pub(crate) const DAMAGED: i32 = 6;
+pub(crate) const NEWER: i32 = 7;
 pub(crate) const ARGUMENT: i32 = 18;
 pub(crate) const INTERNAL: i32 = 100;

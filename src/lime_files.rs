@@ -21,10 +21,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 impl Utf8 {
-    pub(crate) fn view(text: &str) -> Self {
-        Self { data: text.as_ptr(), size: text.len() }
-    }
-
     /// A text that is not empty. `name` is for the error.
     pub(crate) fn text(&self, name: &str) -> Result<&str> {
         if self.data.is_null() || self.size == 0 || self.size > isize::MAX as usize {
@@ -480,7 +476,7 @@ unsafe extern "C" fn lime_learning_update(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_merge_files(
+pub(crate) unsafe extern "C" fn lime_merge_files(
     lime: Utf8,
     learning: Utf8,
     package: Utf8,
@@ -517,7 +513,7 @@ unsafe extern "C" fn lime_model_renew(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_package_write(
+pub(crate) unsafe extern "C" fn lime_package_write(
     lime: Utf8,
     learning: Utf8,
     settings: Utf8,

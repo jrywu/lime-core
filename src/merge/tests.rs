@@ -98,7 +98,6 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     assert_eq!(all(&computer, "SELECT word FROM dictionary"), ["hello"]);
 
     let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
-    sql(&new, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,version) VALUES('😀','1','g','s',1,1)");
     let lines = into_lime(&new, &model, &computer);
     assert_eq!(line(&lines, "dayi"), Some((Outcome::Added, false)));
     let columns = "code,code3r,word,related,score,basescore";
@@ -120,6 +119,55 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     into_dime(&computer, &phone);
     into_lime(&new, &model, &computer);
     assert_eq!((state(&computer), state(&new), state(&model)), before);
+}
+
+/// A LIME 7 database after the release that deletes the emoji tables of LIME 6.
+const WITHOUT_EMOJI_DATA: &str = "DROP TABLE emoji_fts; DROP TABLE emoji_data";
+
+#[test]
+fn the_use_of_each_emoji_stays() {
+    let folder = Fixture::new();
+    let [six, seven, empty] = ["six.db", "seven.db", "empty.db"].map(|name| lime(&folder, name));
+    let (computer, model) = (dime(&folder, "computer.db"), folder.database("model.db"));
+    // LIME 6 knows two emoji. ❤️ is one of the emoji that its data does not have.
+    sql(&six, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,version) VALUES('😀','1','g','s',1,1),('🐱','2','g','s',2,1)");
+    sql(&six, "INSERT INTO emoji_user VALUES('😀',90,4),('🐱',50,1)");
+    sql(&computer, "INSERT INTO emoji_user VALUES('😀',80,6),('❤️',70,2),('🫪',NULL,3)");
+    for path in [&seven, &empty] {
+        WITHOUT_EMOJI_DATA.split(';').for_each(|text| sql(path, text));
+    }
+    sql(&seven, "INSERT INTO emoji_user VALUES('😀',99,5),('🐱',50,1),('✈️',60,8)");
+    // A LIME 7 database in which nobody used an emoji
+    sql(&empty, "DROP TABLE emoji_user");
+    let used = |path: &str| all(path, "SELECT value,last_used,use_count FROM emoji_user ORDER BY value");
+
+    // LIME 6 to DIME: the later time and the larger count, and never a sum
+    let lines = into_dime(&computer, &six);
+    assert_eq!((line(&lines, "emoji_user"), left(&lines, "emoji_user")), (Some((Outcome::Merged, false)), vec![]));
+    assert_eq!(used(&computer), ["❤️|70|2", "🐱|50|1", "😀|90|6", "🫪|~|3"]);
+    // DIME to LIME 6, to LIME 7, and to LIME 7 without the table
+    let everything = ["✈️|60|8", "❤️|70|2", "🐱|50|1", "😀|99|6", "🫪|~|3"];
+    for (path, wanted) in [(&six, &used(&computer)[..]), (&empty, &used(&computer)), (&seven, &everything.map(String::from))] {
+        let lines = into_lime(path, &model, &computer);
+        assert_eq!((line(&lines, "emoji_user"), left(&lines, "emoji_user")), (Some((Outcome::Merged, false)), vec![]), "{path}");
+        assert_eq!(used(path), wanted, "{path}");
+    }
+    assert!(!exists(&open(&seven), "main", "emoji_data").unwrap());
+    // LIME 7 to DIME
+    into_dime(&computer, &seven);
+    assert_eq!(used(&computer), everything);
+    // Each merge again. The second time changes nothing.
+    for _ in 0..2 {
+        for path in [&six, &empty, &seven] {
+            into_lime(path, &model, &computer);
+            into_dime(&computer, path);
+            assert_eq!((used(path), used(&computer)), (everything.map(String::from).to_vec(), everything.map(String::from).to_vec()));
+        }
+    }
+    // A backup without a use changes nothing.
+    sql(&computer, "DELETE FROM emoji_user");
+    assert!(line(&into_lime(&seven, &model, &computer), "emoji_user").is_none());
+    assert_eq!(used(&seven), everything);
 }
 
 #[test]

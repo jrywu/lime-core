@@ -381,6 +381,46 @@ fn a_damaged_search_index_does_not_stop_the_merge() {
     check_result(&computer);
 }
 
+/// The use of emoji goes from LIME 6 to DIME 2.0, then to LIME 7, and back to another DIME, each time with a real package.
+#[test]
+fn the_use_of_emoji_in_each_backup() {
+    use crate::lime_files::{Utf8, lime_merge_files, lime_package_write};
+    let folder = Folder::new();
+    let [six, seven, learning, zip, dime, package, temp] =
+        ["six.db", "seven.db", "learning.db", "six.zip", "dime.limedb", "seven.limedb", "temp"].map(|name| folder.join(name));
+    let used = |path: &Path| rows(&open(path), "SELECT value,last_used,use_count FROM emoji_user ORDER BY value");
+    fs::create_dir(&temp).unwrap();
+    lime(&six);
+    sql(&six, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,version) VALUES('😀','1','g','s',1,1)");
+    sql(&six, "INSERT INTO emoji_user VALUES('😀',90,4),('❤️',50,1)");
+    build(&zip, &[("databases/lime.db", &fs::read(&six).unwrap())]);
+    let computer = upgraded(&[("天氣", 40)]);
+    computer.restore(&zip).0.unwrap();
+    let live = computer.path("data/lime.db");
+    assert_eq!(used(&live), ["❤️|50|1", "😀|90|4"]);
+    computer.backup(&dime).0.unwrap();
+
+    lime(&seven);
+    for text in ["DROP TABLE emoji_fts", "DROP TABLE emoji_data", "INSERT INTO emoji_user VALUES('😀',99,3),('✈️',60,8)"] {
+        sql(&seven, text);
+    }
+    let texts = [&seven, &learning, &dime, &temp, &package].map(|path| path.to_str().unwrap().to_string());
+    let [seven_text, learning_text, dime_text, temp_text, package_text] = [0, 1, 2, 3, 4].map(|n| Utf8::view(&texts[n]));
+    let everything = ["✈️|60|8", "❤️|50|1", "😀|99|4"];
+    for _ in 0..2 {
+        let result = unsafe { lime_merge_files(seven_text, learning_text, dime_text, temp_text, None, None, std::ptr::null_mut()) };
+        assert_eq!((result.code, used(&seven)), (0, everything.map(String::from).to_vec()));
+    }
+    let none = Utf8::view("");
+    let result = unsafe { lime_package_write(seven_text, learning_text, none, package_text, None, None, std::ptr::null_mut()) };
+    assert_eq!(result.code, 0);
+    let other = upgraded(&[("天氣", 40)]);
+    for computer in [&other, &other, &computer] {
+        computer.restore(&package).0.unwrap();
+        assert_eq!(used(&computer.path("data/lime.db")), everything);
+    }
+}
+
 #[test]
 fn a_read_only_database_has_its_own_code() {
     let folder = Folder::new();
