@@ -1,4 +1,4 @@
-﻿//! The score of each character for an import of a table, from the language model of the host. `lime_files.h` describes it.
+﻿//! The score of each character for an import of a table, from the language model in the database of the host. `lime_files.h` describes it.
 //!
 //! scripts/build_hanconvert_text.py has the same rules R1, R2, and R3 for the file of LIME 6. Change both together. The
 //! library has no scores of its own.
@@ -20,9 +20,10 @@ const MOST_COMMON: char = '的';
 pub struct Scores(HashMap<char, i32>);
 
 impl Scores {
-    fn open(model: &str) -> Result<Self> {
+    fn open(database: &str) -> Result<Self> {
         let mut amounts: HashMap<char, f64> = HashMap::new();
-        let mut db = Connection::open_immutable(model)?;
+        let mut db = Connection::open(database, true)?;
+        db.execute(c"PRAGMA busy_timeout=1000", &[])?;
         let query = db.query(c"SELECT word,basescore FROM ngram WHERE context='' AND basescore IS NOT NULL", &[]);
         // SQLite has the general error 1 for a file without the table.
         let mut words = query.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
@@ -65,13 +66,13 @@ impl Scores {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_scores_open(model: Utf8, output: *mut *mut Scores) -> FileResult {
+unsafe extern "C" fn lime_scores_open(database: Utf8, output: *mut *mut Scores) -> FileResult {
     run(|| {
         if output.is_null() {
             return fail(Code::Argument, "scores");
         }
         unsafe { output.write(std::ptr::null_mut()) };
-        let scores = Scores::open(model.text("model")?)?;
+        let scores = Scores::open(database.text("database")?)?;
         unsafe { output.write(Box::into_raw(Box::new(scores))) };
         Ok(())
     })

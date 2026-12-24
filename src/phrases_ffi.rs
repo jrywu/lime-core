@@ -27,7 +27,7 @@ pub(crate) fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
     }
 }
 
-/// Open the live learning file. Its journal mode stays.
+/// Open the live database. Its journal mode stays.
 fn open(path: Utf8, read_only: bool) -> Result<Connection> {
     let mut db = Connection::open(text(&path.path()?)?, read_only)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
@@ -68,7 +68,7 @@ const APP: i32 = 4;
 
 /// Add or block a phrase, also for the other file on iOS.
 unsafe fn mark(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, block: bool,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, block: bool,
 ) -> FileResult {
     run(|| {
         let side = match options & !COUNT_USE {
@@ -83,7 +83,7 @@ unsafe fn mark(
         }
         let make: Make = if block { |table, units| Phrase::removed_in(table?, units) } else { |table, units| Phrase::new_in(table?, units) };
         let phrase = unsafe { phrase(make, table, units, count) }?;
-        let mut db = open(learning, false)?;
+        let mut db = open(database, false)?;
         let (context, word) = phrase.row();
         let state = learn::Change { context, word, block, count_use, side, generation }.write(&mut db)?;
         db.close()?;
@@ -93,11 +93,11 @@ unsafe fn mark(
 }
 
 unsafe fn change(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32, change: Change,
 ) -> FileResult {
     run(|| {
         let phrase = unsafe { phrase(Phrase::stored_in, table, units, count) }?;
-        let mut db = open(learning, false)?;
+        let mut db = open(database, false)?;
         let state = phrase.change(&mut db, change, options, generation)?;
         db.close()?;
         unsafe { write(before, state as i32) };
@@ -107,43 +107,43 @@ unsafe fn change(
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_phrase_add(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { mark(learning, table, units, count, options, generation, before, false) }
+    unsafe { mark(database, table, units, count, options, generation, before, false) }
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_phrase_block(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { mark(learning, table, units, count, options, generation, before, true) }
+    unsafe { mark(database, table, units, count, options, generation, before, true) }
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_phrase_remove(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, options: i32, generation: i32, before: *mut i32,
 ) -> FileResult {
-    unsafe { change(learning, table, units, count, options, generation, before, Change::Remove) }
+    unsafe { change(database, table, units, count, options, generation, before, Change::Remove) }
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_phrase_state(
-    learning: Utf8, table: Utf8, units: *const Unit, count: usize, state: *mut i32,
+    database: Utf8, table: Utf8, units: *const Unit, count: usize, state: *mut i32,
 ) -> FileResult {
     run(|| {
         let phrase = unsafe { phrase(Phrase::stored_in, table, units, count) }?;
-        let found = phrase.state(&mut open(learning, true)?)?;
+        let found = phrase.state(&mut open(database, true)?)?;
         unsafe { write(state, found as i32) };
         Ok(())
     })
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_phrase_list(database: Utf8, visit: Option<Visit>, context: *mut c_void) -> FileResult {
     run(|| {
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         // The file is closed before the first call, so the host can use the other functions there.
-        let phrases = phrases::list(&mut open(learning, true)?)?;
+        let phrases = phrases::list(&mut open(database, true)?)?;
         for phrase in &phrases {
             let units: Vec<_> =
                 phrase.units.iter().map(|(key, ch)| Unit { key: Utf8::view(key), character: Utf8::view(ch) }).collect();
@@ -155,9 +155,9 @@ pub(crate) unsafe extern "C" fn lime_phrase_list(learning: Utf8, visit: Option<V
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn lime_phrase_generation(learning: Utf8, generation: *mut i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_phrase_generation(database: Utf8, generation: *mut i32) -> FileResult {
     run(|| {
-        let found = common::generation(&mut open(learning, true)?)?;
+        let found = common::generation(&mut open(database, true)?)?;
         unsafe { write(generation, found) };
         Ok(())
     })

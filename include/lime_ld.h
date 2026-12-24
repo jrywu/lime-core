@@ -7,22 +7,19 @@
  * "continuous". This header is plain C. These functions write no file.
  * lime_learn.h has the learning.
  *
- * Three sources:
- * - The language model. lime-core opens this file. It can be in a folder without write access. SQLite opens it with
- *   immutable=1, without a lock. So nobody can change the file while a session is open. Give a new model a new file name.
- *   The file must be a complete database in the journal mode DELETE, without a WAL file. On Android, copy it from the APK
- *   to a normal file first.
- * - The learning file. ONLY lime-core opens this file. No other SQLite library and no other code can open it, also not to
- *   read or to copy it. On Android, this includes the SQLite of the system. A session keeps the file open. Close each
- *   session before a function of lime_files.h uses the file, or before you replace or delete it. The functions of
- *   lime_phrases.h can work while a session is open.
- *   A write of another connection waits until a search ends its read of the file: up to 1 second in lime_phrases.h, and about
- *   0.1 seconds in lime_learn.h. Then the function returns LIME_DATABASE_BUSY and writes nothing. Call it again.
- *   No function keeps a lock on the file after it returns. iOS ends a process that has a lock on a file of a shared folder when
- *   the process stops in the background. So let each call end before. lime_ld_cancel makes a search short.
- *   On iOS, the keyboard without full access can only read the shared folder. A session works there. A write in this process
- *   gives LIME_READ_ONLY. A write of the app waits for a search of the keyboard, as above.
- * - The table of the input method in lime.db. lime-core never opens lime.db. The callback below gives the rows.
+ * One file: lime.db has the tables of the input methods, the language model, and the learning. The model is in the column
+ * `basescore` of the table `ngram`, and the learning is in `userscore` and `customorder` of the same table.
+ * - lime-core and LIME can have the file open at the same time. All connections of one process MUST use the same copy of
+ *   SQLite. Two copies in one process damage the file, also in the mode WAL. On Apple systems, both use the SQLite of the
+ *   system. On Android, lime-core contains SQLite, and LIME must use this one for each access to lime.db. The classes of
+ *   android.database.sqlite are not permitted for lime.db, also not to read or to copy it.
+ * - The journal modes DELETE and WAL are both correct. lime-core does not change the mode of the live file.
+ * - A session keeps the file open and has no lock between two calls. Close each session before you replace or delete the file.
+ *   Another connection can write at each time. In the mode DELETE, a write waits until a search ends its read, and a search
+ *   waits up to 0.1 seconds for a write. Then the result is LIME_DATABASE_BUSY. Search again.
+ * - iOS ends a process that has a lock on a file of a shared folder when the process stops in the background. So let each call
+ *   end before. lime_ld_cancel makes a search short. In a folder without write access, a session can only read.
+ * - lime-core gets the rows of the input method from the callback below. The search does not read their tables.
  *
  * Threads:
  * - A session can be used in each thread, but one call at a time does the work. A second search of another thread waits
@@ -88,10 +85,9 @@ LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t coun
 enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2 };
 
 /* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
- * version as the library. LimeLdOptions got the field `quick` in version 0.5.0. */
+ * version as the library. Version 0.8.0 has the field `database` in place of `model` and `learning`. */
 typedef struct {
-    LimeUtf8 model;          /* The path of the model */
-    LimeUtf8 learning;       /* The path of the learning file. The size 0 is for a search without learning. */
+    LimeUtf8 database;       /* The path of lime.db */
     int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
     int32_t keyboard;        /* LIME_LD_KEYS_... */
     int32_t build;           /* 1: also join words to new phrases (LIME_LD_BUILT), the setting 智慧組詞. 0: only known phrases */
@@ -102,21 +98,22 @@ typedef struct {
     int32_t quick;           /* 1: also 快拼, see lime_ld_quick. Only for the table "phonetic". 0: the list has only 連打. */
 } LimeLdOptions;
 
-/* Open a session. Another table, another keyboard, or another file needs a new session. The files must exist:
- * lime_convert_files makes the learning file. `session` is null after an error.
- * LIME_SQLITE with the SQLite code 14: a file does not exist. LIME_OTHER_SCHEMA: a file has no table `ngram`. */
+/* Open a session. Another table, another keyboard, or another file needs a new session. `session` is null after an
+ * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: it has no table `ngram`. Call
+ * lime_model_renew for a file of LIME 6 first. A session works also while lime_model_renew adds the model. */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 
 /* 快拼: each key is the first key of one character, for example `wf` for 天氣. The input has two to eight keys and no tone. A tone
  * that no character has is without an effect and does not end 快拼. For example, `wf4` gives the phrases of `wf`.
- * The phrases come from an index in the file of the model, from the learning file, and from the rows of the table whose code
+ * The phrases come from an index in lime.db, from the learning, and from the rows of the table whose code
  * is exactly the typed keys.
  *
- * scripts/build_quick_index.py adds the index to a model. A session also opens a model without the index. 連打 then works as
+ * The supplied lime.db has the index, and lime_model_renew brings it to the live file. A session also opens a file without it. 連打 then works as
  * with `quick` 0. lime_ld_quick tells the state, and it stays the same for the whole session:
  *   LIME_LD_QUICK_OFF       `quick` is 0, or the table is not "phonetic".
  *   LIME_LD_QUICK_READY     The list has 快拼.
- *   LIME_LD_QUICK_NO_INDEX  The model has no index that this version can read, or the index is damaged. LIME can use its own
+ *   LIME_LD_QUICK_NO_INDEX  The file has no index that this version can read, or the index is damaged. After
+ *                           lime_model_renew, open a new session to get the state READY. LIME can use its own
  *                           search for 快拼.
  * If only a part of the index is damaged, the state can be READY. The codes in this part then have no phrases of the model.
  *
@@ -140,14 +137,14 @@ LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
  *     the second result.
  *   - A row of the table that is a phrase and takes fewer keys leaves the ten places. For `suc`, 農業 (`su`) follows the phrases.
  * A pick teaches only a phrase with two to four characters, see lime_learn.h. A phrase with five to eight characters is a
- * learned phrase only if the learning file has it for another reason, for example after lime_phrase_add.
+ * learned phrase only if the learning has it for another reason, for example after lime_phrase_add.
  * A phrase that the user removed is in no group. */
 enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
-/* The flags of a result, as a sum. USED: the learning file has a use of the text, or a row of the table has `used`.
+/* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.
  * OTHER_TONE: the user typed another tone. These results are at the end of the list.
  * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
  * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
@@ -175,7 +172,7 @@ typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t c
 
 /* Search for these typed keys: the complete text that the user typed and did not pick yet. lime-core compares it with the
  * last search and does only the work for the new keys, so Backspace and a new key need no other function. The keys after
- * the first 200 have no effect. A phrase that the user removed (mark -2 in the learning file) is not in the list.
+ * the first 200 have no effect. A phrase that the user removed (mark -2 in `ngram`) is not in the list.
  *
  * Several tones after one syllable of the phonetic table: only the last one counts, if the table has a character of the
  * syllable with this tone. `cl63` gives the list of `cl3`, and 好 takes all four keys. Otherwise all keys stay as typed, and
@@ -187,7 +184,7 @@ typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t c
  *   LIME_HOST           The callback returned an error. Its number is in `sqlite` of the result.
  *   LIME_CANCELLED      lime_ld_cancel stopped the search.
  *   LIME_OUTDATED       The table changed during the search. Search again.
- *   LIME_DATABASE_BUSY  Another connection locked the learning file. lime-core waited about 0.1 seconds, and up to 0.5
+ *   LIME_DATABASE_BUSY  Another connection locked the file. lime-core waited about 0.1 seconds, and up to 0.5
  *                       seconds on Windows. Search again. */
 LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, void *context);
 
@@ -244,7 +241,7 @@ LimeResult lime_ld_cancel(LimeLd *session);
  * - A row or a score changed: learning of LIME, an edit in the settings, and the synchronization of iOS.
  * - The table was imported, emptied, restored, or repaired, for example its column code3r.
  * - The setting that changes the order of the rows changed.
- * The learning file and the model do not need this call. */
+ * The learning and the model do not need this call. */
 LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t longest_code3r);
 
 /* The input ended. LIME must call this function after each input: after a commit, a cancel, and the last Backspace. It removes
@@ -253,7 +250,7 @@ LimeResult lime_ld_table_changed(LimeLd *session, int32_t longest_code, int32_t 
  * stays. */
 LimeResult lime_ld_end_input(LimeLd *session);
 
-/* Close the session and its files. After the return, another function can use the learning file. Null has no effect.
+/* Close the session and its connection. Null has no effect.
  * Call lime_ld_finish of lime_learn.h before it. `dropped` gets the number of phrases that nobody took. It can be null. */
 LimeResult lime_ld_close(LimeLd *session, size_t *dropped);
 

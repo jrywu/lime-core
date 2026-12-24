@@ -387,7 +387,8 @@ pub struct Manifest {
     pub files: Vec<Item>,
 }
 
-/// The role of the learning file in a LIME package.
+/// The role of the learning file in a package of a test version of LIME 7.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const LEARNING: &str = "learning";
 /// The role of the rollback journal in a package of released LIME.
 pub const JOURNAL: &str = "database-journal";

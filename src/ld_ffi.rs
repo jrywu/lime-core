@@ -42,8 +42,7 @@ type Read = unsafe extern "C" fn(*mut c_void, i32, *const Utf8, usize, *mut Answ
 
 #[repr(C)]
 pub struct Options {
-    model: Utf8,
-    learning: Utf8,
+    database: Utf8,
     phonetic: i32,
     keyboard: i32,
     build: i32,
@@ -97,8 +96,6 @@ pub struct Ld {
     table: AtomicU64,
     phonetic: bool,
     quick: i32,
-    /// The path of the model, for the learning of known phrases
-    pub(crate) model: String,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
@@ -195,11 +192,9 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         let phonetic = options.phonetic != 0;
         let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
         sqlite::version()?;
-        let model = options.model.path()?;
-        let learning = if options.learning.is_empty() { None } else { Some(options.learning.path()?) };
-        let learning = learning.as_deref().map(text).transpose()?;
+        let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
-        let session = Session::open(text(&model)?, learning, settings, longest as usize);
+        let session = Session::open(text(&database)?, settings, longest as usize);
         // SQLite has the general error 1 for a file without the table.
         let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
         let generation = session.generation()?;
@@ -213,7 +208,6 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
             table: AtomicU64::new(longest),
             phonetic,
             quick,
-            model: text(&model)?.to_string(),
             stop: Stop::default(),
             typing: Mutex::new(Typing::new(phonetic, generation)),
             inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),

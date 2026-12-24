@@ -281,21 +281,27 @@ pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[
     Ok(wanted.iter().copied().filter(|name| found.iter().any(|f| f == name)).collect())
 }
 
-/// Create the tables of a new learning file. The caller owns the transaction.
-#[cfg(feature = "backup")]
-pub(crate) fn create_learning(db: &mut Connection) -> Result<()> {
+/// Add the tables of the model and the learning to a database of LIME. Present tables stay. The caller owns the transaction.
+#[cfg(any(windows, feature = "backup"))]
+pub(crate) fn add_ngram(db: &Connection) -> Result<()> {
     for sql in [
-        "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
+        "CREATE TABLE IF NOT EXISTS main.ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
         userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
-        // The supplied model has the same index. It finds the marks of the user without a scan.
-        "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL",
-        "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
-        "INSERT INTO metadata VALUES('model','3'),('ngram_schema','3')",
-        "PRAGMA user_version=3",
+        // It finds the marks of the user without a scan.
+        "CREATE INDEX IF NOT EXISTS main.imported ON ngram(customorder) WHERE customorder IS NOT NULL",
+        "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)",
+        "INSERT OR IGNORE INTO main.metadata(key,value) VALUES('model','3'),('ngram_schema','3')",
     ] {
         run(db, sql)?;
     }
     Ok(())
+}
+
+/// Create the learning file of a test version of LIME 7. The caller owns the transaction.
+#[cfg(all(test, feature = "backup"))]
+pub(crate) fn create_learning(db: &mut Connection) -> Result<()> {
+    add_ngram(db)?;
+    run(db, "PRAGMA user_version=3")
 }
 
 #[cfg(all(test, feature = "backup"))]

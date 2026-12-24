@@ -6,8 +6,7 @@
  * the Cargo feature "backup". This header is plain C.
  *
  * Rules for each function:
- * - `learning` is the path of the live learning file. lime-core can have the file open at the same time.
- *   Another SQLite library must not have it open. On Android, this includes the library of the system.
+ * - `database` is the path of the live lime.db. lime_ld.h has the rules for the connections of LIME.
  * - The function opens the file, makes one transaction, and closes the file. The journal mode stays.
  * - It can wait 1 second for another write. Then it returns LIME_DATABASE_BUSY.
  * - It returns LIME_READ_ONLY for a write to a file that has no write access.
@@ -18,7 +17,7 @@ extern "C" {
 #endif
 
 /* `table` is the name of a table of lime.db, for example "cj5". The names are: phonetic, dayi, array, array10, cj, cj4,
- * cj5, scj, ecj, ez, hs, pinyin, tricode, wb, custom, and imtable2 to imtable10. Another name gives LIME_ARGUMENT.
+ * cj5, scj, ecj, ez, hs, pinyin, tricode, wb, custom, imtable2 to imtable10, and array40 (行列40 of DIME). Another name gives LIME_ARGUMENT.
  *
  * The learned words of each table are separate. The keys in the file start with a prefix:
  *   phonetic   no prefix
@@ -54,39 +53,39 @@ typedef struct { LimeUtf8 key, character; } LimeUnit;
  * removal back. Thus ask the user before an add to such a phrase. */
 enum { LIME_PHRASE_COUNT_USE = 1 };
 
-/* iOS has two learning files (lime_learn.h). Add one of these numbers to the options of lime_phrase_add and
+/* iOS has two databases (lime_learn.h). Add one of these numbers to the options of lime_phrase_add and
  * lime_phrase_block, so that the change comes to the other file. Android has one file and uses none of them. The two
  * together give LIME_ARGUMENT. */
 enum {
     LIME_PHRASE_KEYBOARD = 2,  /* The file of the keyboard: the change waits for lime_learn_transfer. */
     LIME_PHRASE_APP = 4        /* The file of the app: the change is newer than an older change of the keyboard. */
 };
-LimeResult lime_phrase_add(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_add(LimeUtf8 database, LimeUtf8 table, const LimeUnit *units, size_t count,
                            int32_t options, int32_t generation, int32_t *before);
 
 /* Remove a phrase for the user: the search and the smart selection do not give it, and the automatic learning does not
  * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add, but a key can be
  * empty here. LIME needs this for a result with cut_count 0 in lime_ld.h, for example the row `sc` for 你好: LIME does not know
  * the keys of its characters. The mark blocks the text for all keys. The state is
- * then LIME_PHRASE_BLOCKED. The learning file keeps the time of each addition and each removal. If a backup has the other
+ * then LIME_PHRASE_BLOCKED. The database keeps the time of each addition and each removal. If a backup has the other
  * decision for a phrase, the newer decision wins in a merge. A decision of an earlier version has no time and counts as the
  * older one. Without two different times, the decision of the target stays. On iOS, the file of the keyboard keeps the times
  * too, so a change has its own time in the app, also after a late lime_learn_transfer. Use this function there for each
  * removal, because a phrase that is only missing in one file comes back from the other file. LIME_PHRASE_COUNT_USE gives LIME_ARGUMENT. */
-LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_block(LimeUtf8 database, LimeUtf8 table, const LimeUnit *units, size_t count,
                              int32_t options, int32_t generation, int32_t *before);
 
-/* Take back what lime_phrase_add wrote in the only learning file of Android. LIME_PHRASE_KEYBOARD and LIME_PHRASE_APP give
+/* Take back what lime_phrase_add wrote in the only database of Android. LIME_PHRASE_KEYBOARD and LIME_PHRASE_APP give
  * LIME_ARGUMENT. This function and lime_phrase_state accept each phrase of the list. Such
  * a phrase can have one unit, a punctuation mark, or an empty key, because earlier versions had no check. They
  * accept 1 to 64 units. The scores of the row stay. The function deletes the row only if it has
  * no score. The removal of a phrase that is not added changes nothing. LIME_PHRASE_COUNT_USE also takes back
  * one use. Give this option only for the undo of an add with this option. */
-LimeResult lime_phrase_remove(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_remove(LimeUtf8 database, LimeUtf8 table, const LimeUnit *units, size_t count,
                               int32_t options, int32_t generation, int32_t *before);
 
 /* Tell if the user added or removed the phrase. */
-LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
+LimeResult lime_phrase_state(LimeUtf8 database, LimeUtf8 table, const LimeUnit *units, size_t count,
                              int32_t *state);
 
 /* List all added phrases, sorted by their keys. A phrase of an earlier version can have a different number of keys
@@ -96,11 +95,11 @@ LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
  * name for these units. The texts are valid until the callback returns. The file is closed before the first
  * callback. This callback cannot be null: the result is then LIME_ARGUMENT. */
 typedef void (*LimePhraseVisit)(void *context, LimeUtf8 table, int32_t state, const LimeUnit *units, size_t count);
-LimeResult lime_phrase_list(LimeUtf8 learning, LimePhraseVisit, void *context);
+LimeResult lime_phrase_list(LimeUtf8 database, LimePhraseVisit, void *context);
 
 /* The generation of the file. A restore (lime_learning_restored) and a reset change it. The import of a table and the functions of lime_files.h that change
- * the learning file keep it. */
-LimeResult lime_phrase_generation(LimeUtf8 learning, int32_t *generation);
+ * the learning keep it. */
+LimeResult lime_phrase_generation(LimeUtf8 database, int32_t *generation);
 
 #ifdef __cplusplus
 }

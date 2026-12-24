@@ -129,13 +129,6 @@ impl Drop for Folder {
     }
 }
 
-/// The two databases of LIME, open for a change
-struct Files {
-    lime: Connection,
-    learning: Connection,
-    paths: [PathBuf; 2],
-}
-
 /// Open a private copy. The journal is one file that SQLite deletes after each transaction.
 fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(text(path)?, false)?;
@@ -155,39 +148,35 @@ fn number(db: &Connection, sql: &std::ffi::CStr) -> Result<i32> {
     Ok(db.number(sql)?)
 }
 
-impl Files {
-    fn open(lime: &Path, learning: &Path) -> Result<Self> {
-        if lime == learning {
-            return fail(Code::Argument, "The paths are equal.");
-        }
-        let lime_db = open(lime)?;
-        let version = number(&lime_db, c"PRAGMA user_version")?;
-        if version > common::VERSION {
-            return fail(Code::Newer, "database");
-        }
-        if !common::exists(&lime_db, "main", "related")? {
-            return fail(Code::OtherSchema, "database");
-        }
-        // The first conversion makes the learning file.
-        if !learning.exists() {
-            let mut db = Connection::create(text(learning)?)?;
-            set_journal(&mut db)?;
-            db.write(common::create_learning)?;
-        }
-        let mut learning_db = open(learning)?;
-        if check::inspect(&mut learning_db)? != common::NGRAM_SCHEMA {
-            return fail(Code::OtherSchema, "learning");
-        }
-        Ok(Self { lime: lime_db, learning: learning_db, paths: [lime.into(), learning.into()] })
+/// This version can use the database.
+fn check_database(db: &Connection) -> Result<()> {
+    if number(db, c"PRAGMA user_version")? > common::VERSION {
+        return fail(Code::Newer, "database");
     }
+    if !common::exists(db, "main", "related")? {
+        return fail(Code::OtherSchema, "database");
+    }
+    // A LIME 6 database has no such table. The first conversion makes it.
+    if common::exists(db, "main", "ngram")? {
+        match common::ngram_schema(db)? {
+            common::NGRAM_SCHEMA => {}
+            schema if schema > common::NGRAM_SCHEMA => return fail(Code::Newer, "ngram"),
+            _ => return fail(Code::OtherSchema, "ngram"),
+        }
+    }
+    Ok(())
+}
 
-    /// Close both files. Another SQLite library can open them after this call.
-    fn close(self) -> Result<()> {
-        let paths = self.paths;
-        self.lime.close()?;
-        self.learning.close()?;
-        paths.iter().try_for_each(|path| closed(path))
-    }
+/// Open the live database. Other connections of this SQLite library can use it at the same time, and its journal mode stays.
+fn open_live(path: &Path) -> Result<Connection> {
+    let mut db = Connection::open(text(path)?, false)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+    db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
+    common::erase_deleted(&mut db)?;
+    db.watch();
+    check_database(&db)?;
+    Ok(db)
 }
 
 fn beside(path: &Path, side: &str) -> bool {
@@ -204,10 +193,10 @@ fn closed(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Finish the work of a stopped process in the live learning file, so that a copy of this one file is complete.
+/// Finish the work of a stopped process in the live database, so that a copy of this one file is complete.
 fn settle(path: &Path) -> Result<()> {
     if !path.is_file() {
-        return fail(Code::NoDatabase, "learning");
+        return fail(Code::NoDatabase, "database");
     }
     let mut db = Connection::open(text(path)?, false)?;
     db.execute(c"PRAGMA busy_timeout=100", &[])?;
@@ -237,47 +226,45 @@ fn settle(path: &Path) -> Result<()> {
     closed(path)
 }
 
-fn update_learning(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
-    let files = Files::open(lime, learning)?;
-    let ready = converter::converted(&files.lime, &files.learning)?;
-    files.close()?;
-    if !ready {
-        return convert(lime, learning, report);
+fn update_learning(database: &Path, report: &Reporter) -> Result<()> {
+    let mut db = open_live(database)?;
+    if !converter::converted(&db)? {
+        db.close()?;
+        return convert(database, report);
     }
     tell(Phase::Learning, 0, 1)?;
-    let mut files = Files::open(lime, learning)?;
-    let found = converter::update(&mut files.lime, &mut files.learning)?;
+    let found = converter::update(&mut db)?;
     let mut line = Line::new("ngram", Outcome::Merged);
     (line.added, line.changed) = (found.added, found.changed);
     line.leave(found.left, "only-in-tables");
     tell(Phase::Learning, 1, 1)?;
-    files.close()?;
+    db.close()?;
     report.line(&line, "");
     Ok(())
 }
 
-fn convert(lime: &Path, learning: &Path, report: &Reporter) -> Result<()> {
+fn convert(database: &Path, report: &Reporter) -> Result<()> {
     tell(Phase::Learning, 0, 1)?;
-    let mut files = Files::open(lime, learning)?;
+    let mut db = open_live(database)?;
     let mut line = Line::new("ngram", Outcome::Merged);
-    let more = match converter::convert(&mut files.lime, &mut files.learning)? {
+    let more = match converter::convert(&mut db)? {
         Some((counts, added, changed)) => {
             (line.added, line.changed) = (added, changed);
             counts.words()
         }
         None => {
             line.outcome = Outcome::Converted;
-            line.leave(Learning::read(&files.lime)?.behind(&mut files.learning)?, "only-in-tables");
+            line.leave(Learning::read(&db)?.behind(&mut db)?, "only-in-tables");
             String::new()
         }
     };
     tell(Phase::Learning, 1, 1)?;
-    files.close()?;
+    db.close()?;
     report.line(&line, &more);
     Ok(())
 }
 
-fn merge(lime: &Path, learning: &Path, package: &Path, temp: &Path, report: &Reporter) -> Result<()> {
+fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Result<()> {
     let reader = Reader::open(File::open(package)?)?;
     if Manifest::of_released_lime(&reader)?.is_some() {
         return fail(Code::SameProduct, package::LIME);
@@ -307,12 +294,14 @@ fn merge(lime: &Path, learning: &Path, package: &Path, temp: &Path, report: &Rep
         return fail(Code::Damaged, "version");
     }
     db.close()?;
-    let mut files = Files::open(lime, learning)?;
+    let mut db = open(database)?;
+    check_database(&db)?;
     // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
     // bring back deleted phrases. Thus the conversion always comes first.
-    let converted = converter::convert(&mut files.lime, &mut files.learning)?;
-    let mut lines = merge::merge_into_lime(&mut files.lime, &mut files.learning, text(&pack)?)?;
-    files.close()?;
+    let converted = converter::convert(&mut db)?;
+    let mut lines = merge::merge_into_lime(&mut db, text(&pack)?)?;
+    db.close()?;
+    closed(database)?;
     let mut counts = String::new();
     if let (Some((found, added, changed)), Some(line)) = (converted, lines.first_mut()) {
         line.added += added;
@@ -363,7 +352,8 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     if database == supplied {
         return fail(Code::Argument, "The paths are equal.");
     }
-    let db = open(database)?;
+    let db = Connection::open(text(database)?, false)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
@@ -381,21 +371,46 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     Ok(())
 }
 
-fn write(lime: &Path, learning: &Path, settings: Option<&Path>, output: &Path, report: &Reporter) -> Result<()> {
-    if [Some(lime), Some(learning), settings].contains(&Some(output)) {
+/// Write a copy of the live database without the supplied rows of the model and without its index. The copy is of one
+/// moment, also while other connections write. `lime_model_renew` brings the supplied rows back.
+fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
+    let db = open_live(database)?;
+    let path: Vec<_> = text(copy)?.encode_utf16().collect();
+    db.execute(c"VACUUM main INTO ?", &[&path])?;
+    db.close()?;
+    let mut db = open(copy)?;
+    db.write(|db| {
+        if common::exists(db, "main", "ngram")? {
+            common::run(db, "DELETE FROM main.ngram WHERE userscore=0 AND customorder IS NULL")?;
+            common::run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
+        }
+        if common::exists(db, "main", "metadata")? {
+            common::run(db, "DELETE FROM main.metadata WHERE key IN ('ngram_data','quick')")?;
+        }
+        common::run(db, "DROP TABLE IF EXISTS main.quick")?;
+        common::run(db, "DROP TABLE IF EXISTS main.quick_keys")
+    })?;
+    db.execute(c"VACUUM", &[])?;
+    db.close()?;
+    closed(copy)
+}
+
+fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Reporter) -> Result<()> {
+    if [Some(database), settings].contains(&Some(output)) {
         return fail(Code::Argument, "The paths are equal.");
     }
-    let files = Files::open(lime, learning)?;
-    let version = number(&files.lime, c"PRAGMA user_version")?;
-    let ngram_schema = common::NGRAM_SCHEMA;
-    let converter = if converter::converted(&files.lime, &files.learning)? { converter::identity(&files.learning)? } else { String::new() };
-    files.close()?;
+    let Some(parent) = output.parent() else { return fail(Code::Argument, "path") };
+    let folder = Folder::new(parent)?;
+    let lime = &folder.0.join("lime.db");
+    copy_of_user(database, lime)?;
+    let db = Connection::open(text(lime)?, true)?;
+    let version = number(&db, c"PRAGMA user_version")?;
+    let ngram_schema = common::ngram_schema(&db)?;
+    let converter = if converter::converted(&db)? { converter::identity(&db)? } else { String::new() };
+    db.close()?;
     let tables = check::describe_tables(lime)?;
     // LIME finds the database by its name. Released LIME for iOS refuses an entry with a high compression ratio.
-    let mut inputs = vec![
-        ("databases/lime.db", "database", lime, true),
-        ("databases/learning.sqlite", package::LEARNING, learning, false),
-    ];
+    let mut inputs = vec![("databases/lime.db", "database", lime.as_path(), true)];
     if let Some(settings) = settings {
         inputs.push(("preferences/lime_prefs.json", "settings", settings, true));
     }
@@ -450,35 +465,32 @@ fn write(lime: &Path, learning: &Path, settings: Option<&Path>, output: &Path, r
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_convert_files(
-    lime: Utf8,
-    learning: Utf8,
+    database: Utf8,
     progress: Option<Callback>,
     report: Option<Report>,
     context: *mut c_void,
 ) -> FileResult {
-    run(report, progress, context, |report| convert(&lime.path()?, &learning.path()?, report))
+    run(report, progress, context, |report| convert(&database.path()?, report))
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learning_settle(learning: Utf8) -> FileResult {
-    run(None, None, std::ptr::null_mut(), |_| settle(&learning.path()?))
+unsafe extern "C" fn lime_learning_settle(database: Utf8) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| settle(&database.path()?))
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_learning_update(
-    lime: Utf8,
-    learning: Utf8,
+    database: Utf8,
     progress: Option<Callback>,
     report: Option<Report>,
     context: *mut c_void,
 ) -> FileResult {
-    run(report, progress, context, |report| update_learning(&lime.path()?, &learning.path()?, report))
+    run(report, progress, context, |report| update_learning(&database.path()?, report))
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_merge_files(
-    lime: Utf8,
-    learning: Utf8,
+    database: Utf8,
     package: Utf8,
     temp: Utf8,
     progress: Option<Callback>,
@@ -486,7 +498,7 @@ pub(crate) unsafe extern "C" fn lime_merge_files(
     context: *mut c_void,
 ) -> FileResult {
     run(report, progress, context, |report| {
-        merge(&lime.path()?, &learning.path()?, &package.path()?, &temp.path()?, report)
+        merge(&database.path()?, &package.path()?, &temp.path()?, report)
     })
 }
 
@@ -514,8 +526,7 @@ unsafe extern "C" fn lime_model_renew(
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn lime_package_write(
-    lime: Utf8,
-    learning: Utf8,
+    database: Utf8,
     settings: Utf8,
     output: Utf8,
     progress: Option<Callback>,
@@ -524,7 +535,7 @@ pub(crate) unsafe extern "C" fn lime_package_write(
 ) -> FileResult {
     run(report, progress, context, |report| {
         let settings = if settings.size == 0 { None } else { Some(settings.path()?) };
-        write(&lime.path()?, &learning.path()?, settings.as_deref(), &output.path()?, report)
+        write(&database.path()?, settings.as_deref(), &output.path()?, report)
     })
 }
 

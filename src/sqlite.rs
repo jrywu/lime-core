@@ -204,11 +204,11 @@ impl Connection {
     pub fn open(path: &str, read_only: bool) -> Result<Self> {
         // SQLITE_OPEN_READONLY or SQLITE_OPEN_READWRITE. Never create an empty database.
         //
-        // On Apple systems, all connections of one process use the lock of the first reader. If this reader opened the file only
-        // for reading, a write of another connection fails at once with the error 10 (SQLITE_IOERR_LOCK, EBADF). So a reader
-        // opens the file for both there, and `query_only` stops each write. It also stops temporary tables, temporary views, and
+        // On systems with the locks of POSIX, all connections of one process share one lock. On Apple systems, a write of another
+        // connection fails at once with the error 10 (SQLITE_IOERR_LOCK, EBADF) if the first reader opened the file only for
+        // reading. So a reader opens the file for both on all of these systems, and `query_only` stops each write. It also stops temporary tables, temporary views, and
         // `BEGIN IMMEDIATE`. SQLite opens a file without write access only for reading.
-        let shared = cfg!(target_vendor = "apple");
+        let shared = cfg!(not(windows));
         let connection = Self::with_flags(path, if read_only && !shared { 1 } else { 2 })?;
         if read_only && shared {
             connection.execute(c"PRAGMA query_only=ON", &[])?;
@@ -220,13 +220,6 @@ impl Connection {
     #[cfg(feature = "backup")]
     pub fn create(path: &str) -> Result<Self> {
         Self::with_flags(path, 6)
-    }
-
-    /// Open a file that nobody changes, also in a folder without write access. SQLite makes no lock and no file next
-    /// to it. After a change of the file, the results are wrong.
-    #[cfg(feature = "backup")]
-    pub fn open_immutable(path: &str) -> Result<Self> {
-        Self::with_flags(&(crate::common::uri(path) + "?immutable=1"), 1)
     }
 
     fn with_flags(path: &str, flags: i32) -> Result<Self> {
@@ -417,7 +410,7 @@ pub struct Statement<'a> {
 }
 
 impl Statement<'_> {
-    fn bind(&mut self, values: &[&[u16]]) -> Result<()> {
+    pub(crate) fn bind(&mut self, values: &[&[u16]]) -> Result<()> {
         for (i, text) in values.iter().enumerate() {
             let bytes = i32::try_from(std::mem::size_of_val(*text)).map_err(|_| 18)?;
             // TRANSIENT makes SQLite copy the buffer before this call returns.
