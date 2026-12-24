@@ -128,7 +128,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
-| 5 | One learning function | Yes, as the rule says, see section 3 | 4, and the measurements of the rule | On `jrywu/one-engine-places`. It waits for the complete tests |
+| 5 | One learning function | Yes, as the rule says, see section 3 | 4, and the measurements of the rule | Done in lime-core. The programs of LIME must send each selection to `lime_learn.h` and no longer write the column `score` |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | DIME: done for `cj` and `dayi`, see section 7. LIME: open |
 | 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
 | 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
