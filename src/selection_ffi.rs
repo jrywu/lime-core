@@ -137,6 +137,15 @@ impl Dictionary for Source {
         }
         self.read(|db| db.scan(context, head))
     }
+    fn supplied(&mut self, context: &[u16], word: &[u16]) -> Result<f64> {
+        if context.is_empty() {
+            return self.lookup(word).map(|e| e.base);
+        }
+        if self.scan.is_some() {
+            return Ok(self.scan(context, &[])?.into_iter().find(|(w, _)| w == word).map_or(-100.0, |(_, e)| e.base));
+        }
+        self.read(|db| db.lookup(context, word)).map(|e| e.base)
+    }
 }
 
 #[repr(C)]

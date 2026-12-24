@@ -3,6 +3,9 @@ use crate::model::Model;
 use crate::model::tests::Fixture;
 use crate::phrases;
 
+#[path = "limits.rs"]
+mod limits;
+
 /// Unigrams and pairs in memory. The first text is the context.
 struct Words(BTreeMap<(Word, Word), f64>);
 
