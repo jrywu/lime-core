@@ -190,7 +190,8 @@ impl Repeats {
 /// them. USER_KIND has words: `off` (no learning), `single` (the user selects only single characters), and `slip=N` (each Nth
 /// corrected line has one wrong selection). `confirm`: each phrase that the user sends without a correction counts too.
 /// `lose`: a phrase that was wrong because the user corrected a part of it loses one count. `cap=N`: more uses than N have no
-/// more effect. The script
+/// more effect. `pairs`: two words of the sent text that the model does not have as a pair count at each sending.
+/// `weak`: a used pair without keys gets only a bonus on its usual score. The script
 /// `scripts/simulate_user_corrections.py` of DIME makes the files.
 #[test]
 #[ignore = "needs a model and the files of the simulation"]
@@ -205,6 +206,7 @@ fn a_user_corrects_the_text() {
     if cap > 0 {
         USE_LIMIT.set(cap as i32);
     }
+    WEAK_PAIRS.set(has("weak"));
     let table = std::fs::read_to_string(table).unwrap();
     let table = read_table(&table, method == "two-key");
     let mut model = Model::open(file, "", false, false).unwrap();
@@ -272,6 +274,16 @@ fn a_user_corrects_the_text() {
             }
             write(&mut model, &words, &pairs);
             let text = case.text(&cells);
+            if has("pairs") {
+                let mut path: Vec<_> = graph.best_path().filter(|(end, _)| *end <= cells.len()).map(|(end, p)| text[p.start..end].iter().copied().flatten().copied().collect::<Word>()).collect();
+                path.reverse();
+                for two in path.windows(2) {
+                    let known = model.db.query(c"SELECT 1 FROM ngram WHERE context=? AND word=? AND basescore IS NOT NULL", &[&two[0], &two[1]]).unwrap().next().unwrap();
+                    if !known {
+                        write(&mut model, &[], &[(two[0].clone(), two[1].clone())]);
+                    }
+                }
+            }
             for (first, end, word) in offered {
                 let right = text[first..end].iter().copied().flatten().eq(&word);
                 if right && confirm && !cells[first..end].iter().any(|cell| cell.locked) {

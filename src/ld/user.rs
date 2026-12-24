@@ -25,7 +25,7 @@ impl Host for Table {
 /// Type each phrase of a text, 注音 without tones, and pick it. LD_CASE has the paths of the model, the table, and the phrases
 /// (keys with tones, a tab, and the text), and the method `phonetic` or `other`, with `|` between them. LD_KIND has words: `off` (no learning), `all` (each pick
 /// counts, as LIME does), `changed` (only a pick that is not the first result), `lose` (a wrong first result loses one count),
-/// `cap=N` (more uses have no more effect), and `slip=N` (each Nth pick that is not the first result takes the next one).
+/// `half` (a wrong first result keeps half of its count, and one stays one), `cap=N` (more uses have no more effect), and `slip=N` (each Nth pick that is not the first result takes the next one).
 /// `old=N`: the first half of the text is the old learning, where each pick counted N times. Only the second half is measured.
 /// The script `scripts/simulate_user_corrections.py` of DIME makes the files.
 #[test]
@@ -107,6 +107,9 @@ fn a_user_types_phrases() {
         }
         if has("lose") && let Some(wrong) = list.first().filter(|text| **text != picked) {
             add(wrong, -1);
+        }
+        if has("half") && let Some(wrong) = list.first().filter(|text| **text != picked) {
+            run(&learning, &format!("UPDATE ngram SET userscore=userscore-userscore/2 WHERE context='' AND word='{}'", String::from_utf16_lossy(wrong))).unwrap();
         }
     }
     println!("user typed={typed} first={first} five={five} built={built} again={again} accidents={accidents} back={back}");
