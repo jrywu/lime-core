@@ -212,7 +212,7 @@ A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of 
 
 The table `phrase_time` has the time of the last addition or removal of each phrase. LIME, DIME, and a merge write it. If the two sides of a merge have different decisions, the newer one wins. A decision without a time is from an earlier version and counts as older. Without two different times, the decision of the target stays. DIME 2.0 does not know the mark -2 and the table. It leaves such a phrase out of a merge ("unknown-mark"). An addition in DIME 2.0 has no time, so a removal in LIME 7 wins against it.
 
-A computer with a wrong clock can write a time in the future. A merge keeps this time as it is. The next decision of the user about this phrase then gets a time one second later, so the same backup cannot win again. `v0.6.0` counted a time in the future as the time of the merge, and the same backup could win again.
+A computer with a wrong clock can write a time in the future. A merge keeps this time as it is. The next decision of the user about this phrase then gets a time one second later, so the same backup cannot win again. `v0.6.0` and `v0.6.1` counted a time in the future as the time of the merge, and the same backup could win again.
 
 `Model::learn` clears the uses of the other words with the same keys. Thus the keys of each table start with their own prefix:
 

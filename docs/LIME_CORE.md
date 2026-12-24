@@ -43,7 +43,7 @@ Clone the core repository. Use an MSVC developer shell with Rust and the Windows
 ```powershell
 git clone https://github.com/jrywu/lime-core.git
 cd lime-core
-git switch --detach v0.6.0
+git switch --detach v0.6.1
 cargo build --release --target x86_64-pc-windows-msvc
 cargo test --all-features --target x86_64-pc-windows-msvc
 cargo test --all-features --target i686-pc-windows-msvc
