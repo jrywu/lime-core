@@ -19,6 +19,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
+pub mod supplied;
+#[cfg(windows)]
 pub mod table;
 
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.

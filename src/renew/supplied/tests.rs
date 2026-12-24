@@ -1,0 +1,246 @@
+﻿use super::*;
+use crate::common::PLACED;
+use crate::fixture::{Fixture, make_common, open as open_file, rows};
+use crate::model::Model;
+use crate::reader::{self, Order, Search, Source, State};
+use crate::renew::tests::with_hook;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{cell::Cell, fs, rc::Rc};
+
+const TABLES: [&str; 10] = [
+    "array", "array40", "phonetic", "array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase",
+    "phonetic_symbol",
+];
+
+struct Files {
+    folder: Fixture,
+    live: String,
+    seed: String,
+}
+
+impl Files {
+    /// A common database of a user without these tables, and a seed with three rows in each of them.
+    fn new() -> Self {
+        let folder = Fixture::new();
+        let (live, seed) = (folder.database("lime.db"), folder.database("seed.db"));
+        make_common(&live);
+        make_common(&seed);
+        let files = Self { folder, live, seed };
+        let db = open_file(&files.seed);
+        common::create_desktop(&db).unwrap();
+        for table in TABLES {
+            files.supply(table, "1", &["一", "二", "三"]);
+        }
+        files
+    }
+
+    fn supply(&self, table: &str, version: &str, words: &[&str]) {
+        let db = open_file(&self.seed);
+        let sql = |sql: &str| run(&db, sql).unwrap();
+        sql(&format!("DELETE FROM [{table}]"));
+        sql(&format!("DELETE FROM sqlite_sequence WHERE name='{table}'"));
+        for (i, word) in words.iter().enumerate() {
+            sql(&if PLACED.contains(&table) {
+                format!("INSERT INTO [{table}](code,position,word) VALUES('a',{},'{word}')", i + 1)
+            } else {
+                format!("INSERT INTO [{table}](code,word,score,basescore) VALUES('a','{word}',0,{})", 100 - i)
+            });
+        }
+        sql(&format!("DELETE FROM im WHERE code='{table}'"));
+        let start = common::supplier(table).unwrap();
+        sql(&format!("INSERT INTO im(code,title,desc) VALUES('{table}','version','{start}{version}'),('{table}','selkey','123')"));
+    }
+
+    fn renew(&self) -> Result<bool> {
+        renew_parts(&self.live, &self.seed, 2, Duration::ZERO)
+    }
+
+    /// The tables are equal to the seed, and the other data did not change.
+    fn check(&self) {
+        let (live, seed) = (open_file(&self.live), open_file(&self.seed));
+        assert_eq!(rows(&live, "PRAGMA integrity_check"), ["ok"]);
+        let all = format!("'{}'", TABLES.join("','"));
+        for sql in TABLES.map(|table| format!("SELECT * FROM [{table}] ORDER BY _id")).into_iter().chain([
+            format!("SELECT code,title,desc FROM im WHERE code IN ({all}) ORDER BY code,title"),
+            format!("SELECT name,sql FROM sqlite_master WHERE tbl_name IN ({all}) ORDER BY name"),
+            "SELECT * FROM cj".to_string(),
+            "SELECT * FROM related".to_string(),
+        ]) {
+            assert_eq!(rows(&live, &sql), rows(&seed, &sql), "{sql}");
+        }
+        assert_eq!(rows(&live, "SELECT key FROM metadata WHERE key='unfinished_tables'"), [""; 0]);
+        assert_eq!(needed(&self.live, &self.seed), Ok(false));
+    }
+}
+
+fn words(model: &mut Model, table: &str) -> Option<String> {
+    let mut found = String::new();
+    let source = Source::new(table, Order::Table, true).unwrap();
+    let state = reader::rows(&mut model.db, &[source], Search::Exact, &[&[b'a' as u16]], |row| {
+        found += &String::from_utf16_lossy(row.word);
+        true
+    });
+    (state.unwrap() == State::Complete).then_some(found)
+}
+
+#[test]
+fn a_personal_database_gets_the_tables() {
+    let files = Files::new();
+    assert_eq!(needed(&files.live, &files.seed), Ok(true));
+    assert_eq!(files.renew(), Ok(true));
+    files.check();
+    let before = fs::read(&files.live).unwrap();
+    assert_eq!(files.renew(), Ok(false));
+    assert!(fs::read(&files.live).unwrap() == before);
+    // A seed without the tables changes nothing.
+    let old = files.folder.database("old.db");
+    make_common(&old);
+    assert_eq!(renew(&files.live, &old), Ok(false));
+}
+
+/// The complete upgrade of a database that has only the model
+#[test]
+fn an_old_database_gets_the_tables() {
+    let files = Files::new();
+    let path = files.folder.database("version3.db");
+    assert_eq!(common::upgrade(&path, &files.seed), Ok(true));
+    let files = Files { live: path, ..files };
+    files.check();
+    assert_eq!(common::upgrade(&files.live, &files.seed), Ok(false));
+}
+
+#[test]
+fn another_version_replaces_all_rows() {
+    let files = Files::new();
+    files.renew().unwrap();
+    for words in [&["二", "一", "四", "五"][..], &["二"], &["二", "三"], &["二", "三", "四"]] {
+        for table in ["array", "array_special", "array_shortcode"] {
+            files.supply(table, &words.concat(), words);
+        }
+        assert_eq!(files.renew(), Ok(true));
+        files.check();
+    }
+    // A new version with the same rows
+    files.supply("phonetic", "9", &["一", "二", "三"]);
+    assert_eq!(files.renew(), Ok(true));
+    files.check();
+}
+
+#[test]
+fn a_program_never_reads_a_part_of_a_table() {
+    let files = Files::new();
+    files.renew().unwrap();
+    files.supply("array", "2", &["四", "五", "六", "七", "八"]);
+    let mut model = Model::open(&files.live, "", false, false).unwrap();
+    let seen = Rc::new(Cell::new((0, 0)));
+    let count = seen.clone();
+    let hook = move |_: &str| {
+        let (mut missing, mut complete) = count.get();
+        match words(&mut model, "array") {
+            None => missing += 1,
+            Some(words) => {
+                assert!(["一二三", "四五六七八"].contains(&words.as_str()), "{words}");
+                complete += 1;
+            }
+        }
+        assert_eq!(words(&mut model, "phonetic").as_deref(), Some("一二三"));
+        count.set((missing, complete));
+    };
+    assert_eq!(with_hook(hook, || files.renew()), Ok(true));
+    let (missing, complete) = seen.get();
+    // One read before the first commit
+    assert!(missing > 2 && complete >= 1, "{missing} {complete}");
+    files.check();
+}
+
+#[test]
+fn a_stop_at_each_step_continues_later() {
+    for stop in 0.. {
+        let files = Files::new();
+        files.supply("array", "2", &["四", "五", "六"]);
+        let left = Cell::new(stop);
+        let hook = move |_: &str| {
+            assert!(left.get() != 0, "stop");
+            left.set(left.get() - 1);
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| with_hook(hook, || files.renew())));
+        if let Ok(result) = result {
+            assert_eq!(result, Ok(true));
+            assert!(stop > 40, "{stop}");
+            break;
+        }
+        // The next version of the program can have other rows.
+        if stop % 2 == 1 {
+            files.supply("phonetic_symbol", "3", &["七"]);
+        }
+        assert_eq!(files.renew(), Ok(true), "{stop}");
+        files.check();
+    }
+}
+
+#[test]
+fn the_tables_of_a_lime_user_stay_under_another_name() {
+    let files = Files::new();
+    let db = open_file(&files.live);
+    for sql in [
+        "INSERT INTO array(code,word,score,basescore) VALUES('x','他',5,1)",
+        "INSERT INTO phonetic(code,word,score,basescore) VALUES('y','她',6,2)",
+        "INSERT INTO im(code,title,desc) VALUES('array','version','2020'),('array','source','array.lime'),('phonetic','version','lime-core-phonetic-1-lime')",
+    ] {
+        run(&db, sql).unwrap();
+    }
+    let mut model = Model::open(&files.live, "", false, false).unwrap();
+    assert_eq!(words(&mut model, "array"), None);
+    assert_eq!(files.renew(), Ok(true));
+    files.check();
+    assert_eq!(rows(&db, "SELECT code,word,score,basescore FROM lime_array"), ["x|他|5|1"]);
+    assert_eq!(rows(&db, "SELECT code,word,score,basescore FROM lime_phonetic"), ["y|她|6|2"]);
+    let info = "SELECT code,title,desc FROM im WHERE code LIKE 'lime%' ORDER BY code,title";
+    assert_eq!(rows(&db, info), ["lime_array|source|array.lime", "lime_array|version|2020", "lime_phonetic|version|lime-core-phonetic-1-lime"]);
+    let plan = "SELECT name FROM sqlite_master WHERE tbl_name='lime_array' AND type='index'";
+    assert_eq!(rows(&db, plan), ["lime_array_idx_code"]);
+    // A second table of the user has no free name. Nothing changes, and the program uses its own copy.
+    for sql in ["DELETE FROM im WHERE code='array'", "DELETE FROM array WHERE word<>'一'"] {
+        run(&db, sql).unwrap();
+    }
+    assert_eq!(files.renew(), Ok(false));
+    assert_eq!(rows(&db, "SELECT word FROM array"), ["一"]);
+}
+
+#[test]
+fn a_removed_table_and_an_old_form() {
+    let files = Files::new();
+    let db = open_file(&files.live);
+    for sql in [
+        "INSERT INTO metadata VALUES('removed_tables','array_phrase,array40')",
+        // The form of lime-core 0.6, from a package
+        "CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, word text)",
+        "INSERT INTO array_special(code,word) VALUES('a','一')",
+    ] {
+        run(&db, sql).unwrap();
+    }
+    assert_eq!(files.renew(), Ok(true));
+    assert_eq!(common::exists(&db, "main", "array_phrase"), Ok(false));
+    assert_eq!(common::exists(&db, "main", "array40"), Ok(false));
+    assert_eq!(rows(&db, "SELECT code,position,word FROM array_special"), ["a|1|一", "a|2|二", "a|3|三"]);
+    assert_eq!(needed(&files.live, &files.seed), Ok(false));
+    run(&db, "DELETE FROM metadata WHERE key='removed_tables'").unwrap();
+    assert_eq!(files.renew(), Ok(true));
+    files.check();
+}
+
+#[cfg(feature = "backup")]
+#[test]
+fn a_package_has_only_the_tables_of_the_user() {
+    let files = Files::new();
+    files.renew().unwrap();
+    let mut db = open_file(&files.live);
+    run(&db, "UPDATE im SET desc='own' WHERE code='array' AND title='version'").unwrap();
+    common::remove_supplied(&mut db).unwrap();
+    assert_eq!(rows(&db, "SELECT count(*) FROM array"), ["3"]);
+    assert_eq!(rows(&db, "SELECT count(*) FROM phonetic"), ["0"]);
+    assert_eq!(rows(&db, "SELECT DISTINCT code FROM im ORDER BY code"), ["array", "cj"]);
+    for table in PLACED.into_iter().chain([ARRAY40]) {
+        assert_eq!(common::exists(&db, "main", table), Ok(false));
+    }
+}
