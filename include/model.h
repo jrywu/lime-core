@@ -73,6 +73,7 @@ int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The texts that can follow a committed text, for 提示聯想字詞. docs/DESIGN_NEXT_WORD.md describes the order: words and pairs with a use
 // of the user, the phrases of Phrase.cin and the added phrases, then the results of the model. The function writes nothing.
 // `text` is the text before the cursor, or only the last commit. The function uses the Chinese characters at its end, at most 8.
+// Give the original text, before a 繁簡 conversion for the application.
 // `last` is the number of characters of the last commit, or 0. A surrogate pair is one character. After a word of two or more
 // characters, the words that follow it come before the completions. `limit` is 1 to 1,000.
 // `before` is the number of committed characters that a result continues. After a pick, give lime_model_learn the word of these
