@@ -211,3 +211,27 @@ fn the_header_has_the_same_numbers() {
     let wanted = "NextLearned = 1, NextOwn = 2, NextCompletion = 4, NextFollowing = 8 }";
     assert!(model.contains(wanted));
 }
+
+/// iOS ends a process that has a lock on a file in the shared folder when it stops the process.
+#[test]
+fn no_lock_stays_after_a_call() {
+    let (_folder, model, learning) = files();
+    let next = open_next(&model, &learning).unwrap();
+    let free = || {
+        let db = open(&learning);
+        sql(&db, "BEGIN EXCLUSIVE").unwrap();
+        sql(&db, "ROLLBACK").unwrap();
+    };
+    free();
+    assert!(!next.texts("今天", 2).is_empty());
+    free();
+    assert_eq!(next.words("天", 1, &[], 0), Err(WRONG));
+    free();
+    // A call that cannot read the file leaves no lock too.
+    let db = open(&learning);
+    sql(&db, "BEGIN EXCLUSIVE").unwrap();
+    assert_eq!(next.words("天", 1, &[], 10).err().map(|error| error.code), Some(Code::DatabaseBusy as i32));
+    sql(&db, "ROLLBACK").unwrap();
+    drop(db);
+    free();
+}
