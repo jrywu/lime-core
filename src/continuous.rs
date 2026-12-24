@@ -6,7 +6,8 @@
 //! keys stays in memory, and it has the same content as a new search for these keys.
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
 use crate::codes::{Codes, Match, SPACE, Word};
-use crate::entry::{Entry, Result};
+use crate::entry::Result;
+use crate::rank::{UNKNOWN, base, rest};
 use crate::selection::{Dictionary, character, highest, score};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -21,9 +22,6 @@ const SINGLES: usize = 40;
 pub const LONGEST_INPUT: usize = 200;
 /// The number of characters of the longest phrase.
 const LONGEST_PHRASE: usize = 8;
-/// The score of a character that the model does not contain.
-const UNKNOWN: f64 = -10.0;
-
 /// The list starts with this number of phrases at most.
 pub const PHRASES_FIRST: usize = 3;
 /// Then the characters of the first syllable follow, up to this number.
@@ -181,14 +179,6 @@ pub struct Search {
     pieces: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
     completed: Vec<Completed>,
-}
-
-fn base(entry: Entry) -> f64 {
-    if entry.base <= -100.0 && entry.order == 0 && entry.uses == 0 {
-        UNKNOWN
-    } else {
-        score(entry)
-    }
 }
 
 fn cuts(keys: &Cuts) -> Vec<usize> {
@@ -594,7 +584,7 @@ impl Search {
         if let Some(found) = self.following.get(word) {
             return Ok(found.clone());
         }
-        let mut mass = 0.0;
+        let mut fallback = 0.0;
         let mut next = Vec::new();
         let mut contexts = vec![word.to_vec()];
         if count(word) == 1 {
@@ -602,10 +592,11 @@ impl Search {
             contexts.push([&[b'~' as u16], &word[..]].concat());
         }
         for (i, context) in contexts.iter().enumerate() {
-            for (word, entry) in db.scan(context, &[])? {
-                if i == 0 && entry.base > -100.0 {
-                    mass += 10f64.powf(entry.base);
-                }
+            let rows = db.scan(context, &[])?;
+            if i == 0 {
+                fallback = rest(&rows);
+            }
+            for (word, entry) in rows {
                 // A row with `@` belongs to the corrections of 智慧選字.
                 if word.first() == Some(&(b'@' as u16)) || base(entry) <= UNKNOWN {
                     continue;
@@ -614,7 +605,7 @@ impl Search {
             }
         }
         next.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let found = Rc::new(Following { fallback: (1.0 - mass).max(0.001).log10(), next });
+        let found = Rc::new(Following { fallback, next });
         self.following.insert(word.clone(), found.clone());
         Ok(found)
     }

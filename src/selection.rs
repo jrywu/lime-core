@@ -33,6 +33,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
+use crate::rank::{UNKNOWN, unknown};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -316,11 +317,7 @@ impl Graph {
         }
         #[cfg(test)]
         let e = limited(word, e);
-        let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
-            -10.0
-        } else {
-            score(e) + share
-        };
+        let base = if unknown(e) { UNKNOWN } else { score(e) + share };
         let mut path = Path {
             word: word.to_vec(),
             score: base,
