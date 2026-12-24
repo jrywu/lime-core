@@ -47,7 +47,8 @@ fn only_the_places_of_one_table_go_away() {
     let header = include_str!("../../../include/lime_learn.h").replace("\n *", "\n");
     let start = header.find("  CREATE TABLE IF NOT EXISTS lime_core").unwrap();
     let end = start + header[start..].find("1577836800));").unwrap() + "1577836800));".len();
-    sql(&other, &format!("BEGIN;{}COMMIT", &header[start..end]));
+    let host = || open_file(&other).write(|db| header[start..end].split_terminator(';').try_for_each(|sql| run(db, sql))).unwrap();
+    host();
     assert_eq!(state(&other), kept);
     let marker = |path: &str| forget::markers(&open_file(path), "main").unwrap()["array"];
     let first = marker(&path);
@@ -58,7 +59,7 @@ fn only_the_places_of_one_table_go_away() {
     TIME.set(None);
     assert_eq!(marker(&path), first + 1);
     let next = marker(&other);
-    sql(&other, &header[start..end]);
+    host();
     assert!(marker(&other) > next);
 }
 
