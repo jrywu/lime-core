@@ -234,7 +234,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 
 **Points to decide with the workers of DIME and LIME**
 
-- `score` first: DIME wants it only for `cj` and `cj5`, and only for a list. LIME wants it for each table, with a switch. The rule for learning moves these counts to the rows `@#table/code` of `ngram`. Then the switch decides for all tables, and no column `score` is read.
+- `score` first: DIME wants it only for `cj` and `cj5`, and only for a list. LIME wants it for each table, with a switch. The counts are in the rows `@#table/code` of `ngram`, and the reader takes them from there for each table. Only a file of LIME 6 without the table `ngram` still uses the column `score`. DIME copies its old numbers of `cj` in each upgrade (`cj::take_places`), and LIME copies them in its conversion.
 - `table.rs` puts characters before phrases for one code. M2 says that this is wrong, because the author of a table gives the order.
 
 ## 8. One search

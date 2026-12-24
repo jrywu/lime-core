@@ -67,7 +67,7 @@ PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, siz
 typedef void (*PhraseVisit)(void* context, PhraseMethod, PhraseState, const Pair* units, size_t count);
 int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 // The first wordCount pairs are words without a context. A pair with the context "^#c/" and a code of the table cj is
-// a selection from a list. It raises the score of this row by 1, in the same transaction.
+// a selection from a list. It adds 1 to the selections of this row, in the same transaction.
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The texts that can follow a committed text, for 提示聯想字詞. docs/DESIGN_NEXT_WORD.md describes the order: words and pairs with a use
@@ -123,7 +123,8 @@ struct TableSource { Text name; TableOrder order; int supplied; };
 // are imkeys and imkeynames in `im`, or the letters a to z for the tables of 倉頡. If the names are not known, all codes stay.
 enum class TableSearch : int { Exact, Toneless, Codes, Pattern, Word, Beginning };
 // table is the place in the list of the call. text is 0. place counts the rows of a code from 1, or it is 0 in a table
-// without places. An empty place of array_shortcode has the word U+2394. score has the selections, and base the order.
+// without places. An empty place of array_shortcode has the word U+2394. score has the selections of the user in the list of this code
+// (ngram.userscore with the context "@#table/code"), and base the order.
 struct TableRow { size_t table, text; int id, place, score, base; Text code, word; };
 // Return 0 to stop. The visitor must not throw or use the model.
 typedef int (*TableVisit)(void* context, const TableRow*);
