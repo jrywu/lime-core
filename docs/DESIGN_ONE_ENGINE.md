@@ -142,7 +142,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 **How a step is checked**
 
 1. The tests of all parts pass on Windows, macOS, Linux, Android, and iOS.
-2. A comparison sends the same calls to the library before and after the step, with the real model. DIME: text after each unit, and menus. LIME: complete lists, with `scripts/compare_searches.py`. Each difference must be in section 3.
+2. A comparison sends the same calls to the library before and after the step, with the real model. DIME: text after each unit, and menus. LIME: complete lists, with `scripts/compare_searches.py`. `scripts/compare_selection.py` compares 智慧選字, also with learned data, and `scripts/compare_tables.py` compares the lists of `cj` and `dayi`. Each difference must be in section 3.
 3. If a step changes a result, the measurements of the [連打 results](LIME_LD_RESULTS.md) and of the simulated user show which result is better.
 
 ## 6. The first steps
