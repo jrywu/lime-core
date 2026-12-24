@@ -1,18 +1,21 @@
 ﻿//! The 倉頡 table `cj` of a common database. The seed supplies its rows, so this module never fills it.
 //!
-//! `basescore` holds the supplied order. `score` counts the selections of the user, as in LIME.
+//! `basescore` holds the supplied order. `score` counts the selections of the user, as in LIME. A row with a `basescore`
+//! below 0 is an added row: the table got it later, and it must not take the place of another row.
 use crate::model::Model;
+use crate::ngram;
 use crate::reader::{self, Order, Source};
 use crate::sqlite::{Connection, Result};
 
 /// The search methods. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Search {
-    /// One code in the supplied order. 智慧選字 uses it, so `score` does not change a sentence.
+    /// One code in the supplied order. 智慧選字 uses it, so `score` does not change a sentence. An added row is not in the
+    /// result if 智慧選字 could prefer it to another row of the code.
     Supplied = 0,
     /// One code. The selections of the user come first.
     Exact,
-    /// A code pattern, sorted by code. `*` matches any text and `?` matches one character.
+    /// A code pattern, sorted by code. `*` matches any text and `?` matches one character. The added rows come last.
     Codes,
     /// A code pattern, with the most common characters first.
     Pattern,
@@ -53,6 +56,7 @@ impl Model {
     /// Visit the rows in the order of the search. Codes are in lowercase. The host asks `cj_ready` first, so a key does not
     /// need this check again.
     pub fn cj_rows(&mut self, search: Search, text: &[u16], mut visit: impl FnMut(i32, &[u16], &[u16])) -> Result<()> {
+        let supplied = search == Search::Supplied;
         let (search, order) = match search {
             Search::Supplied => (reader::Search::Exact, Order::Table),
             Search::Exact => (reader::Search::Exact, Order::Selected),
@@ -61,10 +65,34 @@ impl Model {
             Search::Word => (reader::Search::Word, Order::Table),
         };
         let source = Source::new("cj", order, false).unwrap();
+        if supplied {
+            return self.cj_supplied(&source, text, visit);
+        }
         reader::one(&mut self.db, &source, search, text, &mut |row| {
             visit(row.id, row.code, row.word);
             true
         })?;
+        Ok(())
+    }
+
+    /// 智慧選字 selects with the language model. It can prefer an added row only if the model knows the word. Such a row is
+    /// left out, except if the code has no other row, or if the user selected the word with this code.
+    fn cj_supplied(&mut self, source: &Source, text: &[u16], mut visit: impl FnMut(i32, &[u16], &[u16])) -> Result<()> {
+        let (mut others, mut added) = (false, Vec::new());
+        reader::one(&mut self.db, source, reader::Search::Exact, text, &mut |row| {
+            if row.base < 0 {
+                added.push((row.id, row.score, row.code.to_vec(), row.word.to_vec()));
+            } else {
+                others = true;
+                visit(row.id, row.code, row.word);
+            }
+            true
+        })?;
+        for (id, score, code, word) in added {
+            if !others || score > 0 || ngram::exact(&mut self.db, &[], &word)?.base <= -100.0 {
+                visit(id, &code, &word);
+            }
+        }
         Ok(())
     }
 }
