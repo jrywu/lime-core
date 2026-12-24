@@ -1490,6 +1490,26 @@ fn a_new_model_without_the_supplied_pairs() {
     assert_eq!((pairs().len(), f.count("lime.db", "SELECT score FROM related WHERE cword='習'")), (3, 2));
 }
 
+/// A later version wrote the list of the supplied pairs. Only a call that changes `related` needs this list.
+#[test]
+fn a_new_model_comes_also_with_a_newer_list_of_pairs() {
+    let f = Fixture::new();
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
+    let list: String = crate::merge::pairs::seal(2, b"The content is not known.").iter().map(|byte| format!("{byte:02x}")).collect();
+    sql_run(&f.open("lime.db"), "CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)").unwrap();
+    sql_run(&f.open("lime.db"), &format!("INSERT INTO lime_related_base VALUES(0,x'{list}')")).unwrap();
+    let renew = |options: u32| {
+        let supplied = f.path("dime.db");
+        f.call(&mut Seen::default(), |p, c| unsafe {
+            lime_model_renew_with(p("lime.db"), Utf8::view(&supplied), options, Some(on_progress), Some(on_report), c)
+        })
+    };
+    let model = || f.count("lime.db", "SELECT count(*) FROM metadata WHERE key='ngram_data' AND value='2'");
+    assert_eq!((renew(0).code, model()), (Code::Newer as i32, 0));
+    assert_eq!((renew(1), model()), (OK, 1));
+}
+
 /// Both sides have decisions about pairs.
 #[test]
 fn a_merge_and_a_package_keep_the_decisions_about_pairs() {

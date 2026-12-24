@@ -393,7 +393,9 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
     if number(&db, c"PRAGMA user_version")? > common::VERSION {
         return fail(Code::Newer, "database");
     }
-    check_list(&db)?;
+    if options & WITHOUT_RELATED == 0 {
+        check_list(&db)?;
+    }
     db.close()?;
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
