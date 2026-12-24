@@ -7,12 +7,14 @@ use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
 use crate::keys::{Keyboard, remap};
-use crate::ngram::{self, Words};
+use crate::model::{Model, Phrases};
+use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
 use crate::selection::Dictionary;
 use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -49,15 +51,13 @@ impl Stop {
     }
 }
 
-/// The table `ngram` of the open database as a dictionary
+/// The model of `lime.db` for one session of LIME, with a stop and the index of 快拼. The marks of the user apply to the
+/// text, in each input method.
 pub(crate) struct Files {
     stop: Stop,
-    db: Connection,
-    /// `data_version` and the generation of the database
+    model: Model,
+    /// The state of the model that the index belongs to
     version: [i32; 2],
-    /// The marks of the user apply to the text, in each input method.
-    added: Words,
-    blocked: Words,
     /// The host wants 快拼.
     quick: bool,
     /// The index of 快拼. It is none if the host does not want it, or if the database does not have it.
@@ -69,57 +69,49 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn open(database: &str, quick: bool) -> Result<Self> {
-        let mut db = Connection::open(database, true)?;
+        let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
-        // An error here shows a file without the table.
-        ngram::exact(&mut db, &[], &[])?;
-        let index = if quick { quick::Index::open(&mut db)? } else { None };
-        let (added, blocked) = (Words::new(), Words::new());
+        let mut model = Model::with(db, true, PathBuf::new())?;
+        (model.placed, model.keep) = (false, false);
+        let index = if quick { quick::Index::open(&mut model.db)? } else { None };
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
-        Ok(Self { stop, db, version, added, blocked, quick, index, learned: Vec::new(), learned_version })
+        Ok(Self { stop, model, version, quick, index, learned: Vec::new(), learned_version })
     }
 
     /// Start to read one state of the database.
     pub(crate) fn begin(&mut self) -> Result<()> {
-        let db = &mut self.db;
-        db.execute(c"BEGIN", &[])?;
-        let generation = common::generation(db)?;
-        let version = [db.number(c"PRAGMA data_version")?, generation];
-        if version == self.version {
-            return Ok(());
+        self.model.begin()?;
+        // `blocked` can come before the first row.
+        self.model.read_blocked()?;
+        if self.model.state() != self.version {
+            // A renewal of the model can have changed or removed the index.
+            self.index = if self.quick { quick::Index::open(&mut self.model.db)? } else { None };
+            self.version = self.model.state();
         }
-        let (added, blocked) = (ngram::added(db, false)?, ngram::blocked(db)?);
-        // A renewal of the model can have changed or removed the index.
-        self.index = if self.quick { quick::Index::open(db)? } else { None };
-        (self.version, self.added, self.blocked) = (version, added, blocked);
         Ok(())
     }
 
     fn read_generation(&mut self) -> Result<i32> {
-        common::generation(&mut self.db)
+        common::generation(&mut self.model.db)
     }
 
     pub(crate) fn end(&mut self) {
         // Without a transaction, this statement is an error without an effect.
-        let _ = self.db.execute(c"ROLLBACK", &[]);
+        let _ = self.model.end();
     }
 
     /// The row of one text
     fn row(&mut self, word: &[u16]) -> Result<Entry> {
         self.stop.check()?;
-        let mut found = ngram::exact(&mut self.db, &[], word)?;
-        if found.order == 0 && self.added.contains(word) {
-            found.order = ADDED;
-        }
-        Ok(found)
+        Phrases(&mut self.model).lookup(word)
     }
 
     /// The learned phrases with this short code
     fn learned(&mut self, code: &[u16]) -> Result<Vec<quick::Learned>> {
-        let (Some(index), db) = (&mut self.index, &mut self.db) else { return Ok(Vec::new()) };
+        let Some(index) = &mut self.index else { return Ok(Vec::new()) };
         if self.learned_version != self.version {
-            let mut rows: HashMap<Word, Entry> = ngram::learned(db)?.into_iter().collect();
-            for word in &self.added {
+            let mut rows: HashMap<Word, Entry> = ngram::learned(&mut self.model.db)?.into_iter().collect();
+            for word in self.model.added()? {
                 let one = rows.entry(word.clone()).or_default();
                 one.order = if one.order == 0 { ADDED } else { one.order };
             }
@@ -130,7 +122,7 @@ impl Files {
         }
         let mut found = Vec::new();
         for (_, word, entry) in self.learned.iter().filter(|(count, ..)| *count == code.len()) {
-            if !self.blocked.contains(word) && index.fits(db, word, code)? {
+            if !self.model.blocked(word) && index.fits(&mut self.model.db, word, code)? {
                 found.push(quick::Learned { word: word.clone(), entry: *entry });
             }
         }
@@ -145,15 +137,11 @@ impl Dictionary for Files {
 
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.stop.check()?;
-        let mut rows = ngram::scan(&mut self.db, context, head)?;
-        if context.is_empty() {
-            ngram::include(&mut rows, &self.added, head);
-        }
-        Ok(rows)
+        Phrases(&mut self.model).scan(context, head)
     }
 
     fn blocked(&self, phrase: &[u16]) -> bool {
-        self.blocked.contains(phrase)
+        self.model.blocked(phrase)
     }
 }
 
@@ -331,8 +319,8 @@ impl Session {
         self.files.stop.check()?;
         let learned = self.files.learned(code.keys())?;
         let index = self.files.index.as_ref().unwrap();
-        let mut phrases = index.phrases(&mut self.files.db, code.keys())?;
-        phrases.retain(|word| !self.files.blocked.contains(word));
+        let mut phrases = index.phrases(&mut self.files.model.db, code.keys())?;
+        phrases.retain(|word| !self.files.model.blocked(word));
         let rows = self.cache.rows.get(code.keys()).map_or(&[][..], |rows| rows);
         let table: HashMap<Word, bool> = rows.iter().fold(HashMap::new(), |mut found, (row, used)| {
             *found.entry(row.word.clone()).or_default() |= used;

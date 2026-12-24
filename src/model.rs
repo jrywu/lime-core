@@ -29,6 +29,10 @@ pub struct Model {
     pub(crate) cache: Cache,
     /// A read transaction is open. Without it, a different connection can change the rows between two scans.
     reading: bool,
+    /// A place from a trial version of DIME is the mark of an added phrase too, see `ngram::added`.
+    pub(crate) placed: bool,
+    /// The rows stay in the cache until the data change. 連打 keeps the rows of its input itself and needs the memory.
+    pub(crate) keep: bool,
 }
 
 /// The rows that the graph read, and the phrases that the user removed. A change of the data clears all of them.
@@ -40,7 +44,7 @@ pub(crate) struct Cache {
     /// The number of rows in `scans`
     scanned: usize,
     blocked: Option<Words>,
-    /// The phrases that the user added. Only the next words need them.
+    /// The phrases that the user added. Only `Phrases` needs them.
     added: Option<Words>,
 }
 
@@ -169,12 +173,17 @@ fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
 }
 
-/// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its keys.
-struct Phrases<'a>(&'a mut Model);
+/// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its
+/// keys, and here it applies to the text. The next words and 連打 use this dictionary. 智慧選字 reads the rows with keys.
+pub(crate) struct Phrases<'a>(pub &'a mut Model);
 
 impl Dictionary for Phrases<'_> {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
-        self.0.lookup(&[], word)
+        let mut entry = self.0.lookup(&[], word)?;
+        if entry.order == 0 && self.0.added()?.contains(word) {
+            entry.order = phrases::ADDED;
+        }
+        Ok(entry)
     }
 
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
@@ -182,12 +191,7 @@ impl Dictionary for Phrases<'_> {
         if !context.is_empty() {
             return Ok(rows);
         }
-        if self.0.cache.added.is_none() {
-            self.0.cache.added = Some(ngram::added(&mut self.0.db, true)?);
-        }
-        if let Some(added) = &self.0.cache.added {
-            ngram::include(&mut rows, added, head);
-        }
+        ngram::include(&mut rows, self.0.added()?, head);
         Ok(rows)
     }
 
@@ -220,17 +224,23 @@ impl Model {
                 let _ = db.execute(c"DETACH DATABASE seed", &[]);
             }
         }
-        // An error here shows a file without the table.
+        Self::with(db, read_only, file.parent().unwrap_or(Path::new("")).to_path_buf())
+    }
+
+    /// The model of an open database. The error 1 shows a file without the table `ngram`.
+    pub(crate) fn with(mut db: Connection, read_only: bool, folder: PathBuf) -> Result<Self> {
         ngram::exact(&mut db, &[], &[])?;
         Ok(Self {
             db,
             valid: true,
             read_only,
-            folder: file.parent().unwrap_or(Path::new("")).to_path_buf(),
+            folder,
             generation: 0,
             version: -1,
             cache: Cache::default(),
             reading: false,
+            placed: true,
+            keep: true,
         })
     }
 
@@ -257,6 +267,12 @@ impl Model {
         Ok(())
     }
 
+    /// `data_version` and the generation of the last `begin`. The rows are the same as long as both stay.
+    #[cfg(all(feature = "backup", feature = "continuous"))]
+    pub(crate) fn state(&self) -> [i32; 2] {
+        [self.version, self.generation]
+    }
+
     pub fn end(&mut self) -> Result<()> {
         self.reading = false;
         self.db.execute(c"ROLLBACK", &[])
@@ -264,6 +280,9 @@ impl Model {
 
     pub fn lookup(&mut self, context: &[u16], word: &[u16]) -> Result<Entry> {
         self.read_blocked()?;
+        if !self.keep {
+            return ngram::exact(&mut self.db, context, word);
+        }
         let key = (context.to_vec(), word.to_vec());
         if let Some(entry) = self.cache.entries.get(&key) {
             return Ok(*entry);
@@ -273,7 +292,15 @@ impl Model {
         Ok(entry)
     }
 
-    fn read_blocked(&mut self) -> Result<()> {
+    /// The phrases that the user added
+    pub(crate) fn added(&mut self) -> Result<&Words> {
+        if self.cache.added.is_none() {
+            self.cache.added = Some(ngram::added(&mut self.db, self.placed)?);
+        }
+        Ok(self.cache.added.as_ref().unwrap())
+    }
+
+    pub(crate) fn read_blocked(&mut self) -> Result<()> {
         if self.cache.blocked.is_none() {
             self.cache.blocked = Some(ngram::blocked(&mut self.db)?);
         }
@@ -287,7 +314,7 @@ impl Model {
 
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.read_blocked()?;
-        if !self.reading {
+        if !self.reading || !self.keep {
             return ngram::scan(&mut self.db, context, head);
         }
         let key = (context.to_vec(), head.to_vec());

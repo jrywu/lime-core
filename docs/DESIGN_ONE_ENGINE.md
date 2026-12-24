@@ -109,7 +109,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | See section 6.1 |
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done in part, see section 6.3 |
-| 4 | One object for the open database. LIME uses the same one as DIME, with the same cache | No | `jrywu/one-database` | Open |
+| 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
 | 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | Open |
 | 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
@@ -162,6 +162,15 @@ Done on 2026-12-25, except the points that wait for other branches.
 - `rank.rs` has the score of an unknown word and the rest after a word. 連打 uses both. 智慧選字 uses the first one.
 - 智慧選字 calculates the rest itself until `jrywu/sentence-limits` and `jrywu/learn-corrections` are merged. Both change this line. `score` and `highest` stay in `selection.rs` for the same reason.
 - The comparison of section 6.2 includes this step.
+
+### 6.4 Step 4: one model object
+
+Done on 2026-12-25, on `jrywu/one-database`.
+
+- `Model` reads the database for both programs. `Files` in `ld.rs` has a `Model`, a stop, and the index of 快拼.
+- The dictionary `Phrases` in `model.rs` puts the mark of an added phrase on its text. The next words of DIME, the next words of LIME, and 連打 use it. 智慧選字 reads the rows with keys.
+- Two values of `Model` are different. `placed` is difference C. `keep` is the cache of the rows between two searches: DIME has it. 連打 does not use it, because it keeps the rows of its input itself. With the cache, LIME needed about 2 MB more memory and was not faster.
+- A comparison as in section 6.2 found no different list: 9,573 lists of LIME, and 200 sentences of DIME. The time for one key and the memory of LIME stay the same.
 
 ## 7. One reader for all input tables
 

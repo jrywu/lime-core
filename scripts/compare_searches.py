@@ -155,7 +155,7 @@ def personal(path, chance):
     phrases = chance.sample(words, 1200) + [chance.choice(words)[:1] + chance.choice(words)[-1:] for _ in range(800)]
     for number, word in enumerate(phrases):
         mark = (-1, -1, -2, -3, 4)[number % 5]
-        for context in {f'@#t/{number}', ''} if number % 3 == 0 and mark in (-1, -3) else {f'@#t/{number}'}:
+        for context in (f'@#t/{number}', '') if number % 3 == 0 and mark in (-1, -3) else (f'@#t/{number}',):
             if (context, word) not in own:
                 database.execute('INSERT OR IGNORE INTO ngram(context,word,userscore,customorder) VALUES(?,?,?,?)',
                                  (context, word, chance.randint(0, 2), mark))
