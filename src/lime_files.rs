@@ -16,6 +16,7 @@ use crate::renew;
 use crate::sqlite::Connection;
 use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -185,9 +186,20 @@ fn beside(path: &Path, side: &str) -> bool {
     Path::new(&name).exists()
 }
 
-/// SQLite has no file next to this database.
+/// SQLite has no file with data next to this database.
+///
+/// The library of Apple systems keeps an empty log and its index after a change of the mode from WAL to DELETE. SQLite takes an
+/// empty log as a missing one, so it never deletes these two files. They have no data.
 fn closed(path: &Path) -> Result<()> {
-    if ["-journal", "-wal", "-shm"].iter().any(|side| beside(path, side)) {
+    let mut header = [0; 20];
+    let _ = File::open(path)?.read(&mut header)?;
+    let log = {
+        let mut name = path.as_os_str().to_os_string();
+        name.push("-wal");
+        fs::metadata(name).map_or(0, |file| file.len())
+    };
+    let unused = header[18] == 1 && log == 0;
+    if beside(path, "-journal") || !unused && ["-wal", "-shm"].iter().any(|side| beside(path, side)) {
         return fail(Code::DatabaseBusy, "SQLite did not close a file.");
     }
     Ok(())

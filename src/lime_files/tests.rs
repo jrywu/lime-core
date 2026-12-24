@@ -118,8 +118,10 @@ impl Fixture {
         let find = |name: &str| Utf8::view(&texts.iter().find(|t| t.0 == name).unwrap().1);
         let result = work(&find, (seen as *mut Seen).cast());
         // SQLite left no file, and the temporary folder is empty. The SQLite of Apple keeps the log of the live file.
+        // `kept.txt` shows that a test made such files.
+        let kept = cfg!(target_vendor = "apple") || Path::new(&self.path("kept.txt")).exists();
         for side in ["-wal", "-shm"] {
-            assert!(cfg!(target_vendor = "apple") || !Path::new(&self.path(&format!("lime.db{side}"))).exists());
+            assert!(kept || !Path::new(&self.path(&format!("lime.db{side}"))).exists());
         }
         // An old journal without pages can stay after a call that writes nothing.
         let journal = self.path("lime.db-journal");
@@ -221,12 +223,20 @@ fn rollback_journal(clean: &[u8]) -> Vec<u8> {
 fn a_leftover_journal_stops_no_function() {
     let check = |function: &str| {
         let name = "lime.db";
-        for kind in ["empty", "zeros", "hot"] {
+        for kind in ["empty", "zeros", "hot", "log"] {
             let f = Fixture::new();
             assert_eq!(f.convert(&mut Seen::default()), OK);
             f.package();
             f.supplied("new.db", &[("新", 9)]);
-            f.leave_journal(name, kind);
+            if kind == "log" {
+                // Apple systems leave these files after a change from WAL to DELETE.
+                fs::write(f.path("kept.txt"), b"").unwrap();
+                fs::write(f.path("lime.db-wal"), b"").unwrap();
+                fs::write(f.path("lime.db-shm"), vec![0; 32768]).unwrap();
+                assert_eq!(unsafe { lime_learning_settle(Utf8::view(&f.path(name))) }, OK);
+            } else {
+                f.leave_journal(name, kind);
+            }
             let mut seen = Seen::default();
             let result = match function {
                 "convert" => f.convert(&mut seen),
