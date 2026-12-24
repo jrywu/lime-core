@@ -14,7 +14,7 @@ A **filter** changes the data between two steps and knows nothing about the sear
 | Blocked phrases in 連打 | Candidate, inside the search | Released in `v0.4.0` |
 | Blocked phrases in 智慧選字 | Candidate, inside the graph | Released in `v0.6.0` |
 | A filter for words, for example Big5 in DIME | Candidate | Open decision. DIME has its own filter for its tables. |
-| 繁簡 (`lime_han_convert`) | Text | Released in `v0.6.0` |
+| 繁簡 (`lime_han_convert`) | Text | Released in `v0.6.0`. `lime_han_convert_words` is finished, for version 0.7.0. |
 | Full-width characters | Text | Stays in the hosts |
 
 No host uses one of the new functions yet.
@@ -156,7 +156,7 @@ flowchart LR
 
 | Order | Filter | Where |
 |---:|---|---|
-| 1 | 繁簡 | `lime_han_convert`, `lime_han_convert_utf16` |
+| 1 | 繁簡 | `lime_han_convert_words`, `lime_han_convert_words_utf16` (with words, for version 0.7.0), or `lime_han_convert`, `lime_han_convert_utf16` (single characters) |
 | 2 | Full-width characters | The host |
 
 - The filters run for the picked text, for the automatic text, and for the text of the voice input. They do not run for picked English words.
