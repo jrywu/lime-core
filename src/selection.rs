@@ -147,7 +147,16 @@ fn known(e: Entry) -> f64 {
 }
 pub(crate) fn score(e: Entry) -> f64 {
     let base = if e.order != 0 || e.uses != 0 { known(e) } else { e.base };
-    base + (1.0 + 30.0 * f64::from(e.uses.max(0))).log10()
+    let uses = e.uses.max(0);
+    #[cfg(test)]
+    let uses = uses.min(USE_LIMIT.get());
+    base + (1.0 + 30.0 * f64::from(uses)).log10()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// More uses have no more effect. Only the simulated users set it.
+    pub(crate) static USE_LIMIT: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MAX) };
 }
 
 #[cfg(test)]

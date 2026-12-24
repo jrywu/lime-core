@@ -1,0 +1,111 @@
+﻿//! A simulated user of 連打. The test measures which picks must teach.
+use super::*;
+use crate::common::{create_learning, run};
+use crate::fixture::Fixture;
+use crate::selection::USE_LIMIT;
+use std::collections::BTreeMap;
+
+fn wide(text: &str) -> Word {
+    text.encode_utf16().collect()
+}
+
+/// The code without tones, with the codes and the characters in the order of the table
+struct Table(BTreeMap<Word, Vec<(Word, Word)>>);
+
+impl Host for Table {
+    fn read(&mut self, _: Column, codes: &[Word]) -> Result<Vec<HostRow>> {
+        let rows = |(asked, code): (usize, &Word)| {
+            let found = self.0.get(code).into_iter().flatten();
+            found.map(move |(code, word)| HostRow { asked, row: Row { code: code.clone(), word: word.clone() }, used: false }).collect::<Vec<_>>()
+        };
+        Ok(codes.iter().enumerate().flat_map(rows).collect())
+    }
+}
+
+/// Type each phrase of a text without tones, and pick it. LD_CASE has the paths of the model, the table, and the phrases
+/// (keys with tones, a tab, and the text), with `|` between them. LD_KIND has words: `off` (no learning), `all` (each pick
+/// counts, as LIME does), `changed` (only a pick that is not the first result), `lose` (a wrong first result loses one count),
+/// `cap=N` (more uses have no more effect), and `slip=N` (each Nth pick that is not the first result takes the next one).
+/// `old=N`: the first half of the text is the old learning, where each pick counted N times. Only the second half is measured.
+/// The script `scripts/simulate_user_corrections.py` of DIME makes the files.
+#[test]
+#[ignore = "needs a model and the files of the simulation"]
+fn a_user_types_phrases() {
+    let case = std::env::var("LD_CASE").unwrap();
+    let [model, table, phrases] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
+    let kind = std::env::var("LD_KIND").unwrap_or_default();
+    let has = |name: &str| kind.split(' ').any(|word| word == name);
+    let number = |name: &str| kind.split(' ').find_map(|w| w.strip_prefix(name)).map_or(0, |n| n.parse::<usize>().unwrap());
+    let (slip, cap, old) = (number("slip="), number("cap="), number("old="));
+    if cap > 0 {
+        USE_LIMIT.set(cap as i32);
+    }
+    let toneless = |code: &str| code.trim_end_matches(['3', '4', '6', '7', ' ']).to_string();
+    let mut rows: BTreeMap<Word, Vec<(Word, Word)>> = BTreeMap::new();
+    for line in std::fs::read_to_string(table).unwrap().lines() {
+        let mut parts = line.split('\t');
+        let code = parts.next().unwrap();
+        for word in parts.next().unwrap().split(' ') {
+            rows.entry(wide(&toneless(code))).or_default().push((wide(code), wide(word)));
+        }
+    }
+    let mut host = Table(rows);
+    let folder = Fixture::new();
+    let path = folder.database("learning.db");
+    std::fs::remove_file(&path).unwrap();
+    let mut learning = Connection::create(&path).unwrap();
+    create_learning(&mut learning).unwrap();
+    learning.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
+    let options = Options { phonetic: true, keyboard: Keyboard::Standard, build: true, quick: false };
+    let mut session = Session::open(model, Some(&path), options, 4).unwrap();
+    let add = |word: &[u16], count: i32| {
+        let text = String::from_utf16_lossy(word);
+        run(&learning, &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{text}',max({count},0)) ON CONFLICT(context,word)
+            DO UPDATE SET userscore=max(userscore+({count}),0)")).unwrap();
+    };
+    let [mut typed, mut first, mut five, mut built, mut again, mut corrections, mut accidents, mut back] = [0; 8];
+    // The phrases that were not first one time, and the wrong picks
+    let (mut known, mut wrongly) = (HashSet::new(), HashSet::new());
+    let text = std::fs::read_to_string(phrases).unwrap();
+    let half = if old > 0 { text.lines().count() / 2 } else { 0 };
+    for (line, row) in text.lines().enumerate() {
+        let (codes, word) = row.split_once('\t').unwrap();
+        let word = wide(word);
+        if line < half {
+            add(&word, old as i32);
+            continue;
+        }
+        let keys: String = codes.split(' ').map(toneless).collect();
+        let list = session.search(&mut host, 1, 4, Stop::default(), &keys).unwrap();
+        let list: Vec<Word> = list.into_iter().filter(|one| one.keys == keys.len()).map(|one| one.text).collect();
+        let place = list.iter().position(|text| *text == word);
+        typed += 1;
+        first += usize::from(place == Some(0));
+        five += usize::from(place.is_some_and(|place| place < 5));
+        built += usize::from(place.is_none());
+        if place != Some(0) {
+            again += usize::from(!known.insert(word.clone()));
+            back += usize::from(list.first().is_some_and(|text| wrongly.contains(text)));
+            corrections += 1;
+        }
+        if has("off") {
+            continue;
+        }
+        let mut picked = word;
+        if place != Some(0) && slip > 0 && corrections % slip == 0
+            && let Some(other) = place.and_then(|place| list.get(place + 1))
+        {
+            picked = other.clone();
+            accidents += 1;
+            wrongly.insert(picked.clone());
+        }
+        let count = char::decode_utf16(picked.iter().copied()).count();
+        if (has("all") || place != Some(0)) && (2..=4).contains(&count) {
+            add(&picked, 1);
+        }
+        if has("lose") && let Some(wrong) = list.first().filter(|text| **text != picked) {
+            add(wrong, -1);
+        }
+    }
+    println!("user typed={typed} first={first} five={five} built={built} again={again} accidents={accidents} back={back}");
+}

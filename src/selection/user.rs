@@ -188,7 +188,9 @@ impl Repeats {
 /// Type a text, correct each error with the fewest keys, and send each part. USER_CASE has the paths of a copy of the model,
 /// the table, the keys, the correct lines and the output, and the method `phonetic`, `two-key` or `other`, with `|` between
 /// them. USER_KIND has words: `off` (no learning), `single` (the user selects only single characters), and `slip=N` (each Nth
-/// corrected line has one wrong selection). The script
+/// corrected line has one wrong selection). `confirm`: each phrase that the user sends without a correction counts too.
+/// `lose`: a phrase that was wrong because the user corrected a part of it loses one count. `cap=N`: more uses than N have no
+/// more effect. The script
 /// `scripts/simulate_user_corrections.py` of DIME makes the files.
 #[test]
 #[ignore = "needs a model and the files of the simulation"]
@@ -199,6 +201,10 @@ fn a_user_corrects_the_text() {
     let has = |name: &str| kind.split(' ').any(|word| word == name);
     let number = |name: &str| kind.split(' ').find_map(|w| w.strip_prefix(name)).map_or(0, |n| n.parse::<usize>().unwrap());
     let (learn, single, slip) = (!has("off"), has("single"), number("slip="));
+    let (confirm, lose, cap) = (has("confirm"), has("lose"), number("cap="));
+    if cap > 0 {
+        USE_LIMIT.set(cap as i32);
+    }
     let table = std::fs::read_to_string(table).unwrap();
     let table = read_table(&table, method == "two-key");
     let mut model = Model::open(file, "", false, false).unwrap();
@@ -236,6 +242,8 @@ fn a_user_corrects_the_text() {
         back += wrong.iter().filter(|i| !old.contains(i) && wrongly.contains(&chosen(**i))).count();
         let show = |cells: &[Cell]| String::from_utf16(&case.text(cells).into_iter().flatten().copied().collect::<Word>()).unwrap();
         let start = [show(&before), show(&cells)];
+        // The phrases that the program offered: the first unit, the unit after the last one, and the text
+        let offered: Vec<_> = graph.best_path().map(|(end, p)| (p.start, end, p.word.clone())).filter(|(first, end, _)| end - first > 1 && *end <= cells.len()).collect();
         if !wrong.is_empty() {
             corrected += 1;
             let slip = learn && slip > 0 && corrected % slip == 0;
@@ -263,6 +271,16 @@ fn a_user_corrects_the_text() {
                 pairs.extend(accepted_choices(&units));
             }
             write(&mut model, &words, &pairs);
+            let text = case.text(&cells);
+            for (first, end, word) in offered {
+                let right = text[first..end].iter().copied().flatten().eq(&word);
+                if right && confirm && !cells[first..end].iter().any(|cell| cell.locked) {
+                    write(&mut model, &[word], &[]);
+                } else if !right && lose {
+                    model.db.query(c"UPDATE ngram SET userscore=userscore-1 WHERE context='' AND word=? AND userscore>0", &[&word]).unwrap().finish().unwrap();
+                    model.cache.clear_changed(&[(&[], &word)]);
+                }
+            }
         }
         if !wrong.is_empty() {
             // The user types the same text again at once. An error means that the correction is forgotten.
