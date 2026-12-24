@@ -111,7 +111,7 @@ jobs:
         run: cargo test --locked --all-features
       - name: Compile the headers for LIME as C and as C++
         run: |
-          printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\n#include "lime_text.h"\n#include "lime_emoji.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
+          printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\n#include "lime_next.h"\n#include "lime_text.h"\n#include "lime_emoji.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
           cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
           c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
       # DIME uses these headers with MSVC. MSVC knows size_t without a header, so only this step finds a missing include.
@@ -169,7 +169,7 @@ jobs:
         run: |
           file=target/${{ matrix.target }}/release/liblime_core.so
           names=$("$NDK_BIN/llvm-nm" -D --defined-only --format=just-symbols "$file")
-          for name in lime_merge_files lime_ld_search lime_ld_rows lime_ld_key lime_ld_confirm lime_han_convert lime_scores_open lime_emoji_search; do echo "$names" | grep -qx "$name"; done
+          for name in lime_merge_files lime_ld_search lime_ld_rows lime_ld_key lime_ld_confirm lime_han_convert lime_scores_open lime_emoji_search lime_next_words; do echo "$names" | grep -qx "$name"; done
           if echo "$names" | grep -v '^lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
           "$NDK_BIN/llvm-readelf" -lW "$file" | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
           ls -l "$file"
