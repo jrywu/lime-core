@@ -89,9 +89,9 @@ fn the_list_comes_from_both_files_and_from_the_pairs_of_the_host() {
     let pairs = [("空", 1, 3), ("使", 1, 0)];
     assert_eq!(next.words("天", 1, &pairs, 1000).unwrap(), wanted);
     assert_eq!(next.words("天", 1, &pairs, 3).unwrap(), wanted[..3]);
-    // 天氣 is a word after 今天, and 氣 is a completion after 天.
+    // 天氣 is a word after 今天, and 的 is a word after 天. The completions of 天 come last, because 今天 is a selected word.
     assert_eq!(next.words("今天", 2, &[], 1).unwrap(), [("下".to_string(), 1, LEARNED | FOLLOWING)]);
-    assert_eq!(only_model.words("今天", 2, &[], 2).unwrap(), [("天氣".to_string(), 2, FOLLOWING), ("氣".to_string(), 1, COMPLETION)]);
+    assert_eq!(only_model.words("今天", 2, &[], 2).unwrap(), [("天氣".to_string(), 2, FOLLOWING), ("的".to_string(), 1, FOLLOWING)]);
 }
 
 #[test]
