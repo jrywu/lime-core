@@ -18,12 +18,14 @@ pub(crate) mod pairs;
 mod places;
 mod scores;
 
-/// The product that owns the target.
+/// The product that owns the target, and the source of the package
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
     Dime,
-    /// LIME fills its words before the merge.
+    /// A package of DIME. LIME fills its words before the merge.
     Lime,
+    /// A package of LIME for LIME: both sides have the same layout of the tables.
+    BothLime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -265,7 +267,6 @@ fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
 
 /// The learning of a LIME package: the rows of its model file, the rows of `ngram` in its database, and the converted rows
 /// of its tables. A package can have each of them.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Learned {
     pub rows: Option<Learning>,
     /// The model file of the package.
@@ -276,7 +277,6 @@ pub struct Learned {
     pub behind: i32,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl Learned {
     /// `lime` is the database of the package, and `model` is its learning file.
     pub fn read(lime: &mut Connection, model: Option<&str>) -> Result<Self> {
@@ -307,7 +307,6 @@ impl Learned {
 /// file has the name `model`. The caller owns the transaction.
 ///
 /// Each step takes the larger value, so a use that is in more than one place counts one time.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn merge_learning(db: &mut Connection, learned: &Learned) -> Result<Line> {
     let mut line = Line::new("ngram", Outcome::Merged);
     if learned.model.is_some() {
@@ -339,11 +338,13 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
+            (Target::BothLime, _) => (table, table),
             // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
             (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
+        let kept = kept.filter(|_| target != Target::BothLime);
         // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
         if input && common::is_supplied(db, "pack", from)? {
             continue;
@@ -397,8 +398,8 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let mut own = Base::find(db, "main", None)?;
         own.complete(db)?;
         let mut pack = Base::find(db, "pack", Some(&own))?;
-        // The other side is LIME.
-        (own.exact, pack.exact) = (!dime, dime);
+        // These sides are LIME.
+        (own.exact, pack.exact) = (!dime, target != Target::Lime);
         let unknown = pack.prefer(db, "pack", &own)?;
         let changes = pack.places(db, &own)?;
         let mut line = merge_related(db, &pack, &own, &changes.placed)?;
@@ -1183,13 +1184,26 @@ fn merge_use(db: &Connection, lines: &mut Lines) -> Result<()> {
 /// Merge a DIME package into the database of LIME, in one transaction. The rows of the model stay. The learning must be
 /// converted before.
 pub fn merge_into_lime(db: &mut Connection, pack: &str) -> Result<Lines> {
+    merge_package(db, pack, None)
+}
+
+/// The same for a package of LIME, so that two devices have the learning of both. `learned` is the learning of the package.
+pub fn join_lime(db: &mut Connection, pack: &str, learned: &Learned) -> Result<Lines> {
+    merge_package(db, pack, Some(learned))
+}
+
+fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> Result<Lines> {
     tell(Phase::Learning, 0, 1)?;
     let lines = with_package(db, pack, |db| {
-        let mut lines = vec![merge_model(db, "pack")?];
+        let (first, target) = match learned {
+            Some(learned) => (merge_learning(db, learned)?, Target::BothLime),
+            None => (merge_model(db, "pack")?, Target::Lime),
+        };
+        let mut lines = vec![first];
         #[cfg(test)]
         tests::step("model");
         let before = Learning::read(db)?;
-        lines.extend(merge_tables(db, Target::Lime)?);
+        lines.extend(merge_tables(db, target)?);
         converter::State::after_merge(&before, db)?;
         Ok(lines)
     })?;

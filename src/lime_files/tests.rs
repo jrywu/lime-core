@@ -1548,10 +1548,98 @@ fn write_a_package_that_dime_can_read() {
     let mut seen = Seen { stop_after: Some(3), ..Default::default() };
     assert_eq!(write(&mut seen, false).code, Code::Cancelled as i32);
     assert!(!Path::new(&f.path("out.limedb")).exists());
-    // LIME does not merge its own package.
+    // The own package brings nothing new.
     assert_eq!(write(&mut Seen::default(), false), OK);
     fs::rename(f.path("out.limedb"), f.path("backup.limedb")).unwrap();
-    assert_eq!(f.merge(&mut Seen::default()).code, Code::SameProduct as i32);
+    let state = || crate::fixture::rows(&f.open("lime.db"), "SELECT * FROM ngram ORDER BY context,word");
+    let before = state();
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!(state(), before);
+}
+
+/// Two devices of LIME write a package each, and each device merges the other one. Both then have the same data of the user.
+#[test]
+fn two_devices_of_lime_join_their_learning() {
+    // The second device has learned after the conversion, or it never ran the conversion.
+    for converted in [true, false] {
+        let (a, b) = (Fixture::new(), Fixture::new());
+        let update = |f: &Fixture| f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) });
+        let own = [
+            (&a, "INSERT INTO ez(code,word,score) VALUES('b','甲乙',4);INSERT INTO related(pword,cword,score) VALUES('他','們',7);
+                CREATE TABLE cj_user AS SELECT * FROM cj;INSERT INTO phonetic(code,word,score) VALUES('ru8','注音',2);INSERT INTO cj(code,word,score) VALUES('a','日',6)"),
+            (&b, "UPDATE ez SET score=9 WHERE word='詞語';INSERT INTO related(pword,cword,score) VALUES('大','家',4);INSERT INTO array(code,word,score) VALUES('q','行列',3)"),
+        ];
+        for (f, text) in own {
+            text.split(';').for_each(|one| sql_run(&f.open("lime.db"), one).unwrap());
+        }
+        assert_eq!(update(&a), OK);
+        if converted {
+            assert_eq!(update(&b), OK);
+        }
+        let mut learned = vec![
+            (&a, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',7),('','你好',2),('今天','天氣',3)"),
+            (&a, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1)"),
+            (&a, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+            (&a, "INSERT INTO phrase_time VALUES('移除',50),('加入',10)"),
+        ];
+        if converted {
+            learned.extend([
+                (&b, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',5),('','只有',1),('','移除',8)"),
+                (&b, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-1),('@a c','加入',-2)"),
+                (&b, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+                (&b, "INSERT INTO phrase_time VALUES('移除',40),('加入',20)"),
+                (&b, "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+                    PRIMARY KEY(first, second)) WITHOUT ROWID"),
+                (&b, "INSERT INTO pair_decision VALUES('今天','天氣',1,30)"),
+            ]);
+        }
+        learned.iter().for_each(|(f, text)| sql_run(&f.open("lime.db"), text).unwrap());
+        // A phone can have the mode WAL. A package never has it.
+        a.open("lime.db").query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
+        let none = || Utf8 { data: std::ptr::null(), size: 0 };
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            let package = to.path("backup.limedb");
+            assert_eq!(unsafe { lime_package_write(Utf8::view(&from.path("lime.db")), none(), Utf8::view(&package), None, None, std::ptr::null_mut()) }, OK);
+            let reader = Reader::open(File::open(&package).unwrap()).unwrap();
+            let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+            let mut data = Vec::new();
+            reader.extract(entry, &mut data).unwrap();
+            assert_eq!(data[18..20], [1, 1], "The package has the mode WAL.");
+        }
+        a.open("lime.db").query(c"PRAGMA journal_mode=DELETE", &[]).unwrap().finish().unwrap();
+        let state = |f: &Fixture| {
+            let db = f.open("lime.db");
+            let mut found = Vec::new();
+            for sql in [
+                "SELECT context,word,userscore,customorder FROM ngram ORDER BY 1,2", "SELECT * FROM phrase_time ORDER BY 1",
+                "SELECT pword,cword,score FROM related ORDER BY 1,2", "SELECT code,word,score FROM ez ORDER BY 1,2",
+                "SELECT code,word,score FROM cj ORDER BY 1,2", "SELECT code,word,score FROM phonetic ORDER BY 1,2",
+                "SELECT code,word,score FROM array ORDER BY 1,2",
+            ] {
+                found.push(crate::fixture::rows(&db, sql));
+            }
+            found.push(if common::exists(&db, "main", "pair_decision").unwrap() { crate::fixture::rows(&db, "SELECT * FROM pair_decision") } else { vec![] });
+            found
+        };
+        for f in [&a, &b] {
+            let mut seen = Seen::default();
+            assert_eq!(f.merge(&mut seen), OK, "{:?}", seen.lines);
+        }
+        let joined = state(&a);
+        assert_eq!(joined, state(&b), "{converted}");
+        let words = &joined[0];
+        for one in ["|天氣|7|~", "|你好|2|~", "今天|天氣|3|~", "@a b|移除|0|-2", "|詞語|9|~", "學|習|2|~", "大|家|4|~"] {
+            assert!(words.contains(&one.to_string()), "{converted} {one}: {words:?}");
+        }
+        assert_eq!(words.contains(&"@a c|加入|0|-2".to_string()), converted, "{words:?}");
+        assert_eq!(joined[4..7], [vec!["a|日|6".to_string()], vec!["ru8|注音|2".into()], vec!["q|行列|3".into()]]);
+        assert_eq!(joined[7], if converted { vec!["今天|天氣|1|30".to_string()] } else { vec![] });
+        // The second merge changes nothing, and the tables have no new learning.
+        for f in [&a, &b] {
+            assert_eq!(f.merge(&mut Seen::default()), OK);
+            assert_eq!((update(f), state(f)), (OK, joined.clone()), "{converted}");
+        }
+    }
 }
 
 #[test]

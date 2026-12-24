@@ -270,7 +270,9 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
         return fail(Code::SameProduct, package::LIME);
     }
     let manifest = Manifest::read(&reader)?;
-    if manifest.product == package::LIME {
+    let lime = manifest.product == package::LIME;
+    // A test version of LIME 7 had a second file for the learning.
+    if lime && manifest.files.iter().any(|file| file.role == package::LEARNING) {
         return fail(Code::SameProduct, package::LIME);
     }
     check::check_version(&manifest)?;
@@ -287,19 +289,24 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     }
     let mut db = Connection::open(text(&pack)?, false)?;
     db.watch();
-    check::check_objects(&mut db, false)?;
+    check::check_objects(&mut db, lime)?;
     db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
     check::check_for_merge(&mut db)?;
-    if check::inspect(&mut db)? != manifest.schema_version {
+    let version = if lime { check_lime(&db)? } else { check::inspect(&mut db)? };
+    if version != manifest.schema_version {
         return fail(Code::Damaged, "version");
     }
+    let learned = if lime { Some(merge::Learned::read(&mut db, None)?) } else { None };
     db.close()?;
     let mut db = open(database)?;
     check_database(&db)?;
     // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
     // bring back deleted phrases. Thus the conversion always comes first.
     let converted = converter::convert(&mut db)?;
-    let mut lines = merge::merge_into_lime(&mut db, text(&pack)?)?;
+    let mut lines = match &learned {
+        Some(learned) => merge::join_lime(&mut db, text(&pack)?, learned)?,
+        None => merge::merge_into_lime(&mut db, text(&pack)?)?,
+    };
     db.close()?;
     closed(database)?;
     let mut counts = String::new();
@@ -311,11 +318,25 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     for line in &lines {
         report.line(line, if line.table == "ngram" { &counts } else { "" });
     }
-    // The settings and the table files of DIME have no use in LIME.
+    // The settings of a package and the table files of DIME have no use in a merge.
     for file in manifest.files.iter().filter(|f| f.path != manifest.database) {
         report.send(PART_PACKAGE, IGNORED, &file.path, [0; 3], "");
     }
     Ok(())
+}
+
+/// Check the database of a LIME package. Return its schema version.
+fn check_lime(db: &Connection) -> Result<i32> {
+    let version = number(db, c"PRAGMA user_version")?;
+    if version > common::VERSION || common::ngram_schema(db)? > common::NGRAM_SCHEMA {
+        return fail(Code::Newer, "database");
+    }
+    for table in common::TABLES.into_iter().chain(["related"]) {
+        if common::exists(db, "main", table)? {
+            return Ok(version);
+        }
+    }
+    fail(Code::OtherSchema, "tables")
 }
 
 fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()> {

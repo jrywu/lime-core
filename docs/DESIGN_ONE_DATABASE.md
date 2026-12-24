@@ -139,11 +139,14 @@ A package has one `lime.db`, the settings, and the manifest. **It has no `learni
 
 | Source | Target | What the restore does |
 |---|---|---|
-| LIME 7 | LIME 7, all platforms | It replaces the data of the user. The supplied rows come from the installation. |
+| LIME 7 | LIME 7, all platforms, full restore | It replaces the data of the user. The supplied rows come from the installation. |
+| LIME 7 | LIME 7, all platforms, `lime_merge_files` | It joins the learning, the decisions, and the tables of two devices. If each device merges the package of the other one, both have the same data. |
 | LIME 7 | DIME 2.0 | It merges `ngram`, `phrase_time`, and the tables. The model of DIME stays. DIME 2.0 does not use `pair_decision`. |
 | DIME 2.0 | LIME 7 | It merges the rows with data of the user from the complete database in the package. It ignores the model rows of the package. |
 | LIME 6 | LIME 7, DIME 2.0 | It converts the scores of the tables into `ngram`. |
-| Test version of LIME 7 with `learning.sqlite` | LIME 7, DIME 2.0 | The old way stays for reading. |
+| Test version of LIME 7 with `learning.sqlite` | DIME 2.0 | The old way stays for reading. `lime_merge_files` gives `LIME_SAME_PRODUCT` for such a package. |
+
+**The journal mode.** A database in a package always has the mode DELETE, also if the live file has the mode WAL.
 
 Rules for each merge:
 
