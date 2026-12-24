@@ -66,6 +66,15 @@ fn hold(folder: &Path, name: &str) -> Result<Lock> {
     Ok(Lock { _file: file })
 }
 
+// A new process has a copy of each open file until it starts its program. The end of the file here does not release the lock
+// for this copy, but `unlock` does.
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Show other tasks that the holder of the lock updates the database. The work can continue without this mark.
 pub fn mark_update(folder: &Path) -> Option<Lock> {
     hold(folder, UPDATE).ok()
@@ -111,5 +120,16 @@ mod tests {
         });
         assert_eq!(folder.join(NAME).exists(), cfg!(unix));
         assert!(lock(&folder.join("missing"), Duration::ZERO).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_of_the_file_in_a_new_process_does_not_keep_the_lock() {
+        let tmp = Fixture::new();
+        let folder = Path::new(&tmp.path("x")).parent().unwrap().to_path_buf();
+        let held = lock(&folder, Duration::ZERO).unwrap().unwrap();
+        let _copy = held._file.try_clone().unwrap();
+        drop(held);
+        assert!(lock(&folder, Duration::ZERO).unwrap().is_some());
     }
 }
