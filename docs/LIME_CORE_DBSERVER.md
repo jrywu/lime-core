@@ -1,6 +1,8 @@
 ﻿# DBServer in lime-core
 
-This document defines `DBServer` in lime-core. `DBServer` does the maintenance of `lime.db`: backup, restore, upgrade, import, and export. The core has no code for it yet.
+This document defines `DBServer` in lime-core. `DBServer` does the maintenance of `lime.db`: backup, restore, upgrade, import, and export. This document is the plan from before the work.
+
+**State:** stage 1 of section 7 is built, and DIME 2.0 uses it. [src/dbserver.rs](../src/dbserver.rs), [src/package.rs](../src/package.rs), and [src/merge.rs](../src/merge.rs) have the code, and [dbserver.h](../include/dbserver.h) has the exact rules. LIME uses the functions of [lime_files.h](../include/lime_files.h) for the merge and the package. Stage 2, the import and the export of one table, is not built. The [README](../README.md#backup-and-restore) describes the present behavior. If this document and the README differ, the README is correct.
 
 - [LIME_CORE.md](LIME_CORE.md#5-dbserver-upgrades-and-recovery) has the rules for schema upgrades, model updates, and table installation.
 - [LIME_MACOS_PORT.md](LIME_MACOS_PORT.md#database-maintenance-and-dbserver) describes the current LIME code on Android and iOS.
@@ -34,12 +36,12 @@ This document defines `DBServer` in lime-core. `DBServer` does the maintenance o
 
 ## 2. The package
 
-### 2.1 Layout (proposal)
+### 2.1 Layout
 
 ```text
 manifest.json
-databases/dime.db                 the database, schema of DIME
-databases/lime.db                 the database, schema of LIME (instead of dime.db)
+databases/dime.sqlite             the database, schema of DIME
+databases/lime.db                 the database, schema of LIME (instead of dime.sqlite)
 preferences/lime_prefs.json       settings that other platforms can use
 preferences/windows/*.ini         the settings files of DIME, not changed
 tables/*.cin, tables/*.txt        the tables of the user
@@ -51,7 +53,7 @@ A package contains one database. All names in the package use `/` and UTF-8.
 
 | Field | Example | Use |
 |---|---|---|
-| `format` | `1` | The version of the package. A newer version is refused. |
+| `format` | `2` | The version of the package. A newer version is refused. |
 | `kind` | `full-backup` | Identifies a full backup. |
 | `product`, `platform`, `version` | `DIME`, `windows`, `2.0` | Information, and the selection of the settings rules |
 | `created` | Date and time in UTC | Information |
@@ -70,7 +72,7 @@ LIME uses `.limedb` today for one table: a ZIP file with exactly one SQLite file
 | Full backup | `manifest.json` with `kind` = `full-backup` | The new format |
 
 - The table import of released LIME versions refuses a ZIP file with more than one file. So it cannot import a full backup by mistake.
-- The full restore of released Android versions accepts each ZIP file that has a name ending in `lime.db`. It then overwrites its database. The DIME database does not have the tables of LIME. So a DIME package uses the name `dime.db`. A released LIME version then refuses it.
+- The full restore of released Android versions accepts each ZIP file that has a name ending in `lime.db`. It then overwrites its database. The DIME database does not have the tables of LIME. So a DIME package uses the name `dime.sqlite`. A released LIME version then refuses it.
 - The LIME specification needs an update when LIME supports the new format.
 
 ### 2.3 Content on Windows
@@ -105,7 +107,7 @@ After a restore, DIME does its usual check of the table version. If the Windows 
 
 | Data | Windows to Windows | To or from LIME |
 |---|---|---|
-| Database | Stage 1 | After the two products have the common schema. Until then, the target refuses the package before it changes data. |
+| Database | The restore replaces the database | A merge of the learning, the phrases of the user, and the tables |
 | Tables of the user | Stage 1 | Import into the input method that the role names |
 | Settings with the same meaning | Stage 1 | Best effort, through `lime_prefs.json` |
 | Other settings | Stage 1, from the `.ini` files | Ignored and reported |
@@ -215,7 +217,7 @@ Other results:
 
 ## 7. Work
 
-The work on stage 1 starts after the full Dayi table is merged into DIME 2.0 (**decided**).
+Stage 1 and the common schema of stage 3 are built.
 
 | Stage | Work |
 |---|---|

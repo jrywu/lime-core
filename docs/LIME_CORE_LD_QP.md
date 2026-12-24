@@ -159,7 +159,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 37 | Session of LIME: the first Space at the end never picks. A second Space commits the highlighted result. | Decided for LIME (2026-12-23). Open for DIME: open question 14. |
 | 38 | If the first five characters come from another division of the keys, five characters of each other complete front syllable that ends with a typed tone follow directly. For example, `5j 56` keeps 豬 near the start. | Decided (2026-12-24) |
 | 39 | Phonetic: the list has at most five known phrases whose last syllable is unfinished, for example 體育會 for `wu3m4cj`. Without a typed tone, they follow the characters of rules 31 and 38. If a known phrase takes exactly all keys, they follow the other phrases. With a typed tone, the first group of rule 31 can have some of them, and the group still has at most three phrases. (1) If there is a complete phrase, it stays first. They follow it and the known phrases with the same number of keys. (2) If only characters are complete, a phrase from the table or from the learning of the user comes before the characters. A phrase that only the model has follows the first character. If the last key is a typed tone, the last syllable is complete, and none of these phrases are in the list. A Space without an effect keeps them. | Decided for LIME (2026-12-24). DIME does not ask for them yet. |
-| 40 | With a typed tone, the first character of the table stays first in its syllable. The characters that start the first group of phrases follow it, in the order of the phrases. For example, `56j4` gives 直, 植, 職. After a use of 職務, it gives 直, 職, 植. Phrases from parts do not count, and also phrases whose first character takes another number of keys. The other characters keep the order of the table. Without a typed tone, or if the full input is one code, nothing changes. | LIME agrees (2026-12-24). [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) has the measurement. The decision of the owner is open. |
+| 40 | With a typed tone, the first character of the table stays first in its syllable. The characters that start the first group of phrases follow it, in the order of the phrases. For example, `56j4` gives 直, 植, 職. After a use of 職務, it gives 直, 職, 植. Phrases from parts do not count, and also phrases whose first character takes another number of keys. The other characters keep the order of the table. Without a typed tone, or if the full input is one code, nothing changes. | Decided by the owner (2026-12-24): the order stays as built. For example, `56j4` gives 植物, 職務, 直, 植, 職. `5j` has no tone, so it keeps the order of the table: 主, 著, 着, 竹, 住, and then phrases. [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) has the measurement. |
 | 41 | Phonetic, several tones in a row after one syllable: only the last one counts, if the table has a character of the syllable with this tone. `cl63` gives the list of `cl3`, and `cl36` gives the one of `cl6`. A Space directly after the syllable is its first tone and one of these tones, so `cl 3` gives the list of `cl3`. A Space after a tone is no tone. If no character has the last tone, all keys stay as typed, and rule 35 decides: `su37` gives the list of `su3`, and `cl637` gives the one of `cl6`. Each syllable is decided alone. A pick takes all typed keys, and Backspace removes one typed key. The search drops the keys without an effect before it starts, so the list is equal for keys that come one by one and at once. | Decided by the owner (2026-12-24) |
 
 ## 4. How each input method saves keys
@@ -502,7 +502,15 @@ This base applies only if the phrase has no base score. With the base −7.5, �
 
 With the pair score (section 9.3), 你好 is in position 7 of 150 before the first use.
 
-## 7. Modules, state, and C interface (proposal)
+## 7. Modules, state, and C interface (first proposal)
+
+**The code is different from this proposal of 2026-12-22.** The section stays as a record. The present state is:
+
+- [lime_ld.h](../include/lime_ld.h) and [lime_learn.h](../include/lime_learn.h) have the C interface. The text is UTF-8. The host gives the rows of its table with a callback, and lime-core opens the model and the learning file by their paths.
+- The modules are `src/keys.rs`, `src/codes.rs`, `src/continuous.rs`, `src/ld.rs`, `src/typing.rs`, `src/quick.rs`, and `src/learn.rs`. `src/ld_ffi.rs` and `src/learn_ffi.rs` have the C functions. There is no `continuous_ffi.rs`.
+- `src/table.rs` is only for the tests and the measurements on Windows.
+- `scripts/build_quick_index.py` makes the index of 快拼 in the model file. The library has no function `lime_quick_build`.
+- Section 15 describes the session, the learning, and 快拼.
 
 | Module | Content | Reuse |
 |---|---|---|
@@ -1203,9 +1211,15 @@ Learned in **another** input method (Dayi for phonetic, and phonetic for Dayi an
 - **Three selections of each phrase:** the old model has 1,725 (phonetic) and 1,779 (二碼模式), and −6.5 has 1,727 and 1,780. Compared with no limit, −6.5 then costs 2 of 11,268 characters of UD in phonetic and 3 in 二碼模式. The result stays better than the old model.
 - 連打 uses the same function `score`. The effect of a limit on it is not measured.
 
-## 14. Proposal: one step for new supplied rows
+## 14. One step for new supplied rows (first proposal)
 
-**This section is a proposal. No code exists.** It extends section 7.4 of `LIME_CORE_DBSERVER.md` (branch `jrywu/ld-qp-spec`) and the function `upgrade` on the branch `jrywu/common-db`.
+**[src/renew.rs](../src/renew.rs) does this work, but in another way than this proposal.** The section stays as a record. The present state is:
+
+- `lime_model_upgrade` of [model.h](../include/model.h) does the step for DIME, and `lime_model_renew` of [lime_files.h](../include/lime_files.h) does it for LIME.
+- The step compares `ngram_data`, as in section 14.2. It never changes `userscore` and `customorder`.
+- It has many short transactions, and not one write transaction as in section 14.4. After a stop, the database is usable with old and new scores, and the next call continues.
+- `related` has a list of the supplied pairs in `lime_related_base`. It replaces the number `related_rows` of section 14.5.
+- `lime_model_renew` does not change the index of 快拼. Do not use it for a model with this index.
 
 ### 14.1 Problem
 
@@ -1581,4 +1595,4 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 |---|---|---|
 | 1 | Closed: several tone keys in a row. The last one counts (rule 41). | Owner, 2026-12-24 |
 | 2 | Can the keyboard of iOS read the model in the bundle of the app? One copy of the file is then enough. | LIME, with a test |
-| 3 | Rule 40: which version? | Owner |
+| 3 | Closed: rule 40. The order stays as built. | Owner, 2026-12-24 |

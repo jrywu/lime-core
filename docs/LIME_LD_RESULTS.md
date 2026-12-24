@@ -20,7 +20,7 @@ A case counts as different if one of its inputs is different. Four of the 27 cas
 
 | No. | Difference | Example | Better | Reason |
 |---|---|---|---|---|
-| 1 | The first character of the table stays before the characters that start the first phrases. | `56j4`: 直, 植, 職, in the file 植, 職, 直 | lime-core | LIME agrees. The section about these characters has the measurement. |
+| 1 | The first character of the table stays before the characters that start the first phrases. | `56j4`: 直, 植, 職, in the file 植, 職, 直 | lime-core | The owner decided on 2026-12-24 that this order stays. The section about these characters has the measurement. |
 | 2 | lime-core knows more phrases. | `su3cl3`: 擬好 is third. `a8a87`: 麻麻, 罵罵. `rup wu0`: 金田 | LIME, a little | 你好 and 今天 stay first. The added phrases are rare. |
 | 3 | A character with a typed first tone also takes its Space. | `5 5`: 之 takes two keys, in LIME one | lime-core | The Space is the tone of 之. In LIME, the rest starts with a Space without a meaning. |
 | 6 | The first tone after 今天 or 你好天 changes the places after the first one. | `rup wu0 `: 金天 replaces 金田 | lime-core | 田 has another tone. The first result is equal. |
