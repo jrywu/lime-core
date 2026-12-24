@@ -106,7 +106,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 
 | Step | Work | Changes a result? | Needs | State |
 |---:|---|---|---|---|
-| 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | See section 6.1 |
+| 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | Done, see section 6.1 |
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done in part, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
@@ -136,6 +136,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 - The lock for maintenance is an advisory lock on all systems except Windows. The end of the holder releases it with an explicit call, because a new process can have a copy of the file.
 - Only Windows has the C functions of `model.h`, `selection.h`, and `session.h`. Step 8 changes this.
 - Only Windows has the backup of DIME (`dbserver`, `files`).
+- GitHub runs all tests on Windows, macOS (arm64 and Intel), and Linux, in an Android 7.1 emulator, and in the iOS simulator.
 
 ### 6.2 Step 2: one reader
 
@@ -189,7 +190,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 
 **Rules**
 
-- The module is `reader.rs` on the branch `jrywu/table-reader`. The worker for the tables of DIME writes it. The one engine takes the same file.
+- The module is `reader.rs` on the branch `jrywu/table-reader`. The worker for the tables of DIME writes it. The one engine and LIME take the same file. The branch `jrywu/one-engine-next` has it together with the steps 1 to 4.
 - Each result has the code, the word, the place, and the number of its table. An empty place of 簡碼 is a result.
 - A row without a word has no effect (M5).
 - The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).
