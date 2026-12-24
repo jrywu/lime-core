@@ -112,7 +112,7 @@ A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better t
 LimeResult lime_next_open(LimeUtf8 model, LimeUtf8 learning, LimeNext **next);
 LimeResult lime_next_words(LimeNext *next, LimeUtf8 text, int32_t last, const LimeNextPair *pairs, size_t count,
                            int32_t limit, LimeNextVisit visit, void *context);
-LimeResult lime_next_close(LimeNext *next);
+void lime_next_close(LimeNext *next);
 ```
 
 **DIME.** `lime_model_next` uses the open model. One database has the model and the learning, so there is no other handle. DIME has no own pairs: `lime_model_sync` already wrote `Phrase.cin` into the database.
