@@ -200,6 +200,17 @@ fn an_add_takes_back_a_removal_with_other_keys() {
     assert_eq!(rows(&db, "SELECT * FROM phrase_time").len(), 0);
 }
 
+/// A merge by version 0.5.0 can leave an addition and a removal of the same text with different keys. The phrase is removed.
+#[test]
+fn the_list_has_no_removed_phrase() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    db.execute(c"INSERT INTO ngram VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@wu0 fu4','天氣',NULL,0,-1),('@a b','明日',NULL,0,-1)", &[]).unwrap();
+    assert_eq!(weather().state(&mut db), Ok(State::Blocked));
+    let listed: Vec<_> = list(&mut db).unwrap().into_iter().map(|phrase| phrase.units).collect();
+    assert_eq!(listed, [[("a".to_string(), "明".to_string()), ("b".to_string(), "日".to_string())]]);
+}
+
 /// The host makes an undo only after the state None. Thus the undo does not delete a mark of a later version.
 #[test]
 fn a_mark_of_a_later_version_has_its_own_state() {

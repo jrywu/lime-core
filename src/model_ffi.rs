@@ -590,3 +590,6 @@ unsafe extern "C" fn lime_model_number(ptr: *mut Model, sql: *const std::ffi::c_
     });
     result
 }
+
+#[cfg(test)]
+mod tests;

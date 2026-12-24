@@ -1,6 +1,7 @@
 ﻿//! The learning file, and the exchange between the keyboard and the app. A stop is an error at each step: before a commit it
 //! rolls back, and after a commit it leaves the later work undone, as a stopped process does.
 use super::*;
+use crate::common::PRETENDED_TIME as TIME;
 use crate::fixture::{Fixture, rows as read};
 use std::cell::{Cell, RefCell};
 use std::process::Command;
@@ -12,20 +13,12 @@ thread_local! {
     static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static RUN: RefCell<Option<String>> = const { RefCell::new(None) };
     static LIMITS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
-    static TIME: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
 mod random;
 
 pub fn small_limits() -> Option<(usize, i32, i32)> {
     LIMITS.get()
-}
-
-/// Each call is one second later.
-pub fn pretended_time() -> Option<i32> {
-    let time = TIME.get()?;
-    TIME.set(Some(time + 1));
-    Some(time)
 }
 
 const STOP: i32 = 9999;
@@ -1056,18 +1049,151 @@ fn the_keyboard_keeps_no_text_after_a_reset() {
     }
 }
 
-/// Only the file of the app goes into a backup, so only this file has the times.
+/// A backup of DIME or of another phone with one decision about 天氣
+fn backup_with(folder: &Fixture, mark: i32, time: i32) -> String {
+    let path = file(folder, &format!("backup{mark}{time}.db"));
+    sql(&path, &format!("INSERT INTO ngram(context,word,customorder) VALUES('@#d/a #d/b','天氣',{mark})"));
+    sql(&path, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)");
+    sql(&path, &format!("INSERT INTO phrase_time VALUES('天氣',{time})"));
+    path
+}
+
+fn merge_backup(path: &str, backup: &str) {
+    let mut db = open_file(path);
+    attach(&db, "pack", backup).unwrap();
+    db.write(|db| crate::merge::merge_model(db, "pack").map(drop)).unwrap();
+}
+
+fn time_of(path: &str, word: &str) -> i32 {
+    let known = exists(&open_file(path), "main", phrases::TIMES).unwrap();
+    if known { number(path, &format!("SELECT coalesce((SELECT time FROM phrase_time WHERE word='{word}'),0)")) } else { 0 }
+}
+
+/// The app loses its file. The keyboard gives the new file its decisions with their times.
 #[test]
-fn the_app_keeps_the_time_of_a_decision() {
+fn a_new_file_of_the_app_gets_the_times_from_the_keyboard() {
+    for change_in_app in [true, false] {
+        // The backup comes before or after the first transfer to the new file, or the keyboard takes a copy first.
+        for order in 0..3 {
+            let folder = Fixture::new();
+            let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+            let older = backup_with(&folder, -1, 500);
+            TIME.set(Some(1000));
+            if change_in_app { change(&app, "天氣", true, Side::App) } else { change(&keyboard, "天氣", true, Side::Keyboard) }
+            send(&keyboard, &app);
+            bring(&folder, &app, &keyboard);
+            let time = time_of(&app, "天氣");
+            assert_eq!((time, time_of(&keyboard, "天氣")), (1000, 1000));
+            std::fs::remove_file(&app).unwrap();
+            file(&folder, "app.db");
+            if order > 0 {
+                merge_backup(&app, &older);
+            }
+            if order == 2 {
+                sql(&app, "CREATE TABLE lime_core(key TEXT PRIMARY KEY, value TEXT)");
+                sql(&app, "INSERT INTO lime_core VALUES('learning_name','new')");
+                bring(&folder, &app, &keyboard);
+            }
+            send(&keyboard, &app);
+            merge_backup(&app, &older);
+            bring(&folder, &app, &keyboard);
+            TIME.set(None);
+            assert_eq!((blocks(&app, "天氣"), blocks(&keyboard, "天氣")), (true, true), "{change_in_app} {order}");
+            assert_eq!((time_of(&app, "天氣"), time_of(&keyboard, "天氣")), (time, time));
+        }
+    }
+}
+
+/// The app takes a change of the keyboard late. The change has the time of the user, so a later decision in DIME wins.
+#[test]
+fn a_change_of_the_keyboard_keeps_its_own_time() {
+    for merge_first in [true, false] {
+        for (time, wanted) in [(500, true), (1500, false)] {
+            let folder = Fixture::new();
+            let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+            let backup = backup_with(&folder, -1, time);
+            send(&keyboard, &app);
+            TIME.set(Some(1000));
+            change(&keyboard, "天氣", true, Side::Keyboard);
+            TIME.set(Some(2000));
+            if merge_first {
+                merge_backup(&app, &backup);
+            }
+            send(&keyboard, &app);
+            merge_backup(&app, &backup);
+            bring(&folder, &app, &keyboard);
+            TIME.set(None);
+            assert_eq!((blocks(&app, "天氣"), blocks(&keyboard, "天氣")), (wanted, wanted), "{merge_first} {time}");
+            assert_eq!([&app, &keyboard].map(|path| time_of(path, "天氣")), [time.max(1000); 2]);
+        }
+    }
+}
+
+/// A keyboard of version 0.6.0 has marks and waiting entries without a time.
+#[test]
+fn a_waiting_change_without_a_time_gets_no_time() {
     let folder = Fixture::new();
     let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
-    let there = |path: &str| exists(&open_file(path), "main", phrases::TIMES).unwrap();
-    let times = || read(&open_file(&app), "SELECT word,time>0 FROM phrase_time ORDER BY word");
+    send(&keyboard, &app);
+    change(&keyboard, "天氣", true, Side::Keyboard);
+    sql(&keyboard, "DROP TABLE IF EXISTS phrase_time");
+    send(&keyboard, &app);
+    assert!(blocks(&app, "天氣"));
+    assert_eq!(time_of(&app, "天氣"), 0);
+    // The app has a time that the keyboard of version 0.6.0 does not have. The next copy brings it.
+    change(&app, "明天", true, Side::App);
+    bring(&folder, &app, &keyboard);
+    sql(&keyboard, "DROP TABLE IF EXISTS phrase_time");
+    learn(&app, &["你好"]);
+    bring(&folder, &app, &keyboard);
+    assert!(time_of(&app, "明天") > 0);
+    assert_eq!(time_of(&keyboard, "明天"), time_of(&app, "明天"));
+}
+
+/// The time of a backup is in the future, because the clock of its computer was wrong. A later decision of the user wins
+/// against the same backup, now and after this time.
+#[test]
+fn a_time_in_the_future_wins_one_time_only() {
+    for side in [Side::One, Side::App, Side::Keyboard] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        let backup = backup_with(&folder, -1, 5000);
+        TIME.set(Some(1000));
+        change(&app, "天氣", true, side_of_app(side));
+        merge_backup(&app, &backup);
+        assert!(!blocks(&app, "天氣"));
+        bring(&folder, &app, &keyboard);
+        if side == Side::Keyboard {
+            change(&keyboard, "天氣", true, side);
+            send(&keyboard, &app);
+        } else {
+            change(&app, "天氣", true, side);
+        }
+        for now in [2000, 6000] {
+            TIME.set(Some(now));
+            merge_backup(&app, &backup);
+            assert!(blocks(&app, "天氣"), "{side:?} {now}");
+        }
+        TIME.set(None);
+    }
+}
+
+fn side_of_app(side: Side) -> Side {
+    if side == Side::One { Side::One } else { Side::App }
+}
+
+/// Only the file of the app goes into a backup, but the file of the keyboard has the times too. They must survive a new file
+/// of the app.
+#[test]
+fn both_files_keep_the_time_of_a_decision() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let times = |path: &str| read(&open_file(path), "SELECT word,time>0 FROM phrase_time ORDER BY word");
     change(&keyboard, "天氣", true, Side::Keyboard);
     send(&keyboard, &app);
     change(&app, "明天", false, Side::App);
     bring(&folder, &app, &keyboard);
-    assert_eq!((times(), there(&keyboard)), (vec!["天氣|1".to_string(), "明天|1".to_string()], false));
+    assert_eq!([times(&app), times(&keyboard)], [["天氣|1", "明天|1"], ["天氣|1", "明天|1"]]);
     assert!(blocks(&keyboard, "天氣") && blocks(&app, "天氣"));
     // A restored copy keeps the times, and a reset removes them.
     let copy = folder.path("backup.db");
@@ -1075,7 +1201,8 @@ fn the_app_keeps_the_time_of_a_decision() {
     restored(&copy, &app).unwrap();
     assert_eq!(number(&copy, "SELECT count(*) FROM phrase_time"), 2);
     reset(&app).unwrap();
-    assert_eq!(times().len(), 0);
+    bring(&folder, &app, &keyboard);
+    assert_eq!((times(&app).len(), times(&keyboard).len()), (0, 0));
 }
 
 /// 10,000 rows of the app. The parts are small, so each write is short.
