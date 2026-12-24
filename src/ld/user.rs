@@ -27,7 +27,9 @@ impl Host for Table {
 /// counts, as LIME does), `changed` (only a pick that is not the first result), `lose` (a wrong first result loses one count),
 /// `half` (a wrong first result keeps half of its count, and one stays one), `cap=N` (more uses have no more effect), and `slip=N` (each Nth pick that is not the first result takes the next one).
 /// `old=N`: the first half of the text is the old learning, where each pick counted N times. Only the second half is measured.
-/// The script `scripts/simulate_user_corrections.py` of DIME makes the files.
+/// `accident`: for each list, the user takes the second result one time by accident, and then the first one again. `first` counts
+/// the lists where one correction is enough, `typed` the lists where the accident changed the first result.
+/// The script `scripts/simulate_ld_users.py` of DIME makes the files.
 #[test]
 #[ignore = "needs a model and the files of the simulation"]
 fn a_user_types_phrases() {
@@ -80,6 +82,23 @@ fn a_user_types_phrases() {
         let keys: String = codes.split(' ').map(toneless).collect();
         let list = session.search(&mut host, 1, longest, Stop::default(), &keys).unwrap();
         let list: Vec<Word> = list.into_iter().filter(|one| one.keys == keys.len()).map(|one| one.text).collect();
+        if has("accident") {
+            if list.len() < 2 || !known.insert(keys.encode_utf16().collect()) || list[..2].iter().any(|text| text.len() < 2) {
+                continue;
+            }
+            let mut again = || {
+                let list = session.search(&mut host, 1, longest, Stop::default(), &keys).unwrap();
+                list.into_iter().find(|one| one.keys == keys.len()).map(|one| one.text)
+            };
+            add(&list[1], 1);
+            if again().as_ref() != Some(&list[0]) {
+                typed += 1;
+                add(&list[0], 1);
+                first += usize::from(again().as_ref() == Some(&list[0]));
+            }
+            run(&learning, "DELETE FROM ngram").unwrap();
+            continue;
+        }
         let place = list.iter().position(|text| *text == word);
         typed += 1;
         first += usize::from(place == Some(0));

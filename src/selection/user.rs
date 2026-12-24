@@ -191,6 +191,8 @@ impl Repeats {
 /// corrected line has one wrong selection). `confirm`: each phrase that the user sends without a correction counts too.
 /// `lose`: a phrase that was wrong because the user corrected a part of it loses one count. `cap=N`: more uses than N have no
 /// more effect. `pairs`: two words of the sent text that the model does not have as a pair count at each sending.
+/// `accident`: in each line, the user replaces one correct unit by accident, sends the line, types it again, corrects it, and
+/// sends it. `errors` counts the lines that the accident changed, and `retyped` the lines that are not as before after that.
 /// `weak`: a used pair without keys gets only a bonus on its usual score. The script
 /// `scripts/simulate_user_corrections.py` of DIME makes the files.
 #[test]
@@ -212,6 +214,10 @@ fn a_user_corrects_the_text() {
     let mut model = Model::open(file, "", false, false).unwrap();
     model.db.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
     model.db.execute(c"PRAGMA journal_mode=MEMORY", &[]).unwrap();
+    if has("accident") {
+        // The test removes the uses after each line.
+        model.db.execute(c"CREATE INDEX IF NOT EXISTS used ON ngram(userscore) WHERE userscore>0", &[]).unwrap();
+    }
     // The second file never learns.
     let mut plain = Model::open(&format!("{file}.plain"), "", true, false).unwrap();
     let mark = wide(COMMA);
@@ -229,6 +235,44 @@ fn a_user_corrects_the_text() {
             truth: truth.chars().map(|c| wide(&c.to_string())).collect(),
         };
         let blank = vec![Cell::default(); case.units.len()];
+        if has("accident") {
+            // The text of the program is the wish of the user. So only the accident is wrong.
+            let mut case = case;
+            let mut start = blank.clone();
+            case.convert(&mut model, &mut start);
+            case.truth = case.text(&start).into_iter().cloned().collect();
+            let send = |model: &mut Model, cells: &mut [Cell]| {
+                let graph = case.convert(model, cells);
+                let units = case.units(cells, &mark);
+                let mut pairs = context_choices(&units, case.phonetic, Some(&graph));
+                if case.two_key {
+                    pairs.extend(accepted_choices(&units));
+                }
+                write(model, &corrections(&units, case.phonetic), &pairs);
+            };
+            let place = characters % case.units.len();
+            characters += case.units.len();
+            let mut cells = start.clone();
+            let menu = case.menu(&mut model, &cells, place);
+            let changes = |item: &&MenuItem| item.indices.iter().enumerate().any(|(i, &n)| start[item.start + i].selected != n);
+            let Some(item) = menu.iter().find(changes) else { continue };
+            choose(&mut cells, item, case.two_key);
+            send(&mut model, &mut cells);
+            let mut cells = blank.clone();
+            case.convert(&mut model, &mut cells);
+            if !case.wrong(&cells).is_empty() {
+                errors += 1;
+                let mut cells = correct(&case, &mut model, &cells, true, false, true, false).cells;
+                send(&mut model, &mut cells);
+                let mut cells = blank.clone();
+                case.convert(&mut model, &mut cells);
+                retyped += usize::from(!case.wrong(&cells).is_empty());
+            }
+            model.db.execute(c"DELETE FROM ngram WHERE basescore IS NULL AND userscore>0", &[]).unwrap();
+            model.db.execute(c"UPDATE ngram SET userscore=0 WHERE userscore>0", &[]).unwrap();
+            model.cache = Default::default();
+            continue;
+        }
         let (mut before, mut cells) = (blank.clone(), blank);
         case.convert(&mut plain, &mut before);
         let mut graph = case.convert(&mut model, &mut cells);
