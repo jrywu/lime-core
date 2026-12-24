@@ -884,6 +884,32 @@ fn dime_takes_a_changed_table_and_lime_reports_it() {
     assert_eq!(all(&one, "custom").len(), 3);
 }
 
+/// DIME did not fill 行列 and 注音 before, so its older package has the tables of a LIME user under the first names.
+#[test]
+fn lime_takes_its_tables_from_an_older_package() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    let add = |table: &str| {
+        sql(&computer, &format!("INSERT INTO {table}(code,word,score) VALUES('a','甲',5),('b','乙',0)"));
+        source_of(&computer, table, "own.cin");
+    };
+    add("phonetic");
+    add("array");
+    sql(&computer, "CREATE TABLE phonetic_user AS SELECT * FROM phonetic");
+    into_lime(&phone, &folder.database("model.db"), &computer);
+    for table in ["phonetic", "array", "phonetic_user"] {
+        assert_eq!(all(&phone, &format!("SELECT code,word,score FROM {table} ORDER BY _id")), ["a|甲|5", "b|乙|0"], "{table}");
+    }
+    assert_eq!(all(&phone, "SELECT desc FROM im WHERE code='array' AND title='source'"), ["own.cin"]);
+
+    // The tables that DIME itself supplies stay in DIME.
+    let (phone, computer) = (lime(&folder, "second.db"), dime(&folder, "newer.db"));
+    sql(&computer, "INSERT INTO phonetic(code,word,score) VALUES('a','甲',5)");
+    sql(&computer, "INSERT INTO im(code,title,desc) VALUES('phonetic','version','lime-core-phonetic-1')");
+    into_lime(&phone, &folder.database("second_model.db"), &computer);
+    assert_eq!(all(&phone, "SELECT count(*) FROM phonetic"), ["0"]);
+}
+
 #[test]
 fn the_learning_of_a_cleared_table_goes_to_a_new_phone() {
     let folder = Fixture::new();
