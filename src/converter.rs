@@ -447,16 +447,15 @@ pub fn forget_places(db: &mut Connection, table: &str) -> Result<()> {
     for source in [table, &format!("{table}_user")] {
         rows.read_table(db, source, table)?;
     }
+    // An empty table needs no base. Scores that come later are from an import.
     if rows.places.is_empty() {
-        return Ok(());
+        return drop_base(db, table);
     }
-    let key = places_key(table);
-    let mut base = State::read_key(db, &key)?.unwrap_or_default();
-    for (place, score) in &rows.places {
-        let value = base.0.entry(hash(place)).or_default();
-        *value = (*value).max(*score);
-    }
-    base.write_key(db, &key)
+    State(rows.places.iter().map(|(place, score)| (hash(place), *score)).collect()).write_key(db, &places_key(table))
+}
+
+fn drop_base(db: &Connection, table: &str) -> Result<()> {
+    db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&places_key(table).encode_utf16().collect::<Vec<_>>()])
 }
 
 /// The user merges the package in `schema` on purpose. If it has scores for a table, they count, also after a deletion. The caller
@@ -471,7 +470,7 @@ pub fn allow_places(db: &mut Connection, schema: &str) -> Result<()> {
             if common::columns(db, schema, source, &["score"])?.len() == 1
                 && common::count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.[{source}] WHERE typeof(score)='integer' AND score>0)"))? != 0
             {
-                db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&places_key(table).encode_utf16().collect::<Vec<_>>()])?;
+                drop_base(db, table)?;
             }
         }
     }

@@ -438,6 +438,15 @@ fn the_places_of_one_table_stay_away() {
     add(&db, "array", &[("a", "日", 4), ("a", "月", 2)]);
     update(&mut db).unwrap();
     assert_eq!(rows(&db, places), ["@#array/a|日|1", "@#array/a|月|2", other[0], other[1]]);
+    // A deletion with empty tables keeps no old score, so an import with scores counts completely.
+    run(&db, "DELETE FROM array").unwrap();
+    run(&db, "DELETE FROM array_user").unwrap();
+    drop(db);
+    crate::learn::forget_table(&path, "array").unwrap();
+    let mut db = open(&path);
+    add(&db, "array", &[("a", "日", 2)]);
+    update(&mut db).unwrap();
+    assert_eq!(rows(&db, places), ["@#array/a|日|2", other[0], other[1]]);
 }
 
 /// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.

@@ -127,7 +127,8 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  * keeps the learned words, do not call it: the rows stay, also while the table is away.
  * - `table` is the full name of the table, for example "array". The rows of "array10" stay. Another text gives LIME_ARGUMENT.
  * - The phrases, the pairs, the corrections of 智慧選字, and the rows of all other tables stay. The function does not change the
- *   table itself. If it still has old scores, lime_learning_update counts only a larger score from now on.
+ *   table itself. If it or its copy `array_user` still has old scores, lime_learning_update counts only a larger score from now
+ *   on. So empty both first if the user can import the table with its scores later.
  * - Later uses count from zero. Write or free the older batches first, because a batch does not know the deletion.
  * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take, and its
  *   uses from before that call have no effect, also if they are later than the deletion, because a waiting use has no time. No copy
@@ -140,6 +141,7 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  * deletion must be one transaction, LIME runs these statements in it. Here the table is `array`. `0` is the character after `/`.
  *   CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
  *   DELETE FROM ngram WHERE context>='@#array/' AND context<'@#array0';
+ *   DELETE FROM lime_core WHERE key='lime_forgotten_scores/array';
  *   INSERT OR REPLACE INTO lime_core(key,value) VALUES('lime_forgotten/array',
  *     max(coalesce((SELECT CAST(value AS INTEGER)+1 FROM lime_core WHERE key='lime_forgotten/array'),1),
  *     CAST(strftime('%s','now') AS INTEGER)-1577836800));
