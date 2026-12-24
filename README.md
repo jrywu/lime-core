@@ -6,7 +6,7 @@ DIME for Windows is the first client. It pins tag `v0.1.0` in the Git submodule 
 
 LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
 
-This repository contains no dictionary and no language model. The library contains the 繁簡 table, which is made from the data of OpenCC.
+This repository contains no dictionary and no language model. The library contains the 繁簡 table, which is made from the data of OpenCC. The emoji data is a separate file in the repository, made from the data of Unicode and emojibase.
 
 ## Contents
 
@@ -35,6 +35,9 @@ This repository contains no dictionary and no language model. The library contai
 | [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, and its C interface |
 | [scripts/build_han_table.py](scripts/build_han_table.py), [src/han/corrections.txt](src/han/corrections.txt), [tests/test_han_table.py](tests/test_han_table.py) | The script that makes the 繁簡 table from OpenCC, the accepted corrections, and the check with another converter |
 | [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py), [scripts/lime_values.py](scripts/lime_values.py), [tests/test_hanconvert_text.py](tests/test_hanconvert_text.py) | The script that makes the 繁簡 file with scores for LIME 6, the rules of the scores, and the tests |
+| [src/han/scores.rs](src/han/scores.rs) | The same scores for an import in LIME 7, from the model file (feature `backup`) |
+| [src/emoji.rs](src/emoji.rs), [src/emoji/data.rs](src/emoji/data.rs), [include/lime_emoji.h](include/lime_emoji.h) | The search for emoji, the check of the emoji data, and the C interface |
+| [src/emoji/emoji.bin](src/emoji/emoji.bin), [scripts/build_emoji_data.py](scripts/build_emoji_data.py), [tests/test_emoji_data.py](tests/test_emoji_data.py), [txt/emoji_rows.txt](txt/emoji_rows.txt) | The emoji data for the hosts, the script that makes it, its test, and the same rows as text for the tests |
 | [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion changes in LIME for Android |
 | [src/ffi.rs](src/ffi.rs) | The types of the C interface for LIME |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
@@ -46,13 +49,13 @@ This repository contains no dictionary and no language model. The library contai
 | [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
 | [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore, with the result of the restore safety test. |
 | [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | The plan for continuous input (LD) and Quick Phrase (QP). It is a discussion. |
-| [docs/LIME_CORE_EMOJI_FILTERS.md](docs/LIME_CORE_EMOJI_FILTERS.md) | The design of the emoji and of the fixed filter steps for LIME and DIME. It has no code yet, except for the 繁簡 conversion. |
+| [docs/LIME_CORE_EMOJI_FILTERS.md](docs/LIME_CORE_EMOJI_FILTERS.md) | The design of the emoji and of the fixed filter steps for LIME and DIME. The 繁簡 conversion, the emoji, and the scores for an import are finished. The key filter has no code yet. |
 | [docs/LIME_LD_RESULTS.md](docs/LIME_LD_RESULTS.md) | The results of the search for LIME: differences, time, memory, and SQLite versions |
 | [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The five headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The six headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
@@ -61,11 +64,12 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
 | [dbserver.h](include/dbserver.h) | C++ | `lime_backup_create`, `lime_restore_open`, `lime_restore_apply`, `lime_restore_close` | Backup and restore. Only a build with the feature `backup` exports these functions. |
-| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_learning_settle`, `lime_learning_update`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_package_write` | Conversion, merge, and backup for LIME. The text is UTF-8. Needs the feature `backup`. |
+| [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_learning_settle`, `lime_learning_update`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_package_write`, `lime_scores_open`, `lime_scores_get`, `lime_scores_close` | Conversion, merge, and backup for LIME, and the scores for an import. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds, for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_text.h](include/lime_text.h) | C | `lime_han_convert`, `lime_han_convert_utf16` | The 繁簡 conversion of a text for the application, for LIME and DIME. Each build has it. |
+| [lime_emoji.h](include/lime_emoji.h) | C | `lime_emoji_open`, `lime_emoji_filter`, `lime_emoji_set_used`, `lime_emoji_search`, `lime_emoji_recent`, `lime_emoji_group`, `lime_emoji_close` | The search for emoji and the lists for a panel, for LIME and DIME. Each build has it. |
 
 The four C++ headers declare their types in the `LimeStore` namespace. They use `wchar_t` for UTF-16 text, which is correct only on Windows.
 
@@ -92,6 +96,30 @@ cargo test --release measure_the_conversion -- --ignored --nocapture
 ```
 
 **LIME 6** does not use the library. [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py) makes one text file with the pairs of both directions and a score for each character. LIME 6 builds its database `hanconvertv2.db` from this file. The scores come from the language model of DIME, which is an input of the script. The model and the result are not in the repository. The header of the script has the format and the rules. `lime_values.py` is the same file as on the branch `jrywu/cangjie-tables`, which makes the 倉頡 and 注音 files of LIME.
+
+**LIME 7** gets the same scores from the library. `lime_scores_open` reads the model file of the host one time and calculates them. The library has no scores. With the model of DIME, all 8,720 scores were equal to the file for LIME 6. The open needed 44 milliseconds on x64 and 66 milliseconds on x86. No phone was measured.
+
+### Emoji
+
+The host gives the bytes of [src/emoji/emoji.bin](src/emoji/emoji.bin) to `lime_emoji_open`. The library does not contain this file, and it opens no file. The data has all 1,914 emoji of Unicode Emoji 17.0 without skin tones, with an English and a Chinese name and the search words of both languages. The file has 281,297 bytes.
+
+The host says which emoji the device can show (`lime_emoji_filter`), and it gives the recent emoji from its database (`lime_emoji_set_used`). The library then gives the emoji of a search, of a group, or of the recent page. [lime_emoji.h](include/lime_emoji.h) has the rules for the host.
+
+[scripts/build_emoji_data.py](scripts/build_emoji_data.py) makes the file from one file of Unicode and two files of emojibase-data 17.0.0. It checks the SHA-256 of each file. The same input always gives the same bytes. The SHA-256 of `emoji.bin` is `ca1dcf900525a1b5e6ed4b6df2e23976773c8c935802d914978a281db8ba41bd`. After a change in the script, run these commands:
+
+```powershell
+python -I scripts\build_emoji_data.py
+python tests\test_emoji_data.py
+cargo test --features backup emoji::
+```
+
+The script and the Python test read the three files from the network. To work without a network, give the script a folder with these files, and set `LIME_EMOJI` to this folder for the test. The Rust tests compare the search with the search of SQLite in the same data, because LIME used it before (FTS4 on Android, FTS5 on the iPhone).
+
+On one PC, the open needed 0.4 milliseconds, a search 2.3 microseconds on average, and the slowest search less than 0.1 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
+
+```powershell
+cargo test --release measure_the_emoji -- --ignored --nocapture
+```
 
 ### Dayi table
 
@@ -279,7 +307,7 @@ The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface and the functions of `lime_text.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
+The store, the selection engine, and the session compile only for Windows targets. For another target, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below prevent a complete build for these targets.
 
 - [src/lib.rs](src/lib.rs) includes these modules only when the target is Windows.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
@@ -307,7 +335,7 @@ These documents record the completed work and the plan for the remaining work.
 
 ## Third-party notices
 
-[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notice of OpenCC, whose data is in the 繁簡 table of each build, and the notices of the crates in a build with the feature `backup`.
+[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notice of OpenCC, whose data is in the 繁簡 table of each build, the notice of Unicode and emojibase for the emoji data, and the notices of the crates in a build with the feature `backup`.
 
 A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
 

@@ -2,5 +2,6 @@
 * text=auto
 *.sqlite binary
 *.bin binary
-# The bytes of this file are the same on each system. A test compares them.
+# The bytes of these files are the same on each system. A test compares them.
 src/han/table.rs text eol=lf linguist-generated
+txt/emoji_rows.txt text eol=lf linguist-generated

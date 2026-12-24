@@ -2,8 +2,13 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
 #include "../include/lime_core.h"
 // A bridging header of LIME can include all of them.
+#include "../include/lime_emoji.h"
 #include "../include/lime_phrases.h"
 #include "../include/lime_text.h"
 
@@ -19,8 +24,24 @@ T resolve(HMODULE library, const char* name)
     return function;
 }
 
+// The emoji of a list, one after another
+void collect(void* context, const LimeEmojiRow* rows, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        static_cast<std::string*>(context)->append(rows[i].emoji.data, rows[i].emoji.size);
+}
+
+// The device of this test has no flags.
+int32_t can_show(void*, const LimeEmojiRow* row)
+{
+    return row->group != 8;
+}
+
 int main()
 {
+    std::ifstream file("src/emoji/emoji.bin", std::ios::binary);
+    std::vector<char> emoji{std::istreambuf_iterator<char>(file), {}};
+    CHECK(!emoji.empty());
     for (int cycle = 0; cycle < 32; ++cycle) {
         HMODULE library = LoadLibraryW(L"lime_core.dll");
         CHECK(library);
@@ -80,6 +101,37 @@ int main()
         CHECK(result.code == LIME_OK && length == 4 && std::equal(units, units + 4, wide_simplified));
         result = convert16(LIME_HAN_TO_SIMPLIFIED, wide, 3, units, 4, &length);
         CHECK(result.code == LIME_ARGUMENT && length == 0);
+
+        auto open = resolve<decltype(&lime_emoji_open)>(library, "lime_emoji_open");
+        auto filter = resolve<decltype(&lime_emoji_filter)>(library, "lime_emoji_filter");
+        auto set_used = resolve<decltype(&lime_emoji_set_used)>(library, "lime_emoji_set_used");
+        auto search = resolve<decltype(&lime_emoji_search)>(library, "lime_emoji_search");
+        auto recent = resolve<decltype(&lime_emoji_recent)>(library, "lime_emoji_recent");
+        auto group = resolve<decltype(&lime_emoji_group)>(library, "lime_emoji_group");
+        auto close = resolve<decltype(&lime_emoji_close)>(library, "lime_emoji_close");
+        CHECK(open && filter && set_used && search && recent && group && close);
+        const auto data = reinterpret_cast<const uint8_t*>(emoji.data());
+        LimeEmoji* session = nullptr;
+        CHECK(open(data, emoji.size() - 1, &session).code == LIME_DAMAGED && !session);
+        CHECK(open(data, emoji.size(), &session).code == LIME_OK && session);
+        // 飛機 finds the airplane, which has U+FE0F.
+        const LimeUtf8 airplane{"\xe9\xa3\x9b\xe6\xa9\x9f", 6};
+        const std::string plane = "\xe2\x9c\x88\xef\xb8\x8f", flag = "\xf0\x9f\x8f\x81";
+        std::string found;
+        CHECK(search(session, LIME_EMOJI_PANEL, airplane, 8, collect, &found).code == LIME_OK);
+        CHECK(found.find(plane) != std::string::npos);
+        const LimeEmojiUse used[] = {{{flag.data(), flag.size()}, 5}, {{plane.data(), plane.size()}, 9}};
+        CHECK(set_used(session, used, 2).code == LIME_OK);
+        found.clear();
+        CHECK(recent(session, SIZE_MAX, collect, &found).code == LIME_OK && found == plane + flag);
+        CHECK(filter(session, can_show, nullptr).code == LIME_OK);
+        found.clear();
+        CHECK(recent(session, SIZE_MAX, collect, &found).code == LIME_OK && found == plane);
+        found.clear();
+        CHECK(group(session, 8, collect, &found).code == LIME_OK && found.empty());
+        CHECK(group(session, 0, collect, &found).code == LIME_OK && !found.empty());
+        CHECK(group(session, 9, collect, &found).code == LIME_ARGUMENT);
+        CHECK(close(session).code == LIME_OK);
         CHECK(FreeLibrary(library));
     }
     std::puts("Passed 32 library load and unload cycles.");

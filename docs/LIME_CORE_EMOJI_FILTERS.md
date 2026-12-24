@@ -1,15 +1,17 @@
 ﻿# Emoji and filters in lime-core
 
-This document is a design. It has no code. It describes two parts of lime-core for LIME 7 and DIME: the emoji, and the fixed filter steps between the typed keys and the output.
+This document describes two parts of lime-core for LIME 7 and DIME: the emoji, and the fixed filter steps between the typed keys and the output.
 
-- The first filter exists: the 繁簡 conversion in [lime_text.h](../include/lime_text.h). The [README](../README.md) describes it.
+- **Finished in lime-core:** the 繁簡 conversion in [lime_text.h](../include/lime_text.h), the emoji in [lime_emoji.h](../include/lime_emoji.h), the change of the merge, and the scores for an import in [lime_files.h](../include/lime_files.h). The [README](../README.md) describes them. The headers have the exact rules.
+- **Only a design:** the key filter, and the two functions of `model.h` that count the use of emoji in DIME.
+- No host uses the new functions yet.
 - [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) describes 連打 and 智慧選字.
-- The marks are **decided** (by the owner), **proposal**, and **open**. A function or a rule without a mark is a proposal.
+- The marks are **decided**, **proposal**, and **open**. In the parts that are only a design, a function or a rule without a mark is a proposal.
 - **Host** means LIME on Android, LIME on the iPhone, or DIME.
 
 ## Summary
 
-1. **The emoji data is one read-only file of about 460 KB.** The host gives its bytes to lime-core. lime-core does not open a file and does not use SQLite for it.
+1. **The emoji data is one read-only file of 281 KB.** The host gives its bytes to lime-core. lime-core does not open a file and does not use SQLite for it.
 2. **lime-core searches. The host shows.** The search, the nine groups, and the rules for candidates are in lime-core. The panel, the drawing, and the place in the candidate list stay in the host.
 3. **The use counts stay in `lime.db`, and they belong to the host.** The host gives the recent emoji to lime-core. In DIME, lime-core has the only connection to `lime.db`, so DIME needs two new functions of the model.
 4. **The host answers "can this device show it?" for each emoji.** DIME uses this answer to leave out keycaps and letter flags, because its candidate window draws with one color.
@@ -17,21 +19,21 @@ This document is a design. It has no code. It describes two parts of lime-core f
 6. **The filter steps have a fixed order, and they are built in.** There are no modules of other people.
 7. **The key filter gives the possible table keys of each typed key**, at most three. It does not give a list of complete codes, because that list grows with each key.
 8. **The search, the learning, and the context always use the original text.** Only the output goes through the text filter.
-9. **The order of work is 繁簡, emoji, one-to-one keyboards, then 許氏 and 倚天 26.** Section 7 has the steps and the tests. Section 8 has the open decisions.
+9. **The order of work is 繁簡, emoji, one-to-one keyboards, then 許氏 and 倚天 26.** Section 7 has the steps and the tests. Section 8 has the decisions.
 
 ## 1. Emoji data
 
 ### 1.1 Content
 
-Each row has the emoji, its group, its Emoji version, one English and one 繁體中文 name, and the search words of both languages.
+Each row has the emoji, its group, its Emoji version, and one English and one 繁體中文 name. The word index has the search words of both languages.
 
-| | LIME today (`emoji.db`) | New data |
+| | LIME today (`emoji.db`) | New data ([emoji.bin](../src/emoji/emoji.bin)) |
 |---|---:|---:|
 | Emoji without skin tones | 1,707 | 1,914 |
-| Size | 380,928 bytes | About 460,000 bytes with a word index |
+| Size | 380,928 bytes | 281,297 bytes with a word index |
 | Format | SQLite, copied into `lime.db` | Read-only bytes |
 
-- The new size is a calculation from a prototype. The file does not exist yet. Without the word index, it needs about 250,000 bytes.
+- The file is smaller than the calculation of the first design (460,000 bytes). The search words are only in the word index, and the rows have only the names.
 - LIME permits 1 MB of memory in the iPhone keyboard, with the file. The new data fits.
 - The data has no skin tones, as today. `emoji-test.txt` has 2,030 more emoji with skin tones. They can come later as a list for each emoji.
 
@@ -43,7 +45,7 @@ The Unicode file `emoji-test.txt` 17.0 has 1,914 complete emoji without skin ton
 
 **Repair:** compare the codes without U+FE0F. Then all 1,914 emoji have a name and search words in both languages.
 
-A comparison of the present data with the new data showed that the 1,707 old rows are equal: names, search words, versions, groups, and order.
+A comparison with `emoji.db` showed that the 1,707 old rows are equal: names, versions, groups, and order. The searches in section 2.1 compare the search words.
 
 The user sees the change. A search for 飛機 finds ✈️, and a search for 太陽 finds ☀️. The apps of today cannot find them.
 
@@ -51,10 +53,13 @@ The user sees the change. A search for 飛機 finds ✈️, and a search for 太
 
 | Part | Content |
 |---|---|
-| Head | A fixed mark, the format version, the data version (170 for Emoji 17.0), the total size, a checksum, and the place of each part |
-| Rows | In the order of Unicode. Each row has places in the text part, the group, and the version. |
+| Head | A fixed mark, the format version, the data version (170 for Emoji 17.0), the total size, the size of each part, and a checksum |
+| Rows | In the order of Unicode. Each row has its place in the text part, the group, and the version. |
 | Words | All search words, sorted, without case and accents. Each word has a list of row numbers. |
 | Text | UTF-8 |
+| Notice | The copyright lines of Unicode and emojibase |
+
+The header of [build_emoji_data.py](../scripts/build_emoji_data.py) has each field.
 
 Rules:
 
@@ -75,9 +80,11 @@ The bytes must stay valid until `lime_emoji_close`. lime-core does not copy them
 
 ### 1.4 Script and repository
 
-- `scripts/build_emoji_data.py` makes the file from `emoji-test.txt` and from two files of emojibase-data 17.0.0. It checks the SHA-256 of each input. The same input always gives the same bytes.
+- [scripts/build_emoji_data.py](../scripts/build_emoji_data.py) makes the file from `emoji-test.txt` and from two files of emojibase-data 17.0.0. It checks the SHA-256 of each input. The same input always gives the same bytes.
 - It does not use `emoji.db` of LIME.
-- The result can be in the public repository, because both licenses permit it. It is not a part of the library.
+- It also writes [txt/emoji_rows.txt](../txt/emoji_rows.txt), the same rows as text with all tags. Only the tests use it.
+- [tests/test_emoji_data.py](../tests/test_emoji_data.py) reads the bytes with an own reader and compares them with the source files.
+- The result is in the public repository, because both licenses permit it. It is not a part of the library.
 
 ### 1.5 Licenses (checked on 2026-12-24)
 
@@ -96,7 +103,7 @@ SHA-256 of the files that were checked:
 | `license.txt` of Unicode | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
 | `LICENSE` in the emojibase package | `5c4e1582dcae9429a5d00ec0a64185c3a711f9757b2308fdf275d90b120f6149` |
 
-- The commit that brings the data also adds both full texts to [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). The bytes also get a short text part with both copyright lines.
+- [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) has both full texts. The bytes have a short text part with both copyright lines.
 - LIME and DIME must show both texts too. This also applies to the `emoji.db` of today, because it comes from the same sources.
 - The Unicode license does not permit the name of Unicode in advertising.
 
@@ -127,7 +134,7 @@ typedef int32_t (*LimeEmojiCanShow)(void *context, const LimeEmojiRow *row);
 /* The bytes must stay valid until the close. */
 LimeResult lime_emoji_open(const uint8_t *data, size_t size, LimeEmoji **session);
 
-/* Ask the host one time for each emoji and keep the answers. Null: show all. */
+/* Ask the host one time for each emoji and keep the answers. Null: show all. See 2.2 for stored answers. */
 LimeResult lime_emoji_filter(LimeEmoji *session, LimeEmojiCanShow can_show, void *context);
 
 /* The recent emoji of the user. lime-core copies them. The new list replaces the old one. */
@@ -136,6 +143,9 @@ LimeResult lime_emoji_set_used(LimeEmoji *session, const LimeEmojiUse *used, siz
 /* `limit` counts only the emoji that the device can show. */
 LimeResult lime_emoji_search(LimeEmoji *session, int32_t mode, LimeUtf8 text, size_t limit,
                              LimeEmojiVisit visit, void *context);
+
+/* The recent emoji that the data has and the device can show, with the last use first. */
+LimeResult lime_emoji_recent(LimeEmoji *session, size_t limit, LimeEmojiVisit visit, void *context);
 
 /* All emoji of one group, in the order of Unicode. */
 LimeResult lime_emoji_group(LimeEmoji *session, int32_t group, LimeEmojiVisit visit, void *context);
@@ -147,26 +157,30 @@ LimeResult lime_emoji_close(LimeEmoji *session);
 |---|---|
 | Errors | `LIME_ARGUMENT`: a wrong text, number, or pointer. `LIME_DAMAGED` and `LIME_NEWER`: the bytes. No result is `LIME_OK` with 0 rows. |
 | After an error | The host shows no emoji. The search for words continues. |
-| Threads | Each thread can call the functions. One call at a time does the work. The callbacks run in the thread of the caller. |
-| Callbacks | They must not call a function of the same session, and they must not throw. |
-| Memory | The recent emoji and one bit for each emoji (240 bytes). Nothing stays from one search to the next. |
-| Time | LIME measured a simple loop over all words: 0.4 ms on average and 1.8 ms at most on a Mac. The word index makes the search faster. The target is 5 ms on a phone. **No phone was measured.** |
+| Threads | Each thread can call the functions at the same time, except `lime_emoji_close`. The callbacks run in the thread of the caller. |
+| Callbacks | They must not throw. They can call the functions of the same session, except `lime_emoji_close`. |
+| Memory | The recent emoji and one bit for each emoji (240 bytes), so less than 1,000 bytes after the open. Nothing stays from one search to the next. A search needs less than 150 KB for a moment. |
+| Time | On one PC (x64, release build): 0.4 ms for the open, 0.0023 ms for a search on average, and less than 0.1 ms for the slowest search. The target is 5 ms on a phone. **No phone was measured.** |
 
-Two differences from the proposal of LIME:
+**Open the session at the first search**, or when the user opens the panel. Do not open it when the keyboard starts. The open reads the whole file, because it checks the checksum and each place one time. One session is sufficient for a process.
+
+Three differences from the proposal of LIME:
 
 - `lime_emoji_open` takes bytes. LIME prefers this too.
 - `can_show` gets the complete row. The host can then decide by the version or the group, and it does not need its own list.
+- `lime_emoji_recent` gives the page of the recent emoji. A host needs it, because this page must also leave out an emoji that the device cannot show.
 
 ### 2.1 Search rules
 
-These are the rules of LIME today. LIME compared them with its SQLite search in 38,961 searches and found no difference.
+These are the rules of LIME today. The tests of lime-core compare them with the search of SQLite in the same data. 40,448 searches had no difference, with FTS4 as on Android and with FTS5 as on the iPhone. These numbers contain the kinds of searches that LIME compared before (38,961). A local test with the real `emoji.db` and all words with one to three characters of the LIME tables compared 274,096 more searches. It also found no difference.
 
 1. A search word matches the beginning of a word in the data. Case and accents have no effect. `_` divides words.
 2. One search covers both languages.
 3. **Panel:** all search words must match.
-4. **Candidates:** one matching word is sufficient. One single letter from A to Z finds nothing. For a Chinese word, the characters also count alone, so 國旗 also finds the emoji of 國.
+4. **Candidates:** one matching word is sufficient. One single letter from A to Z finds nothing. A Chinese word also finds the words that start with its first character, so 國旗 also finds the emoji of 國 and of 國王.
 5. The order is the last use first, then the order of Unicode.
 6. `AND`, `OR`, and `NOT` are normal words. On the iPhone, they cause an error today.
+7. An emoji with and without U+FE0F is the same one in the list of the recent emoji.
 
 The host chooses the text of the search. LIME takes the typed letters first, and then the first candidate if it has fewer than four characters. The host also chooses the limit, which is 8 for candidates today. The text is always the original text before the 繁簡 conversion.
 
@@ -179,7 +193,17 @@ The host chooses the text of the search. LIME takes the typed letters first, and
 | DIME | Section 3 |
 
 - The host calls `lime_emoji_filter` one time after the open. It calls it again after a change of the font.
-- The host can store the answers together with the version of the system, so the next start is faster. LIME should measure the time first.
+- The host can store the answers, so the next start is faster. LIME should measure the time first.
+- **The host must throw the stored answers away after an update of the system.** It must compare the build number of the system. The version of Android is not sufficient, because an update can bring a new font and keep the version.
+
+| Host | Store with the answers, and compare at each start |
+|---|---|
+| Android | `Build.FINGERPRINT`. It contains the build number. |
+| iPhone | `ProcessInfo.operatingSystemVersionString`. It contains the build number. |
+| Windows | The build number and the revision |
+| All | The data version of the emoji, or the version of the application |
+
+- **Android 12 and later:** Google can also update the emoji font without an update of the system ([Android documentation](https://source.android.com/docs/core/fonts/custom-font-fallback)). The build number then stays the same. So the host also asks again after some days. An old answer hides an emoji that the phone can show now.
 - No list has an emoji that the device cannot show. Its count stays.
 
 ### 2.3 Use counts
@@ -192,7 +216,7 @@ The table `emoji_user` in `lime.db` has the emoji, the last use in seconds, and 
 | Host | Who writes |
 |---|---|
 | LIME | LIME, with its own connection, as today. lime-core never opens `lime.db` of LIME. |
-| DIME | lime-core, because `lime_model_open` has the only connection. DIME needs the two functions below. |
+| DIME | lime-core, because `lime_model_open` has the only connection. DIME needs the two functions below. They are not built yet. They come with the work in DIME. |
 
 ```cpp
 // model.h, for DIME only
@@ -204,7 +228,18 @@ In an app container, DIME has only read access to the installed `lime.db`. `lime
 
 **An unknown emoji stays in the table.** lime-core only leaves it out of the lists. Today, both versions of LIME delete such a row when they refresh their data.
 
-**One change in lime-core is necessary.** The merge of a DIME backup into LIME takes a count only if `emoji_data` has the emoji (`merge_use` in `src/merge.rs`). LIME 7 does not refresh `emoji_data`, and a later version deletes it. The merge must then take all counts, as it already does for DIME. Without the change, a merge loses the counts of the 207 new emoji. It fails if `emoji_data` does not exist and the backup has counts.
+**The merge takes all counts.** The merge of a DIME backup into LIME took a count only if `emoji_data` had the emoji. It also failed if `emoji_data` did not exist. Now `merge_use` in [src/merge.rs](../src/merge.rs) does not read `emoji_data`:
+
+- Each row of `emoji_user` in the backup comes, also for an unknown emoji.
+- The larger count and the later time stay. The merge never adds two counts, because the same use can be in both files. So a second merge changes nothing.
+- If the database has no table `emoji_user`, the merge makes it.
+
+The tests use backups of LIME 6, of DIME 2.0, and of a LIME 7 database without `emoji_data`, in each direction and several times.
+
+**The iPhone needs one change in LIME.** The table `emoji_user` has a reference to `emoji_data`. GRDB opens `lime.db` with foreign keys on (`LimeDB.init` in `LimeDB.swift`). SQLite then refuses a row for an emoji that `emoji_data` does not have. After the deletion of `emoji_data`, it refuses each new row. `recordEmojiUsage` ignores the error, so the first use of ❤️ would be lost without a message. An update of an old row works. A test with SQLite 3.51 showed this.
+
+- **Repair:** set `foreignKeysEnabled = false` in this configuration, before the first new emoji can be picked. LIME for Android does not switch foreign keys on, so it needs no change.
+- A table that the merge makes has no such reference.
 
 ### 2.4 LIME 6 and backups
 
@@ -216,9 +251,11 @@ In an app container, DIME has only read access to the installed `lime.db`. `lime
 
 ## 3. Emoji in DIME with a one-color window
 
+**Decided by the owner:** DIME gets a list of emoji in one color first, with a setting that is off at first. Letter flags are left out. DIME counts the use of emoji. Color comes later as its own task. Nothing in DIME has changed yet.
+
 The two candidate windows of DIME draw with GDI. GDI draws an emoji in one color. A test outside DIME with the same calls and the same font had these results on one PC:
 
-| Emoji | Picture | Number in the data | DIME shows it (proposal) |
+| Emoji | Picture | Number in the data | DIME shows it (decided) |
 |---|---|---:|---|
 | Simple, or with U+FE0F | Correct | Most | Yes |
 | Several emoji in one picture, for example a family | Correct | 249 | Yes |
@@ -245,7 +282,7 @@ The other flags, for example 🏁 and 🏴‍☠️, stay. The test used one ver
 | Pick | Send the emoji to the application. The 繁簡 conversion does not change it. Then call `lime_model_emoji_use`. |
 | Width | The window cuts a text above 13 UTF-16 units. Only the three flags of rule 1 are longer, and DIME does not show them. DIME must still not cut inside a character if it cuts another text. |
 | Big5 | If the user limits the output to Big5, DIME does not search for emoji |
-| Setting | One switch. It is off at first until the owner decides. |
+| Setting | One switch. It is off at first (decided). |
 
 This work is medium in size, and the windows stay as they are. **Color is a separate, large task:** both windows and the preview in the settings must then draw with DirectWrite and Direct2D. The functions of lime-core do not change for it. DIME then only gives other answers in `can_show`.
 
@@ -285,8 +322,8 @@ typed keys -> KEY FILTER -> search + sources -> CANDIDATE FILTER -> pick -> TEXT
 |---|---|---|
 | Key filter | `src/keys.rs`, only inside `lime_ld_*`: 標準, 倚天 41, and tables without digits | `lime_keys_read` for all searches of all hosts. It also has 許氏 and 倚天 26. |
 | Search | `lime_ld_open`, `lime_ld_search`, `lime_ld_key`, `lime_ld_results` (LIME). `lime_model_*`, `lime_graph_*`, `lime_session_*` (DIME) | None |
-| Source: emoji | None | `lime_emoji_*` (section 2) |
-| Candidate filter | None | `lime_emoji_filter` for emoji. For words, see 4.5. |
+| Source: emoji | `lime_emoji_*` (section 2) | None |
+| Candidate filter | `lime_emoji_filter` for emoji | For words, see 4.5. |
 | Pick and learning | `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_finish`, `lime_learn_*`, `lime_phrase_*`. `lime_model_learn` and `lime_model_add` for DIME | `lime_model_emoji_use`, `lime_model_emoji_recent` for DIME |
 | Text filter | `lime_han_convert`, `lime_han_convert_utf16` | None |
 
@@ -357,7 +394,7 @@ LIME measured the same maximum for one to three keys.
 
 ## 5. The score of a character for an import
 
-LIME gives a score to the rows of an imported table that has none. The old function `getBaseScore` reads the scores from `hanconvertv2.db`. LIME 6 gets a new file with scores of the language model (`scripts/build_hanconvert_text.py`). LIME 7 already opens the language model file, so lime-core can calculate the same scores from it. **No scores are then in the repository or in the library.**
+LIME gives a score to the rows of an imported table that has none. The old function `getBaseScore` reads the scores from `hanconvertv2.db`. LIME 6 gets a new file with scores of the language model (`scripts/build_hanconvert_text.py`). LIME 7 already opens the language model file, so lime-core calculates the same scores from it ([src/han/scores.rs](../src/han/scores.rs)). **No scores are in the repository or in the library.**
 
 ```c
 /* lime_files.h, with the Cargo feature "backup", because it reads a database */
@@ -369,13 +406,14 @@ LimeResult lime_scores_close(LimeScores *scores);
 
 1. `lime_scores_open` opens the model read-only and reads all words without a context one time. It closes the model before it returns.
 2. It calculates one score for each character with the rules R1, R2, and R3 of `scripts/build_hanconvert_text.py`. The partner of R3 comes from the 繁簡 table of the library.
-3. It keeps only the scores, about 9,000 numbers. An unknown character has the score 0.
+3. It keeps only the scores, about 9,000 numbers. An unknown character has the score 0. A text with several characters gives `LIME_ARGUMENT`.
 4. The host opens it at the start of an import and closes it at the end. It gives a phrase the score 1 itself, as today.
 
-- **Time:** Python needed about 0.18 seconds for the same work on one PC. No phone was measured. It runs one time for each import, and not for each row.
+- **Result:** with the real model, all 8,720 scores are equal to the file for LIME 6, on x64 and on x86. The library also has scores for 63 characters above U+FFFF. The file cannot have them.
+- **Time:** 44 ms on x64 and 66 ms on x86 on one PC (release build). No phone was measured. It runs one time for each import, and not for each row.
 - **Name:** LIME proposed `lime_han_frequency` in `lime_text.h`. That header promises no file and no SQLite, so the functions belong to another header.
 - **Condition:** the part of LIME that imports a table must have access to the model file. On the iPhone, this is the app. LIME must check this.
-- **Other way:** the program that makes the model also stores one table with the scores. The open is then faster, but LIME needs a new model file, and a second program must have the rules. This is only useful if the time on a phone is too long.
+- **Other way:** the program that makes the model could also store one table with the scores. The open would be faster, but LIME would need a new model file, and a second program would have the rules. This is only useful if the time on a phone is too long.
 - **Test:** the public test uses the artificial model of the repository. The Python script and the library must give equal scores for each character. A local test does the same with the real model and the file for LIME 6.
 
 ## 6. What LIME and DIME keep
@@ -392,18 +430,19 @@ LimeResult lime_scores_close(LimeScores *scores);
 
 Each host step has its own switch, off at first. The old code stays until the new code has run on a real device.
 
-| Step | Work | Test: old against new |
+| Step | Work and state in lime-core | Test: old against new |
 |---:|---|---|
 | **1** | **繁簡.** lime-core: **finished.** Then Android, iPhone, and DIME. | All characters of the old table and all words of the LIME tables. Only the accepted differences are permitted (`txt/han_changes_android.txt` for Android). Also: emoji, a character above U+FFFF, an empty text, voice text. The learning gets the original text. |
-| **2a** | **Emoji data.** The script, the file, and both license texts | The same input gives the same bytes. 1,914 rows. The 1,707 old rows are equal to `emoji.db`. |
-| **2b** | **Emoji functions**, and the change of the merge (2.3) | The 38,961 searches of LIME. `can_show` answers 0 for the 207 new emoji, so the expected results are the ones of today. Then the 207 new emoji alone. Damaged bytes, with a small test file: each changed byte and each shorter size gives an error and no crash. |
+| **2a** | **Emoji data: finished.** The script, the file, and both license texts | The same input gives the same bytes. 1,914 rows. The 1,707 old rows are equal to `emoji.db`. |
+| **2b** | **Emoji functions**, and the change of the merge (2.3): **finished** | The searches of 2.1. For the comparison with the real `emoji.db`, `can_show` answers 0 for the 207 new emoji. Damaged bytes: each changed byte and each shorter size gives an error and no crash. Several threads, and the memory. |
 | **2c** | **Emoji in Android, then in the iPhone, then in DIME** | The same searches through the host. The recent emoji before and after. One pick counts one time. Each case of 2.4 with a real backup. DIME: the window test of section 3 on Windows 10 and 11, and no learning after a pick. |
 | **3** | **One-to-one keyboards:** 標準, 倚天 41, 大易, 行列 | Each key alone, and each code of the tables. **Nothing changes**, except the differences that the owner decides (decision 6). |
 | **4** | **許氏 and 倚天 26 as readings** | All inputs with one to four keys: the readings are equal to the codes that LIME builds today, without its table check and without its extra codes for the tones. Then for each code of the table `phonetic`: the same candidates in the same order. |
 | **5** | **Typed keys at a pick** on 許氏 and 倚天 26 | Only here does the result change: the other typed keys stay. |
 | Later | 連打 for 許氏 and 倚天 26, conversion of words, color in DIME, skin tones | Separate decisions |
 
-- The scores of section 5 do not depend on these steps. They can come after step 1.
+- The scores of section 5 do not depend on these steps. They are **finished** in lime-core.
+- The two functions of `model.h` for the use of emoji (2.3) come with step 2c in DIME.
 - LIME and DIME use one common list of test cases: keyboard, typed keys, and expected table keys. DIME has only 標準 and 倚天 41 today, so steps 4 and 5 change nothing in DIME.
 - `lime_ld_open` refuses 許氏 and 倚天 26 until the decision about 連打.
 
@@ -416,21 +455,23 @@ Each host step has its own switch, off at first. The old code stays until the ne
 | A phone asks `can_show` 1,914 times | Do it in a background thread, and store the answers |
 | The user picks a new emoji in LIME 7 and goes back to LIME 6 | LIME 6 deletes the count of an emoji that it does not know. The repair of decision 1 prevents this. |
 
-## 8. Open decisions
+## 8. Decisions
 
-| No. | Decision | Who | Recommendation |
+The decisions 2, 3, 4, 5, and 11 are made. All others are open.
+
+| No. | Decision | Who | Decided, or the recommendation for an open decision |
 |---:|---|---|---|
 | 1 | The 207 missing emoji: only in LIME 7, or also in LIME 6 | Owner | **Also in LIME 6.** It is a small change in the script of LIME. ❤️ is a common emoji. |
-| 2 | Word index in the emoji data: 460 KB with it, 250 KB without it | dime | **With it.** The search runs for each key, and the size is within the limit of LIME. |
-| 3 | Emoji in DIME with one color | Owner | **Yes, with a setting that is off at first.** Color comes later as its own task. |
-| 4 | Letter flags in DIME | Owner | **Leave them out.** The window shows only two letters. Keycaps are left out in each case. |
-| 5 | Does DIME count the use of emoji | Owner | **Yes.** The backup already merges `emoji_user`, so LIME and DIME then share the recent emoji. |
+| 2 | Word index in the emoji data | LIME and dime | **Decided: with it.** The search runs for each key. The file has 281 KB with the index, which is within the limit of LIME. |
+| 3 | Emoji in DIME with one color | Owner | **Decided: yes, with a setting that is off at first.** Color comes later as its own task. |
+| 4 | Letter flags in DIME | Owner | **Decided: leave them out in one color.** The window shows only two letters. Keycaps are left out in each case. |
+| 5 | Does DIME count the use of emoji | Owner | **Decided: yes.** The backup already merges `emoji_user`, so LIME and DIME then share the recent emoji. |
 | 6 | Shifted keys that differ between Android and the iPhone: 5 keys of 倚天 41, 15 of 許氏 and 倚天 26, 7 of 行列 10 | Owner | **The way of the iPhone** for 許氏, 倚天 26, and 行列 10. For the 5 keys of 倚天 41, look at a printed keyboard first. `src/keys.rs` has the way of Android now. |
 | 7 | The iPhone does not count an emoji from the candidate bar, and Android does | Owner | **Count it on both.** The order of the recent emoji changes for iPhone users. |
 | 8 | Show 簡 in the candidate list | Owner | **No**, as today. The list shows the original text. |
 | 9 | 連打 for 許氏 and 倚天 26 | Owner | **After step 5.** The form of 4.4 already fits a graph. |
 | 10 | Maps of old hardware keyboards | Owner | **Not in lime-core.** Ask if a user still has one. |
-| 11 | Source of the scores for an import | Owner | **The model file**, section 5. LIME 6 and LIME 7 then give equal scores. |
+| 11 | Source of the scores for an import | LIME and dime | **Decided: the model file**, section 5. LIME 6 and LIME 7 then give equal scores. |
 | 12 | A filter for words inside 智慧選字 (Big5) | DIME | **Check first** if the automatic text can contain a hidden character. If not, do nothing. |
 | 13 | 簡 to 繁 on the iPhone: the shared table or the conversion of Apple | Owner | **Keep Apple's conversion** in this direction until lime-core can convert words. For example, 公里 and 批准 would become wrong with the shared table. |
 

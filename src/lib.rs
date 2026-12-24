@@ -47,6 +47,7 @@ mod dbserver;
 mod dbserver_ffi;
 #[cfg(feature = "backup")]
 mod failure;
+mod emoji;
 mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
@@ -60,6 +61,8 @@ mod learn;
 mod lime_files;
 #[cfg(windows)]
 mod maintenance;
+#[cfg(test)]
+mod memory;
 #[cfg(feature = "backup")]
 mod merge;
 #[cfg(windows)]

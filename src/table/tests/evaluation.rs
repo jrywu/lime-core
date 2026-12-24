@@ -1,26 +1,12 @@
 ﻿//! Measurements with a complete model. scripts/evaluate_ld_core.py makes the data and runs them.
 use super::*;
 use crate::continuous::{CHARACTERS_FIRST, FULL_RESULTS, PHRASES_FIRST};
+use crate::memory::USED;
 use crate::selection::{Graph, Unit};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::Instant;
-
-struct Counter;
-static USED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 use std::sync::atomic::Ordering::Relaxed;
-unsafe impl std::alloc::GlobalAlloc for Counter {
-    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        USED.fetch_add(layout.size(), Relaxed);
-        unsafe { std::alloc::System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, data: *mut u8, layout: std::alloc::Layout) {
-        USED.fetch_sub(layout.size(), Relaxed);
-        unsafe { std::alloc::System.dealloc(data, layout) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Counter = Counter;
+use std::time::Instant;
 
 /// One input of the prototype: input method, form of the keys, group, text, codes, results.
 struct Sample {
