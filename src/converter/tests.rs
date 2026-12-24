@@ -395,24 +395,19 @@ fn the_order_of_each_list_stays() {
     assert_eq!((update.added, update.changed, rows(&lime, "ngram")), (0, 0, before));
 }
 
-/// DIME has the table of DIME 2.0 and the table of a LIME user. Both have the same places.
+/// A reset keeps the places, as it keeps the scores of the tables.
 #[test]
-fn dime_takes_the_places_of_two_tables() {
+fn a_reset_keeps_the_places() {
     let folder = Fixture::new();
     let mut db = files(&folder);
     add(&db, "cj", &[("a", "日", 3), ("a", "曰", 9), ("ab", "明", 0), ("abc", "明日", 2)]);
-    run(&db, "CREATE TABLE lime_cj AS SELECT * FROM cj").unwrap();
-    run(&db, "UPDATE lime_cj SET score=5 WHERE word='日'").unwrap();
-    for _ in 0..2 {
-        for table in ["cj", "lime_cj", "lime_dayi"] {
-            take_places(&mut db, table, table.trim_start_matches("lime_")).unwrap();
-        }
-        assert_eq!(rows(&db, "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word"), ["@#cj/a|日|5", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
-    }
-    // A reset keeps the places, as it keeps the scores of the tables.
+    convert(&mut db).unwrap().unwrap();
     drop(db);
-    crate::learn::reset(&folder.path("lime.db")).unwrap();
-    assert_eq!(count(&open(&folder.path("lime.db")), "SELECT count(*) FROM ngram WHERE userscore>0"), Ok(3));
+    let places = |db: &Connection| rows(db, "SELECT context,word,userscore FROM ngram WHERE context LIKE '@#cj/%' ORDER BY context,word");
+    let path = folder.path("lime.db");
+    assert_eq!(places(&open(&path)), ["@#cj/a|日|3", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
+    crate::learn::reset(&path).unwrap();
+    assert_eq!(places(&open(&path)), ["@#cj/a|日|3", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
 }
 
 /// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.

@@ -136,6 +136,6 @@ After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` fr
 - If only the list changes, a new pick has no effect until the next `lime_learning_update`.
 - If only the call changes, the list does not show the new pick.
 
-The move itself needs no new call. `lime_convert_files` and `lime_learning_update` write the rows from the old scores. DIME has its own tables and calls `take_places` for each of them.
+The move itself needs no new call. `lime_convert_files` and `lime_learning_update` write the rows from the old scores. DIME copies the numbers of its table `cj` one time at the upgrade, see `src/cj.rs`. No other list of DIME uses such numbers.
 
 A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6. If the user imports a table without the old learning, the host must delete the rows of this table. No call does that yet.

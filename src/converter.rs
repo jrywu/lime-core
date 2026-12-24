@@ -254,15 +254,6 @@ fn write_rows(db: &mut Connection, rows: &HashMap<Key, i32>) -> Result<()> {
     Ok(())
 }
 
-/// DIME: take the places of a table with learned scores one time, for example `cj` of DIME 2.0 or `lime_cj` of a LIME user. Both
-/// have the name `cj` in `ngram`. The larger number counts, so a second call changes nothing. The caller owns the transaction.
-#[cfg_attr(not(test), allow(dead_code))] // DIME calls it when its lists read the places.
-pub fn take_places(db: &mut Connection, table: &str, name: &str) -> Result<()> {
-    let mut rows = Learning::default();
-    rows.read_table(db, table, name)?;
-    write_rows(db, &rows.places)
-}
-
 fn is_behind(db: &mut Connection, (context, word): &Key, score: i32) -> Result<bool> {
     let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
     Ok(!stmt.next()? || stmt.int(0) < score)
