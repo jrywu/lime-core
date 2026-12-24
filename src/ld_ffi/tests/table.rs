@@ -106,6 +106,35 @@ fn the_rows_of_longer_and_shorter_codes_follow() {
     assert!(long.contains(&"森".into()), "{long:?}");
 }
 
+/// 許氏 and 倚天 26 keys: the rows of all readings are one list in the order of the table.
+#[test]
+fn a_keyboard_with_two_meanings_reads_the_table_itself() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (keyboard, keys, one_key) in [(4, "nefhwf", "nef"), (5, "nejhzj", "nej")] {
+        let mut desk = Desk::new(ROWS);
+        let mut options = desk.options(&database, true);
+        options.keyboard = keyboard;
+        let old = open_session(&options).unwrap();
+        let new = open(&database, "phonetic", Setup { keyboard, quick: 1, sort: 0, near: 0 }).unwrap();
+        for keys in [keys, one_key, "n", "ne", "zzz"] {
+            assert_eq!(new.search(keys), old.search(keys), "{keyboard} {keys}");
+        }
+        assert_eq!((&new.texts(keys)[0][..], &new.code(keys, "你好")[..]), ("你好", "su3cl3"));
+        let mut state = 9;
+        assert_eq!((unsafe { lime_ld_quick(new.0, &mut state) }, state), (OK, 0), "no 快拼");
+        old.close();
+        new.close();
+        // The word that the user selected comes first.
+        sql(&db, "UPDATE phonetic SET score=5 WHERE word='妳'").unwrap();
+        let ld = open(&database, "phonetic", Setup { keyboard, ..SETUP }).unwrap();
+        assert_eq!(ld.texts(one_key)[0], "妳");
+        ld.close();
+        sql(&db, "UPDATE phonetic SET score=0").unwrap();
+    }
+    assert!(open(&database, "cj", Setup { keyboard: 4, ..SETUP }).is_err());
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();

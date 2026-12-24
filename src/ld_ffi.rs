@@ -277,6 +277,7 @@ fn keyboard(number: i32, phonetic: bool) -> Result<Keyboard> {
 }
 
 fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Result<Ld> {
+    let settings = Settings { quick: settings.quick && !settings.keyboard.dual(), ..settings };
     let session = Session::open(database, settings, longest as usize);
     // SQLite has the general error 1 for a file without the table.
     let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;

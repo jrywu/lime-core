@@ -306,7 +306,7 @@ pub struct Session {
 impl Session {
     pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
         Ok(Self {
-            files: Files::open(database, options.quick && options.phonetic && !options.keyboard.dual())?,
+            files: Files::open(database, options.quick && options.phonetic)?,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
             cache: Cache { longest, ..Cache::default() },
             options,

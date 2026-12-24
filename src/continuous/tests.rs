@@ -1,6 +1,7 @@
 ﻿use super::*;
-use crate::codes::{Column, Phonetic, Plain, Row, Table};
+use crate::codes::{Column, Dual, Phonetic, Plain, Row, Table};
 use crate::entry::{Entry, Rows};
+use crate::keys::Keyboard;
 use std::collections::BTreeMap;
 
 pub(crate) fn wide(text: &str) -> Word {
@@ -993,4 +994,61 @@ mod reference {
         println!("idle {idle}, typed {typed}, replaced {replaced}");
         assert!(idle > 100 && typed > 10 && replaced > 10, "idle {idle}, typed {typed}, replaced {replaced}");
     }
+}
+
+fn dual(keyboard: Keyboard) -> Dual<Fixed> {
+    Dual { table: phonetic().0, keyboard }
+}
+
+/// 許氏 and 倚天 26 keys: the syllable tells which meaning of a key is right, also if the key can be a tone.
+#[test]
+fn a_key_with_two_meanings_gives_the_right_syllable() {
+    // 你 su3, 好 cl3, 天 wu0 and a Space, 氣 fu4
+    for (keyboard, hello, weather) in [(Keyboard::Hsu, "nefhwf", "tem vej"), (Keyboard::Eten26, "nejhzj", "tem vek")] {
+        let run = |keys: &str| texts(&search(&mut model(), &mut dual(keyboard), keys).candidates());
+        let same = |typed: &str, standard: &str| {
+            assert_eq!(run(typed)[..2], texts(&search(&mut model(), &mut phonetic(), standard).candidates())[..2], "{keyboard:?} {standard}");
+        };
+        same(hello, "su3cl3");
+        assert_eq!(run(weather)[0], "天氣", "{keyboard:?}");
+        assert_eq!(run(&hello[..3])[..2], ["你", "妳"], "{keyboard:?}: the tone");
+        // Without a tone, the characters of each tone are there.
+        assert!(run(&hello[..2]).contains(&"呢".into()), "{keyboard:?}");
+        let toneless: String = [&hello[..2], &hello[3..5]].concat();
+        same(&toneless, "sucl");
+        // A single key: the first meaning is first, also if it is a symbol.
+        assert_eq!(run("n")[0], "ㄋ", "{keyboard:?}");
+        assert!(run("m").contains(&"安".into()), "{keyboard:?}: the second meaning");
+    }
+}
+
+/// The host learns with the reading and not with the typed keys.
+#[test]
+fn a_result_has_its_reading() {
+    let mut codes = dual(Keyboard::Hsu);
+    let mut known = Default::default();
+    let mut read = |word: &str, keys: &str, cuts: &[usize]| {
+        codes.code(&mut known, &wide(word), &wide(keys), cuts).unwrap().map(|code| plain(&code))
+    };
+    assert_eq!(read("你好", "nefhwf", &[3, 3]).as_deref(), Some("su3cl3"));
+    assert_eq!(read("你好", "nehw", &[2, 2]).as_deref(), Some("sucl"));
+    assert_eq!(read("天氣", "tem vej", &[4, 3]).as_deref(), Some("wu0 fu4"));
+    assert_eq!(read("安", "m", &[1]).as_deref(), Some("0"));
+    assert_eq!(read("ㄋ", "n", &[]).as_deref(), Some("s"));
+    assert_eq!(read("妳好", "nehw", &[]).as_deref(), Some("sucl"), "a phrase of the table");
+    assert_eq!(read("你好", "jen", &[3]), None);
+}
+
+/// Space is the first tone or without an effect, as with the standard keyboard.
+#[test]
+fn a_space_after_a_key_with_two_meanings() {
+    let run = |keys: &str| texts(&search(&mut model(), &mut dual(Keyboard::Hsu), keys).candidates());
+    assert_eq!(run("tem ")[0], "天");
+    let other = search(&mut model(), &mut dual(Keyboard::Hsu), "tem ").candidates().into_iter().find(|one| plain(&one.text) == "田");
+    assert_eq!(other.map(|one| one.kind), Some(Kind::Contrary), "the tone is known now");
+    assert_eq!(run("nef "), run("nef"));
+    assert_eq!(run("nehw "), run("nehw"), "no tone before it, so Space only picks");
+    // A long input and unknown keys end without a result, and never with an error.
+    run(&"jxl".repeat(60));
+    run("nef,1!");
 }

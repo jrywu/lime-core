@@ -34,7 +34,7 @@ unsafe extern "C" fn read(context: *mut c_void, column: i32, codes: *const Utf8,
         hook(answer);
     }
     let near = |code: &str| column == 2 && code != codes[0] && (code.starts_with(&codes[0]) || codes[0].starts_with(code));
-    let mut rows: Vec<_> = desk.rows.iter().filter(|row| column < 2 || near(&row.0)).collect();
+    let mut rows: Vec<_> = desk.rows.iter().filter(|row| column != 2 || near(&row.0)).collect();
     if column == 2 {
         assert_eq!(count, 1);
         rows.sort_by_key(|row| row.0.len() < codes[0].len());
@@ -76,6 +76,12 @@ unsafe extern "C" fn visit(context: *mut c_void, list: *const View, count: usize
     *output = Some(list.iter().map(one).collect());
 }
 
+unsafe extern "C" fn visit_codes(context: *mut c_void, list: *const View, count: usize) {
+    let output = unsafe { &mut *context.cast::<Vec<[String; 2]>>() };
+    let list = unsafe { std::slice::from_raw_parts(list, count) };
+    output.extend(list.iter().map(|v| [&v.text, &v.code].map(|text| text.text("").unwrap().to_string())));
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Handle(pub *mut Ld);
 unsafe impl Send for Handle {}
@@ -89,6 +95,12 @@ impl Handle {
     }
     pub fn texts(self, keys: &str) -> Vec<String> {
         self.search(keys).unwrap().into_iter().map(|one| one.text).collect()
+    }
+    /// The key of the table for the first result with this text
+    pub fn code(self, keys: &str, text: &str) -> String {
+        let mut found: Vec<[String; 2]> = Vec::new();
+        assert_eq!(unsafe { lime_ld_search(self.0, Utf8::view(keys), Some(visit_codes), (&raw mut found).cast()) }, OK);
+        found.into_iter().find(|one| one[0] == text).unwrap_or_else(|| panic!("no {text} for {keys}"))[1].clone()
     }
     fn changed(self) -> FileResult {
         unsafe { lime_ld_table_changed(self.0, 4, 3) }
@@ -678,12 +690,12 @@ fn the_keyboard_changes_the_typed_keys() {
 /// A table without tones has the order of LIME: its rows for the full code, the longer codes, and the shorter ones.
 #[test]
 fn a_table_without_tones_has_its_own_order() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     // The author has a word before a character. 天 and 氣 are 天氣 together, and `abx` is an unfinished code.
     let rows = &[("ab", "你好"), ("ab", "尼"), ("ab", "好"), ("a", "天"), ("b", "氣"), ("abcd", "妳"), ("abce", "號"), ("abx", "豬")];
     let mut desk = Desk::new(rows);
     desk.rows[5].3 = 2;
-    let ld = desk.open(&model, &learning, false);
+    let ld = desk.open(&database, false);
     let list = ld.search("ab").unwrap();
     let texts: Vec<_> = list.iter().map(|one| one.text.as_str()).collect();
     // The known phrase is second, so the second row of the table is third.
@@ -704,9 +716,9 @@ fn a_table_without_tones_has_its_own_order() {
 /// Without rows from the host for the longer codes, the list has only the exact ones and the other results.
 #[test]
 fn the_host_decides_about_unfinished_codes() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(&[("ab", "尼"), ("abc", "好")]);
-    let ld = desk.open(&model, &learning, false);
+    let ld = desk.open(&database, false);
     assert_eq!(ld.texts("ab"), ["尼", "好"]);
     // The same keys need no new request.
     assert_eq!(ld.texts("ab"), ["尼", "好"]);
@@ -721,12 +733,61 @@ fn the_host_decides_about_unfinished_codes() {
 /// A key that another table has only with Shift
 #[test]
 fn a_keyboard_without_a_map_keeps_the_keys() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(&[("!", "驚"), ("1", "一"), ("a<", "好")]);
-    let mut options = desk.options(&model, &learning, false);
+    let mut options = desk.options(&database, false);
     options.keyboard = 3;
     let ld = open_session(&options).unwrap();
     assert_eq!(ld.texts("!"), ["驚"]);
     assert_eq!(ld.texts("A<"), ["好"]);
     ld.close();
+}
+
+/// LIME learns with this code. It has no map of a keyboard for it.
+#[test]
+fn each_result_has_the_code_of_the_table() {
+    let (_folder, database) = files();
+    let mut desk = Desk::new(&[("ab", "尼"), ("abcd", "好"), ("a", "天"), ("b,", "氣")]);
+    let ld = desk.open(&database, false);
+    assert_eq!([("AB", "尼"), ("ab", "好"), ("ab", "天"), ("ab<", "天氣")].map(|(keys, text)| ld.code(keys, text)), ["ab", "abcd", "a", "ab,"]);
+    ld.close();
+    let mut desk = Desk::new(ROWS);
+    let mut options = desk.options(&database, true);
+    options.keyboard = 1;
+    let ld = open_session(&options).unwrap();
+    assert_eq!([("ne3hz3", "你好"), ("ne3hz3", "你")].map(|(keys, text)| ld.code(keys, text)), ["su3cl3", "su3"]);
+    ld.close();
+}
+
+/// 許氏 and 倚天 26 keys: the typed keys, the readings, and what a use of a row does
+#[test]
+fn a_keyboard_whose_keys_have_two_meanings() {
+    let (_folder, database) = files();
+    for (keyboard, keys, one_key) in [(4, "nefhwf", "nef"), (5, "nejhzj", "nej")] {
+        let mut desk = Desk::new(ROWS);
+        desk.rows[1].3 = 1;
+        let mut options = desk.options(&database, true);
+        (options.keyboard, options.quick) = (keyboard, 1);
+        let ld = open_session(&options).unwrap();
+        let mut state = 9;
+        assert_eq!((unsafe { lime_ld_quick(ld.0, &mut state) }, state), (OK, 0), "no 快拼");
+        let list = ld.search(keys).unwrap();
+        assert_eq!((&*list[0].text, list[0].keys, &list[0].cuts[..], list[0].source), ("你好", 6, &[3, 3][..], 2));
+        assert_eq!([ld.code(keys, "你好"), ld.code(one_key, "妳")], ["su3cl3", "su3"]);
+        let list = ld.search(one_key).unwrap();
+        assert_eq!((find(&list, "妳").flags, find(&list, "妳").source, find(&list, "你").flags), (1, 3, 0));
+        // The same keys ask for nothing again, and each part of the way only one time.
+        desk.requests.clear();
+        ld.search(keys).unwrap();
+        assert_eq!(desk.requests, Vec::<Vec<String>>::new());
+        assert_eq!(ld.changed(), OK);
+        desk.rows.retain(|row| row.2 != "妳");
+        assert!(!ld.texts(one_key).contains(&"妳".into()));
+        ld.close();
+    }
+    // Another table has no such keyboard.
+    let mut desk = Desk::new(ROWS);
+    let mut options = desk.options(&database, false);
+    options.keyboard = 4;
+    assert_eq!(open_session(&options).err().map(|e| e.code), Some(18));
 }

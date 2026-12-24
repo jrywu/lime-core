@@ -104,10 +104,15 @@ impl Tables {
     /// longer codes, as in LIME 6.
     fn shorter(&mut self, keys: &[u16]) -> Result<Vec<HostRow>> {
         let codes: Vec<&[u16]> = (1..keys.len().min(SHORTER + 1)).map(|size| &keys[..size]).collect();
+        self.merged(Search::Exact, &codes, |one| one.code.len())
+    }
+
+    /// The rows of all these codes as one list in the order of the table. `then` decides between two rows with the same scores.
+    fn merged(&mut self, search: Search, codes: &[&[u16]], then: impl Fn(&reader::Row) -> usize) -> Result<Vec<HostRow>> {
         let (mut rows, sort) = (Vec::new(), self.sort);
-        self.visit(Search::Exact, &codes, |one| {
+        self.visit(search, codes, |one| {
             let scores = if sort { (one.score, one.base) } else { (0, 0) };
-            rows.push((Reverse((scores, one.code.len())), one.id, row(one)));
+            rows.push((Reverse((scores, then(one))), one.id, row(one)));
             true
         })?;
         rows.sort_by_key(|(place, id, _)| (*place, *id));
@@ -131,6 +136,9 @@ impl Host for Tables {
             return Ok(rows);
         }
         let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        if column == Column::Readings {
+            return self.merged(Search::Toneless, &codes, |_| 0);
+        }
         let mut rows = Vec::new();
         self.visit(if column == Column::Code { Search::Exact } else { Search::Toneless }, &codes, |one| {
             rows.push(row(one));

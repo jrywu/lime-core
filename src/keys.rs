@@ -96,4 +96,19 @@ mod tests {
         // Space is the first tone. No map changes it.
         assert_eq!(text(Keyboard::Eten, " "), " ");
     }
+
+    #[test]
+    fn a_key_with_two_meanings() {
+        let text = |keyboard: Keyboard, key: char| String::from_utf16(&keyboard.meanings(key as u16)).unwrap();
+        assert_eq!([text(Keyboard::Hsu, 'j'), text(Keyboard::Eten26, 'j'), text(Keyboard::Hsu, ' ')], ["54r", "b3", " "]);
+        // Each standard key has a typed key. In 許氏, `y` and the second meaning of `r` are both ㄚ, as in LIME 6.
+        for keyboard in [Keyboard::Hsu, Keyboard::Eten26] {
+            let mut all: Vec<_> = ('a'..='z').filter(|&key| (keyboard, key) != (Keyboard::Hsu, 'q')).flat_map(|key| keyboard.meanings(key as u16)).collect();
+            all.sort_unstable();
+            all.dedup();
+            let mut keys: Vec<_> = "1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-3467".encode_utf16().collect();
+            keys.sort_unstable();
+            assert_eq!(all, keys, "{keyboard:?}");
+        }
+    }
 }
