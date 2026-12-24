@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <cstddef>
 
 // Internal Windows ABI. Model owns one connection and serializes access.
 // Input strings and arrays stay valid until return. Lengths count UTF-16 units.
@@ -44,10 +45,11 @@ int lime_model_add(Model*, Text reading, Text word, int generation);
 // a phrase of an earlier version with one unit or with punctuation. The library adds the prefix of the input method ("#d/", "#a/", "#e/", "#g/", "#c/"). A key that has a prefix
 // keeps it. The host checks first if the field permits learning.
 enum class PhraseMethod : int { Phonetic, Dayi, Array, DayiTwoKey, Other, Cangjie };
-// Reserved: a later version gave the phrase a mark, for example for a blocked phrase. Handle other values as Reserved.
+// Blocked: the user removed the phrase in LIME, with these or with other keys. 智慧選字 does not offer it, and an add takes the
+// removal back. A mark of a later version gives this state too. Handle other values as Blocked. Reserved is the earlier name.
 // In the two-key mode, a newer correction of the same keys replaces an added phrase. The phrase then has no effect
 // until the user selects or adds it again. Its state stays Added, and the list has it.
-enum class PhraseState : int { Failed = -1, None, Added, Reserved };
+enum class PhraseState : int { Failed = -1, None, Added, Blocked, Reserved = Blocked };
 // Add and remove return the state before the change. Failed: a read-only database, a different generation,
 // wrong units, or an error of SQLite. For the undo of an add, remove the phrase only if the old state was None.
 // CountUse also counts one use of the text, as the automatic learning does. It counts only if the phrase was not

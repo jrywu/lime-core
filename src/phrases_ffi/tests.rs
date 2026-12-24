@@ -190,7 +190,7 @@ fn a_removal_needs_no_keys() {
                 assert_eq!(lime_phrase_block(file, table, units.as_ptr(), 2, 0, -1, &mut state), OK);
                 assert_eq!(marks(), ["-2"]);
                 // The same empty keys give the state. An add needs the keys.
-                assert_eq!((lime_phrase_state(file, table, units.as_ptr(), 2, &mut state), state), (OK, State::Reserved as i32));
+                assert_eq!((lime_phrase_state(file, table, units.as_ptr(), 2, &mut state), state), (OK, State::Blocked as i32));
                 assert_eq!(lime_phrase_add(file, table, units.as_ptr(), 2, 0, -1, &mut state).code, Code::Argument as i32);
                 let mut seen = Seen::default();
                 assert_eq!(lime_phrase_list(file, Some(on_phrase), (&raw mut seen).cast()), OK);

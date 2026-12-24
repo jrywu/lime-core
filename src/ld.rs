@@ -7,6 +7,7 @@ use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
 use crate::keys::{Keyboard, remap};
+use crate::quick;
 use crate::selection::Dictionary;
 use crate::sqlite::{Connection, Statement};
 use std::collections::{HashMap, HashSet};
@@ -31,6 +32,8 @@ const RANGE: &CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?";
 /// The phrases with a mark of the user. The condition uses the index on `customorder` and leaves out Phrase.cin.
 const MARKED: &CStr = c"SELECT word,customorder FROM ngram WHERE customorder<0 AND substr(context,1,1)='@'";
+/// The phrases that the user selected or added
+const LEARNT: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND (userscore<>0 OR customorder IS NOT NULL)";
 const ADDED: i32 = -1;
 const BLOCKED: i32 = -2;
 
@@ -99,13 +102,19 @@ struct Files {
     /// The marks of the user apply to the text, in each input method.
     added: HashSet<Word>,
     blocked: HashSet<Word>,
+    /// The index of 快拼. It is none if the host does not want it, or if the model does not have it.
+    index: Option<quick::Index>,
+    /// The learned phrases for 快拼, with their number of characters, and the version that they belong to
+    learned: Vec<(usize, Word, Entry)>,
+    learned_version: [i32; 2],
 }
 
 impl Files {
-    fn open(model: &str, learning: Option<&str>) -> Result<Self> {
+    fn open(model: &str, learning: Option<&str>, quick: bool) -> Result<Self> {
         let mut model = Connection::open_immutable(model)?;
         // An error here shows a file that is no model.
         exact(&mut model, &[])?;
+        let index = if quick { quick::Index::open(&mut model)? } else { None };
         let learning = learning.map(|path| -> Result<Connection> {
             let mut db = Connection::open(path, true)?;
             db.execute(c"PRAGMA busy_timeout=100", &[])?;
@@ -113,7 +122,9 @@ impl Files {
             Ok(db)
         });
         let learning = learning.transpose()?;
-        Ok(Self { stop: Stop::default(), model, learning, version: [-1; 2], added: HashSet::new(), blocked: HashSet::new() })
+        let (added, blocked) = (HashSet::new(), HashSet::new());
+        let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
+        Ok(Self { stop, model, learning, version, added, blocked, index, learned: Vec::new(), learned_version })
     }
 
     /// Start to read one state of the learning file.
@@ -162,6 +173,38 @@ impl Files {
             learned.order = ADDED;
         }
         Ok((model, learned))
+    }
+
+    /// The learned phrases with this short code
+    fn learned(&mut self, code: &[u16]) -> Result<Vec<quick::Learned>> {
+        let (Some(index), Some(db)) = (&mut self.index, &mut self.learning) else { return Ok(Vec::new()) };
+        if self.learned_version != self.version {
+            let mut rows: HashMap<Word, Entry> = HashMap::new();
+            let mut stmt = db.query(LEARNT, &[])?;
+            while stmt.next()? {
+                let one = entry(&stmt, 1);
+                if one.uses != 0 || one.order != 0 {
+                    rows.insert(stmt.text(0)?, one);
+                }
+            }
+            drop(stmt);
+            for word in &self.added {
+                let one = rows.entry(word.clone()).or_default();
+                one.order = if one.order == 0 { ADDED } else { one.order };
+            }
+            let count = |word: &[u16]| quick::characters(word).count();
+            let rows = rows.into_iter().map(|(word, entry)| (count(&word), word, entry));
+            self.learned = rows.filter(|(count, ..)| (quick::SHORTEST..=quick::LONGEST).contains(count)).collect();
+            self.learned_version = self.version;
+        }
+        let mut found = Vec::new();
+        for (_, word, learned) in self.learned.iter().filter(|(count, ..)| *count == code.len()) {
+            if !self.blocked.contains(word) && index.fits(&mut self.model, word, code)? {
+                let model = exact(&mut self.model, word)?.unwrap_or_default();
+                found.push(quick::Learned { word: word.clone(), entry: combined(model, *learned) });
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -269,6 +312,7 @@ pub const BUILT: u32 = 8;
 pub const USED: u32 = 1;
 pub const OTHER_TONE: u32 = 2;
 pub const UNFINISHED: u32 = 4;
+pub const QUICK: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -286,6 +330,8 @@ pub struct Options {
     pub keyboard: Keyboard,
     /// Build phrases from parts
     pub build: bool,
+    /// 快拼
+    pub quick: bool,
 }
 
 pub struct Session {
@@ -300,12 +346,17 @@ pub struct Session {
 impl Session {
     pub fn open(model: &str, learning: Option<&str>, options: Options, longest: usize) -> Result<Self> {
         Ok(Self {
-            files: Files::open(model, learning)?,
+            files: Files::open(model, learning, options.quick && options.phonetic)?,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
         })
+    }
+
+    /// The model has the index of 快拼, and the host wants it.
+    pub fn quick(&self) -> bool {
+        self.files.index.is_some()
     }
 
     /// The generation in the last search
@@ -352,7 +403,47 @@ impl Session {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
         let list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
-        list.into_iter().map(|one| self.found(one, keys)).collect()
+        // A tone that counts is no key of a short code.
+        let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
+        match code {
+            Some(code) if self.files.index.is_some() => self.with_quick(list, keys, &code),
+            _ => list.into_iter().map(|one| self.found(one, keys)).collect(),
+        }
+    }
+
+    /// Add the phrases of 快拼 to the list of 連打.
+    fn with_quick(&mut self, list: Vec<Candidate>, keys: &[u16], code: &quick::Code) -> Result<Vec<Found>> {
+        self.files.stop.check()?;
+        let learned = self.files.learned(code.keys())?;
+        let index = self.files.index.as_ref().unwrap();
+        let mut phrases = index.phrases(&mut self.files.model, code.keys())?;
+        phrases.retain(|word| !self.files.blocked.contains(word));
+        let rows = self.cache.rows.get(code.keys()).map_or(&[][..], |rows| rows);
+        let table: HashMap<Word, bool> = rows.iter().fold(HashMap::new(), |mut found, (row, used)| {
+            *found.entry(row.word.clone()).or_default() |= used;
+            found
+        });
+        let known: HashSet<&[u16]> = phrases.iter().map(|word| &word[..]).collect();
+        let uses: HashMap<Word, Entry> = learned.iter().map(|one| (one.word.clone(), one.entry)).collect();
+        let used = |word: &[u16]| table.get(word) == Some(&true);
+        let files = &mut self.files;
+        let list = quick::compose(list, self.search.results().0 == keys.len(), code, &phrases, learned, used, &mut |word| files.lookup(word))?;
+        let mut found = Vec::with_capacity(list.len());
+        for one in list {
+            if one.kind != Kind::Quick {
+                found.push(self.found(one, keys)?);
+                continue;
+            }
+            // The index and the list of the learned phrases answer everything, so a long list needs no other query.
+            let mut source = 0;
+            let learned = uses.get(&one.text);
+            for (has, bit) in [(table.contains_key(&one.text), TABLE), (known.contains(&one.text[..]), MODEL), (learned.is_some(), LEARNED)] {
+                source |= if has { bit } else { 0 };
+            }
+            let flags = QUICK | if used(&one.text) || learned.is_some_and(|entry| entry.uses > 0) { USED } else { 0 };
+            found.push(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags });
+        }
+        Ok(found)
     }
 
     fn found(&mut self, one: Candidate, keys: &[u16]) -> Result<Found> {

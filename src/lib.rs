@@ -40,6 +40,8 @@ mod ld_ffi;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod learn_ffi;
 #[cfg(all(feature = "backup", feature = "continuous"))]
+mod quick;
+#[cfg(all(feature = "backup", feature = "continuous"))]
 mod typing;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;

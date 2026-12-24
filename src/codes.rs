@@ -190,7 +190,7 @@ pub struct Phonetic<T>(pub T);
 pub const SPACE: u16 = b' ' as u16;
 const NEUTRAL: u16 = b'7' as u16;
 
-fn tone(key: u16) -> bool {
+pub fn tone(key: u16) -> bool {
     [b'3', b'4', b'6', b'7', b' '].iter().any(|&t| u16::from(t) == key)
 }
 

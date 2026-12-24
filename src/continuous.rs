@@ -136,6 +136,8 @@ pub enum Kind {
     Character,
     /// The keys are correct, but the user typed another tone. This is no exact match.
     Contrary,
+    /// Each key is the first key of one character. quick.rs adds these results.
+    Quick,
 }
 
 /// One result. A pick uses the keys of its characters, and the other keys remain.
@@ -286,6 +288,11 @@ impl Search {
         result
     }
 
+    /// A later tone replaced an earlier one, so the places of the keys here are not the ones of the typed keys.
+    pub fn replaced(&self) -> bool {
+        self.typed.last().is_some_and(|&typed| typed != self.keys.len())
+    }
+
     /// The result with the numbers of the typed keys
     fn with_typed_keys(&self, mut one: Candidate) -> Candidate {
         let mut before = 0;
@@ -402,7 +409,8 @@ impl Search {
         Ok(piece)
     }
 
-    fn idle(&self, key: usize) -> bool {
+    /// The key at this place has no effect.
+    pub fn idle(&self, key: usize) -> bool {
         self.positions.get(key + 1).is_some_and(|position| position.idle)
     }
 

@@ -44,8 +44,8 @@ fn two_files_are_one_dictionary() {
         contexts.push(context);
     }
     drop((one, model, learning));
-    let mut one = Files::open(&paths[0], None).unwrap();
-    let mut two = Files::open(&paths[1], Some(&paths[2])).unwrap();
+    let mut one = Files::open(&paths[0], None, false).unwrap();
+    let mut two = Files::open(&paths[1], Some(&paths[2]), false).unwrap();
     two.begin().unwrap();
     let sorted = |files: &mut Files, context: &str, head: &str| {
         let mut rows = files.scan(&wide(context), &wide(head)).unwrap();

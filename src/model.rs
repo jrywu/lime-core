@@ -6,7 +6,7 @@ pub use crate::entry::{Entry, Rows};
 pub(crate) use crate::entry::FORGET_ANY;
 use crate::{cj, phrases};
 use crate::sqlite::{Connection, Result, Statement};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -34,7 +34,21 @@ pub struct Model {
     /// The generation of the last read. A restore and a table import change it.
     pub(crate) generation: i32,
     version: i32,
-    cache: HashMap<(Vec<u16>, Vec<u16>), Entry>,
+    pub(crate) cache: Cache,
+}
+
+/// The rows that the graph read, and the phrases that the user removed. A change of the data clears both.
+#[derive(Default)]
+pub(crate) struct Cache {
+    entries: HashMap<(Vec<u16>, Vec<u16>), Entry>,
+    blocked: Option<HashSet<Vec<u16>>>,
+}
+
+impl Cache {
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.blocked = None;
+    }
 }
 
 // Publish only a complete copy. MoveFileW cannot replace another process's winner.
@@ -70,12 +84,15 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
 }
 
 // The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
-// mark, and does not see it at all without a score.
+// mark, and does not see it at all without a score. The host never sees a row with the mark -2 or with a mark of a
+// later version.
 const EXACT: &std::ffi::CStr =
-    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?";
+    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NOT -3 OR userscore>0 OR basescore IS NOT NULL)";
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
+const BLOCKED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
 const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
@@ -163,7 +180,7 @@ impl Model {
             folder: file.parent().unwrap_or(Path::new("")).to_path_buf(),
             generation: 0,
             version: -1,
-            cache: HashMap::new(),
+            cache: Cache::default(),
         })
     }
 
@@ -180,7 +197,7 @@ impl Model {
         if version < 0
             || version != self.version
             || generation != self.generation
-            || self.cache.len() > 4096
+            || self.cache.entries.len() > 4096
         {
             self.cache.clear();
         }
@@ -194,8 +211,9 @@ impl Model {
     }
 
     pub fn lookup(&mut self, context: &[u16], word: &[u16]) -> Result<Entry> {
+        self.read_blocked()?;
         let key = (context.to_vec(), word.to_vec());
-        if let Some(entry) = self.cache.get(&key) {
+        if let Some(entry) = self.cache.entries.get(&key) {
             return Ok(*entry);
         }
         let mut stmt = self.db.query(EXACT, &[context, word])?;
@@ -204,11 +222,33 @@ impl Model {
         } else {
             Entry::default()
         };
-        self.cache.insert(key, entry);
+        self.cache.entries.insert(key, entry);
         Ok(entry)
     }
 
+    fn read_blocked(&mut self) -> Result<()> {
+        if self.cache.blocked.is_none() {
+            let mut words = HashSet::new();
+            let mut stmt = self.db.query(BLOCKED, &[])?;
+            while stmt.next()? {
+                let word = stmt.text(0)?;
+                // A single character is no phrase.
+                if !crate::selection::single(&word) {
+                    words.insert(word);
+                }
+            }
+            self.cache.blocked = Some(words);
+        }
+        Ok(())
+    }
+
+    /// The user removed this phrase. The answer belongs to the last `lookup` or `scan`.
+    pub fn blocked(&self, phrase: &[u16]) -> bool {
+        self.cache.blocked.as_ref().is_some_and(|words| words.contains(phrase))
+    }
+
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        self.read_blocked()?;
         let mut stmt = if context.is_empty() {
             self.db.query(RANGE, &[head, &upper(head)])?
         } else {

@@ -81,6 +81,8 @@ LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t coun
  * digit then stays the same. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
 enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2 };
 
+/* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
+ * version as the library. LimeLdOptions got the field `quick` in version 0.5.0. */
 typedef struct {
     LimeUtf8 model;          /* The path of the model */
     LimeUtf8 learning;       /* The path of the learning file. The size 0 is for a search without learning. */
@@ -91,12 +93,51 @@ typedef struct {
     int32_t longest_code3r;  /* length(word)=1. The search uses code3r for phonetic and code for the others. 1 to 64. */
     LimeLdRead read;
     void *context;           /* For the callback. It can select the table and the connection of LIME. */
+    int32_t quick;           /* 1: also 快拼, see lime_ld_quick. Only for the table "phonetic". 0: the list has only 連打. */
 } LimeLdOptions;
 
 /* Open a session. Another table, another keyboard, or another file needs a new session. The files must exist:
  * lime_convert_files makes the learning file. `session` is null after an error.
  * LIME_SQLITE with the SQLite code 14: a file does not exist. LIME_OTHER_SCHEMA: a file has no table `ngram`. */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
+
+/* 快拼: each key is the first key of one character, for example `wf` for 天氣. The input has two to eight keys and no tone. A tone
+ * that no character has is without an effect and does not end 快拼. For example, `wf4` gives the phrases of `wf`.
+ * The phrases come from an index in the file of the model, from the learning file, and from the rows of the table whose code
+ * is exactly the typed keys.
+ *
+ * scripts/build_quick_index.py adds the index to a model. A session also opens a model without the index. 連打 then works as
+ * with `quick` 0. lime_ld_quick tells the state, and it stays the same for the whole session:
+ *   LIME_LD_QUICK_OFF       `quick` is 0, or the table is not "phonetic".
+ *   LIME_LD_QUICK_READY     The list has 快拼.
+ *   LIME_LD_QUICK_NO_INDEX  The model has no index that this version can read, or the index is damaged. LIME can use its own
+ *                           search for 快拼.
+ * If only a part of the index is damaged, the state can be READY. The codes in this part then have no phrases of the model.
+ *
+ * The order of the results for the keys of a short code:
+ *   1. the first result of 連打 for all keys, usually a character
+ *   2. at most three learned phrases, the best score first. A row of the table with `used` is a learned phrase too.
+ *   3. the other results of 連打 for all keys, but no unfinished phrase (LIME_LD_UNFINISHED)
+ *   4. the other learned phrases
+ *   5. at most 100 phrases of the model, together with the rows of the table, in the order of the model
+ *   6. the rows of the table that the model does not have
+ *   7. the results that take fewer keys, and the unfinished phrases
+ * There is an exception, because the keys can also be the start of 連打. It applies if the list has a result of 連打 that takes
+ * fewer keys, and one of these conditions is true:
+ *   - The first syllable has two or more keys, for example in `suc` and `sucl`.
+ *   - All keys are complete codes, for example in `5u`.
+ * The first ten results then stay in the places that they have without 快拼. The best phrases of the groups 4 to 6 take the places
+ * of the rows of the table there. If no condition is true, for example in `5c`, the best character of the first key comes after
+ * the first three phrases. A later version can change the numbers ten and three.
+ * Two more rules belong to the exception:
+ *   - The learned phrases of group 2 also come before the ten results. After one use of 農藥行, `suc` starts with 農藥行, and 你 is
+ *     the second result.
+ *   - A row of the table that is a phrase and takes fewer keys leaves the ten places. For `suc`, 農業 (`su`) follows the phrases.
+ * A pick teaches only a phrase with two to four characters, see lime_learn.h. A phrase with five to eight characters is a
+ * learned phrase only if the learning file has it for another reason, for example after lime_phrase_add.
+ * A phrase that the user removed is in no group. */
+enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
+LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
@@ -105,8 +146,10 @@ enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT 
  * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
  * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
  * only if no complete phrase is there, the user typed a tone, and LIME_LD_TABLE or LIME_LD_LEARNED is set. For example,
- * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase. */
-enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4 };
+ * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase.
+ * SHORT_CODE: a phrase of 快拼. `cuts` has one key for each character. A Space or a tone without an effect belongs to the
+ * character before it. */
+enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.

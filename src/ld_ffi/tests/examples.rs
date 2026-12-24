@@ -70,8 +70,9 @@ impl Lime {
             let sql = format!("SELECT coalesce(max(length({column})),1) FROM {} WHERE length(word)=1", self.table);
             crate::common::count(&self.db, &sql).unwrap()
         };
+        let model = file("model.db");
         let options = Options {
-            model: Utf8::view(&file("model.db")),
+            model: Utf8::view(&model),
             learning: Utf8::view(learning),
             phonetic: (self.table == "phonetic").into(),
             keyboard,
@@ -80,6 +81,7 @@ impl Lime {
             longest_code3r: longest("code3r"),
             read: Some(read_table),
             context: (self as *mut Self).cast(),
+            quick: std::env::var("LIME_LD_QUICK").is_ok_and(|value| value == "1").into(),
         };
         open_session(&options).unwrap()
     }
@@ -430,6 +432,66 @@ fn time() {
             lime.most_codes, lime.most_rows, small as f64 / 1048576.0, most as f64 / 1048576.0);
         ld.close();
     }
+}
+
+/// The places of phrases for their short code, in the complete list
+#[test]
+#[ignore = "needs the data of scripts/evaluate_lime_ld.py"]
+fn short() {
+    let text = std::fs::read_to_string(file("short_keys.tsv")).unwrap();
+    const PLACES: [usize; 7] = [1, 3, 5, 10, 20, 50, 100];
+    // The learning file can have many phrases of the user.
+    let phrases: i32 = std::env::var("LIME_LD_LEARNED").map_or(0, |text| text.parse().unwrap());
+    let mut times = Vec::new();
+    println!("| Table | Group | Phrases | {} | In the list |", PLACES.map(|n| format!("1 to {n}")).join(" | "));
+    println!("|---|---|---{}|---|", "|---".repeat(PLACES.len()));
+    for name in ["phonetic.db", "phoneticcomplete.db"] {
+        let (_folder, _, learning) = files();
+        let db = open_file(&learning);
+        sql(&db, &format!("ATTACH '{}' AS model", file("model.db").replace('\'', "''"))).unwrap();
+        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,userscore) SELECT '',word,1 FROM model.ngram WHERE context=''
+            AND length(word) BETWEEN 2 AND 4 ORDER BY basescore DESC LIMIT {phrases}")).unwrap();
+        drop(db);
+        let mut lime = Lime::open(&file(name), "phonetic");
+        let _ = lime.db.number(c"SELECT count(*) FROM sqlite_master");
+        let memory = process_memory();
+        let ld = lime.session(&learning, 0, true);
+        let (mut each, mut first) = (Vec::new(), 0.0);
+        let mut groups: std::collections::BTreeMap<&str, (usize, [usize; 8])> = Default::default();
+        let mut last = (String::new(), std::collections::HashMap::new());
+        for line in text.lines() {
+            let parts: Vec<_> = line.split('\t').collect();
+            let [group, word, keys, count] = parts[..] else { panic!("{line}") };
+            if last.0 != keys {
+                let begin = Instant::now();
+                let list = ld.search(keys).unwrap();
+                let time = begin.elapsed().as_secs_f64() * 1e3;
+                if each.is_empty() { first = time }
+                each.push(time);
+                last = (keys.to_string(), list.into_iter().enumerate().map(|(place, one)| (one.text, place)).collect());
+                assert_eq!(unsafe { lime_ld_end_input(ld.0) }, OK);
+            }
+            let count: usize = count.parse().unwrap();
+            let found = groups.entry(group).or_default();
+            found.0 += count;
+            if let Some(&place) = last.1.get(word) {
+                for (i, _) in PLACES.iter().enumerate().filter(|(_, n)| place < **n) {
+                    found.1[i] += count;
+                }
+                found.1[7] += count;
+            }
+        }
+        let memory = process_memory().saturating_sub(memory) as f64 / 1048576.0;
+        times.push(format!("| {name} | {} | {first:.1} | {} | {memory:.1} |", each.len(), middle(&mut each)));
+        ld.close();
+        for (group, (all, places)) in groups {
+            let show = |n: usize| format!("{n} ({:.1}%)", 100.0 * n as f64 / all as f64);
+            println!("| {name} | {group} | {all} | {} |", places.map(show).join(" | "));
+        }
+    }
+    println!("\n{phrases} learned phrases\n");
+    println!("| Table | Short codes | First search, ms | Each search, ms: median / 95% / max | Memory at the end, MB |\n|---|---|---|---|---|");
+    println!("{}", times.join("\n"));
 }
 
 /// Print the start of the list for the inputs in LIME_LD_KEYS, with a comma between two inputs.

@@ -5,7 +5,7 @@
 //! transaction: in `ngram`, and as an entry in `learn_waiting`. `transfer` brings the entries to the app one time each.
 //! `take` merges a copy of the file of the app into the file of the keyboard. The new tables are only in these two files.
 use crate::common::{self, attach, count, exists, run, uri};
-use crate::phrases::{self, State};
+use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -31,8 +31,6 @@ fn limits() -> (usize, i32, i32) {
     (PART, LONGEST_LIST, RUNS)
 }
 
-/// The mark of a phrase that the user removed
-const BLOCKED: i32 = -2;
 /// The generation of the app in an entry of a keyboard that has no app yet
 const NO_APP: i32 = -1;
 
@@ -215,32 +213,11 @@ pub fn learnable(text: &[u16]) -> bool {
     }) && (2..=4).contains(&count)
 }
 
-fn blocked(db: &mut Connection, word: &[u16]) -> Result<bool> {
-    db.query(c"SELECT 1 FROM main.ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?", &[word])?.next()
-}
-
 fn add_uses(db: &mut Connection, context: &[u16], word: &[u16], uses: i32) -> Result<()> {
     db.query(
         c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,min(CAST(? AS INTEGER),1000000))
         ON CONFLICT(context,word) DO UPDATE SET userscore=min(userscore+excluded.userscore,1000000)",
         &[context, word, &wide(uses)],
-    )?
-    .finish()
-}
-
-/// Remove the marks of the user from all rows of this word. `only` 0: each mark.
-fn clear_marks(db: &mut Connection, word: &[u16], only: i32) -> Result<()> {
-    let only = wide(only);
-    db.query(
-        c"DELETE FROM main.ngram WHERE customorder IS NOT NULL AND substr(context,1,1)='@' AND word=?1 AND basescore IS NULL
-        AND userscore=0 AND CAST(?2 AS INTEGER) IN (0,customorder)",
-        &[word, &only],
-    )?
-    .finish()?;
-    db.query(
-        c"UPDATE main.ngram SET customorder=NULL WHERE customorder IS NOT NULL AND substr(context,1,1)='@' AND word=?1
-        AND CAST(?2 AS INTEGER) IN (0,customorder)",
-        &[word, &only],
     )?
     .finish()
 }
@@ -254,15 +231,16 @@ fn mark(db: &mut Connection, context: &[u16], word: &[u16], order: i32) -> Resul
     .finish()
 }
 
-/// The change of the user in the file: an added phrase is not blocked, and a removed phrase has no other mark.
-fn set_mark(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16]) -> Result<()> {
+/// The change of the user in the file: an added phrase is not blocked, and a removed phrase has no other mark. The file of the
+/// keyboard on iOS keeps no time, because it is in no backup.
+fn set_mark(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16], keep_time: bool) -> Result<()> {
     if kind == Kind::Add {
-        clear_marks(db, word, BLOCKED)?;
-        mark(db, context, word, phrases::ADDED)
+        phrases::mark(db, context, word)?;
     } else {
         clear_marks(db, word, 0)?;
-        mark(db, context, word, BLOCKED)
+        mark(db, context, word, BLOCKED)?;
     }
+    if keep_time { phrases::keep_time(db, word) } else { Ok(()) }
 }
 
 /// Keep a change for the file of the app. The number and the entry are in one transaction, so two processes never use
@@ -375,11 +353,8 @@ impl Change<'_> {
         db.write(|db| {
             common::current(db, self.generation)?;
             before = phrases::state(db, self.context, self.word)?;
-            if before == State::None && blocked(db, self.word)? {
-                before = State::Reserved;
-            }
             let kind = if self.block { Kind::Remove } else { Kind::Add };
-            set_mark(db, kind, self.context, self.word)?;
+            set_mark(db, kind, self.context, self.word, self.side != Side::Keyboard)?;
             let used = self.count_use && before != State::Added;
             if used {
                 add_uses(db, &[], self.word, 1)?;
@@ -721,7 +696,7 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
                 if !newer {
                     decided.push(&entry.word[..]);
                     if new {
-                        set_mark(db, kind, &entry.context, &entry.word)?;
+                        set_mark(db, kind, &entry.context, &entry.word, true)?;
                         changed = true;
                     }
                 }
@@ -954,7 +929,7 @@ pub fn reset(path: &str) -> Result<()> {
     db.write(|db| {
         run(db, "DELETE FROM main.ngram")?;
         // These tables have words of the user. No entry from before the reset needs them.
-        for table in ["learn_changed", "learn_files", "learn_decided"] {
+        for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES] {
             if exists(db, "main", table)? {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
@@ -980,7 +955,7 @@ fn clock() -> i32 {
     if let Some(time) = tests::pretended_time() {
         return time;
     }
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()).saturating_sub(1_577_836_800).clamp(1, 1 << 30) as i32
+    common::clock()
 }
 
 /// A new generation after this one, a new name, and no waiting entries. The numbers go on.

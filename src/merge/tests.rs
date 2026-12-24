@@ -726,7 +726,7 @@ fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
     let folder = Fixture::new();
     let (computer, new, model) = (dime(&folder, "computer.db"), lime(&folder, "new.db"), folder.database("model.db"));
     sql(&computer, "INSERT INTO ngram VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
-        ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('','匯入',NULL,0,7),
+        ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('@o p','以後',NULL,0,-9),('','匯入',NULL,0,7),
         ('@m n','更正',NULL,0,-3)");
     sql(&model, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
     let query = "SELECT * FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
@@ -735,13 +735,77 @@ fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
         // The import order has its own numbers. A state of a later version stays out.
         assert_eq!(left(&lines, "ngram"), [(1, "unknown-mark")]);
         assert_eq!(all(&model, query), ["|先有|~|0|3", "|匯入|~|0|4", "@a b|新的|~|0|-1", "@c d|試用|~|3|-1",
-            "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@k l|目標|~|0|-1", "@m n|更正|~|0|-3"]);
+            "@e f|兩邊|~|2|1", "@g h|有分|-2.0|4|-1", "@i j|封鎖|~|0|-2", "@k l|目標|~|0|-1", "@m n|更正|~|0|-3"]);
     }
     // The way back
     let mut db = open(&computer);
     attach(&db, "pack", &model).unwrap();
     db.write(|db| merge_model(db, "pack").map(drop)).unwrap();
     assert_eq!(crate::phrases::list(&mut db).unwrap().len(), 6);
+}
+
+/// The user can add a phrase on one side and remove it on the other side. The time of the decision decides, in both directions.
+#[test]
+fn the_newer_decision_of_the_user_wins() {
+    const NONE: Option<(&str, i64)> = None;
+    let (add, block) = (|time| Some(("-1", time)), |time| Some(("-2", time)));
+    let far = i64::from(i32::MAX) * 4;
+    for (target, pack, wanted) in [
+        (NONE, block(5), "@b|0|-2"),
+        (NONE, block(0), "@b|0|-2"),
+        (NONE, add(5), "@b|0|-1"),
+        (add(5), block(6), "@b|0|-2"),
+        (add(6), block(5), "@a|3|-1"),
+        (block(5), add(6), "@b|0|-1"),
+        (block(6), add(5), "@a|3|-2"),
+        // A decision of an earlier version has no time. Without two different times, nothing changes.
+        (add(0), block(5), "@b|0|-2"),
+        (block(5), add(0), "@a|3|-2"),
+        (add(0), block(0), "@a|3|-1"),
+        (block(5), add(5), "@a|3|-2"),
+        // A clock can be wrong.
+        (add(far), block(far), "@a|3|-1"),
+        (add(5), block(-7), "@a|3|-1"),
+        (block(5), NONE, "@a|3|-2"),
+        (add(5), NONE, "@a|3|-1"),
+    ] {
+        let folder = Fixture::new();
+        let (here, there) = (folder.database("here.db"), folder.database("there.db"));
+        for (path, context, uses, decision) in [(&here, "@a", 3, target), (&there, "@b", 0, pack)] {
+            sql(path, &format!("INSERT INTO ngram VALUES('{context}','他',-1,0,NULL),('','別的',NULL,1,NULL)"));
+            let Some((mark, time)) = decision else { continue };
+            sql(path, &format!("INSERT INTO ngram VALUES('{context}','天氣',NULL,{uses},{mark})"));
+            if time != 0 {
+                sql(path, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)");
+                sql(path, &format!("INSERT INTO phrase_time VALUES('天氣',{time})"));
+            }
+        }
+        let now = i64::from(common::clock());
+        let query = "SELECT context,userscore,customorder FROM ngram WHERE word='天氣' AND customorder IS NOT NULL";
+        let mut first = None;
+        for _ in 0..2 {
+            let mut db = open(&here);
+            attach(&db, "pack", &there).unwrap();
+            let mut line = None;
+            db.write(|db| {
+                line = Some(merge_model(db, "pack")?);
+                Ok(())
+            })
+            .unwrap();
+            let line = line.unwrap();
+            assert!(line.added >= 0 && line.changed >= 0 && line.left.is_empty(), "{line:?}");
+            assert_eq!(all(&here, query), [wanted], "{target:?} {pack:?}");
+            if exists(&db, "main", TIMES).unwrap() {
+                let time: i64 = all(&here, "SELECT time FROM phrase_time")[0].parse().unwrap();
+                let newest = [target, pack].iter().flatten().map(|d| d.1).max().unwrap();
+                assert!(time == newest || newest == far && (time == far || (now..now + 60).contains(&time)), "{time}");
+            }
+            let after = state(&here);
+            assert_eq!(*first.get_or_insert_with(|| after.clone()), after);
+        }
+        // The other text and the uses stay.
+        assert_eq!(all(&here, "SELECT count(*) FROM ngram WHERE word IN ('他','別的') OR userscore=3")[0], if target.is_some() { "3" } else { "2" });
+    }
 }
 
 #[test]

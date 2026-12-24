@@ -138,6 +138,13 @@ pub(crate) fn erase_deleted(db: &mut Connection) -> Result<()> {
     db.query(c"PRAGMA secure_delete=ON", &[])?.finish()
 }
 
+/// The seconds since 2020
+pub(crate) fn clock() -> i32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    time.saturating_sub(1_577_836_800).clamp(1, 1 << 30) as i32
+}
+
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])
