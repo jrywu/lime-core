@@ -38,7 +38,7 @@ Date: 2026-12-25. Status: proposal, accepted by LIME with six points. This versi
 
 With -6, a phrase that the model knows does not move at all. Many new phrases of the test are parts of a sentence and no real words, so the errors in other places are too high for a real user. 倉頡 is not measured, and 行列 had too few errors for a result. In 智慧選字 the mark belongs to the keys of the phrase, and in 連打 to its text.
 
-**3. One place for each count.** All counts are in `ngram.userscore`: the phrase with an empty context, the phrase for its keys (`@keys`), the word after a word (context = the first word). The order of single characters in a table gets the context `@#table/code`. lime-core already keeps such rows in a backup. `score` in the tables and `related` get no new counts.
+**3. One place for each count.** All counts are in `ngram.userscore`: the phrase with an empty context, the phrase for its keys (`@keys`), the word after a word (context = the first word). The order of single characters in a table gets the context `@#table/code`, always with the full name of the table, for example `@#cj/ab`. DIME uses one letter there (`@#c/ab`) for the corrections in 智慧選字, and a row with this letter changes its result. lime-core already keeps such rows in a backup. `ngram_schema` stays 3, see `DESIGN_ONE_DATABASE.md`, section 1.1. `score` in the tables and `related` get no new counts.
 
 At the move, the largest old `score` of a phrase becomes its count, and `related` becomes a pair, as the converter does today. The character scores must follow as `@#table/code` rows. This part is new. It runs one time for each database. The old columns stay unchanged, so an old backup stays readable, but nobody reads them for the order after the move.
 
@@ -61,6 +61,8 @@ The count at each commit stores words that the user only typed. So these conditi
 - **Limit:** at most 5,000 pairs that are not in the model. The number is a proposal. If there are more, the pairs with the smallest count leave first. Rows with keys and pairs that the user marked are not in this limit. A merge applies the limit at its end.
 
 智慧選字 must not take such a pair for a correction. Today it gives each used pair the strong score -0.1. Rows with keys (`@keys:word`) stay strong, because only a correction writes them. A pair without keys gets a bonus on its usual score instead **M**. This also corrects the pairs that a LIME backup brings to DIME.
+
+DIME 2.0 does not have this correction. It takes each used pair as a strong correction, also a typed pair from a package of LIME. If the measurement shows harm, the typed pairs get a new table, because DIME 2.0 leaves a new table out and reports it **M**.
 
 **7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: no new phrases, and no forced learning. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
 
