@@ -801,11 +801,11 @@ fn the_tables_of_ios_have_other_columns() {
         sql(&path, text);
     }
     into_dime(&computer, &path);
-    assert_eq!(all(&computer, "SELECT code,code3r,word,related,score,basescore FROM phonetic"), ["su3|su|你|~|4|90"]);
+    assert_eq!(all(&computer, "SELECT code,code3r,word,related,score,basescore FROM lime_phonetic"), ["su3|su|你|~|4|90"]);
     assert_eq!(all(&computer, "SELECT code,score,basescore FROM cj WHERE word='日' ORDER BY _id"), ["a|0|900", "new|4|~"]);
     assert_eq!(all(&computer, "SELECT score,basescore FROM related WHERE pword='學'"), ["2|50"]);
     // Without `im`, the table has no `im` rows.
-    assert_eq!(all(&computer, "SELECT * FROM im WHERE code='phonetic'").len(), 0);
+    assert_eq!(all(&computer, "SELECT * FROM im WHERE code LIKE '%phonetic'").len(), 0);
 }
 
 /// Give a table `im` rows, so that a merge knows its source.
@@ -893,13 +893,13 @@ fn the_learning_of_a_cleared_table_goes_to_a_new_phone() {
         sql(&phone, &format!("INSERT INTO {table}_user(_id,code,word,score) VALUES(1,'a','日',90),(2,'su3cl3','你好',5)"));
     }
     let lines = into_dime(&computer, &phone);
-    assert_eq!(line(&lines, "phonetic_user"), Some((Outcome::Added, true)));
+    assert_eq!(line(&lines, "lime_phonetic_user"), Some((Outcome::Added, true)));
     assert_eq!(all(&computer, "SELECT score FROM cj WHERE word='日'"), ["90"]);
     // The next backup has more learning.
     sql(&phone, "UPDATE phonetic_user SET score=95 WHERE _id=1");
     sql(&phone, "INSERT INTO phonetic_user(_id,code,word,score) VALUES(3,'cl3','好',1)");
     let lines = into_dime(&computer, &phone);
-    assert_eq!((line(&lines, "phonetic_user"), left(&lines, "phonetic_user")), (Some((Outcome::Merged, true)), vec![]));
+    assert_eq!((line(&lines, "lime_phonetic_user"), left(&lines, "lime_phonetic_user")), (Some((Outcome::Merged, true)), vec![]));
     let (new, model) = (lime(&folder, "new.db"), folder.database("model.db"));
     into_lime(&new, &model, &computer);
     for table in ["phonetic_user", "cj_user"] {

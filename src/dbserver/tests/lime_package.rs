@@ -28,7 +28,7 @@ fn check_result(computer: &Computer) {
     assert_eq!(rows(&live, "SELECT word FROM lime_dayi"), ["詩"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM lime_cj"), ["a|日|4", "xx|日|2"]);
     assert_eq!(rows(&live, "SELECT word FROM dayi ORDER BY _id"), ["日", "月"]);
-    assert_eq!(rows(&live, "SELECT desc FROM im WHERE code='phonetic'"), ["p1"]);
+    assert_eq!(rows(&live, "SELECT code,desc FROM im WHERE code LIKE '%phonetic'"), ["lime_phonetic|p1"]);
 }
 
 fn package(folder: &Folder, names: [&str; 3]) -> PathBuf {
@@ -66,7 +66,7 @@ fn a_backup_of_released_lime() {
             "Rows Done lime_cj added unused",
             "Rows Done dayi merged only-in-lime-table=1",
             "Rows Done lime_dayi added unused",
-            "Rows Done phonetic added unused",
+            "Rows Done lime_phonetic added unused",
             "Rows Done related merged",
             "Database Done lime.db",
             "Package Ignored shared_prefs.bak",
@@ -231,7 +231,7 @@ fn the_learning_of_lime_can_be_in_one_database() {
             assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
             assert_eq!(rows(&db, "SELECT word,time FROM phrase_time ORDER BY time"), ["自造|5", "刪除|6"]);
             assert_eq!((rows(&db, supplied), common::ngram_data(&db), computer.generation()), before, "{place:?}");
-            let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "phonetic"), rows(&db, "lime_cj"));
+            let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "lime_phonetic"), rows(&db, "lime_cj"));
             assert_eq!(*first.get_or_insert_with(|| after.clone()), after);
         }
         // A computer without a personal database starts from the supplied one.
@@ -267,7 +267,7 @@ fn a_package_from_the_writer_of_lime_seven() {
             "Rows Done ngram merged phrases=0 pairs=0 characters=0 long=0 signs=0",
             "Rows Kept cj not-in-package",
             "Rows Kept dayi not-in-package",
-            "Rows Done phonetic added unused",
+            "Rows Done lime_phonetic added unused",
             "Rows Done related merged",
             "Database Done lime.db",
             "Package Ignored lime_prefs.json",
@@ -281,7 +281,7 @@ fn a_package_from_the_writer_of_lime_seven() {
         let marks = [("@5j/ q06", "鍵盤", -1), ("@g4 tj06", "刪除", -2), ("@w96 fu4", "天氣", -2), ("@y4 yl4", "自造", -1)];
         assert_eq!(rows(&db, DECISIONS), marks.map(|(keys, word, mark)| format!("{keys}|{word}|{mark}|{time}")));
         assert_eq!((rows(&db, supplied), common::ngram_data(&db)), before);
-        let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "phonetic"));
+        let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "lime_phonetic"));
         assert_eq!(*first.get_or_insert_with(|| after.clone()), after);
     }
     // The search does not offer a removed phrase, also if it has uses.
@@ -422,7 +422,7 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
     result.unwrap();
     check_result(&computer);
     let found: Vec<_> = lines.iter().filter(|l| l.contains("Partial")).collect();
-    assert_eq!(found, ["Rows Partial lime_cj partial unused unknown-column=2", "Rows Partial phonetic partial unused unknown-column=1"]);
+    assert_eq!(found, ["Rows Partial lime_cj partial unused unknown-column=2", "Rows Partial lime_phonetic partial unused unknown-column=1"]);
 }
 
 /// The table `ngram` of a package can have another form.
