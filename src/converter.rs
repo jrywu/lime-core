@@ -1,6 +1,10 @@
 ﻿//! The converter for old LIME learning: scores of phrase rows and `related` pairs become learned rows
 //! of `ngram`. It never changes the LIME rows.
 //!
+//! The score of a single character belongs to its code in one table. Its row has the context `@#table/code` with the full name
+//! of the table, for example `@#cj/ab`. The raw score is the count, so the order of a list stays the same. DIME 2.0 keeps such
+//! rows and no search there reads them. DIME itself uses one letter (`@#c/ab`) for the corrections of 智慧選字.
+//!
 //! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
 //! run changes no count. It would bring back a phrase that the user deleted, so an identity in `lime_core` and
 //! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
@@ -22,6 +26,9 @@ pub const LIMIT: i32 = 1_000_000;
 const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
 /// The start `!#e/` of a phrase that the user replaced in the two-key mode. A table can have other text after `!`.
 const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
+/// The start of the context for the order of the characters. The name of the table and the code follow. A pair never has such a
+/// context, because its first word would start with a reserved sign.
+const ORDER: &str = "@#";
 /// The only supplied phrases with a score in the packages of LIME: code, word, and score. They are in
 /// `scj.limedb`, which a user can import into each table.
 const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000", 500)];
@@ -31,7 +38,7 @@ const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000"
 pub struct Counts {
     pub phrases: usize,
     pub pairs: usize,
-    /// Rows with one character. Their order stays in the tables.
+    /// Rows with one character
     pub characters: usize,
     /// Rows with five or more characters.
     pub long: usize,
@@ -79,8 +86,8 @@ impl Learning {
         *value = score.min(LIMIT).max(*value);
     }
 
-    /// Add a row of a table. The host calls this function if lime-core cannot open the LIME database.
-    pub fn phrase(&mut self, code: &[u16], word: &[u16], score: i32) {
+    /// Add a row of a table.
+    pub fn row(&mut self, table: &str, code: &[u16], word: &[u16], score: i32) {
         let same = |text: &str, found: &[u16]| text.encode_utf16().eq(found.iter().copied());
         let supplied = SUPPLIED.iter().find(|(c, w, _)| same(c, code) && same(w, word));
         let score = score.saturating_sub(supplied.map_or(0, |s| s.2));
@@ -89,7 +96,13 @@ impl Learning {
         }
         match characters(word) {
             None | Some(0) => {}
-            Some(1) => self.skipped.characters += 1,
+            Some(1) => {
+                self.skipped.characters += 1;
+                if !matches!(characters(code), None | Some(0)) {
+                    let context: Vec<_> = format!("{ORDER}{table}/").encode_utf16().chain(code.iter().copied()).collect();
+                    self.raise(&context, word, score);
+                }
+            }
             Some(2..=4) if reserved(word) => self.skipped.signs += 1,
             Some(2..=4) => self.raise(&[], word, score),
             Some(_) => self.skipped.long += 1,
@@ -126,7 +139,7 @@ impl Learning {
             let sql = CString::new(sql).map_err(|_| 1)?;
             let mut stmt = db.once(&sql)?;
             while stmt.next()? {
-                result.phrase(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
+                result.row(table, &stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
         }
         if let Some([score, _]) = common::pair_scores(db, "main")? {
@@ -194,7 +207,9 @@ impl Learning {
 
     pub fn counts(&self) -> Counts {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
-        Counts { phrases, pairs: self.rows.len() - phrases, ..self.skipped }
+        let order: Vec<_> = ORDER.encode_utf16().collect();
+        let characters = self.rows.keys().filter(|(context, _)| context.starts_with(&order)).count();
+        Counts { phrases, pairs: self.rows.len() - phrases - characters, ..self.skipped }
     }
 }
 

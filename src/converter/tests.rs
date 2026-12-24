@@ -61,11 +61,11 @@ fn fixed_cases() {
 
     let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     // One row of the model has a larger number already.
-    assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
+    assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs + counts.characters - 1);
     assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
     let wanted = [
         "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
-        "今天|的天氣很好|2", "你|好|8",
+        "@#cj/q|𠀀|2", "@#phonetic/su3|你|90", "今天|的天氣很好|2", "你|好|8",
     ];
     assert_eq!(rows(&lime, LEARNED), wanted);
     let kept = "SELECT basescore,customorder FROM ngram WHERE context='' AND word='你好'";
@@ -347,4 +347,48 @@ fn random_updates_keep_the_rules() {
             .map(|text| text.split_once('|').map(|(word, uses)| (word.to_string(), uses.parse::<i32>().unwrap())).unwrap()).collect();
         assert!(words.iter().zip(&wanted).all(|(word, row)| now.get(word).copied() == row.2));
     }
+}
+
+/// The lists of a LIME user stay in the same order after the conversion, also with very large scores.
+#[test]
+fn the_order_of_each_list_stays() {
+    let folder = Fixture::new();
+    let mut lime = files(&folder);
+    let mut seed = 11u32;
+    let mut next = |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) % n
+    };
+    let tables = ["phonetic", "cj", "array", "dayi", "custom"];
+    for table in tables {
+        let mut values = Vec::new();
+        for code in ["a", "ab", "b'", "/x", "z,;"] {
+            for i in 0..40 {
+                let word = char::from_u32(0x4e00 + i * 7 + next(7)).unwrap();
+                let score = [0, 1, 1 + next(5), 1 + next(400), 900_000 + next(90_000)][next(5) as usize];
+                values.push(format!("('{}','{word}',{score},{})", code.replace('\'', "\'\'"), next(3) * 100));
+            }
+            // Phrases of the same code. Only one table has them, so the count is the score of this table.
+            for i in 0..6 {
+                let word = format!("{table}{i}");
+                let word: String = word.chars().map(|c| char::from_u32(0x5000 + u32::from(c)).unwrap()).take(2).chain([char::from_u32(0x6000 + i).unwrap()]).collect();
+                values.push(format!("('{}','{word}{}',{},0)", code.replace('\'', "\'\'"), char::from_u32(0x7000 + next(9000)).unwrap(), next(300)));
+            }
+        }
+        run(&lime, &format!("INSERT INTO [{table}](code,word,score,basescore) VALUES{}", values.join(","))).unwrap();
+    }
+    let list = |db: &Connection, table: &str, score: &str| {
+        rows(db, &format!("SELECT code,word FROM [{table}] AS t WHERE code<>'' ORDER BY code,length(word)=1 AND ({score}>0 OR basescore>0) DESC,{score} DESC,basescore DESC,_id"))
+    };
+    let before = tables.map(|table| list(&lime, table, "coalesce(score,0)"));
+    convert(&mut lime).unwrap().unwrap();
+    for (table, before) in tables.iter().zip(before) {
+        let count = format!("coalesce((SELECT userscore FROM ngram WHERE context=CASE WHEN length(t.word)=1 THEN '@#{table}/'||t.code ELSE '' END AND word=t.word),0)");
+        assert!(before.len() > 200);
+        assert_eq!(list(&lime, table, &count), before, "{table}");
+    }
+    // A second run finds nothing new.
+    let before = rows(&lime, "ngram");
+    let update = update(&mut lime).unwrap();
+    assert_eq!((update.added, update.changed, rows(&lime, "ngram")), (0, 0, before));
 }
