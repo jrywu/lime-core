@@ -34,6 +34,7 @@ This repository contains no dictionary and no language model. The library contai
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
 | [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, and its C interface |
 | [scripts/build_han_table.py](scripts/build_han_table.py), [src/han/corrections.txt](src/han/corrections.txt), [tests/test_han_table.py](tests/test_han_table.py) | The script that makes the 繁簡 table from OpenCC, the accepted corrections, and the check with another converter |
+| [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py), [scripts/lime_values.py](scripts/lime_values.py), [tests/test_hanconvert_text.py](tests/test_hanconvert_text.py) | The script that makes the 繁簡 file with scores for LIME 6, the rules of the scores, and the tests |
 | [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion changes in LIME for Android |
 | [src/ffi.rs](src/ffi.rs) | The types of the C interface for LIME |
 | [src/session.rs](src/session.rs) | The composition edits and their C interface |
@@ -88,6 +89,8 @@ On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 ch
 ```powershell
 cargo test --release measure_the_conversion -- --ignored --nocapture
 ```
+
+**LIME 6** does not use the library. [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py) makes one text file with the pairs of both directions and a score for each character. LIME 6 builds its database `hanconvertv2.db` from this file. The scores come from the language model of DIME, which is an input of the script. The model and the result are not in the repository. The header of the script has the format and the rules. `lime_values.py` is the same file as on the branch `jrywu/cangjie-tables`, which makes the 倉頡 and 注音 files of LIME.
 
 ### Dayi table
 

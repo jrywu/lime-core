@@ -55,14 +55,10 @@ class HanTable(unittest.TestCase):
         cls.changes = script.CORRECTIONS.read_text(encoding='utf-8-sig')
         cls.table = script.TABLE.read_bytes()
 
-    def rows(self):
-        parts = self.table.decode('utf-8-sig').split('pub static ')[1:]
-        return [dict(re.findall(r"^    \('(.)', '(.)'\),$", part, re.MULTILINE)) for part in parts]
-
     def test_the_table_is_equal_to_the_other_converter(self):
         converter, rust = Converter(self.texts), (ROOT / 'src/han/tests.rs').read_text(encoding='utf-8-sig')
         wanted = re.search(r'EVERY_CHARACTER: .*?;\n', rust, re.DOTALL).group()
-        for direction, rows, count in zip((1, 2), self.rows(), (3064, 3880), strict=True):
+        for direction, rows, count in zip((1, 2), script.read_table(), (3064, 3880), strict=True):
             output = converter.convert(direction, EVERY_CHARACTER)
             self.assertEqual({old: new for old, new in zip(EVERY_CHARACTER, output) if old != new}, rows)
             self.assertEqual(len(rows), count)

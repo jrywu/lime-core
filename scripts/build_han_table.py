@@ -14,6 +14,7 @@
 # Output: Rust source with two arrays of pairs, sorted by the first character of the pair. A row that changes nothing
 #   is not in it.
 import hashlib
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -110,6 +111,12 @@ def source(tables):
         parts.append(f"pub static {name}: [(char, char); {len(pairs)}] = [\n{lines}];\n")
     # A source file of this project starts with a byte order mark.
     return "\n".join(parts).encode("utf-8-sig")
+
+
+def read_table():
+    """The pairs of both directions in src/han/table.rs."""
+    parts = TABLE.read_text(encoding="utf-8-sig").split("pub static ")[1:]
+    return [dict(re.findall(r"^    \('(.)', '(.)'\),$", part, re.MULTILINE)) for part in parts]
 
 
 if __name__ == "__main__":
