@@ -45,6 +45,18 @@
 原著>原著 專著>专著 論著>论著 編著>编著 譯著>译著 拙著>拙著 遺著>遗著 新著>新著 近著>近著 所著>所著 卓著>卓著 土著>土著 共著>共著
 著有>著有
 
+# Reason: the 教育部 of China chose these forms in the 第一批异形词整理表 of 2001. The other forms there have 划, 炼, and 份.
+筆劃>笔画 勾劃>勾画 簡鍊>简练 洗鍊>洗练 凝鍊>凝练 份子>分子
+成份>成分 份量>分量 過份>过分 輩份>辈分 指手劃腳>指手画脚 比手劃腳>比手画脚
+# Here 份 belongs to the word before it, or 份子 is money for a present.
+湊份子>凑份子 隨份子>随份子 份子錢>份子钱
+
+# Reason: 鍊 is 链 when it is a thing with rings, and 炼 when it means "make better".
+狗鍊>狗链 腳鍊>脚链 長鍊>长链 短鍊>短链 珠鍊>珠链 錨鍊>锚链 絞鍊>绞链 夾鍊>夹链 鑰匙鍊>钥匙链 鍊結>链结 鍊環>链环 食物鍊>食物链 供應鍊>供应链 生物鍊>生物链 產業鍊>产业链
+
+# Reason: 麴 is 曲, but as a surname it is 麹. It is no. 7748 of the 通用规范汉字表.
+姓麴>姓麹 麴氏>麹氏 麴文泰>麹文泰 麴義>麹义 麴崇裕>麹崇裕
+
 # Reason: here 著 is the sign of an action, also before 作 or 名 (隨著作業, 看著名單).
 隨著>随着 沿著>沿着 接著>接着 跟著>跟着 看著>看着 有著>有着 帶著>带着 拿著>拿着 穿著>穿着 朝著>朝着 對著>对着 靠著>靠着 憑著>凭着
 本著>本着 順著>顺着 照著>照着 等著>等着 想著>想着 說著>说着 笑著>笑着 走著>走着 坐著>坐着 站著>站着 躺著>躺着 住著>住着
@@ -72,7 +84,7 @@
 李澤鉅>李泽钜 梁章鉅>梁章钜 錢鍾書>钱锺书
 
 # Reason: these are the usual characters of China for the same word.
-螢幕>荧幕 螢光>荧光 螢屏>荧屏 家俱>家具 想像>想象 甚麼>什么 海哩>海里 英哩>英里 薰陶>熏陶 薰染>熏染 磅礡>磅礴
+螢幕>荧幕 螢光>荧光 螢屏>荧屏 家俱>家具 想像>想象 甚麼>什么 海哩>海里 英哩>英里 海浬>海里 英吋>英寸 英呎>英尺 縐摺>皱折 縐褶>皱褶 縐紋>皱纹 薰陶>熏陶 薰染>熏染 磅礡>磅礴
 
 # Reason: 祇 is another form of 只 in these words. It stays in 神祇.
 祇有>只有 祇要>只要 祇是>只是 祇好>只好 祇能>只能 祇不>只不 祇得>只得 祇會>只会 祇怕>只怕 祇剩>只剩 祇見>只见 祇限>只限 祇想>只想
@@ -81,8 +93,8 @@
 # txt/han_official_variants.txt.
 瞇>眯 藷>薯 鎗>枪 疋>匹 踫>碰 搥>捶 荳>豆 蹧>糟 囓>啮 遯>遁 懃>勤 瘖>喑
 
-# Reason: the dictionary of the 教育部 has each character as another form of the same character.
-粧>妆 菓>果 榖>谷 摀>捂 撢>掸 罣>挂 喨>亮
+# Reason: the dictionary of the 教育部 has each character as another form of the same character. It also has the words 淬鍊 and 鉗制.
+焠>淬 箝>钳 箝制>钳制 粧>妆 菓>果 榖>谷 摀>捂 撢>掸 罣>挂 喨>亮
 
 # Reason: the table permits 镕 only in names of persons.
 鎔鑄>熔铸 鎔化>熔化 鎔岩>熔岩 鎔解>熔解 鎔爐>熔炉 鎔接>熔接
@@ -91,6 +103,8 @@
 
 # Reason: 瞭 stays in 瞭望. This is its own word in the 通用规范汉字表.
 瞭望>瞭望
+# Reason: the list of 2001 has 刻画. See 筆劃 above.
+刻劃>刻画
 # Reason: these words are like 計畫. China writes 划.
 規畫>规划 企畫>企划 策畫>策划 擘畫>擘划 謀畫>谋划
 
@@ -100,8 +114,18 @@
 仗 住 佔 冒 划 刻 包 印 吊 向 含 味 唱 嚥 回 在 坐 執 塗 夾 守 寫 對 帶 幹 彆 待 徵 忍 忙 念 急 想 憑 懷 扣 抱 拐 拿 持 指 挨 捧 掛 接 握 揹 擺 放 有 望 朝 本 槓 沉 沿 泛 活 為 照 牽 留 畫 當 盯 看 穿 站 笑 等 簽 繞 繫 翻 聽 藉 衝 衣 表 試 說 讀 貼 走 趁 跟 躺 連 過 開 關 附 陪 隨 靠 頂 順 颳 騎 + 著作權>著作权 著名的>著名的 著作的>著作的
 有 在 為 本 對 當 過 + 著作>著作 著名>著名 著作業>着作业 著名單>着名单 著名字>着名字 著名片>着名片
 
-# Reason: China writes 分子 for a member of a group. 份子 alone stays, because it can be a part of 身份 or 股份.
-知識 恐怖 激進 異議 極端 武裝 犯罪 不法 違法 積極 活躍 投機 反動 反叛 叛亂 運動 行動 活動 人權 社運 幫派 好戰 狂熱 主義 暴力 不良 危險 可疑 破壞 顛覆 中堅 骨幹 一 + 份子>分子
+# Reason: here 份 is a part of the word before it, for example 身份 and 股份. Then 子 starts the next word.
+身 股 部 省 月 年 縣 市 等 備 每 一 兩 幾 三 + 份子公司>份子公司 份子女>份子女 份子宮>份子宫
+身 股 部 省 月 年 + 份子>份子 份量>份量
+# Here 份, 劃, and 鍊 belong to the word after them or before them: 超過份額, 立刻劃分, 鉛筆劃破, 訓鍊結束.
+成 過 + 份額>份额 份數>份数
+刻 筆 + 劃分>划分 劃定>划定 劃清>划清 劃破>划破 劃掉>划掉 劃撥>划拨 劃過>划过
+訓 試 熟 老 修 精 + 鍊結>炼结 鍊環>炼环
+長 短 + 鍊金>炼金
+洗 + 鍊條>链条 鍊子>链子
+紅 + 麴義>曲义
+姓 + 麴>麹
+麴>麹 + 先生 女士 小姐 太太
 
 [簡 to 繁: forms]
 
@@ -137,12 +161,12 @@
 # Reason: these are normal words of Taiwan with the same character.
 老么>老么 么儿>么兒 么女>么女 么妹>么妹 么弟>么弟
 糍>糍 雇主>雇主 雇员>雇員 雇工>雇工 咸认>咸認 优游>優游 泅游>泅游 游动>游動 游走>游走 游刃有余>游刃有餘
-喂他>餵他 喂她>餵她 喂鸟>餵鳥
+喂他>餵他 喂她>餵她 喂牠>餵牠 喂完>餵完 喂婴>餵嬰 亲喂>親餵 瓶喂>瓶餵 喂鸟>餵鳥
 喂孩>餵孩 喂小孩>餵小孩 喂宝>餵寶 喂鹦>餵鸚 喂药>餵藥 喂水>餵水
 
 # Reason: these words of Taiwan have the second form of a pair in [forms].
-栏杆>欄杆 艰巨>艱鉅 巨子>鉅子 巨鹿>鉅鹿 剪彩>剪綵 结彩>結綵 起哄>起鬨 内哄>內鬨 局促>侷促 抚恤>撫卹 束修>束脩 五岳>五嶽 东岳>東嶽 西岳>西嶽
-南岳>南嶽 北岳>北嶽 中岳>中嶽 岳麓>嶽麓 琳琅>琳瑯 珐琅>琺瑯 拉链>拉鍊
+栏杆>欄杆 艰巨>艱鉅 巨子>鉅子 巨鹿>鉅鹿 起哄>起鬨 内哄>內鬨 局促>侷促 抚恤>撫卹 束修>束脩 五岳>五嶽 东岳>東嶽 西岳>西嶽
+南岳>南嶽 北岳>北嶽 中岳>中嶽 岳麓>嶽麓 琳琅>琳瑯 拉链>拉鍊
 
 # Reason: OpenCC does not have these words of Taiwan.
 烟品>菸品 烟价>菸價 烟瘾>菸癮 烟商>菸商 烟税>菸稅 反烟>反菸 按赞>按讚 点赞>點讚 个赞>個讚 「赞」>「讚」 “赞”>“讚” 脸书赞>臉書讚 编注>編註 圣周>聖週 国家杯>國家盃
@@ -150,7 +174,7 @@
 # Reason: OpenCC has a rare word or a name here, and another word is much more common in real text.
 自制>自製 令人作恶>令人作噁 不准确>不準確 说不准>說不準 厘米>厘米 哗众>嘩眾 喧哗>喧嘩
 是只>是只 多只>多只 格里>格裡 道里>道裡 织里>織裡 路里>路裡 乐里>樂裡 海里>海裡 家私>家私 大丑>大醜 广部>廣部 搜括>搜括
-并为>並為 并成>並成 并发>並發 并到>並到 并产>並產 并除>並除 并合>並合 打并>打並 侵并>侵並 忙并>忙並 交并>交並 引并>引並
+并为>並為 并成>並成 并到>並到 并产>並產 并除>並除 并合>並合 打并>打並 侵并>侵並 忙并>忙並 交并>交並 引并>引並
 班游>班游 球后>球後 风后>風後 于军>於軍 于吉>於吉 于波>於波 于都>於都 于坚>於堅 友于>友於 党进>黨進 里名>裡名 里语>裡語
 生发>生發 总发>總發 胎发>胎發 断发>斷發 括发>括發 相冲>相衝 大冲>大衝 过冲>過衝
 一出>一出 有云>有雲 台笔>台筆 蒙眼>蒙眼 蒙住>蒙住 了如>了如 马托格罗索>馬托格羅索 发签>發簽
@@ -160,6 +184,63 @@
 马里>馬里 伯里>伯里 雅里>雅里 察里>察里 丘里>丘里 玛里>瑪里 弗里>弗里 费里>費里 艾里>艾里 葛里>葛里 佩里>佩里
 里夫>里夫 里温>里溫 里卡>里卡 里奇>里奇 里兰>里蘭 里诺>里諾 里维>里維 里茨>里茨 里森>里森 里耶>里耶 里曼>里曼 里克>里克
 里姆>里姆 里希>里希 里德>里德
+
+# Reason: 制 before 为 means "change the system to". The dictionary of the 教育部 has 制為 197 times in its texts, and 製為 16 times.
+# The other words are names of systems.
+制为>制為 财产制>財產制 独裁制>獨裁制
+
+# Reason: 製 is "make". A material, a tool, or a way of work before 制 gives this meaning.
+石制>石製 锡制>錫製 蜡制>蠟製 瓷制>瓷製 玻璃制>玻璃製 布制>布製 塑料制>塑料製 手工制>手工製 客制>客製 吹制>吹製 炒制>炒製 染制>染製 焙制>焙製
+翻制>翻製 雕制>雕製 蒸制>蒸製 揉制>揉製 碾制>碾製 刻制>刻製 煮制>煮製 烤制>烤製
+
+# Reason: 换发 is about a document, and 被发 is nearly always the start of 被发现. 換髮型 is in [products]. The old words such as
+# 被髮左衽 are in OpenCC.
+换发>換發 被发>被發 发卡>發卡 发线>髮線 褐发>褐髮 棕发>棕髮
+
+# Reason: 准 is "permit" here, also before 后. 標準後 is in [products].
+准后>准後 报准>報准 奉准>奉准 照准>照准 准生证>准生證
+
+# Reason: 癒 is "become healthy".
+疗愈>療癒 自愈>自癒 伤愈>傷癒 愈后>癒後
+# Reason: 臟 is a part inside the body. The words are from the old medicine.
+脏象>臟象 脏气>臟氣
+# Reason: 籤 is a thin piece of wood or paper, for example in a temple. 簽 is "write a name".
+签文>籤文 解签>解籤 灵签>靈籤 签王>籤王 处方签>處方籤 幸运签>幸運籤
+# Reason: 樸 is "simple", and Taiwan has 樸門 for permaculture. The 農業部 writes it (www.moa.gov.tw/ws.php?id=2513838).
+朴门>樸門 粗朴>粗樸
+# Reason: 捲 is "roll", also for food. 卷 is a book, a paper of an examination, or a film.
+卷门>捲門 纸卷>紙捲 肉卷>肉捲 鸡卷>雞捲 虾卷>蝦捲 蚵卷>蚵捲 饭卷>飯捲 菜卷>菜捲 寿司卷>壽司捲 肉桂卷>肉桂捲
+
+# Reason: 麵, 薑, 麴, and 穀 are food. 面, 姜, 曲, and 谷 are other characters.
+面线>麵線 面肠>麵腸 面衣>麵衣 肉面>肉麵 卖面>賣麵 片面包>片麵包 下面包>下麵包 吸油面纸>吸油面紙 洋面>洋面
+嫩姜>嫩薑 葱姜>蔥薑 姜味>薑味 姜油>薑油 姜泥>薑泥 姜粉>薑粉 姜花>薑花 姜蒜>薑蒜 红曲>紅麴 盐曲>鹽麴 米曲>米麴 谷片>穀片 脱谷>脫穀
+# Reason: 鬆 is "not tight", and also dry meat.
+骨松>骨鬆 香松>香鬆 松绵>鬆綿 松化>鬆化
+
+# Reason: 曆 is a calendar. 民曆史 and others are in [products].
+国民历>國民曆 玛雅历>瑪雅曆 波斯历>波斯曆 回教历>回教曆
+# Reason: 繫 is "tie".
+系安全带>繫安全帶 相系>相繫 身系>身繫 系绊>繫絆
+# Reason: 併 is "become one", and 複 is "two or more".
+整并>整併 复丈>複丈 复瓣>複瓣 复循环>複循環 复叠>複疊
+# Reason: 沖 is about water, and 當沖 is "buy and sell on one day". 衝 is "run into".
+当冲>當沖 冲昏>沖昏 冲厕>沖廁 冲孔>沖孔 冲调>沖調 被冲>被沖
+# Reason: 乾貝 is food. 干 stays in 不干己 and in a name. 幹 is the main part.
+干贝>干貝 不干己>不干己 布干达>布干達 题干>題幹 台干>台幹
+# Reason: 斗 is a container, and 鬥 is "fight".
+斗柜>斗櫃 壳斗>殼斗 大斗法>大鬥法
+# Reason: 裡 is "inside". 里 is a length, a part of a city, or a sound in a name.
+糊里糊涂>糊裡糊塗 胡同里>胡同裡 东西里>東西裡 样本里>樣本裡 账本里>帳本裡 里正在>裡正在 毛里求斯>毛里求斯 毛里塔尼亚>毛里塔尼亞 提格里>提格里
+# Reason: 隻 counts animals and things.
+一只只>一隻隻 不单只>不單只
+# Reason: the word on the right side starts inside a word of OpenCC (向往 after 所, 什么 after 家).
+家什>家什 路志>路志 所向往>所嚮往 上游荡>上遊蕩 脑回路>腦迴路 别着>別著 破表>破表 么子>么子
+# Reason: 云 is "say" in old words.
+俗云>俗云 有云：>有云：
+# Reason: the dictionary of the 教育部 has these forms, or the word list of DIME has them more often.
+抽佣>抽佣 退佣>退佣 胡碴>鬍碴 腮胡>腮鬍 吊念>弔念 尽可能>盡可能 尽性>盡性 赞声>讚聲 赞数>讚數 桅杆>桅杆
+# Reason: 鍾 is right in these names and in 鍾靈毓秀.
+钟灵毓秀>鍾靈毓秀 钟子期>鍾子期 钟山>鍾山
 
 [簡 to 繁: inner words]
 
@@ -171,11 +252,21 @@
 电表>電表 水表>水表 名表>名表 跳表>跳表 看表>看表 压力表>壓力表 煤气表>煤氣表 炼金>煉金 舍我其谁>舍我其誰 小伙>小伙 搭伙>搭伙 鼻烟>鼻煙
 烟圈>煙圈 旱烟>旱煙 烟袋>煙袋 谷风>谷風 系争>系爭 白面>白面 冷面>冷面 黑面>黑面 伙伴>夥伴 家具>家具 咨文>咨文 仁杰>仁傑 陈杰>陳傑 杰特>傑特 阿杰>阿傑
 
+# Reason: 个中 is nearly always two words, for example 一個中心. The dictionary of the 教育部 has 個中 as the main form for "in it".
+# The texts of Taiwan also have 箇中原因. Both are right.
+个中>個中
+
+# Reason: the dictionary of the 教育部 has these words. OpenCC has them with the other form in some of its longer words.
+郁郁>鬱鬱 冲冲>沖沖 锻炼>鍛鍊 百炼>百鍊 珐琅>琺瑯 剪彩>剪綵 结彩>結綵 配制>配製 改制>改制 朱红>朱紅 初愈>初癒 蛋卷>蛋捲
+# 郁郁 is "beautiful" or "with a good smell" only in these old words.
+郁郁乎>郁郁乎 郁郁菲菲>郁郁菲菲 郁郁青青>郁郁青青 文采郁郁>文采郁郁 葱郁郁>蔥郁郁
+
 [簡 to 繁: products]
 
 # Reason: the single character of these surnames is wrong, for example 于 becomes 於, and 钟 becomes 鐘.
 于>于 钟>鍾 涂>涂 郁>郁 游>游 + 先生 女士 小姐 太太
 姓 + 于>于 钟>鍾 涂>涂 郁>郁 游>游
+于>于 钟>鍾 涂>涂 郁>郁 游>游 + 姓 氏 家
 # Reason: these characters are always a part of a name beside the point of a foreign name.
 · ‧ • ・ + 里>里 于>于
 里>里 + · ‧ ・
@@ -191,17 +282,30 @@
 # Reason: after a number, 只 counts animals and things, 天后 is a time, and 海里 is a length.
 0 1 2 3 4 5 6 7 8 9 十 百 千 万 两 几 + 只>隻 天后>天後 海里>海里
 一 二 三 四 五 六 七 八 九 + 天后>天後 海里>海里
-0 1 2 3 4 5 6 7 8 9 十 百 千 万 两 几 这 那 有 一 + 只有 只能 只要 只是 只会 只需 只剩 只好 只限 只见 只因 只为 只证明 只显示 只适用 只说明 只代表 只针对 只包括 只不过
+一 二 三 四 五 六 七 八 九 两 几 数 + 十只>十隻 百只>百隻 千只>千隻 万只>萬隻
+每 今 当 隔 冬 春 夏 秋 前 后 明 昨 整 半 些 聊 好几 过几 那几 这几 + 天后>天後
+0 1 2 3 4 5 6 7 8 9 十 百 千 万 两 几 这 那 有 + 只有 只能 只要 只是 只会 只需 只剩 只好 只限 只见 只因 只为 只证明 只显示 只适用 只说明 只代表 只针对 只包括 只不过
+# Here 一 belongs to the word before it.
+唯 万 统 同 其 + 一只有>一只有 一只能>一只能 一只要>一只要 一只是>一只是 一只会>一只會
 
 # Reason: the word on the right is more common than the one that ends with its first character (头发 and 发表).
-头 长 白 金 毛 假 理 美 护 新 落 直 被 乱 结 华 秀 + 发表 发生 发展 发现 发布 发出 发起 发动 发言 发行 发送 发射 发明 发挥 发电 发放 发给 发函 发声 发票 发炎 发洩
+头 长 白 金 毛 假 理 美 护 新 落 直 乱 结 华 秀 + 发表 发生 发展 发现 发布 发出 发起 发动 发言 发行 发送 发射 发明 发挥 发电 发放 发给 发函 发声 发票 发炎 发洩
+# OpenCC has 並發表 only in part. 併發 is "happen at the same time" and is also about an illness. Here 并 is "and".
+并 + 发展>發展 发现>發現 发表>發表 发布>發布 发起>發起 发送>發送 发出>發出 发动>發動 发生>發生 发射>發射 发掘>發掘 发誓>發誓 发挥>發揮 发给>發給 发行>發行 发放>發放 发明>發明 发言>發言 发声>發聲 发光>發光 发觉>發覺 发散>發散 发扬>發揚 发育>發育 发问>發問 发函>發函 发文>發文
+被 + 发明了>發明了
+换 + 发型>髮型 发色>髮色 发根>髮根
+发 + 卡片 线上 线下 线索
 # Here 表 belongs to the word after it.
 头 长 白 金 毛 假 秀 + 发表面>髮表面 发表层>髮表層 发表皮>髮表皮
 # The same as 头发 and 发表
-国 年 合 日 新 旧 西 校 月 + 历史 历经 历任 历届 历代 历来 历时 历程
-学 体 家 人 机 国 新 经 服 自 内 + 制作 制造 制品 制片 制药 制成 制程
-体 机 法 学 + 制作为>制作為 制造成>制造成
+国 年 合 日 新 旧 西 校 月 国民 农民 玛雅 波斯 伊斯兰 犹太 回教 佛 + 历史 历经 历任 历届 历代 历来 历时 历程
+学 体 家 人 机 国 新 经 服 自 内 法 参与 + 制作 制造 制品 制片 制药 制成 制程
+体 机 法 学 + 制作为>制作為 制造成>制造成 制作业>制作業
 机 + 制造成本
+# Here 制 belongs to the word after it.
+产 裁 供 停 内 后 外 定 印 台 土 日 监 研 纸 调 重 韩 美 配 布 客 工 改 手 刻 石 + 制度 制定 制订 制止 制裁 制约 制服 制式 制衡
+自 + 制度 制定 制订 制止 制裁
+复 + 制度 制裁
 试 考试 + 制度 制止
 事 府 多 想 强 + 干预 干涉 干扰
 上 中 下 陆 龙 子 + 游戏 游客 游行 游览 游玩 游艇 游记 游说
@@ -211,16 +315,34 @@
 此 本 院 + 系列 系统
 意 和 + 面对 面试 面临 面孔
 对 + 表达 表现 表示 表明 表演 表决
-更 来 明 上 + 复杂 复制 复合 复习
-个 + 中国 中立 中型 中央 中心 中学 中等 中小 中产 中式 中文 中间 中级 中期 中性 中肯
+更 来 明 上 被 行 可 再 + 复杂 复制 复合 复习
+个 + 赞助>贊助 赞成>贊成 赞同>贊同
 案 方 + 几乎 几分 几个 几天 几年 几次
 求 拒发 + 签证
 电影 观影 + 后>後
 巴西 美元 + 后>後
 并 + 购买
+调 完 重 平 工 规 修 休 + 整并>整並
+整 + 并不 并没 并未 并非 并且
 加 + 注意 注重 注目
-自 + 制定 制订
 多 许多 + 幸存>倖存
+# Here 准, 面, 签, 冲, 系, 卷, and 曲 belong to the word before them or to the word after them.
+标 校 对 瞄 基 水 精 + 准后>準後
+报 奉 照 + 准备>準備 准确>準確 准时>準時 准则>準則
+卖 肉 油 洋 + 面子 面对 面临 面前 面向 面粉 面条 面包 面积 面具 面试 面板 面部 面目 面谈
+下 + 面包括>面包括 面包含>面包含 面包围>面包圍 面包装>面包裝
+签 + 文件 文书 文章 文化
+解 + 签约 签证 签名 签署 签字 签订
+被 面 相 对 当 + 冲击 冲突 冲撞 冲破
+面 相 对 当 + 冲动 冲浪 冲上 冲进 冲入 冲向 冲锋
+身 相 + 系统 系列 系数 系所
+肉 鸡 虾 饭 菜 蛋 纸 + 卷入>捲入 卷起>捲起
+红 + 曲线 曲目 曲折
+# OpenCC has old words with 采 at the end, for example 有采.
+大 有 得 没 下 多 + 采取 采用 采访 采购 采集 采样 采矿 采纳 采买 采收 采摘 采光 采伐 采油 采行 采认 采证 采信 采石 采茶 采花
+被 不 布 题 台 + 干扰>干擾 干涉>干涉 干预>干預
+被 题 台 + 干净>乾淨 干燥>乾燥 干脆>乾脆 干什么>幹什麼 干嘛>幹嘛
+年 月 日 + 里约 里程
 能 想 不 多 可 + 借由 借此 借着 借机 借助 借以
 多 大 都 下 前 头 + 回响 回避 回旋 回荡
 说 证 发 声 表 阐 点 指 标 写 + 明了>明了

@@ -46,7 +46,7 @@ LimeResult lime_han_convert_utf16(int32_t direction, const uint16_t *text, size_
  * characters have the result of lime_han_convert, except for a few characters that have a better result here. Examples:
  *   計畫 gives 计划 (lime_han_convert: 计画), and 著作 gives 著作 (着作).
  *   公里 gives 公里 (公裡), 批准 gives 批准 (批準), 余先生 gives 余先生 (餘先生), and 头发 gives 頭髮 (頭發).
- * The vocabulary does not change: 軟體 gives 软体.
+ * The vocabulary does not change: 軟體 gives 软体. 簡 to 繁 keeps a character that exists only in 繁, such as 祕 and 樑.
  *
  * - The new text has the same number of characters as the original one, in the same order. So the host can keep its places
  *   if it counts characters. The numbers of bytes and of UTF-16 code units can become smaller, as in lime_han_convert.
