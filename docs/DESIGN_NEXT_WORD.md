@@ -12,6 +12,7 @@ The user commits 中華, and the list offers 民國. Today, LIME has a table for
 | The list for DIME (`lime_model_next` in `model.h`) | The same |
 | Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
 | Removal of the supplied rows of `related` from LIME | Open decision of the owner |
+| A mark for a deleted pair | Design for `v0.8.0` (section 10) |
 
 ## 2. Two kinds of results
 
@@ -186,5 +187,112 @@ So the supplied rows of `related` are not necessary with this function. The lear
 | The text before the cursor | Single commits often make a word together: 中 and 華 | Only the last commit, as in LIME today |
 | An own handle for LIME | The list works without 連打 and in each table | A function of the session in `lime_ld.h` |
 | The host gives its own pairs | lime-core must not open the live `lime.db` | A copy of the pairs in the learning file |
-| No new table and no new column | Files of all versions work | An index for completions. The primary key is fast enough. |
+| No new table and no new column in `v0.7.0` | Files of all versions work | An index for completions. The primary key is fast enough. |
 | The function writes nothing | The user can close the list without an effect | Learning in the same call |
+
+## 10. A mark for a deleted pair (`v0.8.0`)
+
+This section is a design. No version has the code yet.
+
+**Purpose.** The user deletes 電信 after 中華 from the list. The pair can come from the model, and lime-core cannot delete a row of the model. So the learning file needs a mark for the pair, as it has one for a removed phrase.
+
+**Who reads the mark.** Only the next words: `lime_next_words` and `lime_model_next`. 連打 and 智慧選字 do not read it, so the conversion of the keys does not change.
+
+### 10.1 The table
+
+```sql
+CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+    PRIMARY KEY(first, second)) WITHOUT ROWID;
+```
+
+| Column | Content |
+|---|---|
+| `first` | The committed text before the pick: 1 to 8 Chinese characters |
+| `second` | The text of the result: 1 to 64 characters |
+| `removed` | 1: the user deleted the pair. 0: the user allowed it again. |
+| `time` | The time of this decision, in seconds since 1 January 2020 (UTC), as in `phrase_time` |
+
+- A pair has one row with its last decision. The row with 0 is necessary: without it, an old backup would delete the pair again.
+- The first deletion makes the table. A file without a deletion does not change.
+- On the phones, the table is in `learning.db`. In DIME and LIME for macOS, it is in `lime.db`, next to `phrase_time`.
+- If the last decision has a time in the future, the next decision gets the next second after it. `phrase_time` has the same rule.
+- The table has texts of the user. A reset of the learning deletes its rows.
+
+A mark in `ngram` was the other choice. The versions up to `v0.7.0` read the pairs of `ngram` for the conversion, and they do not show a row with an unknown mark. Then a deleted pair would lose its score in 連打 and 智慧選字.
+
+### 10.2 The effect in the list
+
+The host deletes the result that it shows. `first` is the last `before` characters of the committed text, and `second` is `text`.
+
+- A deleted pair has an effect if `first` is an end of the committed text. Then its second text stays out for this end and for all shorter ends. Otherwise the same text would come back at once from a shorter end.
+- A longer end can still give the text. Example: the user deleted 人 after 的. After 我的, the list can show 人 with `before` 2, if the model has this pair. The user can delete it there too.
+- The mark counts for all kinds: a next word, a completion, a learned pair, and an own pair of the host. It does not change the phrase. 中華民國 stays in the conversion, also if the user deleted 民國 after 中華.
+- To remove a phrase from the conversion, the host uses the mark for a removed phrase, as today.
+
+### 10.3 How a pair comes back
+
+| Action of the user | Result |
+|---|---|
+| Commits the first text and then the second text again, in each way that LIME learns as a pair | The row gets `removed` 0 and the present time. The learned uses count again. |
+| Adds the pair by hand | The same. The function also writes the row if none exists. |
+| Uses the undo after a deletion | The same as adding by hand |
+
+For a pair without a row, a pick writes nothing here. So the table has only pairs that the user deleted or added.
+
+### 10.4 Functions
+
+| Function | Effect |
+|---|---|
+| `lime_pair_remove(learning, first, second, generation)` | Writes `removed` 1 with the present time |
+| `lime_pair_allow(learning, first, second, options, generation)` | Writes `removed` 0. Without an option, it changes only an existing row. The option `LIME_PAIR_ADDED` always writes the row. |
+| `lime_pair_import(learning, pairs, count, generation)` | Takes deletions with their times in one transaction |
+
+- The rules for the file, the wait, and `generation` are the same as in `lime_phrases.h`.
+- LIME for macOS and DIME get the same functions for the open `lime.db`, together with the block of a phrase. DIME needs them only if it gets an action for the deletion.
+- LIME continues to write the pairs into `related`. A deletion removes this row there, as today.
+
+**The move from LIME.** Until `v0.8.0`, LIME keeps the deleted pairs in its own table `related_removed`. The times there have the same unit, so `lime_pair_import` takes them without a conversion. This table has only deletions, because LIME deletes the row when the pair comes back. So each imported row gets `removed` 1.
+
+1. LIME reads all rows and calls `lime_pair_import` one time.
+2. For each pair, the later time wins. With equal times, the row in the learning file stays. A row whose first text is no end of a possible search (section 4) can have no effect, so the function leaves it out and gives the number of these rows.
+3. After `LIME_OK`, LIME deletes its table. If the process stops before this step, LIME repeats the call. The second call changes nothing.
+
+LIME must do the move before it writes the first new decision with the new functions. A pair that came back before the move has no row and no time. An old backup can then delete it again one time. This is not possible to correct later.
+
+### 10.5 Merge, backup, and restore
+
+**Merge of two files.** For each pair:
+
+| Target | Package | Result |
+|---|---|---|
+| No row | A row | The row of the package, with its time |
+| A row | No row | The row of the target |
+| Two rows | | The later time wins, for `removed` and `time` together. With equal times, the target stays. |
+
+- A time that is not a number or that is not larger than 0 counts as older than each other time. A time over the limit of `phrase_time` becomes the limit.
+- The merge of `related` comes after this step. It does not add a pair of the package that is deleted now. The rows of the target stay. The mark hides them, and their uses count again when the pair comes back.
+- A learned pair without a row in `pair_decision` is no decision. If the package has a deletion of it, the pair is deleted. The next pick brings it back.
+
+**Backup.** The table is a part of the learning file and of `lime.db`, so each backup has it without a new file in the package. **Restore** without a merge replaces the file, and with it the table.
+
+**iOS.** The keyboard and the app have one learning file each. `lime_learn_transfer` and `lime_learn_take` merge the two tables with the rule above, in both directions. Each row has its own time, so no entry in `learn_waiting` and no revision is necessary, and a repeated transfer changes nothing. After a reset or a restore, the keyboard first takes the new generation and deletes its rows. Then an old deletion does not come back.
+
+### 10.6 Older versions
+
+| Version | Behavior |
+|---|---|
+| Up to `v0.7.0`, the file | They open and write a file with this table. They keep it and do not read it. |
+| Up to `v0.7.0`, the list | They show the deleted pair again. |
+| Up to `v0.7.0`, a merge | They leave the table of the package out. The table of the target stays. |
+| Up to `v0.7.0`, a reset | The rows stay in the file. The next reset with a later version deletes them. |
+| `v0.8.0`, a file or a package without the table | No pair is deleted. |
+
+The version of the tables does not change, so no old app refuses the file.
+
+### 10.7 Tests
+
+- Each row of the tables in 10.3, 10.5, and 10.6, with files that the released versions made
+- The list with a deleted pair for each kind of result, for the same end, a shorter end, and a longer end
+- 連打 and 智慧選字 give the same results with and without the table
+- A stop of the process at each step of the import, the merge, and the transfer
+- Random decisions in two files, with merges in both directions: both files have the same rows at the end, if no two times are equal

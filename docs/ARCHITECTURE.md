@@ -344,7 +344,7 @@ State on 2026-12-24. The words are:
 | Key filter for all searches, with 許氏 and 倚天 26 | Designed | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |
 | 連打 for 許氏 and 倚天 26 | Open | [DESIGN_FILTERS.md](DESIGN_FILTERS.md#8-open-decisions) |
 | 連打 in DIME | Designed | [Old plan](LIME_CORE_LD_QP.md#81-dime) |
-| LIME for macOS | Designed | [Old plan](LIME_MACOS_PORT.md) |
+| LIME for macOS | Designed | [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md) |
 
 **The hosts**
 
@@ -367,6 +367,7 @@ State on 2026-12-24. The words are:
 | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) | Emoji |
 | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) | Next words after a committed text |
 | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) | Key, candidate, and text filters |
+| [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md) | The plan for LIME on macOS, with the versions |
 
 **Rules and results: still valid for the named part.**
 
