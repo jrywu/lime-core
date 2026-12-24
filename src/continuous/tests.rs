@@ -92,8 +92,10 @@ fn find<'a>(list: &'a [Candidate], text: &str) -> &'a Candidate {
 fn typed_tones_select_the_characters_of_a_phrase() {
     // `5j` is also the code of 住, and 殖 is not in the table.
     let found = list("56j4");
-    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "直", "植"]);
+    assert_eq!(texts(&found)[..5], ["植物", "職務", "直", "植", "職"]);
     assert_eq!(find(&found, "植物").kind, Kind::Row);
+    // Two known phrases take all keys, so the phrase from parts is behind the characters.
+    assert!(place(&found, "植務") > place(&found, "職"));
     assert_eq!(find(&found, "殖吾").kind, Kind::Contrary);
     assert!(place(&found, "殖吾") > place(&found, "植"));
 }
@@ -397,8 +399,10 @@ fn a_known_phrase_is_before_a_phrase_from_parts() {
     assert_eq!(plain(run("ej/d9n94").results().1.next().unwrap().0), "工開賽");
     for keys in ["ej/d9n9", "ej/d9n9 ", "ej/d9n94", "ej/d9n94 ", "ej/ d9 n94"] {
         let found = run(keys).candidates();
-        assert_eq!(texts(&found)[..2], ["公開賽", "工開賽"], "{keys}");
-        assert_eq!((found[0].kind, found[1].kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
+        // The first characters are between them.
+        assert_eq!(texts(&found)[..3], ["公開賽", "工", "公"], "{keys}");
+        let parts = find(&found, "工開賽");
+        assert_eq!((found[0].kind, parts.kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
     }
 }
 
@@ -698,7 +702,7 @@ fn the_first_phrases_decide_the_first_characters() {
     let found = completed(&mut db, &mut codes, "56j4");
     assert_eq!(texts(&found)[..2], ["職務", "植物"]);
     // The first character of the table stays first.
-    assert_eq!(texts(&found)[PHRASES_FIRST..PHRASES_FIRST + 3], ["直", "職", "植"]);
+    assert_eq!(texts(&found)[2..5], ["直", "職", "植"]);
     // A phrase from parts takes all keys. The unfinished phrase is directly behind it.
     let found = completed(&mut db, &mut codes, "wu3m4cj");
     assert_eq!((texts(&found)[..2].concat(), found[0].kind), ("體育呼體育會".into(), Kind::Joined));
