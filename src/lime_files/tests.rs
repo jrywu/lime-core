@@ -429,7 +429,9 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
         let f = Fixture::new();
         f.package();
         let db = f.open("dime.db");
-        sql_run(&db, "INSERT INTO phonetic(code,word,score) VALUES('x','刪掉',5)").unwrap();
+        // DIME keeps the table of a LIME user under this name.
+        sql_run(&db, "CREATE TABLE lime_phonetic AS SELECT * FROM phonetic").unwrap();
+        sql_run(&db, "INSERT INTO lime_phonetic(_id,code,word,score) VALUES(1,'x','刪掉',5)").unwrap();
         drop(db);
         f.write_package("dime.db", "DIME");
         for call in calls {
