@@ -40,6 +40,12 @@ fn checksum<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> u64 {
     parts.into_iter().flatten().fold(0xcbf29ce484222325, |value, byte| (value ^ u64::from(*byte)).wrapping_mul(0x100000001b3))
 }
 
+/// Write the checksum into the head of new data.
+pub fn sign(data: &mut [u8]) {
+    let value = checksum([&data[..40], &data[HEAD..]]);
+    data[40..HEAD].copy_from_slice(&value.to_le_bytes());
+}
+
 /// Take the next part with this number of entries.
 fn part<'a>(rest: &mut &'a [u8], count: usize, size: usize) -> Option<&'a [u8]> {
     let (part, end) = rest.split_at_checked(count.checked_mul(size)?)?;

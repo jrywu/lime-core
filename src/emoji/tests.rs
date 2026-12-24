@@ -336,6 +336,46 @@ fn the_numbers_of_the_errors_are_the_same_in_each_header() {
     assert_eq!((crate::ffi::DAMAGED, crate::ffi::NEWER), (Code::Damaged as i32, Code::Newer as i32));
 }
 
+/// The rows of `txt/emoji_rows.txt` as the table `emoji_data` has them
+fn table() -> Vec<super::Source> {
+    const GROUPS: [&str; 9] = ["Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink", "Travel & Places", "Activities",
+        "Objects", "Symbols", "Flags"];
+    let row = |row: Source| super::Source {
+        emoji: row.emoji, group: GROUPS[row.group as usize].into(), version: row.version as u16, names: row.names,
+        tags: row.tags.map(|tags| tags.join("|")),
+    };
+    sources().into_iter().map(row).collect()
+}
+
+/// The rows of the database give the same rows, words, and places as the file, so each search has the same result.
+#[test]
+fn the_rows_of_the_database_give_the_bytes_of_the_file() {
+    let made = bytes(&table()).unwrap();
+    let head = |data: &[u8]| data[8..40].chunks(4).map(|number| u32::from_le_bytes(number.try_into().unwrap())).collect::<Vec<_>>();
+    let ([format, version, size, counts @ .., _], file) = (&head(&made)[..], head(DATA)) else { unreachable!() };
+    assert_eq!(([*format, *version], counts), ([file[0], file[1]], &file[3..7]));
+    assert_eq!((*size as usize, &made[48..]), (made.len(), &DATA[48..made.len()]));
+    let session = Session::owned(made).unwrap();
+    // The session has its own bytes, so a move of it changes nothing.
+    let host = Host(Box::into_raw(std::hint::black_box(session)));
+    assert_eq!(candidates(&host, "飛機"), candidates(&Host::new(), "飛機"));
+}
+
+#[test]
+fn wrong_rows_of_the_database() {
+    let refused = |change: fn(&mut Vec<super::Source>)| {
+        let mut rows = table();
+        change(&mut rows);
+        bytes(&rows).is_none_or(|bytes| Session::owned(bytes).is_err())
+    };
+    assert!(!refused(|_| ()));
+    assert!(refused(|rows| rows.clear()));
+    assert!(refused(|rows| rows[3].group = "Component".into()));
+    assert!(refused(|rows| rows[3].emoji.clear()));
+    assert!(refused(|rows| rows[3].names[0] = "a".repeat(256)));
+    assert!(refused(|rows| rows.extend((0..40).flat_map(|_| table()))));
+}
+
 /// Write the FNV-1a value into the head.
 fn sign(data: &mut [u8]) {
     let parts = data[..40].iter().chain(&data[48..]);

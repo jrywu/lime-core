@@ -58,6 +58,8 @@ mod dbserver_ffi;
 #[cfg(feature = "backup")]
 mod failure;
 mod emoji;
+#[cfg(windows)]
+mod emoji_use;
 mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;

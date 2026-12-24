@@ -264,7 +264,15 @@ fn a_package_has_only_the_tables_of_the_user() {
     files.renew().unwrap();
     let mut db = open_file(&files.live);
     run(&db, "UPDATE im SET desc='own' WHERE code='array' AND title='version'").unwrap();
+    // A new personal database is a copy of the installed one, so it can have the emoji.
+    run(&db, "INSERT INTO emoji_data(value,cp,group_name,subgroup,sort_order,name_en,version) VALUES('😀','1F600','x','',1,'face',1)").unwrap();
+    run(&db, "INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')").unwrap();
+    run(&db, "INSERT INTO emoji_user VALUES('😀',5,2)").unwrap();
+    assert_eq!(rows(&db, "SELECT count(*) FROM emoji_fts WHERE emoji_fts MATCH 'face'"), ["1"]);
     common::remove_supplied(&mut db).unwrap();
+    assert_eq!(rows(&db, "SELECT count(*) FROM emoji_data"), ["0"]);
+    assert_eq!(rows(&db, "SELECT count(*) FROM emoji_fts WHERE emoji_fts MATCH 'face'"), ["0"]);
+    assert_eq!(rows(&db, "SELECT value,last_used,use_count FROM emoji_user"), ["😀|5|2"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM array"), ["3"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM phonetic"), ["0"]);
     assert_eq!(rows(&db, "SELECT DISTINCT code FROM im ORDER BY code"), ["array", "cj"]);

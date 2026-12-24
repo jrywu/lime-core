@@ -84,6 +84,17 @@ enum NextKind : int { NextLearned = 1, NextOwn = 2, NextCompletion = 4, NextFoll
 struct NextWord { Text text; int before, kind; };
 typedef void (*NextVisit)(void* context, const NextWord* words, size_t count);
 int lime_model_next(Model*, Text text, int last, int limit, NextVisit, void* context);
+// Start a session for the functions of lime_emoji.h with the rows of the table emoji_data. The result is a LimeEmoji*. It does not
+// need the model later, so the database can be closed. Close it with lime_emoji_close. The result is null if the table has no
+// rows, and after an error. The function reads all rows, so do not call it in the thread of the user interface.
+void* lime_model_emoji_open(Model*);
+// The use of emoji in the table emoji_user. lime_emoji.h has the search. Seconds are the time since 1970.
+// Count one more use. Returns 0 for a read-only database, a database without the table, or an error. Then nothing changes.
+int lime_model_emoji_use(Model*, Text emoji, long long seconds);
+// List the last used emoji, the last one first. Give them to lime_emoji_set_used. Returns 0 after a failure, and the visitor
+// did not run. The visitor must not throw, and the text is valid until it returns.
+typedef void (*EmojiUseVisit)(void* context, Text emoji, long long lastUsed);
+int lime_model_emoji_recent(Model*, size_t limit, EmojiUseVisit, void* context);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
 // source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"
 // and identifies the source text. The metadata holds titles and values for the im table.
