@@ -326,20 +326,19 @@ The tests that compare this core with the C++ implementation of DIME are in the 
 | `i686-pc-windows-msvc` | Built and tested |
 | `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
 | `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. Not run on a device. |
-| macOS on arm64 and on Intel, macOS 13 or later | The tests of these parts and of the desktop parts run in the workflow, on a newer macOS. The build for macOS 13 has no test on macOS 13. |
+| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. The tests run in an Android 7.1 emulator (x86_64) and in the iOS simulator (arm64). Not run on a device. |
+| macOS on arm64 and on Intel, macOS 13 or later | The tests of the same parts run in the workflow, on a newer macOS. The build for macOS 13 has no test on macOS 13. |
 | Linux | The tests of the same parts as for Android run in the workflow. |
 
 The minimum Windows version is Windows 10.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile for Windows and for macOS. Only Windows has their C functions. LIME for macOS gets its own header later. For another target than Windows, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
+The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Only Windows has their C functions. LIME for macOS gets its own header later. For another target than Windows, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
 
-- [src/lib.rs](src/lib.rs) includes the store, the selection engine, and the session when the target is Windows or macOS.
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
-- [src/model.rs](src/model.rs) gives the first copy of a profile its name with `MoveFileW` on Windows and with `renamex_np` on macOS. Both calls fail if the name exists, so they never replace a file.
-- [src/maintenance.rs](src/maintenance.rs) uses the share modes of Windows, and an advisory lock on macOS.
+- [src/model.rs](src/model.rs) gives the first copy of a profile its name with `MoveFileW` on Windows, with `renamex_np` on Apple systems, and with a hard link on Linux. All of them fail if the name exists, so they never replace a file. Android does not permit a hard link in an app, so this function always fails there.
+- [src/maintenance.rs](src/maintenance.rs) uses the share modes of Windows, and an advisory lock on the other systems.
 - [src/dbserver.rs](src/dbserver.rs) and [src/files.rs](src/files.rs) use the share modes and the file attributes of Windows. They compile only there.
 - The headers [model.h](include/model.h), [selection.h](include/selection.h), [session.h](include/session.h), and [dbserver.h](include/dbserver.h) are C++ headers. They use `wchar_t`, which has 16 bits only on Windows.
 - [tests/binding.cpp](tests/binding.cpp) and [scripts/test_binding.ps1](scripts/test_binding.ps1) use the Windows API, MSVC, and PowerShell.
