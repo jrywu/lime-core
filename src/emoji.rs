@@ -121,8 +121,8 @@ fn usual(data: &Data, text: &str) -> Option<usize> {
     (0..data.row_count()).find(|&row| data.row(row).emoji == flag)
 }
 
-/// The flag of the country or region whose complete name is the text. Capital letters, accents, and punctuation have no
-/// effect. LIME 7 and DIME have this rule, and LIME 6 does not have it.
+/// The flag of the country or region whose complete name is the text. Capital letters and accents have no effect, and
+/// also punctuation around the name and after its first word. LIME 7 and DIME have this rule, and LIME 6 does not have it.
 fn flag_of(data: &Data, text: &str) -> Option<usize> {
     fn letters(text: &str) -> impl Iterator<Item = char> {
         text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(fold)

@@ -140,6 +140,20 @@ fn without(list: &[String], emoji: &str) -> Vec<String> {
     list.iter().filter(|one| *one != emoji).cloned().collect()
 }
 
+/// The sentence about punctuation in lime_emoji.h
+#[test]
+fn punctuation_in_a_complete_name() {
+    let host = Host::new();
+    for text in ["「日本」", "日本！", "日本-"] {
+        assert_eq!(candidates(&host, text), candidates(&host, "日本"), "{text}");
+    }
+    for text in ["Timor-Leste", "timor leste", "(Timor) Leste."] {
+        assert_eq!(host.search(CANDIDATE, text, 1), ["🇹🇱"], "{text}");
+    }
+    assert_eq!(host.search(CANDIDATE, "日本", 2)[1], "🇯🇵");
+    assert_ne!(host.search(CANDIDATE, "日-本", 2)[1], "🇯🇵");
+}
+
 #[test]
 fn a_flag_that_the_device_cannot_show_has_no_place() {
     let (sources, host) = (sources(), Host::new());

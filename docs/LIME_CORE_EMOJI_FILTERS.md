@@ -190,7 +190,7 @@ These are the rules of LIME today, except for the order of the candidates (rule 
 7. An emoji with and without U+FE0F is the same one in the list of the recent emoji.
 8. The order inside each group, and in the panel, is the last use first, then the order of Unicode.
 9. **Flags (decided for LIME 7; LIME 6 takes only the list of the other usual names):**
-   - **The complete name of a country or region**, for example 日本 or Japan, puts its flag at **place 2** of the candidates, directly behind the first emoji. Case, accents, and punctuation have no effect. The other emoji keep their order.
+   - **The complete name of a country or region**, for example 日本 or Japan, puts its flag at **place 2** of the candidates, directly behind the first emoji. Case and accents have no effect, and also punctuation around the name and after its first word. So `「日本」` and Timor-Leste work, but `日-本` does not. The other emoji keep their order.
    - The flag has **place 1** if the first emoji is the flag of another country or region, or if no other emoji matches the whole word.
    - An emoji that the user picked before, and that matches the whole word, stays the first one.
    - **國旗** finds only the flags of countries and regions, in the candidates and in the panel. The other flags, for example 🏳️‍⚧️, 🏁, and 🚩, stay with 旗子. This applies only to the complete word. 國中, 國語, and all other words that start with 國 do not change.
@@ -280,7 +280,7 @@ A local test did the same with 274,096 more searches: all words with one to thre
 
 The benefit for the candidates is small, so the data does not change. Rule 9 shows the flags without these disadvantages (decision 15).
 
-The host chooses the text of the search. LIME takes the typed letters first, and then the first candidate if it has fewer than four characters. The host also chooses the limit, which is 8 for candidates today. The text is always the original text before the 繁簡 conversion.
+The host chooses the text of the search. LIME takes the typed letters first, and then the first candidate if it has fewer than four characters. The host also chooses the limit, which is 8 for candidates today. It must limit the length of the text, for example to 100 characters, because a user can paste a long text into the search field of the panel. A text of 300 KB can need almost half a second. The text is always the original text before the 繁簡 conversion.
 
 ### 2.2 "Can this device show it?"
 

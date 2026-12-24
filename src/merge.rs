@@ -914,7 +914,7 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
 }
 
 /// The table of LIME, without its reference to `emoji_data`. LIME 7 does not need that table.
-const EMOJI_USER: &str = "CREATE TABLE main.emoji_user(value TEXT PRIMARY KEY,last_used INTEGER,use_count INTEGER NOT NULL DEFAULT 0)";
+const EMOJI_USER: &str = "CREATE TABLE IF NOT EXISTS main.emoji_user(value TEXT PRIMARY KEY,last_used INTEGER,use_count INTEGER NOT NULL DEFAULT 0)";
 
 /// Merge the use of English words and emoji. The use of an emoji stays, also if `emoji_data` does not have the emoji or does
 /// not exist. LIME leaves an unknown emoji out of its lists, and a later version can know it.

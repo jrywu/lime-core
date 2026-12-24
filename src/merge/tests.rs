@@ -170,6 +170,20 @@ fn the_use_of_each_emoji_stays() {
     assert_eq!(used(&seven), everything);
 }
 
+/// SQLite ignores the case of the name of a table.
+#[test]
+fn the_name_of_the_emoji_table_can_have_capital_letters() {
+    let folder = Fixture::new();
+    let (seven, computer, model) = (lime(&folder, "seven.db"), dime(&folder, "computer.db"), folder.database("model.db"));
+    sql(&seven, "ALTER TABLE emoji_user RENAME TO emoji_old");
+    sql(&seven, "ALTER TABLE emoji_old RENAME TO Emoji_User");
+    sql(&seven, "INSERT INTO emoji_user VALUES('😀',90,4)");
+    sql(&computer, "INSERT INTO emoji_user VALUES('😀',99,3),('🐱',50,1)");
+    let lines = into_lime(&seven, &model, &computer);
+    assert_eq!(line(&lines, "emoji_user"), Some((Outcome::Merged, false)));
+    assert_eq!(all(&seven, "SELECT * FROM emoji_user ORDER BY value"), ["🐱|50|1", "😀|99|4"]);
+}
+
 #[test]
 fn the_windows_dayi_table_never_goes_to_lime() {
     let folder = Fixture::new();
