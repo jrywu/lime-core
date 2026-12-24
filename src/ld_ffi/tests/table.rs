@@ -7,13 +7,14 @@ struct Setup {
     keyboard: i32,
     quick: i32,
     sort: i32,
+    near: i32,
 }
 
-const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1 };
+const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1, near: 1 };
 
 fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle, FileResult> {
-    let Setup { keyboard, quick, sort } = setup;
-    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort };
+    let Setup { keyboard, quick, sort, near } = setup;
+    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort, near };
     let mut ld = std::ptr::dangling_mut();
     let result = unsafe { lime_ld_open_table(&options, &mut ld) };
     assert_eq!(result == OK, !ld.is_null());
@@ -78,6 +79,33 @@ fn the_order_follows_the_setting_and_empty_rows_have_no_effect() {
     }
 }
 
+/// The rows of the full code, then the longer codes, and then the shorter ones with at most five keys, as in LIME 6.
+#[test]
+fn the_rows_of_longer_and_shorter_codes_follow() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word, score, base) in [
+        ("abc", "明", 0, 1), ("abc", "日月", 0, 5), ("abcd", "林", 0, 3), ("abcde", "森", 1, 0), ("ab", "木", 0, 9),
+        ("a", "一", 0, 9), ("a", "人", 4, 0), ("b", "水", 9, 9), ("abd", "火", 9, 9),
+    ] {
+        add(&db, "custom", code, word, score, base);
+    }
+    let texts = |setup: Setup, keys: &str| {
+        let ld = open(&database, "custom", Setup { keyboard: 3, ..setup }).unwrap();
+        let found = ld.texts(keys);
+        ld.close();
+        found
+    };
+    assert_eq!(texts(SETUP, "abc"), ["日月", "明", "森", "林", "人", "木", "一"]);
+    assert_eq!(texts(Setup { sort: 0, ..SETUP }, "abc"), ["明", "日月", "林", "森", "木", "一", "人"]);
+    let without = texts(Setup { near: 0, ..SETUP }, "abc");
+    assert!(without.starts_with(&["日月".into(), "明".into()]) && !without.contains(&"森".into()), "{without:?}");
+    // LIME 6 has no shorter code with more than five keys.
+    add(&db, "custom", "abcdef", "六", 0, 0);
+    let long = texts(SETUP, "abcdefg");
+    assert!(long.contains(&"森".into()), "{long:?}");
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();
@@ -85,7 +113,7 @@ fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     for name in ["", "ngram", "related", "keyboard", "Phonetic", "cj]", "cj;", "imtable11"] {
         assert_eq!(open(&database, name, SETUP).map(|_| ()), argument, "{name}");
     }
-    assert_eq!(open(&database, "cj", Setup { keyboard: 3, ..SETUP }).map(|_| ()), argument);
+    assert_eq!(open(&database, "cj", Setup { keyboard: 9, ..SETUP }).map(|_| ()), argument);
     // LIME has no table array40. The table wb has no rows.
     for name in ["array40", "wb"] {
         let ld = open(&database, name, SETUP).unwrap();
@@ -154,7 +182,7 @@ fn the_longer_codes_have_each_word_one_time() {
         add(&db, "array", code, word, score, base);
     }
     let texts = |sort, limit| {
-        let mut table = Tables::open(&database, "array", sort).unwrap().unwrap();
+        let mut table = Tables::open(&database, "array", sort, true).unwrap().unwrap();
         let rows = table.longer(&[u16::from(b'a')], limit).unwrap();
         rows.iter().map(|row| String::from_utf16(&row.row.word).unwrap()).collect::<Vec<_>>()
     };

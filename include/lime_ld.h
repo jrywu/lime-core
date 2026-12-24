@@ -42,14 +42,19 @@ LimeResult lime_sqlite_version(int32_t *version);
 typedef struct LimeLd LimeLd;             /* One session, for one table */
 typedef struct LimeLdAnswer LimeLdAnswer; /* The rows of one request */
 
-/* The column of a request. Only the table "phonetic" uses code3r, the code without the tone keys 3, 4, 6, 7, and space. */
-enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1 };
+/* The column of a request. Only the table "phonetic" uses code3r, the code without the tone keys 3, 4, 6, 7, and space.
+ * LIME_LD_CODES_NEAR is a request for a table without tones. `codes` then has one code, the complete typed keys, and `asked` of
+ * each row is 0. The rows are those whose code starts with the keys and is longer, and those whose code is a start of the keys
+ * and is shorter (LIME uses at most the first 5 keys). Their order is the order for the user, as LIME has it: first the longer
+ * codes, then "score DESC, basescore DESC, length(code) DESC, _id". Give at most the number of rows that the list can show, for
+ * example 210. No row is correct too, for example if the setting for unfinished codes is off. */
+enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1, LIME_LD_CODES_NEAR = 2 };
 
 /* The answer of the callback. LIME_LD_READ_OK is also correct if there is no row. */
 enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
 
 /* The callback: give all rows whose `column` is exactly equal to one of the `count` codes, for example with
- * "WHERE code3r IN (?, ?, ?)". Give each row to lime_ld_rows.
+ * "WHERE code3r IN (?, ?, ?)". LIME_LD_CODES_NEAR has another rule, see above. Give each row to lime_ld_rows.
  * - It runs only in the thread that calls lime_ld_search, before that function returns.
  * - It must not call lime_ld_search, lime_ld_end_input, or lime_ld_close for the same session. The result of the first
  *   two is LIME_ARGUMENT, and a close there also closes nothing. The other functions of this header are permitted.
@@ -84,8 +89,9 @@ typedef struct { size_t asked; LimeUtf8 code, word; int32_t used; } LimeLdRow;
 LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t count);
 
 /* The keyboard gives the table key for a typed key. SYMBOLS is for a table without digits, for example "array". A shifted
- * digit then stays the same. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
-enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2 };
+ * digit then stays the same. PLAIN has no map, only the letters become small. It is for each table whose keyboard has no shifted
+ * keys for the keys of the table, for example 倉頡 and 自建, and for an external keyboard. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
+enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2, LIME_LD_KEYS_PLAIN = 3 };
 
 /* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
  * version as the library. Version 0.8.0 has the field `database` in place of `model` and `learning`. */
@@ -115,6 +121,7 @@ typedef struct {
     int32_t build;           /* 1: also join words to new phrases */
     int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
     int32_t sort;            /* 1: the order "score DESC, basescore DESC, _id", the setting 選字排序. 0: only "_id" */
+    int32_t near;            /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */
 } LimeLdTable;
 
 /* Open a session that reads the input table itself, so it needs no callback. All other functions of this header stay the same.
@@ -173,8 +180,9 @@ LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.
  * OTHER_TONE: the user typed another tone. These results are at the end of the list.
- * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
- * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
+ * UNFINISHED: in a table without tones, a row whose code is longer than the keys. `keys` is the number of typed keys, and a
+ * pick takes all of them. For the phonetic table, a known phrase, and the keys have only the first part of its last syllable,
+ * for example 體育會 for `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
  * only if no complete phrase is there, the user typed a tone, and LIME_LD_TABLE or LIME_LD_LEARNED is set. For example,
  * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase.
  * SHORT_CODE: a phrase of 快拼. `cuts` has one key for each character. A Space or a tone without an effect belongs to the
@@ -183,7 +191,15 @@ enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.
- * Each text is in the list one time. The first result is the one that the user gets without a choice. */
+ * Each text is in the list one time. The first result is the one that the user gets without a choice.
+ *
+ * The order for a table without tones:
+ *   1. The rows whose code is exactly the keys, in the order of the table, also a word before a character. The best known phrase
+ *      for all keys is the second result.
+ *   2. The rows of LIME_LD_CODES_NEAR, in the order of the host.
+ *   3. The other results.
+ * If no row has exactly the keys, phrases for all keys come first: at most one known phrase if a longer code starts with the
+ * keys, and else at most three, the known ones first. */
 typedef struct {
     LimeUtf8 text;
     const int32_t *cuts;

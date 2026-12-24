@@ -18,6 +18,8 @@ pub(crate) struct Desk {
     pub answer: i32,
     /// The codes of each request
     pub requests: Vec<Vec<String>>,
+    /// The keys of each request for longer and shorter codes
+    pub near: Vec<String>,
     pub threads: Vec<ThreadId>,
     /// The next request does this before its answer.
     pub hook: Option<Box<dyn FnMut(*mut Answer)>>,
@@ -31,17 +33,23 @@ unsafe extern "C" fn read(context: *mut c_void, column: i32, codes: *const Utf8,
     if let Some(mut hook) = desk.hook.take() {
         hook(answer);
     }
+    let near = |code: &str| column == 2 && code != codes[0] && (code.starts_with(&codes[0]) || codes[0].starts_with(code));
+    let mut rows: Vec<_> = desk.rows.iter().filter(|row| column < 2 || near(&row.0)).collect();
+    if column == 2 {
+        assert_eq!(count, 1);
+        rows.sort_by_key(|row| row.0.len() < codes[0].len());
+    }
     // The rows of different codes are mixed, as with one statement for all codes.
-    for (code, bare, word, used) in &desk.rows {
+    for (code, bare, word, used) in rows {
         let value = if column == 0 { code } else { bare };
-        if let Some(asked) = codes.iter().position(|c| c == value) {
+        if let Some(asked) = if column == 2 { Some(0) } else { codes.iter().position(|c| c == value) } {
             // LIME can free the memory of a row directly after the call.
             let (code, word) = (code.clone(), word.clone());
             let row = HostRowView { asked, code: Utf8::view(&code), word: Utf8::view(&word), used: *used };
             assert_eq!(unsafe { lime_ld_rows(answer, &row, 1) }, OK);
         }
     }
-    desk.requests.push(codes);
+    if column == 2 { desk.near.extend(codes) } else { desk.requests.push(codes) }
     desk.answer
 }
 
@@ -93,7 +101,7 @@ impl Handle {
 impl Desk {
     pub fn new(rows: &[(&str, &str)]) -> Box<Self> {
         let row = |&(code, word): &(&str, &str)| (code.into(), code.replace(['3', '4', '6', '7', ' '], ""), word.into(), 0);
-        Box::new(Self { rows: rows.iter().map(row).collect(), answer: 0, requests: vec![], threads: vec![], hook: None })
+        Box::new(Self { rows: rows.iter().map(row).collect(), answer: 0, requests: vec![], near: vec![], threads: vec![], hook: None })
     }
 
     pub fn options(&mut self, database: &str, phonetic: bool) -> Options {
@@ -642,7 +650,7 @@ fn wrong_options_have_stable_codes() {
     assert_eq!(code(&|o| o.database = Utf8::view("")), (18, 0));
     assert_eq!(code(&|o| o.database = Utf8::view(&missing)), (12, 14));
     assert_eq!(code(&|o| o.database = Utf8::view(&empty)), (10, 0));
-    assert_eq!(code(&|o| o.keyboard = 3), (18, 0));
+    assert_eq!(code(&|o| o.keyboard = 9), (18, 0));
     assert_eq!(code(&|o| o.longest_code3r = 65), (18, 0));
     assert_eq!(code(&|o| o.longest_code = 0), (0, 0));
     assert_eq!(code(&|o| o.read = None), (18, 0));
@@ -664,5 +672,61 @@ fn the_keyboard_changes_the_typed_keys() {
     options.keyboard = 1;
     let ld = open_session(&options).unwrap();
     assert_eq!(ld.texts("ne3hz3")[0], "你好");
+    ld.close();
+}
+
+/// A table without tones has the order of LIME: its rows for the full code, the longer codes, and the shorter ones.
+#[test]
+fn a_table_without_tones_has_its_own_order() {
+    let (_folder, model, learning) = files();
+    // The author has a word before a character. 天 and 氣 are 天氣 together, and `abx` is an unfinished code.
+    let rows = &[("ab", "你好"), ("ab", "尼"), ("ab", "好"), ("a", "天"), ("b", "氣"), ("abcd", "妳"), ("abce", "號"), ("abx", "豬")];
+    let mut desk = Desk::new(rows);
+    desk.rows[5].3 = 2;
+    let ld = desk.open(&model, &learning, false);
+    let list = ld.search("ab").unwrap();
+    let texts: Vec<_> = list.iter().map(|one| one.text.as_str()).collect();
+    // The known phrase is second, so the second row of the table is third.
+    assert_eq!(texts, ["你好", "天氣", "尼", "好", "妳", "號", "豬", "天"]);
+    let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.to_vec(), source, flags };
+    assert_eq!(*find(&list, "妳"), one("妳", 2, &[2], 3, 4 | 1));
+    assert_eq!(*find(&list, "豬"), one("豬", 2, &[2], 1, 4));
+    assert_eq!(*find(&list, "天"), one("天", 1, &[1], 3, 0));
+    assert_eq!(find(&list, "天氣").cuts, [1, 1]);
+    // No row has these keys. Longer codes are there, so no phrase from parts comes before them.
+    assert_eq!(ld.texts("abc")[..3], ["妳", "號", "你好"]);
+    // No code starts with these keys, so the phrases are first.
+    let list = ld.search("abab").unwrap();
+    assert_eq!((list[0].keys, list[0].text.chars().count() > 1), (4, true));
+    ld.close();
+}
+
+/// Without rows from the host for the longer codes, the list has only the exact ones and the other results.
+#[test]
+fn the_host_decides_about_unfinished_codes() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(&[("ab", "尼"), ("abc", "好")]);
+    let ld = desk.open(&model, &learning, false);
+    assert_eq!(ld.texts("ab"), ["尼", "好"]);
+    // The same keys need no new request.
+    assert_eq!(ld.texts("ab"), ["尼", "好"]);
+    assert_eq!(desk.near, ["ab"]);
+    desk.rows.pop();
+    assert_eq!(ld.texts("ab"), ["尼", "好"]);
+    assert_eq!(ld.changed(), OK);
+    assert_eq!(ld.texts("ab"), ["尼"]);
+    ld.close();
+}
+
+/// A key that another table has only with Shift
+#[test]
+fn a_keyboard_without_a_map_keeps_the_keys() {
+    let (_folder, model, learning) = files();
+    let mut desk = Desk::new(&[("!", "驚"), ("1", "一"), ("a<", "好")]);
+    let mut options = desk.options(&model, &learning, false);
+    options.keyboard = 3;
+    let ld = open_session(&options).unwrap();
+    assert_eq!(ld.texts("!"), ["驚"]);
+    assert_eq!(ld.texts("A<"), ["好"]);
     ld.close();
 }

@@ -750,6 +750,51 @@ impl Search {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST, 0)
     }
 
+    /// The list for a table without tones. `rest` is a list of this search, and `near` has the codes and the words of the
+    /// longer and shorter codes, in the order of the host. The order is the one of LIME:
+    ///
+    /// - The rows of the full code are first, all of them in the order of the table, because its author decided it. The best
+    ///   known phrase for all keys is the second result.
+    /// - Without such a row, up to three phrases for all keys are first. If a longer code starts with the keys, only one
+    ///   known phrase can be there, because the user has probably only begun this code.
+    /// - Then `near` and the other results follow.
+    pub fn table_candidates(&self, rest: Vec<Candidate>, near: impl Iterator<Item = (Word, Word)>) -> Vec<Candidate> {
+        let last = self.positions.len() - 1;
+        let row = |word: Word, keys: usize| {
+            let one = count(&word) == 1;
+            let cuts = if one { Some(vec![keys]) } else { self.align(&word, keys, &mut HashSet::new()) };
+            Candidate { text: word, kind: if one { Kind::Character } else { Kind::Row }, keys, cuts: cuts.unwrap_or_default() }
+        };
+        let rows: Vec<_> = self.positions[last].rows.iter().map(|(word, _)| row(word.clone(), last)).collect();
+        let mut begun = false;
+        let mut others = Vec::new();
+        for (code, word) in near {
+            if code.len() <= last {
+                others.push(row(word, code.len()));
+            } else {
+                begun = true;
+                let cuts = if count(&word) == 1 { vec![last] } else { Vec::new() };
+                others.push(Candidate { text: word, kind: Kind::Completed, keys: last, cuts });
+            }
+        }
+        let full = |kind: Kind| rest.iter().filter(move |c| c.kind == kind && c.keys == last).cloned();
+        let mut list = Vec::with_capacity(rows.len() + others.len() + rest.len());
+        let mut rows = rows.into_iter();
+        if let Some(first) = rows.next() {
+            list.push(first);
+            list.extend(full(Kind::Phrase).take(1));
+        } else {
+            let joined = full(Kind::Joined).filter(|_| !begun);
+            list.extend(full(Kind::Phrase).chain(joined).take(if begun { 1 } else { PHRASES_FIRST }));
+        }
+        list.extend(rows);
+        list.extend(others);
+        list.extend(rest);
+        let mut seen = HashSet::new();
+        list.retain(|c| seen.insert(c.text.clone()));
+        list
+    }
+
     /// The same list with other limits
     pub(crate) fn list(&self, phrases_first: usize, characters_first: usize, full_results: usize) -> Vec<Candidate> {
         let last = self.positions.len() - 1;

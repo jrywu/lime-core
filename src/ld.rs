@@ -160,19 +160,13 @@ pub struct HostRow {
 /// The source of the table rows
 pub trait Host {
     /// Read all rows for these codes. The rows of one code are in the order of the host.
+    /// `Column::Near` has one code, and its rows are one list.
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>>;
 
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
         Ok((told, longest))
-    }
-
-    /// The rows with a longer code that starts with these keys, in the order of the table. Each word is there one time.
-    /// The callback cannot search for the start of a code, so it has no such rows.
-    #[allow(dead_code)] // The list of the unfinished codes will use it.
-    fn longer(&mut self, _keys: &[u16], _limit: usize) -> Result<Vec<HostRow>> {
-        Ok(Vec::new())
     }
 }
 
@@ -181,13 +175,27 @@ pub trait Host {
 struct Cache {
     longest: usize,
     rows: HashMap<Word, Vec<(Row, bool)>>,
+    /// The rows of `Column::Near`
+    near: HashMap<Word, Vec<(Row, bool)>>,
 }
 
 impl Cache {
     fn limit(&mut self) {
+        if self.near.len() > CODES / 16 {
+            self.near = HashMap::new();
+        }
         if self.rows.len() > CODES {
             self.rows = HashMap::new();
         }
+    }
+
+    fn load_near(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<()> {
+        if !keys.is_empty() && !self.near.contains_key(keys) {
+            let rows = host.read(Column::Near, &[keys.to_vec()])?;
+            let rows = rows.into_iter().filter(|one| !one.row.word.is_empty() && !one.row.code.is_empty());
+            self.near.insert(keys.to_vec(), rows.map(|one| (one.row, one.used)).collect());
+        }
+        Ok(())
     }
 
     /// Ask the host one time for all codes that are not here. After an error, no code of the request is here.
@@ -309,6 +317,9 @@ impl Session {
         }
         // Ask the host before the read of `ngram` starts, so that a slow host does not stop a write there.
         self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
+        if !self.options.phonetic && used.len() == keys.len() {
+            self.cache.load_near(host, used)?;
+        }
         let result = self.files.begin().and_then(|()| self.find(host, column, &keys));
         self.files.end();
         result
@@ -324,7 +335,12 @@ impl Session {
         } else {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
-        let list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
+        let mut list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
+        if !self.options.phonetic {
+            let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
+            let near = near.filter(|(row, _)| !self.files.blocked.contains(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
+            list = self.search.table_candidates(list, near);
+        }
         // A tone that counts is no key of a short code.
         let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
         match code {
@@ -374,7 +390,11 @@ impl Session {
         let part = &keys[..one.keys];
         let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
-        let mut same = rows.iter().filter(|(row, _)| row.word == one.text).peekable();
+        // Without tones, only the table gives an unfinished code.
+        let begun = one.kind == Kind::Completed && !self.options.phonetic;
+        let near = if begun { self.cache.near.get(keys) } else { None };
+        let rows = rows.iter().chain(near.into_iter().flatten());
+        let mut same = rows.filter(|(row, _)| row.word == one.text).peekable();
         let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed)
             || same.peek().is_some()
             || (one.kind == Kind::Completed && self.search.completed_in_table(&one.text));

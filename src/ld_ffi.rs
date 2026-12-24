@@ -63,6 +63,7 @@ pub struct TableOptions {
     build: i32,
     quick: i32,
     sort: i32,
+    near: i32,
 }
 
 #[repr(C)]
@@ -88,7 +89,11 @@ impl Host for Caller {
     fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
         let codes: Vec<String> = codes.iter().map(|code| String::from_utf16_lossy(code)).collect();
         let views: Vec<Utf8> = codes.iter().map(|code| Utf8::view(code)).collect();
-        let column = if column == Column::Code { 0 } else { 1 };
+        let column = match column {
+            Column::Code => 0,
+            Column::Code3r => 1,
+            Column::Near => 2,
+        };
         let mut answer = Answer { count: codes.len(), rows: Vec::new(), bad: false };
         self.error = unsafe { (self.read)(self.context, column, views.as_ptr(), views.len(), &mut answer) };
         // A row with an error makes the answer incomplete, also if the host does not look at the result.
@@ -124,13 +129,6 @@ impl Host for Origin {
         match self {
             Self::Caller(caller) => caller.refresh(told, longest),
             Self::Table(table) => table.refresh(told, longest),
-        }
-    }
-
-    fn longer(&mut self, keys: &[u16], limit: usize) -> crate::entry::Result<Vec<HostRow>> {
-        match self {
-            Self::Caller(caller) => caller.longer(keys, limit),
-            Self::Table(table) => table.longer(keys, limit),
         }
     }
 }
@@ -256,7 +254,7 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
         sqlite::version()?;
         let database = options.database.path()?;
         let database = text(&database)?;
-        let Some(table) = Tables::open(database, name, options.sort != 0)? else { return fail(Code::Argument, "table") };
+        let Some(table) = Tables::open(database, name, options.sort != 0, options.near != 0)? else { return fail(Code::Argument, "table") };
         let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0 };
         let ld = start(database, settings, table.longest() as u64, Origin::Table(table))?;
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
@@ -269,6 +267,7 @@ fn keyboard(number: i32) -> Result<Keyboard> {
         0 => Keyboard::Standard,
         1 => Keyboard::Eten,
         2 => Keyboard::Symbols,
+        3 => Keyboard::Plain,
         _ => return fail(Code::Argument, "keyboard"),
     })
 }

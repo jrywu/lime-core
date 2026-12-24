@@ -11,6 +11,8 @@ pub enum Keyboard {
     Eten,
     /// A table without digits, for example Array. A shifted digit stays the same.
     Symbols,
+    /// No key changes, only the letters become small. For the other tables, and for an external keyboard.
+    Plain,
 }
 
 // The maps are the maps of LIME (LimeDB.java, SHIFTED_* and ETEN_KEY).
@@ -32,6 +34,7 @@ pub fn standard(keyboard: Keyboard, key: char) -> char {
         Keyboard::Standard => find(DIGITS, key).or_else(|| find(SYMBOLS, key)),
         Keyboard::Eten => find(ETEN, key.to_ascii_lowercase()),
         Keyboard::Symbols => find(SYMBOLS, key),
+        Keyboard::Plain => None,
     };
     mapped.unwrap_or(key).to_ascii_lowercase()
 }
@@ -53,7 +56,7 @@ mod tests {
         for (from, to) in [DIGITS, SYMBOLS, ETEN] {
             assert_eq!(from.chars().count(), to.chars().count());
         }
-        for keyboard in [Keyboard::Standard, Keyboard::Eten, Keyboard::Symbols] {
+        for keyboard in [Keyboard::Standard, Keyboard::Eten, Keyboard::Symbols, Keyboard::Plain] {
             for key in (' '..='~').chain(['字']) {
                 assert_eq!(remap(keyboard, &key.to_string()).len(), 1);
             }
@@ -66,6 +69,7 @@ mod tests {
         assert_eq!(text(Keyboard::Standard, "SU#CL3"), "su3cl3");
         assert_eq!(text(Keyboard::Standard, "<>?_:+\""), ",./-;='");
         assert_eq!(text(Keyboard::Symbols, "A!?"), "a!/");
+        assert_eq!(text(Keyboard::Plain, "A!<\""), "a!<\"");
         assert_eq!(text(Keyboard::Eten, "NE#HZ3"), "su3cl3");
         // Space is the first tone. No map changes it.
         assert_eq!(text(Keyboard::Eten, " "), " ");

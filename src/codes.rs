@@ -17,6 +17,8 @@ pub enum Column {
     Code,
     /// The code without tones.
     Code3r,
+    /// The longer codes that start with a code, and the shorter codes that it starts with. For a table without tones.
+    Near,
 }
 
 /// The table of an input method. The rows come in the order of the table.
