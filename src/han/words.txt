@@ -1,0 +1,228 @@
+﻿# The rules for the words of the 繁簡 conversion. scripts/build_han_words.py reads this file. docs/DESIGN_HAN.md describes it.
+#
+# A line with [ ] starts a part. An entry has a text, the sign >, and its result. The two sides have the same length. A line
+# can have several entries with a space between them. Each group has a reason. The script refuses an entry that is there two
+# times, and a word that has no effect.
+#
+# [forms]: two forms of one character. The first is the result of the single characters (table.rs), and the second is the
+#   form in OpenCC. The words keep the first form.
+# [words]: words of lime-core. They win over the same word of OpenCC. An entry with one character replaces the result of
+#   table.rs, but only in the conversion with words.
+# [inner words]: the same, and they also win inside a longer word of OpenCC.
+# [products]: each entry on the left of the sign + with each entry on its right. An entry without > gets the result of the
+#   other rows. The longest word from the left wins, so 外头发表 would have 头发. The product 头发表 stops this.
+
+[繁 to 簡: forms]
+
+# Reason: the first form is the 規範字 of the 通用规范汉字表, or the character stays for the reason in corrections.txt.
+强>彊 苏>甦 秘>祕 巨>钜 厘>釐 焰>燄 鲶>鲇 球>毬 鳌>鼇 侄>姪 堤>隄 剩>賸 蒙>濛 敛>歛 札>劄
+草>艸 夹>袷 溪>谿 余>馀 甯>宁 拼>拚 托>讬 雠>仇 糖>醣 皂>皁 铺>舖 咨>谘 废>廢
+耈>耇 斲>斫 睾>睪 薰>熏 薹>苔 炮>砲 哩>里
+
+# Reason: the table permits 锺 only in names of persons. China writes 千钟粟 and 钟馗.
+钟>锺
+
+# Reason: OpenCC has names of persons such as 於倫 and 於坦. They change 倫敦 and 坦尚尼亞 after 於. The useful words are below.
+于>於
+
+# Reason: 坏 is also a 簡 character (壞). A text that is already 簡 would become wrong: 打坏.
+坏>坯
+
+[繁 to 簡: words]
+
+# Reason: 借 and 了 are right in nearly all words with 藉 and 瞭. The words below are the others.
+藉>借 瞭>了
+狼藉>狼藉
+
+# Reason: 計畫 and 計劃 are one word. China writes 划 in these words.
+畫分>划分 畫清>划清 畫定>划定 畫歸>划归 畫設>划设 畫撥>划拨 畫界>划界 整齊畫一>整齐划一
+# Here 畫 belongs to the word before it.
+漫畫>漫画 動畫>动画 圖畫>图画 繪畫>绘画 插畫>插画 壁畫>壁画 油畫>油画 版畫>版画 國畫>国画 書畫>书画 字畫>字画 名畫>名画
+# Here 計 belongs to 設計.
+設計畫面>设计画面 設計畫作>设计画作 設計畫冊>设计画册 設計畫報>设计画报 設計畫家>设计画家
+
+# Reason: 著 has the sound zhù in these words, and China writes 著.
+原著>原著 專著>专著 論著>论著 編著>编著 譯著>译著 拙著>拙著 遺著>遗著 新著>新著 近著>近著 所著>所著 卓著>卓著 土著>土著 共著>共著
+著有>著有
+
+# Reason: here 著 is the sign of an action, also before 作 or 名 (隨著作業, 看著名單).
+隨著>随着 沿著>沿着 接著>接着 跟著>跟着 看著>看着 有著>有着 帶著>带着 拿著>拿着 穿著>穿着 朝著>朝着 對著>对着 靠著>靠着 憑著>凭着
+本著>本着 順著>顺着 照著>照着 等著>等着 想著>想着 說著>说着 笑著>笑着 走著>走着 坐著>坐着 站著>站着 躺著>躺着 住著>住着
+活著>活着 在著>在着 味著>味着 表著>表着 繞著>绕着 抱著>抱着 懷著>怀着 忍著>忍着 守著>守着 握著>握着 指著>指着 含著>含着 寫著>写着 聽著>听着
+唱著>唱着 開著>开着 關著>关着 放著>放着 掛著>挂着 留著>留着 過著>过着 連著>连着 冒著>冒着 頂著>顶着 趁著>趁着 當著>当着 望著>望着 盯著>盯着
+仗著>仗着 試著>试着 急著>急着 忙著>忙着 陪著>陪着 牽著>牵着 騎著>骑着 夾著>夹着 包著>包着 貼著>贴着 擺著>摆着 印著>印着 刻著>刻着
+徵著>征着 持著>持着 捧著>捧着 翻著>翻着 讀著>读着 附著>附着 執著>执着 沉著>沉着 衣著>衣着 討論著>讨论着 談論著>谈论着 爭論著>争论着 議論著>议论着 辯論著>辩论着
+混合著>混合着 結合著>结合着 融合著>融合着 綜合著>综合着 符合著>符合着 迎合著>迎合着 整合著>整合着 集合著>集合着
+# OpenCC has these as words, but 身著白色, 所著墨, and 依附著於 have the sign of an action.
+著白>着白 著式>着式 著於>着于 所著墨>所着墨
+
+# Reason: 沉 and 沈 are one character in old texts, and China writes 沉 in all words. 沈 is a surname and a city there.
+低沈>低沉 消沈>消沉 沈著>沉着 下沈>下沉 沈潛>沉潜 沈穩>沉稳 沈入>沉入 沈沈>沉沉
+
+# Reason: 徵 has the sound zhǐ only in music. 徵調 is a word of the army in Taiwan.
+徵調>征调
+
+# Reason: 於 stays in old words and as a surname.
+樊於期>樊於期 於呼哀哉>於呼哀哉 於菟>於菟 於梨華>於梨华 於崇文>於崇文 姓於>姓於
+
+# Reason: 覆 is right here. The word is "lie on something".
+上覆>上覆
+
+# Reason: the names of these persons have 钜 and 锺 in China. The table permits it in names.
+李澤鉅>李泽钜 梁章鉅>梁章钜 錢鍾書>钱锺书
+
+# Reason: these are the usual characters of China for the same word.
+螢幕>荧幕 螢光>荧光 螢屏>荧屏 家俱>家具 想像>想象 甚麼>什么 海哩>海里 英哩>英里 薰陶>熏陶 薰染>熏染 磅礡>磅礴
+
+# Reason: 祇 is another form of 只 in these words. It stays in 神祇.
+祇有>只有 祇要>只要 祇是>只是 祇好>只好 祇能>只能 祇不>只不 祇得>只得 祇會>只会 祇怕>只怕 祇剩>只剩 祇見>只见 祇限>只限 祇想>只想
+
+# Reason: appendix 1 of the 通用规范汉字表 has each character as another form of the result. The numbers of the results are in
+# txt/han_official_variants.txt.
+瞇>眯 藷>薯 鎗>枪 疋>匹 踫>碰 搥>捶 荳>豆 蹧>糟 囓>啮 遯>遁 懃>勤 瘖>喑
+
+# Reason: the dictionary of the 教育部 has each character as another form of the same character.
+粧>妆 菓>果 榖>谷 摀>捂 撢>掸 罣>挂 喨>亮
+
+# Reason: the table permits 镕 only in names of persons.
+鎔鑄>熔铸 鎔化>熔化 鎔岩>熔岩 鎔解>熔解 鎔爐>熔炉 鎔接>熔接
+
+[繁 to 簡: inner words]
+
+# Reason: 瞭 stays in 瞭望. This is its own word in the 通用规范汉字表.
+瞭望>瞭望
+# Reason: these words are like 計畫. China writes 划.
+規畫>规划 企畫>企划 策畫>策划 擘畫>擘划 謀畫>谋划
+
+[繁 to 簡: products]
+
+# Reason: here 著 belongs to the word after it, also after a word that can end with 著: 沒有著作權, 避開著作權, and 在著名的.
+仗 住 佔 冒 划 刻 包 印 吊 向 含 味 唱 嚥 回 在 坐 執 塗 夾 守 寫 對 帶 幹 彆 待 徵 忍 忙 念 急 想 憑 懷 扣 抱 拐 拿 持 指 挨 捧 掛 接 握 揹 擺 放 有 望 朝 本 槓 沉 沿 泛 活 為 照 牽 留 畫 當 盯 看 穿 站 笑 等 簽 繞 繫 翻 聽 藉 衝 衣 表 試 說 讀 貼 走 趁 跟 躺 連 過 開 關 附 陪 隨 靠 頂 順 颳 騎 + 著作權>著作权 著名的>著名的 著作的>著作的
+有 在 為 本 對 當 過 + 著作>著作 著名>著名 著作業>着作业 著名單>着名单 著名字>着名字 著名片>着名片
+
+# Reason: China writes 分子 for a member of a group. 份子 alone stays, because it can be a part of 身份 or 股份.
+知識 恐怖 激進 異議 極端 武裝 犯罪 不法 違法 積極 活躍 投機 反動 反叛 叛亂 運動 行動 活動 人權 社運 幫派 好戰 狂熱 主義 暴力 不良 危險 可疑 破壞 顛覆 中堅 骨幹 一 + 份子>分子
+
+[簡 to 繁: forms]
+
+# Reason: the first form is usual in Taiwan, and most of these characters are also normal 繁 characters. OpenCC would change
+# them in a text that is already 繁. The dictionary of the 教育部 has both forms for the same word.
+台>臺 占>佔 布>佈 凶>兇 岩>巖 娘>孃 弦>絃 念>唸 戚>慼 嘆>歎 毀>燬 毀>譭 污>汙 凌>淩 溪>谿 艷>豔 濕>溼 蔭>廕 庵>菴 冬>鼕 匯>滙
+恆>恒 錄>彔 閒>閑 札>劄 玩>翫 仇>讎 狸>貍 乾>榦 暗>闇 豆>荳 吃>喫 向>曏 噪>譟 寧>甯 採>寀 沾>霑 並>幷 槍>鎗 捆>綑
+蒙>懞 俊>儁 焰>燄 皂>皁 筱>篠 鋤>耡 藥>葯 耇>耈 堤>隄 苧>薴 虱>蝨 鐮>鎌 矩>榘 合>閤 拐>柺 挨>捱
+嘗>嚐 鑑>鑒 抵>牴 淒>悽 局>侷 恤>卹 扣>釦 彩>綵 哄>鬨 岳>嶽 修>脩 檗>蘗 呆>待 背>揹 拿>拏 斤>觔 藤>籐 穗>繐 吣>唚 夫>伕
+果>菓 琅>瑯 澄>澂 浚>濬
+
+# Reason: these pairs have two forms in OpenCC and one in Taiwan, or only a few words need the second form. The words are
+# below.
+桿>杆 巨>鉅 胡>衚 同>衕
+
+[簡 to 繁: words]
+
+# Reason: the other result is right in more words, and the list has the words with the first one.
+# 霉 is right in 發霉, 霉味, and 倒霉. 黴 is in the names of small plants and of medicines.
+霉>霉 链霉>鏈黴 霉浆>黴漿 发霉>發霉 霉气冲天>霉氣沖天 霉运当头>霉運當頭 霉黑>霉黑 霉干菜>霉乾菜
+# 朴 is a surname. 樸 is in few words.
+朴>朴
+# 范 and 余 are surnames. The words with 範 and 餘 are in the list. After a number, 余 is 餘 (see [products]).
+范>范 余>余
+范儿>範兒 余票>餘票 余民>餘民 余怒>餘怒 余烟>餘煙 余货>餘貨 余料>餘料 余物>餘物 余恨>餘恨 余望>餘望 余欢>餘歡 余痛>餘痛 余者>餘者 余皆>餘皆
+余则>餘則 余命>餘命 余册>餘冊 余万>餘萬 唯余>唯餘 留余>留餘 里余>里餘 米余>米餘 元余>元餘 岁余>歲餘 倍余>倍餘 尺余>尺餘 斤余>斤餘 吨余>噸餘 天余>天餘
+小时余>小時餘 分钟余>分鐘餘
+# Taiwan writes 螢幕 and 螢光. 熒 is in very old words.
+荧>螢 荧惑>熒惑 荧荧>熒熒
+# The dictionary of the 教育部 has 姪 for the child of a brother.
+侄>姪
+
+# Reason: these are normal words of Taiwan with the same character.
+老么>老么 么儿>么兒 么女>么女 么妹>么妹 么弟>么弟
+糍>糍 雇主>雇主 雇员>雇員 雇工>雇工 咸认>咸認 优游>優游 泅游>泅游 游动>游動 游走>游走 游刃有余>游刃有餘
+喂他>餵他 喂她>餵她 喂鸟>餵鳥
+喂孩>餵孩 喂小孩>餵小孩 喂宝>餵寶 喂鹦>餵鸚 喂药>餵藥 喂水>餵水
+
+# Reason: these words of Taiwan have the second form of a pair in [forms].
+栏杆>欄杆 艰巨>艱鉅 巨子>鉅子 巨鹿>鉅鹿 剪彩>剪綵 结彩>結綵 起哄>起鬨 内哄>內鬨 局促>侷促 抚恤>撫卹 束修>束脩 五岳>五嶽 东岳>東嶽 西岳>西嶽
+南岳>南嶽 北岳>北嶽 中岳>中嶽 岳麓>嶽麓 琳琅>琳瑯 珐琅>琺瑯 拉链>拉鍊
+
+# Reason: OpenCC does not have these words of Taiwan.
+烟品>菸品 烟价>菸價 烟瘾>菸癮 烟商>菸商 烟税>菸稅 反烟>反菸 按赞>按讚 点赞>點讚 个赞>個讚 「赞」>「讚」 “赞”>“讚” 脸书赞>臉書讚 编注>編註 圣周>聖週 国家杯>國家盃
+
+# Reason: OpenCC has a rare word or a name here, and another word is much more common in real text.
+自制>自製 令人作恶>令人作噁 不准确>不準確 说不准>說不準 厘米>厘米 哗众>嘩眾 喧哗>喧嘩
+是只>是只 多只>多只 格里>格裡 道里>道裡 织里>織裡 路里>路裡 乐里>樂裡 海里>海裡 家私>家私 大丑>大醜 广部>廣部 搜括>搜括
+并为>並為 并成>並成 并发>並發 并到>並到 并产>並產 并除>並除 并合>並合 打并>打並 侵并>侵並 忙并>忙並 交并>交並 引并>引並
+班游>班游 球后>球後 风后>風後 于军>於軍 于吉>於吉 于波>於波 于都>於都 于坚>於堅 友于>友於 党进>黨進 里名>裡名 里语>裡語
+生发>生發 总发>總發 胎发>胎發 断发>斷發 括发>括發 相冲>相衝 大冲>大衝 过冲>過衝
+一出>一出 有云>有雲 台笔>台筆 蒙眼>蒙眼 蒙住>蒙住 了如>了如 马托格罗索>馬托格羅索 发签>發簽
+
+# Reason: names of places and of persons that OpenCC does not have, and parts of foreign names.
+郁文>郁文 郁欣>郁欣 游锡>游錫 郁慕明>郁慕明 郁永河>郁永河 里海>里海 峇里>峇里 金包里>金包里
+马里>馬里 伯里>伯里 雅里>雅里 察里>察里 丘里>丘里 玛里>瑪里 弗里>弗里 费里>費里 艾里>艾里 葛里>葛里 佩里>佩里
+里夫>里夫 里温>里溫 里卡>里卡 里奇>里奇 里兰>里蘭 里诺>里諾 里维>里維 里茨>里茨 里森>里森 里耶>里耶 里曼>里曼 里克>里克
+里姆>里姆 里希>里希 里德>里德
+
+[簡 to 繁: inner words]
+
+# Reason: the dictionary and the word list of DIME have these. OpenCC has another form first.
+不准>不准 了解>了解 一目了然>一目了然 了然>了然 克制>克制 回归>回歸 回流>回流 回音>回音 回文>回文 回天>回天 个旧>個舊 排泄>排泄 借助>借助
+注定>注定 注疏>注疏 集注>集注 补注>補注 转注>轉注 县志>縣志 方志>方志 风土志>風土志 遗迹>遺跡 仙迹>仙跡 胜迹>勝跡 凉席>涼席 床席>床席
+景致>景致 逸致>逸致 胶卷>膠卷 舒卷>舒卷 托福>托福 托派>托派 托生>托生 折合>折合 折子戏>折子戲 荡漾>蕩漾 漂荡>漂蕩 涤荡>滌蕩 扎根>扎根
+蒙蔽>蒙蔽 蒙在鼓里>蒙在鼓裡 蒙昧>蒙昧 蒙头>蒙頭 升天>升天 拉升>拉升 飞升>飛升 太阳升>太陽升 复电>復電 复校>復校 复议>復議 复用>復用
+电表>電表 水表>水表 名表>名表 跳表>跳表 看表>看表 压力表>壓力表 煤气表>煤氣表 炼金>煉金 舍我其谁>舍我其誰 小伙>小伙 搭伙>搭伙 鼻烟>鼻煙
+烟圈>煙圈 旱烟>旱煙 烟袋>煙袋 谷风>谷風 系争>系爭 白面>白面 冷面>冷面 黑面>黑面 伙伴>夥伴 家具>家具 咨文>咨文 仁杰>仁傑 陈杰>陳傑 杰特>傑特 阿杰>阿傑
+
+[簡 to 繁: products]
+
+# Reason: the single character of these surnames is wrong, for example 于 becomes 於, and 钟 becomes 鐘.
+于>于 钟>鍾 涂>涂 郁>郁 游>游 + 先生 女士 小姐 太太
+姓 + 于>于 钟>鍾 涂>涂 郁>郁 游>游
+# Reason: these characters are always a part of a name beside the point of a foreign name.
+· ‧ • ・ + 里>里 于>于
+里>里 + · ‧ ・
+# Reason: 注 before a colon or a number is a note.
+注>註 + ： : 1 2 3 4 5 6 7 8 9
+# Reason: 齣 counts plays.
+这 那 一 每 两 三 几 整 + 出戏>齣戲 出剧>齣劇 出连续剧>齣連續劇 出大戏>齣大戲 出好戏>齣好戲 出闹剧>齣鬧劇 出悲剧>齣悲劇 出喜剧>齣喜劇 出舞台剧>齣舞台劇 出音乐剧>齣音樂劇 出歌剧>齣歌劇 出话剧>齣話劇 出电视剧>齣電視劇
+
+# Reason: after a number, 余 is a rest.
+0 1 2 3 4 5 6 7 8 9 十 百 千 万 亿 两 几 廿 卅 + 余>餘
+一 二 三 四 五 六 七 八 九 两 几 数 + 十余>十餘 百余>百餘 千余>千餘 万余>萬餘 亿余>億餘
+十 百 千 + 万余>萬餘 亿余>億餘
+# Reason: after a number, 只 counts animals and things, 天后 is a time, and 海里 is a length.
+0 1 2 3 4 5 6 7 8 9 十 百 千 万 两 几 + 只>隻 天后>天後 海里>海里
+一 二 三 四 五 六 七 八 九 + 天后>天後 海里>海里
+0 1 2 3 4 5 6 7 8 9 十 百 千 万 两 几 这 那 有 一 + 只有 只能 只要 只是 只会 只需 只剩 只好 只限 只见 只因 只为 只证明 只显示 只适用 只说明 只代表 只针对 只包括 只不过
+
+# Reason: the word on the right is more common than the one that ends with its first character (头发 and 发表).
+头 长 白 金 毛 假 理 美 护 新 落 直 被 乱 结 华 秀 + 发表 发生 发展 发现 发布 发出 发起 发动 发言 发行 发送 发射 发明 发挥 发电 发放 发给 发函 发声 发票 发炎 发洩
+# Here 表 belongs to the word after it.
+头 长 白 金 毛 假 秀 + 发表面>髮表面 发表层>髮表層 发表皮>髮表皮
+# The same as 头发 and 发表
+国 年 合 日 新 旧 西 校 月 + 历史 历经 历任 历届 历代 历来 历时 历程
+学 体 家 人 机 国 新 经 服 自 内 + 制作 制造 制品 制片 制药 制成 制程
+体 机 法 学 + 制作为>制作為 制造成>制造成
+机 + 制造成本
+试 考试 + 制度 制止
+事 府 多 想 强 + 干预 干涉 干扰
+上 中 下 陆 龙 子 + 游戏 游客 游行 游览 游玩 游艇 游记 游说
+年 燕 在 上 座 + 台风
+上 在 + 台面>檯面
+上 在 + 台面对>台面對
+此 本 院 + 系列 系统
+意 和 + 面对 面试 面临 面孔
+对 + 表达 表现 表示 表明 表演 表决
+更 来 明 上 + 复杂 复制 复合 复习
+个 + 中国 中立 中型 中央 中心 中学 中等 中小 中产 中式 中文 中间 中级 中期 中性 中肯
+案 方 + 几乎 几分 几个 几天 几年 几次
+求 拒发 + 签证
+电影 观影 + 后>後
+巴西 美元 + 后>後
+并 + 购买
+加 + 注意 注重 注目
+自 + 制定 制订
+多 许多 + 幸存>倖存
+能 想 不 多 可 + 借由 借此 借着 借机 借助 借以
+多 大 都 下 前 头 + 回响 回避 回旋 回荡
+说 证 发 声 表 阐 点 指 标 写 + 明了>明了
+格 + 里夫 里芬 里菲 里高 里姆 里布 里奥 里斯 里兰 里蒙 里森 里克 里尼 里特 里格 里维
+日本 版本 书本 课本 剧本 单行本 古巴 嘴巴 泥巴 尾巴 + 里>裡

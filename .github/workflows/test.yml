@@ -84,6 +84,9 @@ jobs:
       # The test reads three files of OpenCC from GitHub and checks their SHA-256.
       - name: Test the 繁簡 table with another converter
         run: python tests/test_han_table.py
+      # The test reads five files of OpenCC in the same way.
+      - name: Test the 繁簡 words with another converter
+        run: python tests/test_han_words.py
       - name: Test the 繁簡 file with scores for LIME 6
         run: python tests/test_hanconvert_text.py
       # The test reads the files of Unicode and emojibase from the network and checks their SHA-256.
@@ -169,7 +172,7 @@ jobs:
         run: |
           file=target/${{ matrix.target }}/release/liblime_core.so
           names=$("$NDK_BIN/llvm-nm" -D --defined-only --format=just-symbols "$file")
-          for name in lime_merge_files lime_ld_search lime_ld_rows lime_ld_key lime_ld_confirm lime_han_convert lime_scores_open lime_emoji_search; do echo "$names" | grep -qx "$name"; done
+          for name in lime_merge_files lime_ld_search lime_ld_rows lime_ld_key lime_ld_confirm lime_han_convert lime_han_convert_words lime_scores_open lime_emoji_search; do echo "$names" | grep -qx "$name"; done
           if echo "$names" | grep -v '^lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
           "$NDK_BIN/llvm-readelf" -lW "$file" | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
           ls -l "$file"
