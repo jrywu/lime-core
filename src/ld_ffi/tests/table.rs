@@ -1,0 +1,165 @@
+﻿//! The sessions that read the table of `lime.db` themselves
+use super::*;
+use crate::common;
+use crate::ld::table::Tables;
+
+struct Setup {
+    keyboard: i32,
+    quick: i32,
+    sort: i32,
+}
+
+const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1 };
+
+fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle, FileResult> {
+    let Setup { keyboard, quick, sort } = setup;
+    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort };
+    let mut ld = std::ptr::dangling_mut();
+    let result = unsafe { lime_ld_open_table(&options, &mut ld) };
+    assert_eq!(result == OK, !ld.is_null());
+    if result == OK { Ok(Handle(ld)) } else { Err(result) }
+}
+
+/// A database with a model and the tables of LIME. `phonetic` has the rows of `ROWS`.
+fn common_file() -> (Fixture, String) {
+    let (folder, database) = files();
+    let db = open_file(&database);
+    common::create(&db, |_| Ok(())).unwrap();
+    for (code, word) in ROWS {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    (folder, database)
+}
+
+fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, score: i32, base: i32) {
+    let bare = code.replace(['3', '4', '6', '7', ' '], "");
+    sql(db, &format!("INSERT INTO {table}(code,code3r,word,score,basescore) VALUES('{code}','{bare}','{word}',{score},{base})")).unwrap();
+}
+
+#[test]
+fn both_calls_give_the_same_lists() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "UPDATE phonetic SET score=2 WHERE word='天'").unwrap();
+    for (code, word) in [("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] {
+        add(&db, "cj", code, word, 0, 0);
+    }
+    for (name, phonetic, inputs) in [
+        ("phonetic", true, &["s", "su", "su3", "su3cl3", "su3cl", "56j4", "5j", "wu0fu4", "SU3", "su3 cl3", "zzz", ""][..]),
+        ("cj", false, &["a", "ab", "aba", "abab", "x"]),
+    ] {
+        let mut desk = Desk::new(if phonetic { ROWS } else { &[("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] });
+        if phonetic {
+            desk.rows[5].3 = 2;
+        }
+        let old = desk.open(&database, phonetic);
+        let new = open(&database, name, SETUP).unwrap();
+        for keys in inputs {
+            assert_eq!(new.search(keys), old.search(keys), "{name} {keys}");
+        }
+        assert!(!new.search(inputs[1]).unwrap().is_empty());
+        old.close();
+        new.close();
+    }
+}
+
+#[test]
+fn the_order_follows_the_setting_and_empty_rows_have_no_effect() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (word, score, base) in [("甲", 0, 5), ("乙", 0, 9), ("丙", 3, 1)] {
+        add(&db, "array", "ab", word, score, base);
+    }
+    sql(&db, "INSERT INTO array(code,word,score,basescore) VALUES('ab',NULL,9,9),('ab','',9,9),('ab',' ',9,9)").unwrap();
+    for (sort, expected) in [(1, ["丙", "乙", "甲"]), (0, ["甲", "乙", "丙"])] {
+        let ld = open(&database, "array", Setup { sort, ..SETUP }).unwrap();
+        assert_eq!(ld.texts("ab"), expected);
+        ld.close();
+    }
+}
+
+#[test]
+fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
+    let (_folder, database) = common_file();
+    let argument = Err(FileResult { code: Code::Argument as i32, sqlite: 0 });
+    for name in ["", "ngram", "related", "keyboard", "Phonetic", "cj]", "cj;", "imtable11"] {
+        assert_eq!(open(&database, name, SETUP).map(|_| ()), argument, "{name}");
+    }
+    assert_eq!(open(&database, "cj", Setup { keyboard: 3, ..SETUP }).map(|_| ()), argument);
+    // LIME has no table array40. The table wb has no rows.
+    for name in ["array40", "wb"] {
+        let ld = open(&database, name, SETUP).unwrap();
+        assert_eq!(ld.search("ab"), Ok(vec![]));
+        ld.close();
+    }
+    let result = open(&format!("{database}.none"), "cj", SETUP).map(|_| ());
+    assert_eq!(result, Err(FileResult { code: Code::Sqlite as i32, sqlite: 14 }));
+}
+
+#[test]
+fn a_change_of_the_table_needs_no_call() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    let ld = open(&database, "cj", SETUP).unwrap();
+    assert_eq!(ld.search("abcdef"), Ok(vec![]));
+    // The first rows arrive, and their code is longer than each code before.
+    add(&db, "cj", "abcdef", "甲", 0, 2);
+    add(&db, "cj", "abcdef", "乙", 0, 1);
+    assert_eq!(ld.texts("abcdef"), ["甲", "乙"]);
+    // The user selects a row.
+    sql(&db, "UPDATE cj SET score=1 WHERE word='乙'").unwrap();
+    let found = ld.search("abcdef").unwrap();
+    assert_eq!((&found[0].text[..], found[0].flags), ("乙", 1));
+    // A row in place of another one has the same number of rows and the same last `_id`.
+    sql(&db, "UPDATE cj SET code='abcdefgh' WHERE word='乙'").unwrap();
+    assert_eq!(ld.changed(), OK);
+    assert_eq!(ld.texts("abcdefgh"), ["乙", "甲"]);
+    sql(&db, "DROP TABLE cj").unwrap();
+    assert_eq!(ld.search("abcdef"), Ok(vec![]));
+    ld.close();
+}
+
+#[test]
+fn a_table_that_an_upgrade_fills_waits() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    add(&db, "cj", "ab", "明", 0, 0);
+    sql(&db, "INSERT INTO metadata(key,value) VALUES('unfinished_tables','cj')").unwrap();
+    let ld = open(&database, "cj", SETUP).unwrap();
+    assert_eq!(ld.search("ab"), Ok(vec![]));
+    sql(&db, "DELETE FROM metadata WHERE key='unfinished_tables'").unwrap();
+    assert_eq!(ld.texts("ab"), ["明"]);
+    ld.close();
+}
+
+#[test]
+fn a_writer_can_work_between_two_searches() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    let before = ld.texts("su3");
+    sql(&db, "BEGIN EXCLUSIVE").unwrap();
+    assert_eq!(ld.search("su3cl3").unwrap_err().code, Code::DatabaseBusy as i32);
+    sql(&db, "COMMIT").unwrap();
+    assert_eq!(ld.texts("su3"), before);
+    assert_eq!(ld.texts("su3cl3")[0], "你好");
+    ld.close();
+}
+
+#[test]
+fn the_longer_codes_have_each_word_one_time() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word, score, base) in [("a", "一", 0, 9), ("ab", "不", 0, 5), ("abc", "大", 0, 7), ("ac", "不", 2, 0), ("b", "到", 9, 9)] {
+        add(&db, "array", code, word, score, base);
+    }
+    let texts = |sort, limit| {
+        let mut table = Tables::open(&database, "array", sort).unwrap().unwrap();
+        let rows = table.longer(&[u16::from(b'a')], limit).unwrap();
+        rows.iter().map(|row| String::from_utf16(&row.row.word).unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(texts(true, 9), ["不", "大"]);
+    assert_eq!(texts(false, 9), ["不", "大"]);
+    assert_eq!(texts(true, 1), ["不"]);
+    assert!(texts(true, 0).is_empty());
+}

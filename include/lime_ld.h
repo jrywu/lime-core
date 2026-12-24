@@ -103,6 +103,30 @@ typedef struct {
  * lime_model_renew for a file of LIME 6 first. A session works also while lime_model_renew adds the model. */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 
+/* The options of lime_ld_open_table. The fields with the same names as in LimeLdOptions have the same meaning. */
+typedef struct {
+    LimeUtf8 database;       /* The path of lime.db, with the model, the learning, and the input tables */
+    LimeUtf8 table;          /* The name of the input table: array, array10, cj, cj4, cj5, custom, dayi, ecj, ez, hs, phonetic,
+                              * pinyin, scj, tricode, wb, or imtable2 to imtable10. The desktop programs also have array40. */
+    int32_t keyboard;        /* LIME_LD_KEYS_... */
+    int32_t build;           /* 1: also join words to new phrases */
+    int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
+    int32_t sort;            /* 1: the order "score DESC, basescore DESC, _id", the setting 選字排序. 0: only "_id" */
+} LimeLdTable;
+
+/* Open a session that reads the input table itself, so it needs no callback. All other functions of this header stay the same.
+ * - "phonetic" uses the tones and the column code3r. Each other table uses the column code.
+ * - A row without a word has no effect: the word is NULL, empty, or has only spaces.
+ * - `used` is a score of more than 0.
+ * - The session finds each change of a row or of a score before the next search, so lime_ld_table_changed is not necessary.
+ *   Call it only after an import or an edit that can keep the number of rows and the last _id and can bring a longer code.
+ *   Its two lengths have no effect here.
+ * - It reads with its own connection and has no open transaction between two calls. If another connection locks the file for
+ *   more than 0.1 seconds, the search ends with LIME_DATABASE_BUSY, and the next search asks again.
+ * LIME_ARGUMENT: the name is unknown. A known table without rows is no error, and neither is a table that the file does not
+ * have. The search then has no result, until the rows arrive. The other errors are the errors of lime_ld_open. */
+LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
+
 /* 快拼: each key is the first key of one character, for example `wf` for 天氣. The input has two to eight keys and no tone. A tone
  * that no character has is without an effect and does not end 快拼. For example, `wf4` gives the phrases of `wf`.
  * The phrases come from an index in lime.db, from the learning, and from the rows of the table whose code

@@ -6,6 +6,7 @@ use crate::check::text;
 use crate::codes::{Column, Row, Word};
 use crate::failure::{Code, Failure, Result, fail};
 use crate::keys::Keyboard;
+use crate::ld::table::Tables;
 use crate::ld::{Found, HOST, HOST_BUSY, Host, HostRow, Options as Settings, Session, Stop};
 use crate::lime_files::{FileResult, INTERNAL, Utf8};
 use crate::sqlite;
@@ -53,6 +54,17 @@ pub struct Options {
     quick: i32,
 }
 
+/// The options of a session that reads the table itself
+#[repr(C)]
+pub struct TableOptions {
+    database: Utf8,
+    table: Utf8,
+    keyboard: i32,
+    build: i32,
+    quick: i32,
+    sort: i32,
+}
+
 #[repr(C)]
 pub struct View {
     text: Utf8,
@@ -88,6 +100,41 @@ impl Host for Caller {
     }
 }
 
+/// Where the rows of the table come from
+enum Origin {
+    Caller(Caller),
+    Table(Tables),
+}
+
+impl Origin {
+    fn error(&self) -> i32 {
+        if let Self::Caller(caller) = self { caller.error } else { 0 }
+    }
+}
+
+impl Host for Origin {
+    fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(caller) => caller.read(column, codes),
+            Self::Table(table) => table.read(column, codes),
+        }
+    }
+
+    fn refresh(&mut self, told: i32, longest: usize) -> crate::entry::Result<(i32, usize)> {
+        match self {
+            Self::Caller(caller) => caller.refresh(told, longest),
+            Self::Table(table) => table.refresh(told, longest),
+        }
+    }
+
+    fn longer(&mut self, keys: &[u16], limit: usize) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(caller) => caller.longer(keys, limit),
+            Self::Table(table) => table.longer(keys, limit),
+        }
+    }
+}
+
 /// A session and the parts that other threads can change
 pub struct Ld {
     /// The thread that uses `inner` now
@@ -95,17 +142,19 @@ pub struct Ld {
     /// The number of the last change in the upper half, and the longest code in the lower half
     table: AtomicU64,
     phonetic: bool,
+    /// lime-core reads the table, so the host does not tell the longest code.
+    own: bool,
     quick: i32,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
-    inner: Mutex<(Session, Caller)>,
+    inner: Mutex<(Session, Origin)>,
 }
 
 /// One call that uses the session. A call of another thread waits for its end.
 struct Use<'a> {
     owner: &'a Mutex<Option<ThreadId>>,
-    inner: Option<MutexGuard<'a, (Session, Caller)>>,
+    inner: Option<MutexGuard<'a, (Session, Origin)>>,
 }
 
 /// The parts that a panic cannot leave incomplete
@@ -134,7 +183,7 @@ impl<'a> Use<'a> {
         Ok(Self { owner: &ld.owner, inner: Some(inner) })
     }
 
-    fn inner(&mut self) -> &mut (Session, Caller) {
+    fn inner(&mut self) -> &mut (Session, Origin) {
         self.inner.as_mut().unwrap()
     }
 }
@@ -183,37 +232,66 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         };
         unsafe { output.write(std::ptr::null_mut()) };
         let Some(read) = options.read else { return fail(Code::Argument, "read") };
-        let keyboard = match options.keyboard {
-            0 => Keyboard::Standard,
-            1 => Keyboard::Eten,
-            2 => Keyboard::Symbols,
-            _ => return fail(Code::Argument, "keyboard"),
-        };
+        let keyboard = keyboard(options.keyboard)?;
         let phonetic = options.phonetic != 0;
         let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
         sqlite::version()?;
         let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
-        let session = Session::open(text(&database)?, settings, longest as usize);
-        // SQLite has the general error 1 for a file without the table.
-        let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
-        let generation = session.generation()?;
-        let quick = match (settings.phonetic && settings.quick, session.quick()) {
-            (false, _) => QUICK_OFF,
-            (_, true) => QUICK_READY,
-            _ => QUICK_NO_INDEX,
-        };
-        let ld = Ld {
-            owner: Mutex::new(None),
-            table: AtomicU64::new(longest),
-            phonetic,
-            quick,
-            stop: Stop::default(),
-            typing: Mutex::new(Typing::new(phonetic, generation)),
-            inner: Mutex::new((session, Caller { read, context: options.context, error: 0 })),
-        };
+        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, error: 0 }))?;
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
         Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *mut *mut Ld) -> FileResult {
+    run(|| {
+        let (Some(options), false) = (unsafe { options.as_ref() }, output.is_null()) else {
+            return fail(Code::Argument, "options");
+        };
+        unsafe { output.write(std::ptr::null_mut()) };
+        let keyboard = keyboard(options.keyboard)?;
+        let name = options.table.text("table")?;
+        sqlite::version()?;
+        let database = options.database.path()?;
+        let database = text(&database)?;
+        let Some(table) = Tables::open(database, name, options.sort != 0)? else { return fail(Code::Argument, "table") };
+        let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0 };
+        let ld = start(database, settings, table.longest() as u64, Origin::Table(table))?;
+        unsafe { output.write(Box::into_raw(Box::new(ld))) };
+        Ok(())
+    })
+}
+
+fn keyboard(number: i32) -> Result<Keyboard> {
+    Ok(match number {
+        0 => Keyboard::Standard,
+        1 => Keyboard::Eten,
+        2 => Keyboard::Symbols,
+        _ => return fail(Code::Argument, "keyboard"),
+    })
+}
+
+fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Result<Ld> {
+    let session = Session::open(database, settings, longest as usize);
+    // SQLite has the general error 1 for a file without the table.
+    let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
+    let generation = session.generation()?;
+    let quick = match (settings.phonetic && settings.quick, session.quick()) {
+        (false, _) => QUICK_OFF,
+        (_, true) => QUICK_READY,
+        _ => QUICK_NO_INDEX,
+    };
+    Ok(Ld {
+        owner: Mutex::new(None),
+        table: AtomicU64::new(longest),
+        phonetic: settings.phonetic,
+        own: matches!(origin, Origin::Table(_)),
+        quick,
+        stop: Stop::default(),
+        typing: Mutex::new(Typing::new(settings.phonetic, generation)),
+        inner: Mutex::new((session, origin)),
     })
 }
 
@@ -271,7 +349,7 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
     let (session, caller) = busy.inner();
     let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
         match error {
-            HOST => Err(Failure { code: Code::Host, sqlite: caller.error, detail: "callback".into() }),
+            HOST => Err(Failure { code: Code::Host, sqlite: caller.error(), detail: "callback".into() }),
             HOST_BUSY => fail(Code::Busy, "callback"),
             _ => Err(error.into()),
         }
@@ -411,7 +489,7 @@ unsafe extern "C" fn lime_ld_cancel(ld: *const Ld) -> FileResult {
 pub(crate) unsafe extern "C" fn lime_ld_table_changed(ld: *const Ld, longest_code: i32, longest_code3r: i32) -> FileResult {
     run(|| {
         let ld = unsafe { session(ld) }?;
-        let longest = longest(ld.phonetic, longest_code, longest_code3r)?;
+        let longest = if ld.own { 1 } else { longest(ld.phonetic, longest_code, longest_code3r)? };
         let mut old = ld.table.load(Ordering::Acquire);
         loop {
             let next = ((old >> 32).wrapping_add(1) << 32) | longest;
