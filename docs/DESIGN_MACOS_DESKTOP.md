@@ -38,7 +38,9 @@ Step 3 comes before step 8 for a reason. The recorded keys must show what DIME d
 
 ## 3. A: the desktop parts on macOS
 
-**Your statement is correct.** `src/lib.rs` compiles `model`, `session`, `cj`, `dayi`, `dayi2`, and `table` only for Windows. `selection` compiles on all systems, but its tests run only on Windows (`src/selection.rs`, the last lines).
+**Your statement was correct for `v0.7.0`.** `src/lib.rs` compiled `model`, `session`, `cj`, `dayi`, `dayi2`, and `table` only for Windows. `selection` compiled on all systems, but its tests ran only on Windows.
+
+**State:** the work of this section, H, and K is on the branch for `v0.8.0`. macOS has no C functions for these parts before B.
 
 **The work**
 
