@@ -451,7 +451,9 @@ impl Session {
         } else {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
-        let mut list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
+        // Without the model, no score tells which words fit together, and a pick would teach the phrase.
+        let build = self.options.build && self.files.content == Some(Content::Complete);
+        let mut list = if build { self.search.candidates() } else { self.search.known_candidates() };
         if !self.options.phonetic {
             let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
             let near = near.filter(|(row, _)| !self.files.model.blocked(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));

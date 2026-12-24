@@ -170,6 +170,9 @@ fn the_rows_are_there_before_the_model() {
     let ld = open(&database, "phonetic", Setup { quick: 1, ..SETUP }).unwrap();
     let from_model = |ld: Handle| ld.search("su3cl3").unwrap().iter().filter(|one| one.source & 2 != 0).count();
     assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0));
+    // No joined phrase, because nothing tells which characters fit together.
+    let built = |keys: &str| ld.search(keys).unwrap().iter().filter(|one| one.source & 8 != 0).count();
+    assert_eq!((&ld.texts("su3cl3")[0][..], built("su3cl3"), built("56j4"), &ld.texts("56j4")[0][..]), ("你", 0, 0, "植物"));
     sql(&db, "ALTER TABLE later RENAME TO ngram").unwrap();
     sql(&db, "CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)").unwrap();
     sql(&db, "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','0')").unwrap();
@@ -177,6 +180,7 @@ fn the_rows_are_there_before_the_model() {
     sql(&db, "UPDATE metadata SET value='1' WHERE key='ngram_data'").unwrap();
     assert!(from_model(ld) > 0);
     assert_eq!(ld.texts("su3cl3")[0], "你好");
+    assert!(built("su3wu0") > 0);
     ld.close();
 }
 
