@@ -740,7 +740,8 @@ impl Search {
     /// characters of a shorter or longer front syllable with a typed tone, and the phrases of `complete`.
     /// A phrase with more keys is before a phrase with fewer
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
-    /// phrases from parts. If the full input is one code, its characters are before the phrases.
+    /// phrases from parts. If a known phrase takes all keys, the phrases from parts are behind the first characters.
+    /// If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST, FULL_RESULTS)
     }
@@ -755,7 +756,8 @@ impl Search {
     ///
     /// - The rows of the full code are first, all of them in the order of the table, because its author decided it. The best
     ///   known phrase for all keys is the second result.
-    /// - Without such a row, up to three phrases for all keys are first. If a longer code starts with the keys, only one
+    /// - Without such a row, up to three phrases for all keys are first: the known ones, or the ones from parts if no known
+    ///   phrase takes all keys. If a longer code starts with the keys, only one
     ///   known phrase can be there, because the user has probably only begun this code.
     /// - Then `near` and the other results follow.
     pub fn table_candidates(&self, rest: Vec<Candidate>, near: impl Iterator<Item = (Word, Word)>) -> Vec<Candidate> {
@@ -784,8 +786,10 @@ impl Search {
             list.push(first);
             list.extend(full(Kind::Phrase).take(1));
         } else {
-            let joined = full(Kind::Joined).filter(|_| !begun);
-            list.extend(full(Kind::Phrase).chain(joined).take(if begun { 1 } else { PHRASES_FIRST }));
+            list.extend(full(Kind::Phrase).take(if begun { 1 } else { PHRASES_FIRST }));
+            if list.is_empty() && !begun {
+                list.extend(full(Kind::Joined).take(PHRASES_FIRST));
+            }
         }
         list.extend(rows);
         list.extend(others);
@@ -910,7 +914,13 @@ impl Search {
         if full {
             std::mem::swap(&mut early, &mut late);
         }
-        let more = phrases.split_off(phrases.len().min(phrases_first));
+        // If a known phrase takes all keys, no phrase from parts is before the characters.
+        let mut joined = Vec::new();
+        if !whole && phrases.iter().any(|c| c.keys >= end && matches!(c.kind, Kind::Row | Kind::Phrase)) {
+            (joined, phrases) = phrases.into_iter().partition(|c| c.kind == Kind::Joined);
+        }
+        joined.extend(phrases.split_off(phrases.len().min(phrases_first)));
+        let more = joined;
         if !whole && typed_tone && !near.is_empty() {
             // The user often picks the characters that start the first phrases. The first character of the table stays
             // first, because it is the most frequent one. LIME_LD_RESULTS.md has the measurement.

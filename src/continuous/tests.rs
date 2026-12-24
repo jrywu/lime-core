@@ -681,6 +681,16 @@ fn the_first_phrases_decide_the_first_characters() {
         let found = search.known_candidates();
         assert_eq!(texts(&found)[..expected.len()], *expected, "{keys}: {:?}", texts(&found));
     }
+    // The same with phrases from parts. 直物 is one, and it is behind the first characters.
+    for (keys, expected) in [("56j4", ["植物", "職務", "直", "植", "職"]), ("56j", ["植物", "職務", "職位", "直", "植"])] {
+        let found = completed(&mut db, &mut codes, keys);
+        assert_eq!(texts(&found)[..5], expected, "{keys}");
+    }
+    let found = completed(&mut db, &mut codes, "56j4");
+    let from_parts = found.iter().position(|c| c.kind == Kind::Joined).unwrap();
+    assert!(from_parts >= 2 + CHARACTERS_FIRST, "{:?}", texts(&found));
+    // Without a known phrase for all keys, the best one from parts stays first.
+    assert_eq!(completed(&mut db, &mut codes, "56m4")[0].kind, Kind::Joined);
     // A phrase from parts does not decide the characters, but a use of a phrase does.
     let joined = completed(&mut db, &mut codes, "56wu3");
     assert_eq!((joined[0].kind, texts(&joined)[PHRASES_FIRST].as_str()), (Kind::Joined, "直"));
