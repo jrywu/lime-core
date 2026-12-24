@@ -56,7 +56,7 @@ fn state(path: &str) -> Vec<Vec<String>> {
 
 fn into_dime(target: &str, pack: &str) -> Lines {
     let mut db = open(target);
-    let learned = Learned::read(&open(pack), None).unwrap();
+    let learned = Learned::read(&mut open(pack), None).unwrap();
     attach(&db, "pack", pack).unwrap();
     let mut lines = Vec::new();
     db.write(|db| {
@@ -1147,7 +1147,8 @@ fn unusual_tables_do_not_stop_the_others() {
         "DROP TABLE wb", "CREATE TABLE wb(code TEXT, word TEXT, score INTEGER)", "INSERT INTO wb VALUES('a','字',1)",
         "DROP TABLE hs", "CREATE TABLE hs(_id INTEGER PRIMARY KEY, x TEXT)", "INSERT INTO hs VALUES(1,'a')",
         "DROP TABLE im", "CREATE TABLE im(code TEXT)", "INSERT INTO im VALUES('ez')",
-        "CREATE TABLE \"new ] table\"(x)",
+        "CREATE TABLE \"new ] table\"(x)", "INSERT INTO \"new ] table\" VALUES(1)", "CREATE TABLE \"no \"\" rows\"(x)",
+        "CREATE TABLE \"a \"\" b\"(x)", "INSERT INTO \"a \"\" b\" VALUES(NULL)",
         "INSERT INTO ez(code,word,score) VALUES('a','字',1)",
     ] {
         sql(&phone, text);
@@ -1156,10 +1157,27 @@ fn unusual_tables_do_not_stop_the_others() {
     for table in ["emoji_user", "wb", "hs", "im"] {
         assert_eq!(line(&lines, table).unwrap().0, Outcome::Failed, "{table}");
     }
-    assert_eq!(line(&lines, "new ] table"), Some((Outcome::Ignored, false)));
+    // A table without rows has no data of the user.
+    let ignored: Vec<_> = lines.iter().filter(|l| l.outcome == Outcome::Ignored).map(|l| l.table.as_str()).collect();
+    assert_eq!(ignored, ["a \" b", "new ] table"]);
     assert_eq!(line(&lines, "ez"), Some((Outcome::Added, true)));
     assert_eq!(left(&lines, "dictionary"), [(1, "not-usable")]);
     assert_eq!(all(&computer, "dictionary"), ["hello|0|3"]);
+}
+
+#[test]
+fn a_column_name_with_a_wrong_encoding() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    let db = open(&phone);
+    for text in [&b"ALTER TABLE ez ADD COLUMN \"\xff\""[..], b"INSERT INTO ez(code,word,score) VALUES('a','\xe5\xad\x97',1)"] {
+        let mut stmt = db.once(&std::ffi::CString::new(text).unwrap()).unwrap();
+        while stmt.next().unwrap() {}
+    }
+    drop(db);
+    let lines = into_dime(&computer, &phone);
+    assert_eq!(left(&lines, "ez"), [(1, "unknown-column")]);
+    assert_eq!(all(&computer, "SELECT word FROM ez"), ["字"]);
 }
 
 #[test]

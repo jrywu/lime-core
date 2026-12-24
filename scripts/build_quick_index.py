@@ -1,9 +1,11 @@
-# Purpose: add the index of 快拼 (the first key of each character) to a copy of the language model, for LIME only.
-#   DIME does not use this file: scripts/build_common_seed.py does not accept a model with the index.
+# Purpose: add the index of 快拼 (the first key of each character) to a copy of the supplied lime.db.
+#   DIME has no 快拼, and it ignores the two tables. scripts/build_common_seed.py does not accept a model with the index, so
+#   this script is the last step.
 # Use: python scripts/build_quick_index.py <model> <table> <output>
-#   <model>   The language model, with the tables ngram and metadata. The script does not change it.
+#   <model>   The supplied lime.db of scripts/build_common_seed.py, or a language model with only the tables ngram and
+#             metadata. The script does not change it.
 #   <table>   A database with the table `phonetic` of LIME. The script reads the first keys of the characters from it.
-#   <output>  The new file. It has all rows of the model and the index.
+#   <output>  The new file. It has all tables of the model and the index.
 # The index has two tables, and the metadata row `quick` with the version of their form:
 #   quick(code, words)       For each short code, its phrases with 2 to 8 characters. The best phrase is first. A space
 #                            divides two phrases.
@@ -83,8 +85,11 @@ def build(model, table, output):
     db = sqlite3.connect(f'{model.resolve().as_uri()}?mode=ro', uri=True, isolation_level=None)
     try:
         tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if tables != {'ngram', 'metadata'}:
+        number, = db.execute('PRAGMA user_version').fetchone()
+        if not {'ngram', 'metadata'} <= tables or (number != 105 or 'quick' in tables) and tables != {'ngram', 'metadata'}:
             raise ValueError('the model has other tables')
+        if db.execute('SELECT 1 FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL LIMIT 1').fetchone():
+            raise ValueError('the file has learning of a user')
         db.execute('VACUUM INTO ?', (str(new),))
         db.close()
         db = sqlite3.connect(new, isolation_level=None)

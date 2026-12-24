@@ -174,7 +174,8 @@ fn a_result_has_its_source_its_keys_and_its_use() {
     // A use in the learning file has an effect at once, without a message of the host.
     let requests = desk.requests.len();
     let db = open_file(&database);
-    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','職務',3),('','你天',1)").unwrap();
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','職務',3),('','你天',1)
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore").unwrap();
     assert_eq!(ld.search("56j4").unwrap()[1], one("職務", 4, &[2, 2], 2 | 4, 1));
     assert_eq!(ld.search("su3wu0").unwrap()[0], one("你天", 6, &[3, 3], 4, 1));
     assert_eq!(desk.requests.len(), requests);
@@ -502,7 +503,8 @@ fn a_removed_phrase_does_not_come_back() {
     // One more phrase in the table only, and one without a use that the user added in DIME
     desk.rows.push(("sucl".into(), "sucl".into(), "妳好".into(), 1));
     let ld = desk.open(&database, true);
-    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','天氣',9,NULL),('@#d/a #d/b','尼號',0,-1)").unwrap();
+    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','天氣',9,NULL),('@#d/a #d/b','尼號',0,-1)
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore").unwrap();
     let phrases = [("su3cl3", "你好"), ("56j4", "植物"), ("sucl", "妳好"), ("wu0fu4", "天氣"), ("su3wu0", "你天"), ("sucl", "尼號")];
     for (keys, phrase) in phrases {
         assert!(ld.texts(keys).contains(&phrase.to_string()), "{phrase}");

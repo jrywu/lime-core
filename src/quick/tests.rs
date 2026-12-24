@@ -41,7 +41,8 @@ fn index(model: &str, codes: &[(&str, &str)]) {
 }
 
 fn learn(learning: &str, word: &str, uses: i32) {
-    sql(&open(learning), &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{word}',{uses})")).unwrap();
+    sql(&open(learning), &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{word}',{uses})
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore")).unwrap();
 }
 
 fn mark(learning: &str, word: &str, order: i32) {
@@ -99,7 +100,8 @@ fn the_order_of_the_sources() {
     mark(&database, "內外", -2);
     assert_eq!(ld.texts("sj"), ["努", "男王", "女王", "難忘", "怒", "女屋", "你我", "你王", "內物"]);
     ld.close();
-    // Without a learning file
+    // Without the learning
+    crate::learn::reset(&database).unwrap();
     let ld = start(&mut desk, &database);
     assert_eq!(ld.texts("sj"), ["努", "難忘", "怒", "難王", "女王", "內外", "你我", "男王", "你王", "內物"]);
     ld.close();
@@ -111,7 +113,8 @@ fn a_mark_of_a_later_version_is_no_learned_phrase() {
     let (_folder, database) = files();
     index(&database, &[("sj", "難王")]);
     let db = open(&database);
-    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','難王',3,-9),('','內外',3,-9),('@table','女屋',0,-9)").unwrap();
+    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','難王',3,-9),('','內外',3,-9),('@table','女屋',0,-9)
+        ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore,customorder=excluded.customorder").unwrap();
     drop(db);
     let mut desk = Desk::new(&[("sj3", "努")]);
     let ld = start(&mut desk, &database);

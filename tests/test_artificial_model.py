@@ -64,6 +64,25 @@ class ArtificialModel(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'other tables'):
                 quick.build(output, table, Path(folder) / 'again.sqlite')
             self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ['model.sqlite', 'table.db'])
+            # The supplied lime.db keeps its tables and its version.
+            seed, output = Path(folder) / 'seed.db', Path(folder) / 'lime.db'
+            seed.write_bytes(before)
+            db = sqlite3.connect(seed)
+            for text in ('CREATE TABLE related(pword TEXT, cword TEXT)', "INSERT INTO related VALUES('天','氣')", 'PRAGMA user_version=105'):
+                db.execute(text)
+            db.commit()
+            quick.build(seed, table, output)
+            new = sqlite3.connect(output)
+            found = [new.execute(text).fetchall() for text in ('PRAGMA user_version', 'SELECT * FROM related', 'SELECT code,words FROM quick')]
+            new.close()
+            self.assertEqual(found, [[(105,)], [('天', '氣')], sorted(codes.items())])
+            with self.assertRaisesRegex(ValueError, 'other tables'):
+                quick.build(output, table, Path(folder) / 'again.sqlite')
+            db.execute("UPDATE ngram SET userscore=1 WHERE word='天氣'")
+            db.commit()
+            db.close()
+            with self.assertRaisesRegex(ValueError, 'learning of a user'):
+                quick.build(seed, table, Path(folder) / 'again.sqlite')
 
     def test_a_code_without_a_reading_of_the_model_has_a_deduction(self):
         rows = [('', '大氣', -3), ('', '天氣', -3.4), ('', '同情', -3.6), ('', '一' * 9, -1), ('@29 fu4', '大氣', -3), ('@wu0 fu4', '天氣', -3.4)]
