@@ -1,5 +1,6 @@
-﻿# The 簡 characters that no single 繁 result can make right in all common words. This file is a record for a later version. No
-# program reads it.
+﻿# The 簡 characters that no single 繁 result can make right in all common words. This file is a record of the check for version
+# 0.6.1, and it describes lime_han_convert. No program reads it. lime_han_convert_words has the words below. The file
+# han_words_examples.txt tests them.
 #
 # lime-core turns one character into one character. It does not know the word. The check for version 0.6.1 turned each word of
 # the word list of DIME into 簡 and back into 繁, and it looked at each character that changed. The dictionary of the 教育部
