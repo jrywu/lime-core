@@ -1,9 +1,13 @@
 ﻿//! One maintenance task at a time for each user. Reading and learning do not use this lock.
 //!
-//! The lock is a file in the data folder. The holder opens it without sharing. Windows closes and
+//! The lock is a file in the data folder. On Windows, the holder opens it without sharing. Windows closes and
 //! deletes it when the process ends, so an interrupted task cannot leave a lock behind.
+//!
+//! On macOS, the holder has an advisory lock on the open file. The system releases it when the process ends. The file
+//! stays. If a holder deleted it, two tasks could each lock a different file with the same name.
 use std::fs::{File, OpenOptions};
 use std::io::{Error, Result};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -11,11 +15,16 @@ use std::time::{Duration, Instant};
 const NAME: &str = "maintenance.lock";
 /// This file is open while the holder of the lock changes the database to a new version.
 const UPDATE: &str = "database-update.lock";
+#[cfg(windows)]
 const GENERIC_WRITE: u32 = 0x4000_0000;
+#[cfg(windows)]
 const DELETE: u32 = 0x0001_0000;
+#[cfg(windows)]
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 // The second code occurs while Windows deletes the file of the previous holder.
+#[cfg(windows)]
 const SHARING_VIOLATION: i32 = 32;
+#[cfg(windows)]
 const ACCESS_DENIED: i32 = 5;
 
 /// The lock ends when this value is dropped.
@@ -38,6 +47,7 @@ pub fn lock(folder: &Path, wait: Duration) -> Result<Option<Lock>> {
     }
 }
 
+#[cfg(windows)]
 fn hold(folder: &Path, name: &str) -> Result<Lock> {
     let file = OpenOptions::new()
         .access_mode(GENERIC_WRITE | DELETE)
@@ -49,6 +59,13 @@ fn hold(folder: &Path, name: &str) -> Result<Lock> {
     Ok(Lock { _file: file })
 }
 
+#[cfg(target_os = "macos")]
+fn hold(folder: &Path, name: &str) -> Result<Lock> {
+    let file = OpenOptions::new().write(true).create(true).truncate(false).open(folder.join(name))?;
+    file.try_lock()?;
+    Ok(Lock { _file: file })
+}
+
 /// Show other tasks that the holder of the lock updates the database. The work can continue without this mark.
 pub fn mark_update(folder: &Path) -> Option<Lock> {
     hold(folder, UPDATE).ok()
@@ -57,15 +74,22 @@ pub fn mark_update(folder: &Path) -> Option<Lock> {
 /// The holder of the lock updates the database.
 #[cfg(feature = "backup")]
 pub fn updating(folder: &Path) -> bool {
-    // After a power failure, a file without an owner can stay. This call then deletes it.
+    // A file without an owner can stay: always on macOS, and after a power failure on Windows. Windows deletes it with
+    // this call.
     folder.join(UPDATE).exists() && hold(folder, UPDATE).is_err_and(|e| busy(&e))
 }
 
+#[cfg(windows)]
 fn busy(error: &Error) -> bool {
     matches!(
         error.raw_os_error(),
         Some(SHARING_VIOLATION | ACCESS_DENIED)
     )
+}
+
+#[cfg(target_os = "macos")]
+fn busy(error: &Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
 }
 
 #[cfg(test)]
@@ -85,7 +109,7 @@ mod tests {
             drop(held);
             assert!(waiting.join().unwrap());
         });
-        assert!(!folder.join(NAME).exists());
+        assert_eq!(folder.join(NAME).exists(), cfg!(target_os = "macos"));
         assert!(lock(&folder.join("missing"), Duration::ZERO).is_err());
     }
 }
