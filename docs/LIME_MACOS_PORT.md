@@ -1,5 +1,7 @@
 ﻿# A shared Rust input engine for DIME and LIME
 
+> **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
+
 Build one Rust core for macOS, Windows, iOS, and Android. Give it exclusive responsibility for access to `lime.db`. Replace the search, ranking, and learning logic in both LIME `SearchServer` implementations. Support desktop smart composition and mobile LD and QP prediction through separate session types. In this document, macOS means [LIME macOS](#lime-macos).
 
 Start with Windows and retain the existing C++ implementation as the behavioral reference. Follow the [Windows replacement and common database plan](LIME_CORE.md). All current tests must pass without behavior changes before the common database migration.
