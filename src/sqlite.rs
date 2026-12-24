@@ -162,7 +162,7 @@ fn check(code: i32) -> Result<()> {
 pub struct Connection {
     api: Api,
     db: Ptr,
-    prepared: HashMap<&'static CStr, Ptr>,
+    prepared: HashMap<CString, Ptr>,
 }
 
 impl Connection {
@@ -243,12 +243,13 @@ impl Connection {
         Ok(raw)
     }
 
-    pub fn query(&mut self, sql: &'static CStr, values: &[&[u16]]) -> Result<Statement<'_>> {
+    /// Keep the statement for the next call. A text from a host must be in `values` and not in `sql`.
+    pub fn query(&mut self, sql: &CStr, values: &[&[u16]]) -> Result<Statement<'_>> {
         let raw = if let Some(&raw) = self.prepared.get(sql) {
             raw
         } else {
             let raw = self.prepare(sql)?;
-            self.prepared.insert(sql, raw);
+            self.prepared.insert(sql.to_owned(), raw);
             raw
         };
         let mut stmt = Statement {
