@@ -7,7 +7,7 @@
  * the Cargo feature "backup". This header is plain C.
  *
  * Two kinds of functions:
- * - lime_convert_files, lime_learning_update, lime_model_renew, lime_package_write, and lime_scores_open use the LIVE lime.db.
+ * - lime_convert_files, lime_learning_update, lime_model_renew, lime_model_renew_with, lime_package_write, and lime_scores_open use the LIVE lime.db.
  *   LIME and its sessions can have it open, in the mode DELETE or WAL. lime_ld.h has the rules for the connections. After an
  *   error, the file is correct, and a second call continues.
  * - lime_merge_files and lime_related_update use private copies. No other connection can have them open. The databases then have
@@ -234,10 +234,18 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
+/* The same with options.
+ * LIME_RENEW_WITHOUT_RELATED: the function does not read or change the table `related`. The next words come from `ngram`, so
+ * LIME 7 needs no supplied row there. All write transactions are then short. Without this option, the change of `related` is one
+ * transaction: a stop between two parts would mix two tables, and an edit of the user could look like a supplied row.
+ * LIME_ARGUMENT: an unknown option. */
+enum { LIME_RENEW_WITHOUT_RELATED = 1 };
+LimeResult lime_model_renew_with(LimeUtf8 database, LimeUtf8 supplied, uint32_t options, LimeProgress, LimeReport, void *context);
+
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
  * `output` must not exist. The package is not encrypted.
  * The package has one database: the tables, and the rows of `ngram` with data of the user. It has no supplied row of the model and no
- * index of 快拼. `database` can be the live file, and the package has its state of one moment. The function writes a temporary
+ * index of 快拼, and no table of the exchange on iOS (learn_*), because a restore begins the exchange again. `database` can be the live file, and the package has its state of one moment. The function writes a temporary
  * copy in a new folder next to `output`. It needs free space for two copies of the database.
  * To restore a package of version 0.8.0 completely: take databases/lime.db as the private copy, call lime_learning_restored,
  * put the copy in the place of the live file, and call lime_model_renew.

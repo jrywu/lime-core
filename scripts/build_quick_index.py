@@ -1,7 +1,9 @@
 # Purpose: add the index of 快拼 (the first key of each character) to a copy of the supplied lime.db.
 #   DIME has no 快拼, and it ignores the two tables. scripts/build_common_seed.py does not accept a model with the index, so
 #   this script is the last step.
-# Use: python scripts/build_quick_index.py <model> <table> <output>
+# Use: python scripts/build_quick_index.py [--without-related] <model> <table> <output>
+#   --without-related  Leave the table `related` empty. LIME 7 and DIME take the next words from `ngram`. The files for
+#                      LIME 6 keep these rows.
 #   <model>   The supplied lime.db of scripts/build_common_seed.py, or a language model with only the tables ngram and
 #             metadata. The script does not change it.
 #   <table>   A database with the table `phonetic` of LIME. The script reads the first keys of the characters from it.
@@ -72,7 +74,7 @@ def add(db, keys):
     return codes
 
 
-def build(model, table, output):
+def build(model, table, output, without_related=False):
     source = sqlite3.connect(f'{table.resolve().as_uri()}?mode=ro', uri=True)
     try:
         keys = first_keys(source.execute('SELECT code,word FROM phonetic'))
@@ -95,7 +97,12 @@ def build(model, table, output):
         db = sqlite3.connect(new, isolation_level=None)
         db.execute('BEGIN')
         codes = add(db, keys)
+        if without_related:
+            db.execute('DELETE FROM related')
+            db.execute("INSERT OR REPLACE INTO metadata VALUES('related_rows','0')")
         db.execute('COMMIT')
+        if without_related:
+            db.execute('VACUUM')
         if db.execute('PRAGMA integrity_check').fetchone() != ('ok',):
             raise ValueError('the new file has an error')
         db.close()
@@ -110,11 +117,12 @@ def main():
     parser = argparse.ArgumentParser(description='Add the index of 快拼 to a copy of the language model.')
     for name in ('model', 'table', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--without-related', action='store_true', help='leave the table related empty')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     if args.output.resolve() in (args.model.resolve(), args.table.resolve()):
         parser.error('the output is an input file')
-    codes, keys = build(args.model, args.table, args.output)
+    codes, keys = build(args.model, args.table, args.output, args.without_related)
     print(f'{args.output.name}: {len(codes):,} codes, {sum(map(len, codes.values())):,} pairs, {len(keys):,} characters, '
           f'{args.model.stat().st_size:,} -> {args.output.stat().st_size:,} bytes')
 

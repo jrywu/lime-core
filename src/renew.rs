@@ -186,15 +186,15 @@ pub fn fill(path: &str, seed: &str) -> Result<()> {
 /// The caller makes sure that no second maintenance task uses the database. Models can stay open.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn renew(path: &str, seed: &str) -> Result<Option<Renewal>> {
-    renew_parts(path, seed, PART, PAUSE, false)
+    renew_parts(path, seed, PART, PAUSE, false, false)
 }
 
 /// The same for a database of LIME, where the user can edit and delete pairs. Each call makes sure that the database has
-/// the list of its supplied pairs, so that the next call finds these changes.
+/// the list of its supplied pairs, so that the next call finds these changes. `leave`: do not touch the table `related`.
 #[cfg(feature = "backup")]
-pub fn renew_lime(path: &str, seed: &str) -> Result<Option<Renewal>> {
-    let result = renew_parts(path, seed, PART, PAUSE, true)?;
-    if result.is_none() && needs_list(path, seed)? {
+pub fn renew_lime(path: &str, seed: &str, leave: bool) -> Result<Option<Renewal>> {
+    let result = renew_parts(path, seed, PART, PAUSE, true, leave)?;
+    if result.is_none() && !leave && needs_list(path, seed)? {
         let merged = match merge::update_related(path, seed, true) {
             Err(merge::pairs::OLDER) => return Ok(None),
             merged => merged?,
@@ -217,9 +217,9 @@ fn needs_list(path: &str, seed: &str) -> Result<bool> {
         && !merge::pairs::is_readable(&db, "main")?)
 }
 
-fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool) -> Result<Option<Renewal>> {
+fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool, leave: bool) -> Result<Option<Renewal>> {
     let (mut db, work) = open(path, seed, false)?;
-    if !work.ngram && !work.pairs && !work.index {
+    if !work.ngram && (leave || !work.pairs) && !work.index {
         return Ok(None);
     }
     db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
@@ -254,11 +254,11 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool)
     }
     let mut left = false;
     if common::filled(&db, "seed", "related")? && common::exists(&db, "main", "related")? {
-        left = !renew_pairs(&mut db, path, seed, part, lime, &mut result)?;
+        left = leave || !renew_pairs(&mut db, path, seed, part, lime, &mut result)?;
         step("related");
     }
-    if old_free != 0 {
-        erase_free_pages(&mut db)?;
+    if old_free != 0 || count(&db, "SELECT count(*) FROM main.metadata WHERE key GLOB 'erase*'")? != 0 {
+        erase_free_pages(&mut db, pause)?;
         step("free");
     }
     db.write(|db| {
@@ -297,18 +297,31 @@ fn check_order(db: &Connection, schema: &str) -> Result<()> {
     if count(db, &sql)? == 0 { Ok(()) } else { Err(11) }
 }
 
+/// The largest value of `erase_free_pages`. A write transaction with one value is short.
+const ERASED: i64 = 1_000_000;
+
 /// Pages that were free before this step can have old text, because an earlier version did not erase it. Use all of
-/// them for one value. The deletion then writes zeros.
-fn erase_free_pages(db: &mut Connection) -> Result<()> {
-    db.write(|db| {
+/// them for values with zeros. The deletion writes zeros too. After a stop, the next call removes the values.
+fn erase_free_pages(db: &mut Connection, pause: Duration) -> Result<()> {
+    let short = |db: &mut Connection, sql: &str| -> Result<()> {
+        let begin = Instant::now();
+        db.write(|db| run(db, sql))?;
+        std::thread::sleep(pause_after(begin.elapsed(), pause));
+        Ok(())
+    };
+    loop {
         let size = i64::from(count(db, "PRAGMA main.freelist_count")?) * i64::from(count(db, "PRAGMA main.page_size")?);
         if size == 0 {
-            return Ok(());
+            break;
         }
-        // SQLite has a limit of 1,000,000,000 bytes for one value.
-        run(db, &format!("INSERT INTO main.metadata(key,value) VALUES('erase',zeroblob({}))", size.min(900_000_000)))?;
-        run(db, "DELETE FROM main.metadata WHERE key='erase'")
-    })
+        short(db, &format!("INSERT INTO main.metadata(key,value) SELECT 'erase '||(1+(SELECT count(*) FROM main.metadata
+            WHERE key GLOB 'erase*')),zeroblob({})", size.min(ERASED)))?;
+        step("erase");
+    }
+    while count(db, "SELECT count(*) FROM main.metadata WHERE key GLOB 'erase*'")? != 0 {
+        short(db, "DELETE FROM main.metadata WHERE key=(SELECT max(key) FROM main.metadata WHERE key GLOB 'erase*')")?;
+    }
+    Ok(())
 }
 
 /// The supplied pairs are the first rows of `related`. Return their number if the table has exactly these rows and no

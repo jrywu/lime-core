@@ -348,7 +348,10 @@ fn check_list(db: &Connection) -> Result<()> {
     if merge::pairs::is_newer(db, "main")? { fail(Code::Newer, merge::pairs::TABLE) } else { Ok(()) }
 }
 
-fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
+fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter) -> Result<()> {
+    if options & !WITHOUT_RELATED != 0 {
+        return fail(Code::Argument, "options");
+    }
     if database == supplied {
         return fail(Code::Argument, "The paths are equal.");
     }
@@ -363,7 +366,7 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
-    match renew::renew_lime(text(database)?, text(supplied)?) {
+    match renew::renew_lime(text(database)?, text(supplied)?, options & WITHOUT_RELATED != 0) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),
@@ -371,7 +374,7 @@ fn renew_model(database: &Path, supplied: &Path, report: &Reporter) -> Result<()
     Ok(())
 }
 
-/// Write a copy of the live database without the supplied rows of the model and without its index. The copy is of one
+/// Write a copy of the live database without the supplied rows of the model, its index, and the state of the exchange on iOS. The copy is of one
 /// moment, also while other connections write. `lime_model_renew` brings the supplied rows back.
 fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
     let db = open_live(database)?;
@@ -387,8 +390,12 @@ fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
         if common::exists(db, "main", "metadata")? {
             common::run(db, "DELETE FROM main.metadata WHERE key IN ('ngram_data','quick')")?;
         }
-        common::run(db, "DROP TABLE IF EXISTS main.quick")?;
-        common::run(db, "DROP TABLE IF EXISTS main.quick_keys")
+        // A restore starts a new generation. The exchange on iOS then begins again, and it needs no old state.
+        let exchange = ["learn_waiting", "learn_decided", "learn_taken", "learn_changed", "learn_files"];
+        for table in ["quick", "quick_keys"].into_iter().chain(exchange) {
+            common::run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
+        }
+        Ok(())
     })?;
     db.execute(c"VACUUM", &[])?;
     db.close()?;
@@ -521,7 +528,22 @@ unsafe extern "C" fn lime_model_renew(
     report: Option<Report>,
     context: *mut c_void,
 ) -> FileResult {
-    run(report, progress, context, |report| renew_model(&database.path()?, &supplied.path()?, report))
+    run(report, progress, context, |report| renew_model(&database.path()?, &supplied.path()?, 0, report))
+}
+
+/// An option of `lime_model_renew_with`: the supplied rows of `related` stay out, and the table does not change.
+const WITHOUT_RELATED: u32 = 1;
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_model_renew_with(
+    database: Utf8,
+    supplied: Utf8,
+    options: u32,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| renew_model(&database.path()?, &supplied.path()?, options, report))
 }
 
 #[unsafe(no_mangle)]
