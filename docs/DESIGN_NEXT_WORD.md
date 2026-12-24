@@ -123,7 +123,7 @@ A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better t
 - A phrase that only starts with a removed phrase stays. It is another phrase.
 - A single character is no phrase, so the mark never hides it alone.
 - **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
-- **Content.** A learned or supplied result has only Chinese characters. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
+- **Content.** A supplied result and a learned completion have only Chinese characters. A learned pair can have another text, for example 🌞 or OK after 今天, but not only punctuation. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
 - **Limits.** The host asks for 1 to 1,000 results. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
 - **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
 
