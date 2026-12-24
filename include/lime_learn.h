@@ -34,7 +34,7 @@ LimeResult lime_ld_finish(LimeLd *session, int32_t known_only, LimeLearnBatch **
 /* Make an empty batch without a session, for 許氏, 倚天 26, and the tables without 連打. Then use lime_learn_phrase,
  * lime_learn_apply, and lime_learn_free as for another batch. It only reads the generation of `learning`, the live file.
  * - `model` is the path of the model. It is for `known_only` 1 only, and its size can be 0. Then only the phrases in the
- *   learning file are known.
+ *   learning file are known. A path of a file that does not exist gives LIME_NO_DATABASE, also for `known_only` 0.
  * - Make the batch when the input ends, and write it soon. Do not keep one for later inputs: a restore or a reset makes it
  *   old. */
 LimeResult lime_learn_batch(LimeUtf8 learning, LimeUtf8 model, int32_t known_only, LimeLearnBatch **batch);
@@ -85,7 +85,10 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 
 /* Remove all learning from the live learning file. On iOS, call it for the file of the app. The keyboard follows with
- * lime_learn_take. Older batches and waiting changes have no effect after it. */
+ * lime_learn_take. Older batches and waiting changes have no effect after it.
+ * One limit: the reset uses the clock of the phone. If the clock was wrong at a reset or a restore, and the app then got a new
+ * file, a reset before the next lime_learn_transfer can have no effect in the keyboard. The keyboard then sends its phrases
+ * again. A second reset after the transfer works. */
 LimeResult lime_learning_reset(LimeUtf8 learning);
 
 /* Restore: call it for the restored copy of the learning file, before the copy replaces the live file. Older batches and

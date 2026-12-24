@@ -1448,6 +1448,16 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 
 **A new file of the app.** LIME makes a new file if the old one is damaged. The new file has a smaller generation, or the same generation and another name. The keyboard then keeps its learning, sends all rows, and gives its waiting uses to the new file. The rows have the last state of each phrase, so the waiting additions and removals go. A later change in the lost file can have replaced them already. The revisions of the lost file have no meaning for the new file, so a change in the new file is newer. The last copy of the lost file can still be there. The keyboard ignores it, also with a larger generation. One limit stays: a keyboard that can never transfer, because it has no Full Access, does not take the copies of a new file with a smaller generation. For such a keyboard, they look like old copies.
 
+A lost file can also come back, for example on a restored phone. It is then the present file, and its copies count again. The file can know the keyboard already, so the keyboard takes a new name. All rows then come again. The larger number of uses counts.
+
+**A wrong clock.** The generation comes from the clock, so one reset can have no effect in the keyboard. This occurs only if a new file of the app and a wrong clock come together. An example has these steps:
+
+1. A restore or a reset occurs while the clock is too late. The keyboard follows it.
+2. The clock is correct again, and the app gets a new file.
+3. The user resets this file before the first transfer.
+
+The new generation is then smaller than the one that the keyboard knows. The keyboard sees a new file and sends its words again. A clock that is too early in step 3 has the same result. A second reset after the transfer works.
+
 **An older file of the app.** The two files of a restored phone can be from different moments. If the app does not have the entry in `learning_done`, it lost entries. It then forgets the keyboard, and all rows come again. The larger number of uses counts. The keyboard also takes the smaller revision of the app.
 
 **The first transfer to an unknown file.** If the app does not know the name of the keyboard, the function sends all learned rows, 500 in each transaction, in the order of the text. The app saves the last text, so a stop does not start the work again. The app takes the larger number of its uses and of the uses of the row. The row is sent without the uses that still wait, and these entries come later as usual. So no use counts two times.
