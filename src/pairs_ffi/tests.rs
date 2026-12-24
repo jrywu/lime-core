@@ -94,11 +94,24 @@ fn an_added_pair_needs_no_use() {
     assert_eq!(list(&database), ["你|OK|0|2", "你|天|1|0"]);
 }
 
+/// The complete way of a pair after a commit without a Chinese character
+#[test]
+fn a_pair_after_another_commit_is_learned_shown_and_deleted() {
+    let (_folder, database) = model();
+    learn_pair(&database, "3C", "產品", true);
+    assert_eq!(allow(&database, "3C", "賣場", ADDED), OK);
+    assert_eq!(list(&database), ["3C|產品|1|0", "3C|賣場|0|1"]);
+    let next = |last| crate::next_ffi::tests::next_words_after(&database, "買3C", last);
+    assert_eq!((next(2), next(0)), (vec!["產品".to_string(), "賣場".into()], vec![]));
+    assert_eq!(remove(&database, "3C", "產品", 0), OK);
+    assert_eq!(next(2), ["賣場"]);
+}
+
 #[test]
 fn wrong_input_has_stable_codes() {
     let (_folder, database) = model();
     let argument = FileResult { code: Code::Argument as i32, sqlite: 0 };
-    for (first, second) in [("", "好"), ("A", "好"), ("你", ""), ("你", "@x")] {
+    for (first, second) in [("", "好"), ("@A", "好"), ("你", ""), ("你", "@x")] {
         assert_eq!(remove(&database, first, second, 0), argument);
         assert_eq!(allow(&database, first, second, ADDED), argument);
     }

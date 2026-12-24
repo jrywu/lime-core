@@ -65,7 +65,7 @@ lime-core never opens the live `lime.db` of LIME, because another SQLite library
 
 ## 4. The order
 
-**The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, the list is empty, and also the own pairs have no effect. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
+**The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, exactly the last commit is the first text, for example 3C or LINE. The list then has only the pairs of the user, because the model has no word after it. Without the length of the last commit, the list is empty. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
 
 **Three groups.** The groups come in this order. After a selected word, some completions come after all groups (see "After a word").
 
@@ -229,7 +229,7 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 
 | Column | Content |
 |---|---|
-| `first` | The committed text before the pick: 1 to 8 Chinese characters |
+| `first` | The committed text before the pick: 1 to 8 Chinese characters, or a commit of 1 to 64 characters without a Chinese character at the end |
 | `second` | The text of the result: 1 to 64 characters |
 | `removed` | 1: the user deleted the pair. 0: the user allowed it again, or added it. |
 | `time` | The time of this decision, in seconds since 1 January 2020 (UTC), as in `phrase_time` |

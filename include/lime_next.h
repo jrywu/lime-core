@@ -32,7 +32,8 @@ LimeResult lime_next_open(LimeUtf8 database, LimeNext **next);
  * the model replaces them.
  * - `word` is the second text, `cword`. It has 1 to 64 characters.
  * - `before` is the number of characters of the first text, `pword`. The first text must be the end of the committed text. A pair
- *   with a number that is larger than 8, or larger than the number of Chinese characters at the end of the text, has no effect.
+ *   with a number that is larger than 8, or larger than the number of Chinese characters at the end of the text, has no effect. If
+ *   the text does not end with a Chinese character, only a pair with the number `last` counts.
  * - `uses` is the number of uses by the user, `score`. A pair with 0 comes after all pairs with a use. */
 typedef struct { LimeUtf8 word; int32_t before, uses; } LimeNextPair;
 
@@ -43,7 +44,8 @@ typedef struct { LimeUtf8 word; int32_t before, uses; } LimeNextPair;
  * FOLLOWING: this text is a word that comes after the end of the committed text, for example 中華 and 電信. */
 enum { LIME_NEXT_LEARNED = 1, LIME_NEXT_OWN = 2, LIME_NEXT_COMPLETION = 4, LIME_NEXT_FOLLOWING = 8 };
 
-/* One result. `text` is the text to commit. `before` is the number of committed characters that it continues, 1 to 8. After a
+/* One result. `text` is the text to commit. `before` is the number of committed characters that it continues, 1 to 8,
+ * or `last` if the text does not end with a Chinese character. After a
  * pick, LIME can learn: for a COMPLETION the word of these characters and `text`, and for a FOLLOWING the pair. */
 typedef struct { LimeUtf8 text; int32_t before, kind; } LimeNextWord;
 
@@ -53,8 +55,9 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
 
 /* Find the texts that can follow `text`.
  * - `text` is the text before the cursor, for example the last 20 characters, or only the last commit. More text gives better
- *   results. The function uses the Chinese characters at the end, at most 8. The list is empty if the text does not end with a
- *   Chinese character. The size can be 0.
+ *   results. The function uses the Chinese characters at the end, at most 8. If the text does not end with a Chinese
+ *   character, exactly the last commit (`last` characters, at most 64) is the first text, for example 3C, and the list has only the
+ *   pairs of the user for it. `before` of the results is then `last`. With `last` 0, the list is empty. The size can be 0.
  *   Give the original text, before lime_han_convert or lime_han_convert_words changes it for the application.
  * - `last` is the number of characters (not bytes) of the last commit. After a word of two or more characters, the words that follow it come
  *   before the completions. The completions of only a part of this word come last, also if the user used them before.

@@ -28,7 +28,17 @@ const PLACED: &CStr = c"SELECT word FROM ngram WHERE customorder>0 AND substr(co
 const LEARNED: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=''
     AND (userscore<>0 OR customorder IS NOT NULL) AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 
+/// `ngram` uses these signs at the start of a context or a word for other data.
+const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
+/// The start `!#e/` of a phrase that the user replaced in the two-key mode. A table can have other text after `!`.
+const REPLACED: [u16; 4] = [b'!' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
+
 pub type Words = HashSet<Vec<u16>>;
+
+/// Does this text start with a sign that is for other data?
+pub(crate) fn reserved(text: &[u16]) -> bool {
+    text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
+}
 
 /// The three values of a row, from this column on
 pub fn entry(stmt: &Statement<'_>, column: i32) -> Entry {

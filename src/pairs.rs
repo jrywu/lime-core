@@ -27,17 +27,17 @@ fn wide(number: i32) -> Vec<u16> {
     number.to_string().encode_utf16().collect()
 }
 
-/// The first text has 1 to 8 Chinese characters, and the second one has 1 to 64 characters. `ngram` uses some signs at the
+/// The first text has 1 to 8 Chinese characters, or 1 to 64 characters without a Chinese one at the end, for example 3C, and the second one has 1 to 64 characters. `ngram` uses some signs at the
 /// start of a word for other data.
 #[cfg(feature = "backup")]
 pub fn valid(first: &[u16], second: &[u16]) -> bool {
     let read = |text: &[u16]| char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>().ok();
-    let (Some(first), Some(word)) = (read(first), read(second)) else { return false };
-    (1..=LONGEST[0]).contains(&first.len())
-        && first.into_iter().all(crate::phrases::ideograph)
+    let (Some(chars), Some(word)) = (read(first), read(second)) else { return false };
+    let chinese = (1..=LONGEST[0]).contains(&chars.len()) && chars.into_iter().all(crate::phrases::ideograph);
+    (chinese || crate::next::other(first))
         && (1..=LONGEST[1]).contains(&word.len())
         && !word.iter().any(|ch| ch.is_control())
-        && !crate::converter::reserved(second)
+        && !crate::ngram::reserved(second)
 }
 
 /// Create the table. The caller owns the transaction.

@@ -62,6 +62,10 @@ pub(crate) fn next_words(database: &str, text: &str) -> Vec<String> {
     open_next(database).unwrap_or_else(|_| panic!("open")).texts(text, 0)
 }
 
+pub(crate) fn next_words_after(database: &str, text: &str, last: i32) -> Vec<String> {
+    open_next(database).unwrap_or_else(|_| panic!("open")).texts(text, last)
+}
+
 fn files() -> (Fixture, String) {
     let folder = Fixture::new();
     let database = folder.database("lime.db");
@@ -95,6 +99,32 @@ fn the_list_comes_from_the_model_the_learning_and_from_the_pairs_of_the_host() {
     assert_eq!(next.words("天", 1, &pairs, 3).unwrap(), wanted[..3]);
     // 天氣 is a word after 今天, and 的 is a word after 天. The completions of 天 come last, because 今天 is a selected word.
     assert_eq!(next.words("今天", 2, &[], 1).unwrap(), [("下".to_string(), 1, LEARNED | FOLLOWING)]);
+}
+
+/// LIME 6 has a pair after each commit, also after 3C or LINE.
+#[test]
+fn a_commit_without_a_chinese_character_has_the_pairs_of_the_user() {
+    let (_folder, database) = files();
+    let next = open_next(&database).unwrap();
+    let db = open(&database);
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('3C','產品',2),('3C','LINE',1),('C','錯',9),('買3C','錯',9),('@x','錯',9),('Microsoft','公司',1)").unwrap();
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','3C店',9)").unwrap();
+    sql(&db, "CREATE TABLE pair_decision(first TEXT,second TEXT,removed INTEGER,time INTEGER,PRIMARY KEY(first,second)) WITHOUT ROWID").unwrap();
+    sql(&db, "INSERT INTO pair_decision VALUES('3C','賣場',0,0)").unwrap();
+    for text in ["買3C", "3C", "a3C"] {
+        assert_eq!(next.texts(text, 2), ["產品", "LINE", "賣場"], "{text}");
+    }
+    let found = next.words("買3C", 2, &[("用品", 2, 0), ("錯", 1, 5)], 100).unwrap();
+    let wanted = [("產品", LEARNED), ("LINE", LEARNED), ("用品", OWN), ("賣場", OWN)];
+    assert_eq!(found, wanted.map(|(word, kind)| (word.to_string(), 2, kind | FOLLOWING)));
+    // The commit can be longer than eight characters. A deleted pair is not in the list.
+    assert_eq!(next.texts("用Microsoft", 9), ["公司"]);
+    sql(&db, "INSERT OR REPLACE INTO pair_decision VALUES('3C','產品',1,5)").unwrap();
+    assert_eq!(next.texts("3C", 2), ["LINE", "賣場"]);
+    // The length is not known, it is longer than the text, or the commit has a sign that `ngram` uses for other data.
+    for (text, last) in [("3C", 0), ("3C", 3), ("@x", 2), ("", 2)] {
+        assert_eq!(next.texts(text, last), Vec::<String>::new(), "{text} {last}");
+    }
 }
 
 #[test]

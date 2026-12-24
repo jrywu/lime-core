@@ -88,13 +88,18 @@ fn the_later_decision_wins_in_a_merge() {
 }
 
 #[test]
-fn a_pair_has_chinese_characters_and_a_text() {
+fn a_pair_has_chinese_characters_or_another_commit_and_a_text() {
     for (first, second, good) in [
         ("中華", "電信", true),
         ("一二三四五六七八", "OK", true),
         ("一二三四五六七八九", "好", false),
         ("", "好", false),
-        ("A", "好", false),
+        ("A", "好", true),
+        ("3C", "產品", true),
+        ("買3C", "產品", true),
+        ("3C店", "好", false),
+        ("@A", "好", false),
+        ("A\n", "好", false),
         ("中", "", false),
         ("中", "@好", false),
         ("中", "a\nb", false),
@@ -102,5 +107,6 @@ fn a_pair_has_chinese_characters_and_a_text() {
         assert_eq!(valid(&wide(first), &wide(second)), good, "{first} {second}");
     }
     assert!(valid(&wide("中"), &wide(&"字".repeat(64))) && !valid(&wide("中"), &wide(&"字".repeat(65))));
+    assert!(valid(&wide(&"A".repeat(64)), &wide("好")) && !valid(&wide(&"A".repeat(65)), &wide("好")));
     assert!(!valid(&[0xd800], &wide("好")));
 }

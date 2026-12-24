@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 /// The number of Chinese characters at the end of the text that the search uses
 pub const CONTEXT: usize = 8;
+/// The number of characters of the longest text in a pair
+pub const LONGEST: usize = 64;
 
 /// The kinds of a result. The values are bits and a part of the C interfaces.
 pub const LEARNED: i32 = 1;
@@ -120,6 +122,23 @@ fn ends(text: &[u16]) -> Vec<&[u16]> {
     found
 }
 
+/// The last commit, if it can be the first text of a pair without a Chinese character at its end, for example 3C. `last` is its
+/// number of characters. The model has no word after it, so only the user knows such a pair.
+fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
+    let sizes: Vec<_> = char::decode_utf16(text.iter().copied()).map(|ch| ch.map_or(1, char::len_utf16)).collect();
+    let first = &text[sizes[..sizes.len().checked_sub(last)?].iter().sum()..];
+    other(first).then_some(first)
+}
+
+/// Can this be a first text that does not end with a Chinese character? `ngram` uses some signs at the start for other data.
+pub fn other(first: &[u16]) -> bool {
+    let Ok(chars) = char::decode_utf16(first.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
+    (1..=LONGEST).contains(&chars.len())
+        && chars.last().is_some_and(|&ch| !ideograph(ch))
+        && !chars.iter().any(|ch| ch.is_control())
+        && !crate::ngram::reserved(first)
+}
+
 fn chinese(word: &[u16]) -> bool {
     char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
 }
@@ -135,12 +154,17 @@ fn probability(entry: &Entry) -> f64 {
 
 /// Find at most `limit` texts after `text`. `last` is the number of characters in the last commit, or 0.
 pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair], limit: usize) -> Result<Vec<Next>> {
-    let ends = ends(text);
+    let mut ends = ends(text);
+    // Without a Chinese character at the end, exactly the last commit counts, and only for the pairs of the user.
+    let pairs_only = ends.is_empty();
+    if pairs_only {
+        ends.extend(commit(text, last));
+    }
     let mut places = Vec::new();
     // The texts that the user deleted after each end
     let mut deleted: Vec<HashSet<Vec<u16>>> = Vec::new();
     for (i, end) in ends.iter().enumerate() {
-        let before = ends.len() - i;
+        let before = if pairs_only { last } else { ends.len() - i };
         let mut known: HashMap<Vec<u16>, Known> = HashMap::new();
         for (place, pair) in pairs.iter().enumerate().filter(|(_, pair)| pair.before == before) {
             let one = known.entry(pair.word.clone()).or_default();
@@ -154,7 +178,7 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
             known.entry(word).or_default().add(FOLLOWING, Entry { order: ADDED, ..Entry::default() });
         }
         let whole = probability(&db.lookup(end)?);
-        let words = db.scan(&[], end)?;
+        let words = if pairs_only { Vec::new() } else { db.scan(&[], end)? };
         // Add the small numbers first. The sum then does not depend on the order of the rows.
         let mut parts: Vec<f64> = words.iter().map(|(_, entry)| probability(entry)).chain([whole]).collect();
         parts.sort_by(f64::total_cmp);
@@ -166,7 +190,7 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
                 one.completion = Some((probability(entry) / all, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
+        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry) || pairs_only && entry.uses > 0) {
             let one = known.entry(word.clone()).or_default();
             one.add(FOLLOWING, *entry);
             if entry.base > -100.0 {
@@ -202,7 +226,7 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
             continue;
         }
         if seen.insert(word.clone()) {
-            found.push(Next { text: word, before: ends.len() - i, kind });
+            found.push(Next { text: word, before: if pairs_only { last } else { ends.len() - i }, kind });
         }
     }
     Ok(found)
