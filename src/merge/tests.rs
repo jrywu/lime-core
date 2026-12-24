@@ -642,6 +642,28 @@ fn a_merge_marks_imported_pairs_that_are_present_already() {
     }
 }
 
+/// The user added pairs without a number, and the list of the backup does not have them. The database that takes the backup
+/// has them as supplied pairs. A later table without them must not remove a pair of the user.
+#[test]
+fn an_added_pair_without_a_number_stays_after_it_was_a_supplied_one() {
+    let known = table(&[("乙", 40), ("丙", 30), ("丁", 20)]);
+    let new = table(&[("甲", 50), ("乙", 40), ("丙", 30), ("丁", 20)]);
+    let next = table(&[("乙", 400), ("丙", 300)]);
+    pairs::know(&[]);
+    let folder = Fixture::new();
+    let phone = Taker::Listed.make(&folder, "phone.db", &known);
+    let own: Vec<_> = (0..300).map(|first| format!("('前{first}','甲',0,0)")).collect();
+    sql(&phone, &format!("INSERT INTO related(pword,cword,score,basescore) VALUES {}", own.join(",")));
+    let later = Taker::Listed.make(&folder, "later.db", &next);
+    for taker in [Taker::Dime, Taker::Listed] {
+        let path = taker.make(&folder, &format!("{taker:?}.db"), &new);
+        taker.take(&path, &phone);
+        assert_eq!(group(&path, 7), "甲50 乙40 丙30 丁20", "{taker:?}");
+        update_related(&path, &later, taker != Taker::Dime).unwrap().unwrap();
+        assert_eq!(all(&path, "SELECT count(*) FROM related WHERE cword='甲'"), ["300"], "{taker:?}");
+    }
+}
+
 /// An import added all pairs of a second table and did not look for the present ones. Both tables are certain, so the old
 /// supplied pairs go away with the next table.
 #[test]

@@ -35,21 +35,30 @@ pub struct Model {
     pub(crate) generation: i32,
     version: i32,
     pub(crate) cache: Cache,
+    /// A read transaction is open. Without it, a different connection can change the rows between two scans.
+    reading: bool,
 }
 
-/// The rows that the graph read, and the phrases that the user removed. A change of the data clears both.
+/// The rows that the graph read, and the phrases that the user removed. A change of the data clears all of them.
 #[derive(Default)]
 pub(crate) struct Cache {
     entries: HashMap<(Vec<u16>, Vec<u16>), Entry>,
+    /// The results of `scan`. A key reads most contexts of the keys before it again.
+    scans: HashMap<(Vec<u16>, Vec<u16>), Rows>,
+    /// The number of rows in `scans`
+    scanned: usize,
     blocked: Option<HashSet<Vec<u16>>>,
 }
 
 impl Cache {
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.blocked = None;
+        *self = Self::default();
     }
 }
+
+/// `scans` has no more rows than this. They use about 2 MB. An empty result counts as one row but uses more
+/// memory, so the maximum is about 5 MB, when all results are empty.
+const SCANNED: usize = 30_000;
 
 // Publish only a complete copy. MoveFileW cannot replace another process's winner.
 pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
@@ -93,7 +102,9 @@ const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 const BLOCKED: &std::ffi::CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
-const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+const RANGE: &std::ffi::CStr =
+    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
 pub(crate) const FORGET: [u16; 4] = [b'-' as u16, b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `!#e/xx` of a phrase that the user replaced in the two-key mode. The row keeps the number
@@ -181,6 +192,7 @@ impl Model {
             generation: 0,
             version: -1,
             cache: Cache::default(),
+            reading: false,
         })
     }
 
@@ -203,10 +215,12 @@ impl Model {
         }
         self.version = version;
         self.generation = generation;
+        self.reading = true;
         Ok(())
     }
 
     pub fn end(&mut self) -> Result<()> {
+        self.reading = false;
         self.db.execute(c"ROLLBACK", &[])
     }
 
@@ -249,6 +263,28 @@ impl Model {
 
     pub fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.read_blocked()?;
+        if !self.reading {
+            return self.read_rows(context, head);
+        }
+        let key = (context.to_vec(), head.to_vec());
+        if let Some(rows) = self.cache.scans.get(&key) {
+            return Ok(rows.clone());
+        }
+        let rows = self.read_rows(context, head)?;
+        // A result without rows counts too.
+        let count = rows.len() + 1;
+        if self.cache.scanned + count > SCANNED {
+            self.cache.scans.clear();
+            self.cache.scanned = 0;
+        }
+        if count <= SCANNED {
+            self.cache.scanned += count;
+            self.cache.scans.insert(key, rows.clone());
+        }
+        Ok(rows)
+    }
+
+    fn read_rows(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         let mut stmt = if context.is_empty() {
             self.db.query(RANGE, &[head, &upper(head)])?
         } else {

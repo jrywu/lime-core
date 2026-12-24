@@ -53,10 +53,10 @@ fn sql(text: &'static str) -> &'static CStr {
 /// `lime_model_learn` raises the score of a row for a pair with this start: `^#c/` and the code, and the word.
 pub(crate) const PICK: [u16; 4] = [b'^' as u16, b'#' as u16, b'c' as u16, b'/' as u16];
 
-/// Raise the score of the selected row by 1. The caller owns the transaction. An older database without the table
-/// and a word that the table does not have are not errors.
+/// Raise the score of the selected row by 1. The caller owns the transaction. An older database without the table, a table
+/// that an upgrade still fills, and a word that the table does not have are not errors.
 pub(crate) fn pick(db: &mut Connection, code: &[u16], word: &[u16]) -> Result<()> {
-    if db.number(c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cj'")? == 0 {
+    if db.number(c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cj'")? == 0 || crate::common::is_unfinished(db, "cj")? {
         return Ok(());
     }
     db.query(
@@ -68,9 +68,10 @@ pub(crate) fn pick(db: &mut Connection, code: &[u16], word: &[u16]) -> Result<()
 }
 
 impl Model {
-    /// Tell if the table has rows. An older personal database does not have the table.
+    /// Tell if the table has all its rows. An older personal database does not have the table, and an upgrade fills it in
+    /// many transactions.
     pub fn cj_ready(&mut self) -> bool {
-        self.db.number(c"SELECT EXISTS(SELECT 1 FROM cj)") == Ok(1)
+        self.db.number(c"SELECT EXISTS(SELECT 1 FROM cj)") == Ok(1) && crate::common::is_unfinished(&self.db, "cj") == Ok(false)
     }
 
     /// Visit the rows in the order of the search. Codes are in lowercase.

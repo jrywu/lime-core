@@ -59,6 +59,54 @@ fn a_new_version_gives_its_base_scores_and_the_learned_scores_stay() {
     }
 }
 
+/// The rows of one code with equal base scores follow the seed. The test compares all rows with `_id`, so the order of a
+/// wildcard search is equal too.
+#[test]
+fn equal_base_scores_keep_the_order_of_the_seed() {
+    // The old rows, and the number and the word of each row that stays after the rows of the seed
+    let cases = [
+        // Rows are missing at the start, in the middle, and at the end.
+        ("INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','二',3,0),(2,'b','四',0,0)", ""),
+        ("INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','四',0,0),(2,'b','三',4,0),(3,'b','二',0,0),(4,'b','一',1,0)", ""),
+        // The user has a row between them, and an old supplied row goes away.
+        ("INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','舊',0,0),(2,'b','自',6,0),(3,'b','五',2,0),(5,'b','己',7,0),(9,'c','末',8,0)", "末自己"),
+        // The numbers have gaps, and all rows have another place.
+        ("INSERT INTO cj(_id,code,word,score,basescore) VALUES(40,'b','一',0,0),(41,'b','二',5,0),(50,'c','六',0,3),(60,'b','五',0,0)", ""),
+    ];
+    for (sql, own) in cases {
+        for part in [1, 2, 3, 100] {
+            for stop in [0, 1, 2, 3] {
+                let files = Files::new();
+                let (old, new) = (open_file(&files.old), open_file(&files.new));
+                run(&old, "DELETE FROM cj").unwrap();
+                run(&new, "DELETE FROM cj").unwrap();
+                run(&old, sql).unwrap();
+                run(&new, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','一',0,0),(2,'b','二',0,0),(3,'b','三',0,0),(4,'b','四',0,0),
+                    (5,'c','六',0,3),(6,'b','五',0,0)").unwrap();
+                let learned = "SELECT code,word,score FROM cj WHERE score>0 ORDER BY code,word";
+                let before = rows(&old, learned);
+                if stop > 0 {
+                    let mut left = stop;
+                    let _ = with_hook(
+                        move |_| {
+                            left -= 1;
+                            assert!(left > 0, "stop");
+                        },
+                        || std::panic::catch_unwind(|| renew_parts(&files.old, &files.new, part, Duration::ZERO)),
+                    );
+                    assert_eq!(rows(&old, learned), before, "{sql} {part} {stop}");
+                }
+                renew_parts(&files.old, &files.new, part, Duration::ZERO).unwrap();
+                let all = "SELECT _id,code,word,basescore FROM cj WHERE _id<=6 ORDER BY _id";
+                assert_eq!(rows(&old, all), rows(&new, all), "{sql} {part} {stop}");
+                assert_eq!(rows(&old, "SELECT word FROM cj WHERE _id>6 ORDER BY _id").concat(), own, "{sql} {part} {stop}");
+                assert_eq!(rows(&old, learned), before, "{sql} {part} {stop}");
+                assert_eq!(rows(&old, "PRAGMA integrity_check"), ["ok"]);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_selection_between_two_parts_stays_and_a_reader_can_continue() {
     let files = Files::new();

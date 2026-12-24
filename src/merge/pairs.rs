@@ -938,6 +938,11 @@ impl Base {
                 let value = supplied(&row.second).or((own(row) || row.base <= 0).then_some(row.base));
                 changes.marks.extend(value.map(|value| Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Learned, value: value.max(0) }));
             }
+            // In a merge, the user added this pair without a number, and the new table has it as a supplied pair. An update
+            // writes no mark, so such a pair goes away with its table.
+            for row in rows.iter().filter(|row| target.is_some() && row.kind == Kind::Added && row.base <= 0) {
+                changes.marks.extend(supplied(&row.second).map(|value| Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Learned, value: value.max(0) }));
+            }
             let zero = |row: &&Old| row.base == 0 && !own(row) && (row.kind == Kind::Marked || row.kind == Kind::Edited && row.score == 0);
             for row in rows.iter().filter(zero) {
                 changes.marks.push(Mark { rows: NO_LIST, place: place(NO_LIST, first, &row.second), note: Note::Lowered, value: 0 });
