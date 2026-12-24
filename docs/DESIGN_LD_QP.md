@@ -1,4 +1,4 @@
-# 連打 and 快拼
+﻿# 連打 and 快拼
 
 This document describes the continuous input of LIME in lime-core: the search, the typing session, and the learning. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library and [one key press as a diagram](ARCHITECTURE.md#6-one-key-press).
 
@@ -92,7 +92,7 @@ Otherwise:
 5. All other characters
 6. The results with another tone
 
-**Decided by the owner (2026-12-24):** `56j4` gives 植物, 職務, 直, 植, 職. 直 is the first character of the table, and 植 and 職 start the first two phrases. Without a typed tone, the characters keep the order of the table. The [comparison](LIME_LD_RESULTS.md#the-characters-that-start-the-first-phrases) has the reason.
+**Decided by the owner (2026-12-24):** `56j4` gives 植物, 職務, 直, 植, 職. 直 is the first character of the table, and 植 and 職 start the first two phrases. Without a typed tone, the characters keep the order of the table. For example, `5j` gives 主, 著, 着, 竹, 住, and then phrases. The [comparison](LIME_LD_RESULTS.md#the-characters-that-start-the-first-phrases) has the reason.
 
 Rules inside the phrases:
 
@@ -247,7 +247,7 @@ This section describes the tag `v0.5.0`. Nothing of it is in `v0.4.0`. Its heade
 - Each key is the first key of one character. The input has two to eight keys. A tone that a character has ends 快拼.
 - It works only for the table `phonetic`.
 - The phrases come from three places: an index in the model file, the learning file, and rows of the table with exactly these keys.
-- **The index is a part of the model file.** A script on a developer's computer makes it, so the phone calculates nothing, and a wrong pair of model and index is not possible. DIME does not get it.
+- **The index is a part of the model file.** A script on a developer's computer makes it, so the phone calculates nothing, and LIME cannot install a wrong pair of model and index. `lime_model_renew` changes the scores but not the index, so do not use it for a model with an index. DIME does not get the index.
 
 ### 6.2 C interface (new in v0.5.0)
 

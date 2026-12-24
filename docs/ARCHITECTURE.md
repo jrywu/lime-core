@@ -1,4 +1,4 @@
-# The architecture of lime-core
+﻿# The architecture of lime-core
 
 lime-core is the shared engine of two Chinese input methods: [DIME](https://github.com/jrywu/DIME) for Windows and [LIME](https://github.com/lime-ime/limeime) for Android and the iPhone. It is a Rust library with a C interface.
 
@@ -30,7 +30,7 @@ lime-core has no user interface, no network access, and no thread of its own. It
 
 ## 2. Modules
 
-An arrow means "uses". The diagram leaves out the C interface files (`*_ffi.rs`) and the test helpers.
+An arrow means "uses". The diagram shows the most important arrows. It leaves out the C interface files (`*_ffi.rs`) and the test helpers.
 
 ```mermaid
 flowchart TB
@@ -232,7 +232,7 @@ flowchart LR
 | `user_version` 105 | SQLite header | The tables of LIME version 105 |
 | `ngram_schema` 3 | Table `metadata` | The form of `ngram`. It shows that the database has a model. |
 | `ngram_data` | `metadata` | The version of the supplied rows. A larger number replaces them. |
-| `generation` | `metadata` | Another number after a restore or a reset. Learning from before it has no effect. |
+| `generation` | `metadata` | Another number after a restore, a reset, or an import of a 大易 table. Learning from before it has no effect. |
 | Manifest format 2 | `.limedb` package | A restore also reads format 1 |
 
 The README describes the [generation](../README.md#generation), the [common database](../README.md#common-database), the [maintenance lock](../README.md#maintenance-lock), and [backup and restore](../README.md#backup-and-restore).
@@ -333,6 +333,7 @@ State on 2026-12-24. The words are:
 | 連打 for LIME, with 智慧組詞, session, and learning | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
 | Exchange of the two learning files on the iPhone | Released (`v0.4.0`) | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#53-the-two-files-on-the-iphone) |
 | Backup, restore, merge, new model rows | Released (`v0.4.0`) | [README](../README.md#backup-and-restore) |
+| Blocked phrases in 智慧選字 and in a merge | On the branch `jrywu/lime7-quick`, after v0.5.0 | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) |
 | 快拼 for the table `phonetic` | Released (`v0.5.0`). LIME keeps it off until there are measurements on a phone. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
 | 繁簡 conversion, scores for an import | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji search | On the branch `jrywu/lime-text`, under review. It comes after v0.5.0. | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
@@ -367,7 +368,7 @@ State on 2026-12-24. The words are:
 
 | Document | Use it for |
 |---|---|
-| [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) | The rules of 二碼模式 for the user. Its sentences about missing code are old. |
+| [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) | The rules of 二碼模式 for the user |
 | [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) | Differences between LIME and the 連打 search, time, and memory |
 | [LIME_CORE_EMOJI_FILTERS.md](LIME_CORE_EMOJI_FILTERS.md) | The details of the emoji data, the design of the key filter, and the list of decisions |
 

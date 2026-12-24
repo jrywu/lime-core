@@ -1,4 +1,4 @@
-# 繁簡 conversion
+﻿# 繁簡 conversion
 
 This document describes how lime-core converts a text between 繁體 and 簡體. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library. [DESIGN_FILTERS.md](DESIGN_FILTERS.md) has the place of the conversion between the pick and the output.
 
@@ -122,7 +122,7 @@ char *for_output(int32_t direction, LimeUtf8 text, size_t *size)
 5. The order is 繁簡, then full-width characters.
 6. Give the converted text to nothing else. Give the original text to `lime_emoji_search` too.
 
-**DIME** has one function `GetSCFromTC` that is called at three places. `lime_han_convert_utf16` replaces it there.
+**DIME** has one function for its conversion, `GetSCFromTC`. `lime_han_convert_utf16` can replace the table behind it, so the callers stay the same.
 
 **The iPhone:** 繁 to 簡 uses lime-core. 簡 to 繁 keeps the conversion of Apple, because it knows words. With the shared table, 公里 would become 公裡, and 批准 would become 批準. The price is a different result on the iPhone in this direction.
 
