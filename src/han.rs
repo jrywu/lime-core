@@ -1,12 +1,15 @@
-﻿//! The 繁簡 conversion of a text for the application, and its C interface. `lime_text.h` describes it.
+﻿//! The 繁簡 conversion of a text for the application, and its C interface. `lime_text.h` describes it. The part `scores`
+//! reads the model of the host, and `lime_files.h` describes it.
 //!
-//! The table is a part of the library. The functions have no state, so each thread can call them at any time.
+//! The table is a part of the library. The functions of this file have no state, so each thread can call them at any time.
 //!
 //! Safety: the host keeps the text and the buffer alive until the call returns, and they do not overlap.
 use crate::ffi::{ARGUMENT, FileResult, INTERNAL, Utf8};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use table::{TO_SIMPLIFIED, TO_TRADITIONAL};
 
+#[cfg(feature = "backup")]
+mod scores;
 #[rustfmt::skip]
 mod table;
 

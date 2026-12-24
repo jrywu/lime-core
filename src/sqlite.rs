@@ -9,7 +9,6 @@ type Ptr = *mut c_void;
 pub use crate::entry::Result;
 const ROW: i32 = 100;
 const DONE: i32 = 101;
-#[cfg(any(windows, feature = "continuous"))]
 const SQL_NULL: i32 = 5;
 /// The first version that works: before 3.34, `BEGIN IMMEDIATE` fails if an attached file is read-only.
 /// The statements use nothing that is newer than 3.35. iOS 16 has 3.39.
@@ -89,9 +88,7 @@ mod native {
         pub fn sqlite3_column_text16(stmt: Ptr, column: i32) -> *const u16;
         pub fn sqlite3_column_bytes16(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_column_int(stmt: Ptr, column: i32) -> i32;
-        #[cfg(feature = "continuous")]
         pub fn sqlite3_column_double(stmt: Ptr, column: i32) -> f64;
-        #[cfg(feature = "continuous")]
         pub fn sqlite3_column_type(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_libversion_number() -> i32;
         pub fn sqlite3_progress_handler(db: Ptr, steps: i32, handler: Progress, context: Ptr);
@@ -125,9 +122,7 @@ linked! {
     column_text16 = sqlite3_column_text16(Ptr, i32) -> *const u16;
     column_bytes16 = sqlite3_column_bytes16(Ptr, i32) -> i32;
     column_int = sqlite3_column_int(Ptr, i32) -> i32;
-    #[cfg(feature = "continuous")]
     column_double = sqlite3_column_double(Ptr, i32) -> f64;
-    #[cfg(feature = "continuous")]
     column_type = sqlite3_column_type(Ptr, i32) -> i32;
     libversion_number = sqlite3_libversion_number() -> i32;
     progress_handler = sqlite3_progress_handler(Ptr, i32, Progress, Ptr) -> ();
@@ -219,7 +214,7 @@ impl Connection {
 
     /// Open a file that nobody changes, also in a folder without write access. SQLite makes no lock and no file next
     /// to it. After a change of the file, the results are wrong.
-    #[cfg(all(feature = "backup", feature = "continuous"))]
+    #[cfg(feature = "backup")]
     pub fn open_immutable(path: &str) -> Result<Self> {
         Self::with_flags(&(crate::common::uri(path) + "?immutable=1"), 1)
     }
@@ -466,7 +461,6 @@ impl Statement<'_> {
         unsafe { (self.api.column_int)(self.raw, column) }
     }
 
-    #[cfg(any(windows, feature = "continuous"))]
     pub fn base(&self, column: i32) -> f64 {
         unsafe {
             if (self.api.column_type)(self.raw, column) == SQL_NULL {

@@ -19,7 +19,7 @@ pub struct Unit {
 
 type Visit = unsafe extern "C" fn(*mut c_void, Utf8, i32, *const Unit, usize);
 
-fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
+pub(crate) fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
     match catch_unwind(AssertUnwindSafe(work)) {
         Ok(Ok(())) => FileResult { code: 0, sqlite: 0 },
         Ok(Err(Failure { code, sqlite, .. })) => FileResult { code: code as i32, sqlite },

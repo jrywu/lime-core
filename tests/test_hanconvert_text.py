@@ -64,6 +64,16 @@ class HanconvertText(unittest.TestCase):
         for character in '這这一':
             self.assertNotIn(character, self.scores)
 
+    def test_the_library_has_the_same_scores(self):
+        known, rest = script.character_scores(script.read_model(ROOT / 'txt/artificial_model.sqlite'), self.tables)
+        self.assertTrue(rest)
+        scores = sorted((character, score) for character, score in (known | rest).items() if score)
+        value = 0xcbf29ce484222325
+        for byte in ''.join(f'{character}\t{score}\n' for character, score in scores).encode():
+            value = (value ^ byte) * 0x100000001b3 % 2 ** 64
+        rust = (ROOT / 'src/han/scores/tests.rs').read_text(encoding='utf-8-sig')
+        self.assertIn(f'ARTIFICIAL_MODEL: (usize, u64) = ({len(scores)}, {value:#x});', rust)
+
     def test_the_files(self):
         with tempfile.TemporaryDirectory(prefix='lime-繁簡-') as name:
             folder = Path(name)
