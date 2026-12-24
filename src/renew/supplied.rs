@@ -129,8 +129,10 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
 /// Give the table of a LIME user its second name.
 fn keep(db: &Connection, table: &str, kept: &str) -> Result<()> {
     run(db, &format!("DROP TABLE IF EXISTS main.[{kept}]"))?;
-    // SQLite does not rename an index with its table.
-    run(db, &format!("DROP INDEX IF EXISTS main.[{table}_idx_code]"))?;
+    // SQLite does not rename an index with its table. The new table needs these names.
+    for index in ["code", "code3r"] {
+        run(db, &format!("DROP INDEX IF EXISTS main.[{table}_idx_{index}]"))?;
+    }
     run(db, &format!("ALTER TABLE main.[{table}] RENAME TO [{kept}]"))?;
     run(db, &format!("CREATE INDEX IF NOT EXISTS main.[{kept}_idx_code] ON [{kept}](code)"))?;
     run(db, &format!("DELETE FROM main.im WHERE code='{kept}'"))?;
