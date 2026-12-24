@@ -62,7 +62,7 @@ Changes: the file has a part of a hash and the base score of each pair, and no t
 
 [src/han/table.rs](src/han/table.rs) is made from three files of [Open Chinese Convert (OpenCC)](https://github.com/BYVoid/OpenCC) version 1.4.2, commit [`025f371dc76b598d77384fbdab90c937471844d8`](https://github.com/BYVoid/OpenCC/tree/025f371dc76b598d77384fbdab90c937471844d8): `TSCharacters.txt`, `STCharacters.txt`, and `TWVariants.txt` in `data/dictionary`. OpenCC has the license Apache License, Version 2.0. Copyright 2010-2026 Carbo Kuo and contributors. OpenCC has no `NOTICE` file. Each build of lime-core contains the table.
 
-The data was changed. [scripts/build_han_table.py](scripts/build_han_table.py) takes one character for each character. It leaves out some rows. [src/han/corrections.txt](src/han/corrections.txt) changes 41 rows and gives the reasons.
+The data was changed. [scripts/build_han_table.py](scripts/build_han_table.py) takes one character for each character. It leaves out some rows. [src/han/corrections.txt](src/han/corrections.txt) changes 87 rows and gives the reasons.
 
 A product that contains lime-core must show this notice and the license text below.
 
