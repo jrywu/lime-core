@@ -4,6 +4,7 @@ use crate::fixture::{Fixture, open};
 use crate::ld_ffi::tests::{Desk, Handle, One, files, open_session};
 use crate::ld_ffi::{lime_ld_quick, lime_ld_table_changed};
 use crate::lime_files::FileResult;
+use super::{BEFORE_FIRST_KEY, OPENING};
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
 const TABLE: u32 = 1;
@@ -241,6 +242,39 @@ fn the_first_results_of_ld_stay() {
     learn(&learning, "一天一", 1);
     let ld = start(&mut desk, &model, &learning);
     assert_eq!(ld.texts("uwu")[..2], [before[1][0].clone(), "一天一".into()]);
+    ld.close();
+}
+
+/// The two conditions of the exception, and the case without them
+#[test]
+fn the_condition_for_the_first_places() {
+    let (_folder, model, learning) = files();
+    let words: Vec<String> = (0..12).map(|i| format!("你{}", char::from_u32(0x5000 + i).unwrap())).collect();
+    index(&model, &["suc", "uj", "uw"].map(|code| (code, words.join(" "))).each_ref().map(|(code, words)| (*code, &words[..])));
+    let table: Vec<String> = (0..14).map(|i| char::from_u32(0x6000 + i).unwrap().into()).collect();
+    let mut rows: Vec<(&str, &str)> = table.iter().flat_map(|word| [("su3", &word[..]), ("u", &word[..])]).collect();
+    rows.push(("j3", "五"));
+    let mut desk = Desk::new(&rows);
+    let ld = desk.open(&model, &learning, true);
+    let before = ["suc", "uj", "uw"].map(|keys| ld.texts(keys));
+    ld.close();
+    let ld = start(&mut desk, &model, &learning);
+    // `suc`: the first syllable has two keys, and `c` is no code. `uj`: it has one key, and all keys are complete codes.
+    for (keys, before) in ["suc", "uj"].into_iter().zip(&before) {
+        assert_eq!(ld.texts(keys)[..OPENING], before[..OPENING], "{keys}");
+        // After these places, the other results for all keys come first, and then the phrases. The results with fewer keys follow.
+        let list = ld.search(keys).unwrap();
+        let all = keys.len() as i32;
+        let groups = list[OPENING..].chunk_by(|a, b| (a.flags & QUICK, a.keys) == (b.flags & QUICK, b.keys));
+        let groups: Vec<_> = groups.map(|group| (group[0].flags & QUICK != 0, group[0].keys == all, group.len())).collect();
+        let expected: &[_] = if keys == "uj" { &[(false, true, 5), (true, true, 12), (false, false, 9)] } else { &[(true, true, 12), (false, false, 4)] };
+        assert_eq!(groups, expected, "{keys}");
+    }
+    // `uw`: the first syllable has one key, and `w` is no code.
+    let list = ld.texts("uw");
+    assert_eq!((&list[..BEFORE_FIRST_KEY], &list[BEFORE_FIRST_KEY]), (&words[..BEFORE_FIRST_KEY], &table[0]));
+    assert_eq!((&list[BEFORE_FIRST_KEY + 1..=words.len()], &list[words.len() + 1..]), (&words[BEFORE_FIRST_KEY..], &table[1..]));
+    assert_eq!(before[2], table);
     ld.close();
 }
 

@@ -1525,9 +1525,12 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 
 **Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, 100 phrases would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
 
-- The exception applies if the first syllable has two or more keys, or if all keys are complete codes and a result takes fewer keys. Examples are `suc`, `5u`, and `sucl`.
+- The exception applies if 連打 has a result that takes fewer keys, and one of these conditions is true:
+  - The first syllable has two or more keys, for example in `suc` and `sucl`.
+  - All keys are complete codes, for example in `5u`.
 - The first ten results then stay in the places that they have without 快拼. The rows of the table with the short code have places there too. The best phrases of 快拼 take these places.
-- If only the first key is a complete code, for example in `5c`, its best character comes after the first three phrases. This is the rule of LIME for 連打.
+- If no condition is true, for example in `5c`, the best character of the first key comes after the first three phrases. This is the rule of LIME for 連打.
+- LIME agreed to both rules (2026-12-24). The numbers ten and three are the constants `OPENING` and `BEFORE_FIRST_KEY` in `src/quick.rs`. A test with a real keyboard can change them.
 
 **Data.** The table that DIME and LIME share has only characters. So the file of the model also has an index: for each short code, the phrases in the order of their score, and for each character, its first keys. The phone builds nothing.
 

@@ -1,7 +1,7 @@
 ﻿//! 快拼: each key is the first key of one character. The index of the model file has the phrases of each short code.
 //! scripts/build_quick_index.py makes the index. docs/LIME_CORE_LD_QP.md, section 15.5, has the rules.
 use crate::codes::{self, SPACE, Word};
-use crate::continuous::{Candidate, Kind, PHRASES_FIRST};
+use crate::continuous::{Candidate, Kind};
 use crate::entry::{Entry, Result};
 use crate::selection::score;
 use crate::sqlite::Connection;
@@ -15,8 +15,11 @@ pub const LONGEST: usize = 8;
 pub const PHRASES: usize = 100;
 /// The number of learned phrases before the other characters
 pub const LEARNED_FIRST: usize = 3;
-/// The number of 連打 results that keep their places before the phrases, if the keys can also be the start of 連打
+// The two numbers for the places of 連打. A test with a real keyboard can change them. lime_ld.h and section 15.5 name them too.
+/// If the keys can also be the start of 連打, this number of its results keep their places before the phrases.
 pub const OPENING: usize = 10;
+/// Otherwise the best character of the first key follows this number of phrases.
+pub const BEFORE_FIRST_KEY: usize = 3;
 /// The form of the index that this version can read
 const VERSION: &[u16] = &[b'1' as u16];
 
@@ -185,7 +188,7 @@ pub fn compose(
     result.splice(place..place, learned[..first].iter().map(|one| phrase(&one.word)));
     result.extend(phrases);
     if let Some(place) = last.iter().position(front).filter(|_| !started) {
-        result.insert(result.len().min(PHRASES_FIRST), last.remove(place));
+        result.insert(result.len().min(BEFORE_FIRST_KEY), last.remove(place));
     }
     let mut seen = HashSet::new();
     Ok(result.into_iter().chain(last).filter(|one| seen.insert(one.text.clone())).collect())

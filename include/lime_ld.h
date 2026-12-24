@@ -117,9 +117,13 @@ LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
  *   5. at most 100 phrases of the model, together with the rows of the table, in the order of the model
  *   6. the rows of the table that the model does not have
  *   7. the results that take fewer keys
- * If the keys can also be the start of 連打, for example `suc`, `5u`, or `sucl`, the first ten results stay in the places that they
- * have without 快拼. The best phrases of the groups 4 to 6 then take the places of the rows of the table there. If only the first
- * key is a complete code, for example in `5c`, the best character of this key comes after the first three phrases.
+ * There is an exception, because the keys can also be the start of 連打. It applies if the list has a result of 連打 that takes
+ * fewer keys, and one of these conditions is true:
+ *   - The first syllable has two or more keys, for example in `suc` and `sucl`.
+ *   - All keys are complete codes, for example in `5u`.
+ * The first ten results then stay in the places that they have without 快拼. The best phrases of the groups 4 to 6 take the places
+ * of the rows of the table there. If no condition is true, for example in `5c`, the best character of the first key comes after
+ * the first three phrases. A later version can change the numbers ten and three.
  * A phrase that the user removed is in no group. */
 enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
