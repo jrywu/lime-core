@@ -2,6 +2,9 @@
 use crate::common::run;
 use crate::fixture::{Fixture, open};
 
+#[path = "user.rs"]
+mod user;
+
 fn wide(text: &str) -> Word {
     text.encode_utf16().collect()
 }

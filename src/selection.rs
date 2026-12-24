@@ -33,7 +33,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
-use crate::rank::{UNKNOWN, highest, rest, score, unknown};
+use crate::rank::{ADDED_SCORE, UNKNOWN, highest, rest, score, unknown};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -153,6 +153,11 @@ pub(crate) fn character(s: &[u16]) -> &[u16] {
     }
 }
 
+/// The base score of a word that the user imported, learned, or selected
+fn known(e: Entry) -> f64 {
+    if e.base < -10.0 { -6.0 } else { e.base }
+}
+
 #[cfg(test)]
 thread_local! {
     /// A lower limit for the base score of a learned phrase. Only the measurement `learned` sets it.
@@ -188,6 +193,16 @@ fn ignore_other_readings(e: &mut Entry) {
         e.uses = 0;
     }
 }
+
+/// The effect of the corrections of one character in 注音 and 二碼. Many characters have the same reading, and the text
+/// around the character decides. So one correction does not make the character the first choice everywhere, and one
+/// accidental choice has a small effect.
+fn character_bonus(uses: i32) -> f64 {
+    let uses = f64::from(uses.max(0));
+    (0.3 * uses).min((1.0 + 30.0 * uses).log10())
+}
+/// The score of such a character after the word that was before it at the correction, for one use.
+const CHARACTER_AFTER_WORD: f64 = -1.0;
 
 /// The effect of text that the user sent without a selection. A selection adds 1.49 or more.
 fn accepted_bonus(uses: i32) -> f64 {
@@ -264,7 +279,7 @@ pub struct Layer {
 }
 
 impl Layer {
-    fn prepare(&mut self, db: &mut impl Dictionary) -> Result<()> {
+    fn prepare(&mut self, db: &mut impl Dictionary, phonetic: bool) -> Result<()> {
         if self.ready {
             return Ok(());
         }
@@ -274,8 +289,15 @@ impl Layer {
                     return;
                 }
                 let value = node.score
-                    + if pair.uses != 0 {
-                        -0.1 / f64::from(pair.uses)
+                    + if pair.uses != 0 && next[0] != b'@' as u16 {
+                        // The user only typed the two words one after the other. That is no correction, so the pair gets a
+                        // bonus on its usual score.
+                        score(pair).min(-0.1)
+                    } else if pair.uses != 0 {
+                        // `@keys:` and one character
+                        let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| next[0] == b'@' as u16);
+                        let character = keys.is_some_and(|i| single(&next[i + 1..])) && (phonetic || next[1..].starts_with(&TWO_KEY));
+                        (if character { CHARACTER_AFTER_WORD } else { -0.1 }) / f64::from(pair.uses)
                     } else {
                         score(pair)
                     };
@@ -376,7 +398,7 @@ impl Graph {
             chosen: cost.chosen || e.order != 0 || e.uses != 0,
         };
         if start != 0 {
-            self.layers[start - 1].prepare(db)?;
+            self.layers[start - 1].prepare(db, self.phonetic)?;
             let prev = &self.layers[start - 1];
             path.prior = prev.prior;
             path.score += prev.fallback;
@@ -460,6 +482,8 @@ impl Graph {
             // 注音 reading is better than the table order.
             out.evidence = true;
         }
+        // One learned character has a small effect, see `character_bonus`.
+        let weak = self.phonetic || unit.two_key;
         // `add` needs all choices of the unit.
         let mut singles = Vec::new();
         for (i, &word) in unit.words.iter().enumerate() {
@@ -481,7 +505,12 @@ impl Graph {
             if e.base <= -100.0 || e.uses != 0 || e.order != 0 {
                 share = 0.0;
             }
-            self.add(db, &mut out, end, word, e, Cost { share, pair: deduction(share), chosen: false })?;
+            let chosen = weak && e.uses != 0;
+            if chosen {
+                e.base = known(e) + character_bonus(e.uses);
+                e.uses = 0;
+            }
+            self.add(db, &mut out, end, word, e, Cost { share, pair: deduction(share), chosen })?;
         }
         if out.paths.is_empty() {
             return Ok(false);
@@ -583,11 +612,16 @@ impl Graph {
                 }
                 let chosen = e.uses != 0 || e.order != 0;
                 if e.uses != 0 {
-                    e.base = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
+                    let full = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
+                    e.base = if weak && n == 1 {
+                        full.min(known(db.lookup(&word)?) + character_bonus(e.uses))
+                    } else {
+                        full
+                    };
                     e.uses = 0;
                     out.evidence = true;
                 } else if e.order != 0 {
-                    e.base = -1.5;
+                    e.base = score(db.lookup(&word)?).max(ADDED_SCORE);
                 } else {
                     e.base += self.reading_bonus();
                 }
@@ -727,7 +761,7 @@ impl Graph {
     fn last_word(&mut self, db: &mut impl Dictionary) -> Result<usize> {
         let Some(layer) = self.layers.last_mut() else { return Ok(0) };
         let Some(limits) = self.limits.filter(|_| !layer.mark) else { return Ok(layer.best) };
-        layer.prepare(db)?;
+        layer.prepare(db, self.phonetic)?;
         let mut result = (f64::NEG_INFINITY, layer.best);
         for (i, path) in layer.paths.iter().enumerate() {
             let end = if path.chosen {
@@ -961,7 +995,17 @@ fn corrected(units: &[Unit], phonetic: bool) -> Vec<Range<usize>> {
                 word.extend(units[i].value);
                 i += 1;
             }
-            if !word.is_empty() && tail(&word, 8) == word {
+            let beside = |i: usize| units.get(i).is_some_and(|v| !v.key.is_empty() && !v.locked && learnable(v));
+            let (before, after) = (first > 0 && beside(first - 1), beside(i));
+            if i - first == 1 && learnable(u) && (before || after) {
+                // One character alone teaches nothing about its reading. Its neighbors show the word or the name.
+                if before {
+                    result.push(first - 1..i);
+                }
+                if after {
+                    result.push(first..i + 1);
+                }
+            } else if !word.is_empty() && tail(&word, 8) == word {
                 result.push(first..i);
             }
             continue;

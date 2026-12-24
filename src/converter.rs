@@ -1,6 +1,10 @@
 ﻿//! The converter for old LIME learning: scores of phrase rows and `related` pairs become learned rows
 //! of `ngram`. It never changes the LIME rows.
 //!
+//! The score of a row also gives its place in the list of its code. This number gets a row with the context `@#table/code` and the
+//! full name of the table, for example `@#cj/ab`. It is the old score, so the order of a list stays the same. DIME 2.0 keeps such
+//! rows and no search there reads them. DIME itself uses one letter (`@#c/ab`) for the corrections of 智慧選字.
+//!
 //! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
 //! run changes no count. It would bring back a phrase that the user deleted, so an identity in `lime_core` and
 //! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
@@ -9,6 +13,7 @@ use crate::common::{self, TABLES};
 use crate::merge;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
+use crate::uses;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
@@ -33,7 +38,7 @@ const SUPPLIED: [(&str, &str, i32); 2] = [("zxaa", "2000", 500), ("zxqe", "2000"
 pub struct Counts {
     pub phrases: usize,
     pub pairs: usize,
-    /// Rows with one character. Their order stays in the tables.
+    /// Rows with one character
     pub characters: usize,
     /// Rows with five or more characters.
     pub long: usize,
@@ -62,6 +67,9 @@ type Key = (Vec<u16>, Vec<u16>);
 #[derive(Default)]
 pub struct Learning {
     rows: HashMap<Key, i32>,
+    /// The places in the lists, with the context of `uses::order`. The user cannot delete them, so they need no state. The
+    /// reports do not count them.
+    places: HashMap<Key, i32>,
     /// The pairs that the user made or moved up and never used
     own: HashSet<Key>,
     skipped: Counts,
@@ -89,13 +97,18 @@ impl Learning {
         *value = score.min(LIMIT).max(*value);
     }
 
-    /// Add a row of a table. The host calls this function if lime-core cannot open the LIME database.
-    pub fn phrase(&mut self, code: &[u16], word: &[u16], score: i32) {
+    /// Add a row of a table.
+    pub fn row(&mut self, table: &str, code: &[u16], word: &[u16], score: i32) {
         let same = |text: &str, found: &[u16]| text.encode_utf16().eq(found.iter().copied());
         let supplied = SUPPLIED.iter().find(|(c, w, _)| same(c, code) && same(w, word));
         let score = score.saturating_sub(supplied.map_or(0, |s| s.2));
         if score <= 0 {
             return;
+        }
+        // The place in the list of this code. Each list keeps its own numbers, so no order changes.
+        if characters(word).is_some_and(|count| count > 0) && characters(code).is_some_and(|count| count > 0) {
+            let value = self.places.entry((uses::order(table, code), word.to_vec())).or_default();
+            *value = score.min(LIMIT).max(*value);
         }
         match characters(word) {
             None | Some(0) => {}
@@ -137,19 +150,7 @@ impl Learning {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
             let user = format!("{table}_user");
             let name = if common::filled(db, "main", table)? { table } else { &user };
-            if common::columns(db, "main", name, &["code", "word", "score"])?.len() < 3 {
-                continue;
-            }
-            // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
-            let sql = format!(
-                "SELECT coalesce(code,''),word,min(score,2000000) FROM main.[{name}]
-                WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'"
-            );
-            let sql = CString::new(sql).map_err(|_| 1)?;
-            let mut stmt = db.once(&sql)?;
-            while stmt.next()? {
-                result.phrase(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
-            }
+            result.read_table(db, name, table)?;
         }
         if let Some([score, _]) = common::pair_scores(db, "main")? {
             let sql = format!(
@@ -172,6 +173,24 @@ impl Learning {
         Ok(result)
     }
 
+    /// Read the scores of `table`. The rows get the name `name`.
+    fn read_table(&mut self, db: &Connection, table: &str, name: &str) -> Result<()> {
+        if common::columns(db, "main", table, &["code", "word", "score"])?.len() < 3 {
+            return Ok(());
+        }
+        // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
+        let sql = format!(
+            "SELECT coalesce(code,''),word,min(score,2000000) FROM main.[{table}]
+            WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'"
+        );
+        let sql = CString::new(sql).map_err(|_| 1)?;
+        let mut stmt = db.once(&sql)?;
+        while stmt.next()? {
+            self.row(name, &stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
+        }
+        Ok(())
+    }
+
     /// Write the rows into `ngram`, and the pairs without a use into `pair_decision`. The caller owns the transaction. `basescore` and `customorder` stay.
     /// Return the numbers of new and of changed rows.
     pub fn write(&self, db: &mut Connection) -> Result<(i32, i32)> {
@@ -179,16 +198,9 @@ impl Learning {
             Ok([db.number(c"SELECT count(*) FROM main.ngram")?, db.number(c"SELECT total_changes()")?])
         };
         let before = numbers(db)?;
-        for ((context, word), score) in &self.rows {
-            let score: Vec<_> = score.to_string().encode_utf16().collect();
-            db.query(
-                c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
-                ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore",
-                &[context, word, &score],
-            )?
-            .finish()?;
-        }
+        write_rows(db, &self.rows)?;
         let after = numbers(db)?;
+        write_rows(db, &self.places)?;
         pairs::keep(db, self.own.iter())?;
         let added = after[0] - before[0];
         Ok((added, after[1] - before[1] - added))
@@ -226,6 +238,29 @@ impl Learning {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
         Counts { phrases, pairs: self.rows.len() - phrases, own: self.own.len(), ..self.skipped }
     }
+}
+
+/// Give each row at least this count.
+fn write_rows(db: &mut Connection, rows: &HashMap<Key, i32>) -> Result<()> {
+    for ((context, word), score) in rows {
+        let score: Vec<_> = score.to_string().encode_utf16().collect();
+        db.query(
+            c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
+            ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore",
+            &[context, word, &score],
+        )?
+        .finish()?;
+    }
+    Ok(())
+}
+
+/// DIME: take the places of a table with learned scores one time, for example `cj` of DIME 2.0 or `lime_cj` of a LIME user. Both
+/// have the name `cj` in `ngram`. The larger number counts, so a second call changes nothing. The caller owns the transaction.
+#[cfg_attr(not(test), allow(dead_code))] // DIME calls it when its lists read the places.
+pub fn take_places(db: &mut Connection, table: &str, name: &str) -> Result<()> {
+    let mut rows = Learning::default();
+    rows.read_table(db, table, name)?;
+    write_rows(db, &rows.places)
 }
 
 fn is_behind(db: &mut Connection, (context, word): &Key, score: i32) -> Result<bool> {
@@ -502,10 +537,12 @@ impl State {
     }
 
     /// A merge wrote its scores into the tables and also into `ngram`, so they are not new. A row that was
-    /// new before the merge stays new. The caller owns the transaction.
+    /// new before the merge stays new. A package of DIME 2.0 can have scores without the places in the lists, so the merge
+    /// also writes the places. The caller owns the transaction.
     pub fn after_merge(before: &Learning, lime: &mut Connection) -> Result<()> {
-        let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         let mut rows = Learning::read(lime)?;
+        write_rows(lime, &rows.places)?;
+        let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         rows.rows.retain(|key, _| before.rows.get(key).is_none_or(|score| state.score(key).is_some_and(|old| *score <= old)));
         // The next `update` takes the new pairs without a use.
         rows.own.clear();
@@ -566,8 +603,13 @@ pub fn update(db: &mut Connection) -> Result<Update> {
     if let Some(state) = &state {
         new.own = rows.own.iter().filter(|key| state.score(key).is_none()).cloned().collect();
     }
+    for (key, score) in &rows.places {
+        if is_behind(db, key, *score)? {
+            new.places.insert(key.clone(), *score);
+        }
+    }
     let mut written = (0, 0);
-    if !new.rows.is_empty() || state.as_ref() != Some(&next) {
+    if !new.rows.is_empty() || !new.places.is_empty() || state.as_ref() != Some(&next) {
         db.write(|db| {
             written = new.write(db)?;
             next.write(db)

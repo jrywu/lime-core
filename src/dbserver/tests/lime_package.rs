@@ -22,8 +22,11 @@ fn lime(path: &Path) {
 fn check_result(computer: &Computer) {
     let live = open(&computer.path("data/lime.db"));
     assert!(common::is_common(&live).unwrap());
-    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word";
+    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY context,word";
     assert_eq!(rows(&live, learned), ["|你好|5", "|天氣|40", "你|好|6"]);
+    // The places in the lists of LIME. One test adds many rows to `ez`.
+    let places = "SELECT context,word,userscore FROM ngram WHERE context LIKE '@#%' AND context NOT LIKE '@#ez/%' ORDER BY context,word";
+    assert_eq!(rows(&live, places), ["@#cj/a|日|4", "@#cj/xx|日|2", "@#dayi/1f|詩|3", "@#phonetic/su3|你|9", "@#phonetic/su3cl3|你好|5"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM cj WHERE score>0 ORDER BY _id"), ["a|日|4", "xx|日|2"]);
     assert_eq!(rows(&live, "SELECT word FROM lime_dayi"), ["詩"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM lime_cj"), ["a|日|4", "xx|日|2"]);
@@ -265,7 +268,7 @@ fn the_learning_of_lime_can_be_in_one_database() {
             let line = "Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0";
             assert_eq!(lines.iter().filter(|l| l.contains("ngram") || l.contains("phrase_time")).collect::<Vec<_>>(), [line], "{place:?}");
             let db = open(&live);
-            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
+            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@#cj/a|日|4|~", "@#cj/xx|日|2|~", "@#dayi/1f|詩|3|~", "@#phonetic/su3|你|9|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
             assert_eq!(rows(&db, "SELECT word,time FROM phrase_time ORDER BY time"), ["自造|5", "刪除|6"]);
             assert_eq!((rows(&db, supplied), common::ngram_data(&db), computer.generation()), before, "{place:?}");
             let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "lime_phonetic"), rows(&db, "lime_cj"));
@@ -996,4 +999,22 @@ fn the_number_of_the_pairs_follows_the_table() {
         second.restore(&package).0.unwrap();
         assert_eq!((stored(&second), supplied(&second)), (own as i64, vec!["50".to_string()]));
     }
+}
+
+/// A corrected character teaches the phrases with its neighbors. These are the rows that DIME 2.0 and LIME know.
+#[test]
+fn the_corrections_survive_a_backup_in_both_directions() {
+    let change = "INSERT INTO ngram VALUES('','林育',NULL,1,NULL),('@xup6 m4','林育',NULL,1,NULL),('林','@m4:育',NULL,2,NULL)";
+    let query = "SELECT context,word,userscore FROM ngram WHERE word IN('林育','@m4:育') ORDER BY context,word";
+    let wanted = ["|林育|1", "@xup6 m4|林育|1", "林|@m4:育|2"];
+    let folder = Folder::new();
+    let file = package_with(&folder, true, 1, change);
+    let computer = upgraded(&[("天氣", 40)]);
+    computer.restore(&file).0.unwrap();
+    assert_eq!(rows(&open(&computer.path("data/lime.db")), query), wanted);
+    let copy = folder.join("dime.limedb");
+    computer.backup(&copy).0.unwrap();
+    let other = upgraded(&[("別的", 1)]);
+    other.restore(&copy).0.unwrap();
+    assert_eq!(rows(&open(&other.path("data/lime.db")), query), wanted);
 }

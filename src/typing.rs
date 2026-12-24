@@ -22,6 +22,8 @@ pub struct Part {
     pub cuts: Vec<usize>,
     pub source: u32,
     pub flags: u32,
+    /// It was the first result of the list.
+    pub first: bool,
 }
 
 /// The picks of one input
@@ -46,11 +48,19 @@ pub struct Ended {
     pub generation: i32,
     /// A list of this input had the complete text from the table, the model, or the learning file.
     pub known: bool,
+    /// The first result for the same keys, if the user wanted another text
+    pub rejected: Option<Word>,
 }
 
 impl Ended {
     pub fn text(&self) -> Word {
         self.phrase.0.iter().flat_map(|part| part.text.iter().copied()).collect()
+    }
+
+    /// The input teaches the phrase. The first result for all keys only confirms the order, but an unknown phrase that
+    /// lime-core built becomes known. docs/ONE_LEARNING_RULE.md, section 2, has the rule.
+    pub fn teaches(&self) -> bool {
+        !self.known || !matches!(&self.phrase.0[..], [Part { first: true, .. }])
     }
 }
 
@@ -95,13 +105,17 @@ pub struct Typing {
     lost: usize,
     /// The known phrases in the lists of this input
     seen: HashSet<Word>,
+    /// At the first pick of a phrase: the first result for all keys, and the number of these keys
+    usual: Option<(Word, usize)>,
+    /// The number of keys that left the input with the picks of the open phrase
+    used: usize,
     generation: i32,
 }
 
 impl Typing {
     pub fn new(phonetic: bool, generation: i32) -> Self {
         let (keys, open, ended) = (String::new(), Phrase::default(), VecDeque::new());
-        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), generation }
+        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), usual: None, used: 0, generation }
     }
 
     pub fn keys(&self) -> &str {
@@ -181,7 +195,12 @@ impl Typing {
         let spare = usize::from(self.phonetic && rest.starts_with(' '));
         let edit = Edit { action: self.revision, keys: one.keys + spare, rest: rest.len() - spare };
         let (text, keys, cuts) = (one.text.clone(), used.to_string(), one.cuts.clone());
-        self.waiting = Some((edit, Part { text, keys, cuts, source: one.source, flags: one.flags }));
+        if self.open.0.is_empty() {
+            let all = self.keys.len();
+            let usual = self.list.iter().flat_map(|list| &list.results).find(|one| one.keys == all);
+            self.usual = usual.map(|one| (one.text.clone(), all));
+        }
+        self.waiting = Some((edit, Part { text, keys, cuts, source: one.source, flags: one.flags, first: index == 0 }));
         Ok(edit)
     }
 
@@ -192,6 +211,7 @@ impl Typing {
             return Ok(self.revision);
         }
         self.keys.drain(..edit.keys);
+        self.used += edit.keys;
         self.open.0.push(part);
         if self.keys.is_empty() {
             self.close(false);
@@ -208,14 +228,16 @@ impl Typing {
     }
 
     fn close(&mut self, early: bool) {
-        let phrase = std::mem::take(&mut self.open);
+        let (phrase, used, usual) = (std::mem::take(&mut self.open), std::mem::take(&mut self.used), self.usual.take());
         if phrase.0.len() >= if early { EARLY_PICKS } else { 1 } {
             if self.ended.len() == WAITING {
                 self.ended.pop_front();
                 self.lost += 1;
             }
-            let mut one = Ended { phrase, generation: self.generation, known: false };
-            one.known = self.seen.contains(&one.text());
+            let mut one = Ended { phrase, generation: self.generation, known: false, rejected: None };
+            let text = one.text();
+            one.known = self.seen.contains(&text);
+            one.rejected = usual.filter(|(usual, keys)| *keys == used && *usual != text).map(|(usual, _)| usual);
             self.ended.push_back(one);
         }
         if self.keys.is_empty() {

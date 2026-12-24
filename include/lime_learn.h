@@ -3,7 +3,8 @@
 #include "lime_ld.h"
 
 /* The learning for LIME on Android and iOS. lime-core writes the phrases of the user in the table
- * `ngram` of lime.db. LIME writes the scores of the characters and the related pairs in its tables of the same file. The library contains these functions only with
+ * `ngram` of lime.db. LIME writes the scores of the characters and the related pairs in its tables of the same file. lime_learn_place is the common way for the
+ * order of the lists. LIME uses it when the search of lime-core reads its rows. The library contains these functions only with
  * the Cargo features "backup" and "continuous". This header is plain C.
  *
  * Rules for each function that has a path:
@@ -19,36 +20,55 @@
 extern "C" {
 #endif
 
-typedef struct LimeLearnBatch LimeLearnBatch; /* The phrases of some inputs. It needs no session. */
+typedef struct LimeLearnBatch LimeLearnBatch; /* The uses of some inputs. It needs no session. */
+
+/* The switches of the user, in the parameter `options`. Add the values. 0: all switches are on. The library keeps no switch, so
+ * the host gives them for each batch. A switch that is off removes nothing. */
+#define LIME_LEARN_KNOWN_ONLY 1 /* 自動學習新詞 = off: a phrase counts only if the table, the model, or the learning has it. */
+#define LIME_LEARN_NO_PAIRS   2 /* 啟動自建關聯字 = off: lime_learn_pair has no effect. */
+#define LIME_LEARN_NO_ORDER   4 /* 啟動選取排序 = off: lime_learn_place has no effect. */
 
 /* Take the phrases that ended in the typing session: two or more picks of one input, or one pick for all keys. Only a text of
  * 2 to 4 Chinese characters counts. The function never waits for a search, so the thread of the keyboard can call it. Call
  * it after each input, and before lime_ld_close.
- * - `known_only` 1 is for the setting 自動學習新詞 = off: a phrase counts only if the table, the model, or the learning
- *   has it.
+ * One pick for all keys that is the first result of the list teaches nothing if the table, the model, or the learning has the
+ * phrase. The user only confirmed the order. An unknown phrase that lime-core built counts, also as the first result.
+ * - `options` has the switches of the user.
  * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
  * - Free each batch with lime_learn_free. `batch` is null after an error.
  * - The session has the phrases of complete picks only. A key or a Backspace between lime_ld_pick and lime_ld_confirm gives
  *   LIME_ARGUMENT, and the session does not have it. LIME keeps this key and gives it again after lime_ld_confirm. */
-LimeResult lime_ld_finish(LimeLd *session, int32_t known_only, LimeLearnBatch **batch, size_t *dropped);
+LimeResult lime_ld_finish(LimeLd *session, int32_t options, LimeLearnBatch **batch, size_t *dropped);
 
 /* Make an empty batch without a session, for 許氏, 倚天 26, and the tables without 連打. Then use lime_learn_phrase,
  * lime_learn_apply, and lime_learn_free as for another batch. It only reads the generation of `database`.
- * - `known_only` 1: a phrase counts only if the model or the learning has it.
+ * - `options` has the switches of the user. The library does not know if the table has a phrase.
  * - Make the batch when the input ends, and write it soon. Do not keep one for later inputs: a restore or a reset makes it
  *   old. */
-LimeResult lime_learn_batch(LimeUtf8 database, int32_t known_only, LimeLearnBatch **batch);
+LimeResult lime_learn_batch(LimeUtf8 database, int32_t options, LimeLearnBatch **batch);
 
 /* Add one use of a phrase from separate inputs. LIME calls it when the score of its related pair is more than 20, also if
  * LIME itself cannot save the phrase, because a code is missing. The learning needs no code. Do not call it for the
  * phrases of one input, because the session counts them. LIME_ARGUMENT: the text is not 2 to 4 Chinese characters, or the
- * batch is in the file already. */
+ * batch is in the file already.
+ * A host with its own list (lime_learn_batch) calls it only for a phrase that was not the first result, or that no source
+ * has. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
-/* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. `known_only` has no
- * effect on it. The use of a pair that the user deleted has no effect. LIME_ARGUMENT: a wrong text, or the batch is in the
+/* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. A new pair
+ * counts only if `second` has only Chinese characters, or if the user added the pair. The use of a pair that the user deleted has
+ * no effect. The file keeps at most about 20,000 pairs that the model does not have. The pairs with the fewest uses leave
+ * first. LIME_ARGUMENT: a wrong text, or the batch is in the
  * file already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
+
+/* Move a character or a phrase up in the list of its code. The order of the list in normal typing uses it. Call it only if the user
+ * took a result that was not the first one of the list. The first one confirms the usual order and teaches nothing. So one
+ * accident is gone after one correction. For a phrase, call lime_learn_phrase too, because 連打 and the next words have their
+ * own count.
+ * - `table` is the full name of the table, for example "cj". `code` and `word` are the texts of the row in the table.
+ * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
+LimeResult lime_learn_place(LimeLearnBatch *batch, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word);
 
 /* Write the batch in one transaction. A phrase that the user removed stays removed.
  * - `waiting` 1 is for the keyboard of iOS: each use also waits for the file of the app. Android and the app use 0.

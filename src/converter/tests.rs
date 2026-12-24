@@ -33,7 +33,8 @@ fn add(db: &Connection, table: &str, list: &[(&str, &str, i32)]) {
     }
 }
 
-const LEARNED: &str = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,userscore,word";
+/// The places in the lists have their own test.
+const LEARNED: &str = "SELECT context,word,userscore FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY context,userscore,word";
 
 #[test]
 fn fixed_cases() {
@@ -197,8 +198,9 @@ fn converted_rows_have_no_keys() {
     let before = count(&lime, keys);
     let (counts, ..) = convert(&mut lime).unwrap().unwrap();
     assert!(counts.phrases > 1 && counts.pairs == 1 && counts.characters == TABLES.len());
-    assert_eq!(count(&lime, keys), before);
-    assert_eq!(rows(&lime, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
+    // Only the places in the lists have a table and a code.
+    assert_eq!(count(&lime, keys).unwrap(), before.unwrap() + 3 * TABLES.len() as i32);
+    assert_eq!(rows(&lime, "SELECT DISTINCT context FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY 1"), ["", "明"]);
 }
 
 #[test]
@@ -331,7 +333,7 @@ fn random_updates_keep_the_rules() {
             }
             5 => {
                 row.2 = None;
-                run(&lime, &format!("DELETE FROM ngram WHERE word='{word}'")).unwrap();
+                run(&lime, &format!("DELETE FROM ngram WHERE context='' AND word='{word}'")).unwrap();
             }
             _ => {
                 update(&mut lime).unwrap();
@@ -343,10 +345,74 @@ fn random_updates_keep_the_rules() {
                 }
             }
         }
-        let now: HashMap<_, _> = rows(&lime, "SELECT word,userscore FROM ngram WHERE word LIKE '詞%'").into_iter()
+        let now: HashMap<_, _> = rows(&lime, "SELECT word,userscore FROM ngram WHERE context='' AND word LIKE '詞%'").into_iter()
             .map(|text| text.split_once('|').map(|(word, uses)| (word.to_string(), uses.parse::<i32>().unwrap())).unwrap()).collect();
         assert!(words.iter().zip(&wanted).all(|(word, row)| now.get(word).copied() == row.2));
     }
+}
+
+/// The lists of a LIME user stay in the same order after the conversion, also with very large scores.
+#[test]
+fn the_order_of_each_list_stays() {
+    let folder = Fixture::new();
+    let mut lime = files(&folder);
+    let mut seed = 11u32;
+    let mut next = |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) % n
+    };
+    let tables = ["phonetic", "cj", "array", "dayi", "custom"];
+    for table in tables {
+        let mut values = Vec::new();
+        for code in ["a", "ab", "b'", "/x", "z,;"] {
+            for i in 0..40 {
+                let word = char::from_u32(0x4e00 + i * 7 + next(7)).unwrap();
+                let score = [0, 1, 1 + next(5), 1 + next(400), 900_000 + next(90_000)][next(5) as usize];
+                values.push(format!("('{}','{word}',{score},{})", code.replace('\'', "\'\'"), next(3) * 100));
+            }
+            // Each table has the same phrases with other scores, also 0. So the largest score of a phrase does not give its place.
+            for i in 0..30 {
+                let word: String = [0x5000 + i, 0x6000 + i, 0x7000 + i].into_iter().take(2 + i as usize % 2).map(|c| char::from_u32(c).unwrap()).collect();
+                let score = [0, 0, 1 + next(5), next(300), 900_000 + next(90_000)][next(5) as usize];
+                values.push(format!("('{}','{word}',{score},{})", code.replace('\'', "\'\'"), next(3) * 100));
+            }
+        }
+        run(&lime, &format!("INSERT INTO [{table}](code,word,score,basescore) VALUES{}", values.join(","))).unwrap();
+    }
+    let list = |db: &Connection, table: &str, score: &str| {
+        rows(db, &format!("SELECT code,word FROM [{table}] AS t WHERE code<>'' ORDER BY code,length(word)=1 AND ({score}>0 OR basescore>0) DESC,{score} DESC,basescore DESC,_id"))
+    };
+    let before = tables.map(|table| list(&lime, table, "coalesce(score,0)"));
+    convert(&mut lime).unwrap().unwrap();
+    for (table, before) in tables.iter().zip(before) {
+        let count = format!("coalesce((SELECT userscore FROM ngram WHERE context='@#{table}/'||t.code AND word=t.word),0)");
+        assert!(before.len() > 200);
+        assert_eq!(list(&lime, table, &count), before, "{table}");
+    }
+    // A second run finds nothing new.
+    let before = rows(&lime, "ngram");
+    let update = update(&mut lime).unwrap();
+    assert_eq!((update.added, update.changed, rows(&lime, "ngram")), (0, 0, before));
+}
+
+/// DIME has the table of DIME 2.0 and the table of a LIME user. Both have the same places.
+#[test]
+fn dime_takes_the_places_of_two_tables() {
+    let folder = Fixture::new();
+    let mut db = files(&folder);
+    add(&db, "cj", &[("a", "日", 3), ("a", "曰", 9), ("ab", "明", 0), ("abc", "明日", 2)]);
+    run(&db, "CREATE TABLE lime_cj AS SELECT * FROM cj").unwrap();
+    run(&db, "UPDATE lime_cj SET score=5 WHERE word='日'").unwrap();
+    for _ in 0..2 {
+        for table in ["cj", "lime_cj", "lime_dayi"] {
+            take_places(&mut db, table, table.trim_start_matches("lime_")).unwrap();
+        }
+        assert_eq!(rows(&db, "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word"), ["@#cj/a|日|5", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
+    }
+    // A reset keeps the places, as it keeps the scores of the tables.
+    drop(db);
+    crate::learn::reset(&folder.path("lime.db")).unwrap();
+    assert_eq!(count(&open(&folder.path("lime.db")), "SELECT count(*) FROM ngram WHERE userscore>0"), Ok(3));
 }
 
 /// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.

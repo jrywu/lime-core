@@ -120,7 +120,7 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     }
     assert_eq!(all(&new, "SELECT score FROM dictionary WHERE word='hello'"), ["3"]);
     assert_eq!(all(&new, "SELECT * FROM emoji_user"), ["😀|99|4"]);
-    assert_eq!(all(&new, "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word"), ["我的|4", "詞語|2"]);
+    assert_eq!(all(&new, "SELECT word,userscore FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY word"), ["我的|4", "詞語|2"]);
     assert!(!exists(&open(&new), "main", "lime_dayi").unwrap());
 
     // A second merge changes nothing in both directions.

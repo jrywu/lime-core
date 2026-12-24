@@ -51,6 +51,10 @@ mod quick;
 mod rank;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod typing;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+// Without the learning of LIME, only a part is in use.
+#[cfg_attr(not(feature = "continuous"), allow(dead_code))]
+mod uses;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]

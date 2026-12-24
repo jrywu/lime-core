@@ -1,13 +1,19 @@
 ﻿//! The values of the ranking that 智慧選字 and 連打 share: the score of a word, the score of two words together, and the rest.
 use crate::entry::Entry;
+use crate::phrases::ADDED;
 
 /// The score of a word that the model and the user do not know
 pub const UNKNOWN: f64 = -10.0;
 
+/// The lowest score of a phrase that the user added. It is a strong place, but not always the first one.
+/// docs/ONE_LEARNING_RULE.md, section 2, has the measurement.
+pub const ADDED_SCORE: f64 = -2.5;
+
 /// The score of a word from the model, the uses, and the mark. A word that only the user knows has at least -6.
 pub fn score(entry: Entry) -> f64 {
     let base = if (entry.order != 0 || entry.uses != 0) && entry.base < -10.0 { -6.0 } else { entry.base };
-    base + (1.0 + 30.0 * f64::from(entry.uses.max(0))).log10()
+    let score = base + (1.0 + 30.0 * f64::from(entry.uses.max(0))).log10();
+    if entry.order == ADDED { score.max(ADDED_SCORE) } else { score }
 }
 
 /// The better one of the pair and the word alone. `backoff` is the rest after the word before.
@@ -47,9 +53,18 @@ mod tests {
         let entry = |base, uses, order| Entry { base, uses, order };
         assert_eq!(base(Entry::default()), UNKNOWN);
         assert_eq!(base(entry(-12.0, 0, 0)), -12.0);
-        for (uses, order) in [(1, 0), (0, -1)] {
+        for (uses, order) in [(1, 0), (0, 1)] {
             assert_eq!(base(entry(-100.0, uses, order)), score(entry(-6.0, uses, order)));
         }
+    }
+
+    #[test]
+    fn an_added_phrase_has_a_strong_score() {
+        let score = |base, uses| score(Entry { base, uses, order: ADDED });
+        assert_eq!(score(-100.0, 0), ADDED_SCORE);
+        assert_eq!(score(-4.0, 0), ADDED_SCORE);
+        assert_eq!(score(-2.0, 0), -2.0);
+        assert_eq!(score(-4.0, 10), -4.0 + 301f64.log10());
     }
 
     #[test]
