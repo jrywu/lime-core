@@ -1242,7 +1242,7 @@ The present upgrade compares only `user_version`. It never removes a row, and it
 | Number | Meaning | When it changes |
 |---|---|---|
 | `user_version` | The tables of LIME. It stays 105. | A LIME table gets another form. |
-| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. It stays 3. | `ngram` gets another form. |
+| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. | Never. [DIME 2.0 refuses a larger number](DESIGN_ONE_DATABASE.md#11-the-version-numbers-a-fixed-limit). |
 | **`ngram_data` in `metadata` (new)** | The supplied rows of `ngram` and `related`. A whole number. A missing key means 0. | Each release with another model. The first patched model has 1. |
 
 - A new model must not change `user_version`, because LIME for iOS refuses a number above 105.

@@ -237,7 +237,7 @@ flowchart LR
 | Value | Place | Meaning |
 |---|---|---|
 | `user_version` 105 | SQLite header | The tables of LIME version 105 |
-| `ngram_schema` 3 | Table `metadata` | The form of `ngram`. It shows that the database has a model. |
+| `ngram_schema` 3 | Table `metadata` | The form of `ngram`. It shows that the database has a model. [It always stays 3](DESIGN_ONE_DATABASE.md#11-the-version-numbers-a-fixed-limit). |
 | `ngram_data` | `metadata` | The version of the supplied rows. A larger number replaces them. |
 | `generation` | `metadata` | Another number after a restore, a reset, or an import of a 大易 table. Learning from before it has no effect. |
 | Manifest format 2 | `.limedb` package | A restore also reads format 1 |

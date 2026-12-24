@@ -14,9 +14,36 @@ This document describes how LIME 7 on Android, the iPhone, and macOS gets one `l
 | Times of the added and removed phrases | `phrase_time` | User |
 | Deleted pairs with their times | `pair_decision` ([design](DESIGN_NEXT_WORD.md#10-a-mark-for-a-deleted-pair-v080)) | User |
 | Index of 快拼 | `quick`, `quick_keys` | Supplier. It belongs to one version of the model. |
-| Version numbers | `user_version` 105, `ngram_schema` 3, `ngram_data` in `metadata` | |
+| Version numbers | `user_version` 105, `ngram_schema` 3, `ngram_data` in `metadata`. Section 1.1 has the fixed limits. | |
 
 This is the schema of DIME 2.0. DIME does not use the index of 快拼, and it ignores the two tables. A row of `ngram` can have data of the supplier and of the user at the same time. So each function that deletes or copies learning must look at the columns.
+
+### 1.1 The version numbers: a fixed limit
+
+**`ngram_schema` stays 3 in `v0.8.0` and in each later version.** The coordinator decided this on 2026-12-25. `user_version` stays 105 too.
+
+The reason is DIME 2.0 (lime-core `ddc733a`). It refuses a package if `ngram_schema` is above 3 in the manifest or in the database, or if the number of the tables is above 105. Then it asks the user to update DIME. So a larger number stops each restore from LIME 7 into DIME 2.0.
+
+**A new number for the common schema.** A database gets the key `common_schema` in `metadata`. No version writes it yet, and the first value is 1.
+
+- It tells which tables and which kinds of rows the file can have. `user_version` and `ngram_schema` do not tell this.
+- A file without the key has the form of DIME 2.0.
+- DIME 2.0 does not read the key. A program that finds a larger number than its own must not refuse the file for this reason alone.
+
+**How a new meaning gets into the file.** We read these effects in the code of `ddc733a`. They are for a restore of a LIME package into DIME 2.0:
+
+| New content | What DIME 2.0 does | Permitted? |
+|---|---|---|
+| A new table | It leaves the table out. If the table has rows, the report has its name. | Yes. This is the best way for data of the user. |
+| A new column in a known table | It leaves the values out and reports the number of the rows. | Only if the row has the same meaning without the column |
+| A row of `ngram` with a context that starts with `@` and with a new negative `customorder`, for example -4, and without `userscore` | It leaves the row out and reports it as `unknown-mark`. | Yes |
+| A row of `ngram` with only `basescore` | It leaves the row out without a report, because these rows belong to the supplier. | Yes, for the model |
+| A row of `ngram` with `userscore` above 0 | **It takes the row as a use, for each context, without a report.** | Only if the row counts uses, and DIME 2.0 can keep it without harm |
+| A row of `ngram` with `customorder` above 0 | **It takes the row as an order or an added phrase, without a report.** | Only with the present meaning |
+| A new key in `metadata` | It does not read the key and does not report it. | Yes, but not for data of the user |
+| A view, a trigger, or a new virtual table | **It refuses the package.** | No |
+
+So a new kind of row in `ngram` is not always left out. A new meaning of `userscore` or of a positive `customorder` needs a new table.
 
 ## 2. What changes in lime-core
 
@@ -163,6 +190,7 @@ All products use the mode DELETE, as DIME does. LIME on the iPhone uses WAL toda
 - A stop at each write of the renewal, the update from LIME 6, and the move. The next call completes the work, and no use is lost.
 - The same input gives the same candidates with two files in `v0.7.0` and with one file.
 - Packages in each direction of section 6, also two times, and with two versions of the model.
+- A package with each new table and each new kind of row goes into DIME 2.0 (`ddc733a`). The restore succeeds, and the report names what it leaves out.
 - Two connections in one process on Android: LIME writes scores while lime-core learns and searches.
 - Random work with learning, renewal, and restore.
 - On a phone: the time of one key, the time of the renewal, and the space.
