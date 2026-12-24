@@ -85,7 +85,9 @@ def add_keyboards(db, path):
 def add_table(db, table, folder, date):
     rows = [(code, short, word, related, int(score), int(base))
             for code, short, word, related, score, base in tsv(folder / f'{table}.tsv', COLUMNS)]
-    if any(not code or not word or score or not 0 <= base <= 1_000_000 for code, _, word, _, score, base in rows):
+    # An added row of cj has the basescore -1: src/reader.rs.
+    lowest = -1 if table == 'cj' else 0
+    if any(not code or not word or score or not lowest <= base <= 1_000_000 for code, _, word, _, score, base in rows):
         raise ValueError(f'{table}: a row has a wrong value')
     db.executemany(f'INSERT INTO {table}({",".join(COLUMNS)}) VALUES(?,?,?,?,?,?)', rows)
     info = {title: value for code, title, value in tsv(folder / 'im.tsv', ['code', 'title', 'desc']) if code == table}

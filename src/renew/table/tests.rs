@@ -59,6 +59,16 @@ fn a_new_version_gives_its_base_scores_and_the_learned_scores_stay() {
     }
 }
 
+/// The sign of an added row is a `basescore` below 0. It also comes to a row that the user already has.
+#[test]
+fn the_added_rows_get_their_sign() {
+    let files = Files::new();
+    run(&open_file(&files.new), "INSERT INTO cj(_id,code,word,score,basescore) VALUES(20,'e','自',0,-1),(21,'f','車',0,-1)").unwrap();
+    assert_eq!(renew(&files.old, &files.new), Ok(true));
+    let old = open_file(&files.old);
+    assert_eq!(rows(&old, "SELECT _id,code,word,score,basescore FROM cj WHERE basescore<0 ORDER BY _id"), ["20|e|自|1|-1", "21|f|車|0|-1"]);
+}
+
 /// The rows of one code with equal base scores follow the seed. The test compares all rows with `_id`, so the order of a
 /// wildcard search is equal too.
 #[test]

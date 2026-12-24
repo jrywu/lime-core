@@ -193,7 +193,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 | Beginning | The rows of longer codes that start with the text, up to a limit | LIME, M1 |
 | Codes | A pattern with `*` and `?`, in the order of the codes | DIME |
 | Pattern | The same pattern, the most common characters first | DIME |
-| Word | All codes of a word | DIME, and the reverse search of LIME |
+| Word | The codes of a word. A code with a key without a name is left out if the word has another code. | DIME, and the reverse search of LIME |
 
 **The state on 2026-12-25.** `cj.rs` and `dayi.rs` have no search of their own now. Their C functions did not change.
 
@@ -223,6 +223,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 - A row without a word has no effect (M5).
 - The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).
 - 智慧選字 always gets the order of the table.
+- A row of `cj` with a `basescore` below 0 is an added row. It comes after all other rows, also in the search "Codes". [README.md](../README.md#倉頡-table) has the rule.
 - The result has three states: complete, table missing or not finished, and database busy.
 - The reader works with a read-only connection.
 - `array_phrase` has its own type of search. Its rows never go into `ngram`, `related`, the next words, or another input method, because its license does not permit it.

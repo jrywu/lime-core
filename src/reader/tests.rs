@@ -9,6 +9,37 @@ fn run(db: &Connection, sql: &str) {
     common::run(db, sql).unwrap();
 }
 
+/// The codes of a word that a program can show
+#[test]
+fn a_code_with_a_key_without_a_name() {
+    let folder = Fixture::new();
+    let mut db = tables(&folder);
+    run(&db, "INSERT INTO array(code,word,basescore) VALUES('w0','ㄅ',0),('w','ㄅ',0),('=<','ㄅ',9),('=<','〈',0),('<','〈',0),('q','一',0),('W=','一',0)");
+    run(&db, "INSERT INTO cj5(code,word,basescore) VALUES('!','難',9),('x','難',0),('a1','難',0)");
+    run(&db, "INSERT INTO wb(code,word) VALUES('/','難'),('x','難')");
+    let mut codes = |table: &str, word: &str| find(&mut db, &[source(table, Order::Table)], Search::Word, &[word]).replace(word, "");
+    // Without names, each code counts.
+    assert_eq!(codes("array", "ㄅ"), "00:=< 00:w0 00:w");
+    assert_eq!(codes("wb", "難"), "00:/ 00:x");
+    // The keys of 倉頡 are the letters. A digit shows itself.
+    assert_eq!(codes("cj5", "難"), "00:x 00:a1");
+    let names = |db: &Connection, keys: &str, names: &str| {
+        run(db, "DELETE FROM im WHERE code='array'");
+        run(db, &format!("INSERT INTO im(code,title,desc) VALUES('array','imkeys','{keys}'),('array','imkeynames','{names}')"));
+    };
+    names(&db, "QW=", "1⇡|2⇡|");
+    let mut codes = |word: &str| find(&mut db, &[source("array", Order::Table)], Search::Word, &[word]).replace(word, "");
+    assert_eq!(codes("ㄅ"), "00:w0 00:w");
+    assert_eq!(codes("一"), "00:q");
+    // A word without a better code keeps all codes.
+    assert_eq!(codes("〈"), "00:=< 00:<");
+    // The numbers of the keys and of the names are different.
+    names(&db, "QW=", "1⇡|2⇡");
+    assert_eq!(find(&mut db, &[source("array", Order::Table)], Search::Word, &["一"]), "00:q一 00:W=一");
+    run(&db, "DROP TABLE im");
+    assert_eq!(find(&mut db, &[source("cj5", Order::Table)], Search::Word, &["難"]), "00:x難 00:a1難");
+}
+
 /// Small tables. The rows are not in the order of their scores or places.
 fn tables(folder: &Fixture) -> Connection {
     let path = folder.database("lime.db");
