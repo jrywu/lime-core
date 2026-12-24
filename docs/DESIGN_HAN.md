@@ -153,7 +153,7 @@ The test compares real text with a known result. An error is a character that ha
 - A text that already has the wanted form (1,575,249 characters): in 繁, 1,730 characters changed with the single characters and 490 with words. In 簡, 206 and 14.
 - The texts are not in the repository. Some of them have a license with share-alike.
 
-The words of LIME that Apple converts in another way (954 words) were a second check. 489 of them now have the result of Apple. In the others, lime-core is right, or both are right: 俱樂部 to 俱乐部 (Apple: 具乐部), 噁心 to 恶心, 發明了 to 發明了 (Apple: 發明瞭), and 了解, which the dictionary of the 教育部 has beside 瞭解.
+The words of LIME that Apple converts in another way (954 words) were a second check. 489 of them now have the result of Apple. In nearly all others, lime-core is right, or both are right. A few have no single answer, because they are a part of a word (去游) or have two meanings (水里, a place, or 水裡). Examples: 俱樂部 to 俱乐部 (Apple: 具乐部), 噁心 to 恶心, 發明了 to 發明了 (Apple: 發明瞭), and 了解, which the dictionary of the 教育部 has beside 瞭解.
 
 ### 3.6 Remaining errors
 
