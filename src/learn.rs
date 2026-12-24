@@ -495,6 +495,8 @@ fn new_app(db: &mut Connection, old: i32, generation: i32) -> Result<()> {
         set(db, LOST, &name)?;
     }
     unset(db, APP_NAME)?;
+    // This file can know the keyboard already, for example an older file of a restored phone. With a new name, it gets all rows.
+    unset(db, NAME)?;
     run(db, "DELETE FROM main.learn_decided")?;
     run(db, "DELETE FROM main.learn_waiting WHERE kind<>1")?;
     db.execute(
@@ -548,7 +550,10 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
     keyboard.write(|db| {
         prepare(db, &KEYBOARD_TABLES)?;
-        name = self::name(db)?;
+        // The lost file is back, so its copies count again.
+        if there.is_some() && get(db, LOST)? == there {
+            unset(db, LOST)?;
+        }
         let revision;
         (old, revision) = seen(db)?;
         let known = get(db, APP_NAME)?;
@@ -560,6 +565,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             set(db, APP, &wide(format!("{generation} {last}")))?;
             db.execute(c"UPDATE main.learn_waiting SET revision=min(revision,CAST(? AS INTEGER))", &[&wide(last)])?;
         }
+        name = self::name(db)?;
         // The keyboard follows a restore or a reset, and it still has rows from before. `take` must finish first.
         waits = get(db, TAKING[0])?.is_some_and(|text| String::from_utf16_lossy(&text).contains(" reset "));
         // A restore or a reset of the app came first. The entries are from before it. `take` then brings the new state.

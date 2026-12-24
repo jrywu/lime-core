@@ -218,15 +218,17 @@ impl<T: Table> Phonetic<T> {
     /// Can these keys end with a syllable that has a character with this tone? `keys` has no tone. The keys before the
     /// syllable must be complete syllables, as in the search.
     fn takes(&mut self, keys: &[u16], tone: u16) -> Result<bool> {
+        // A longer part is no syllable. Without this limit, each part asks the host.
+        let longest = self.0.longest(Column::Code3r);
         let mut ends = vec![true];
         for end in 1..keys.len() {
             let mut complete = false;
-            for start in (0..end).filter(|&start| ends[start]) {
+            for start in (end.saturating_sub(longest)..end).filter(|&start| ends[start]) {
                 complete = complete || !self.piece(&keys[start..end])?.is_empty();
             }
             ends.push(complete);
         }
-        for start in (0..keys.len()).filter(|&start| ends[start]) {
+        for start in (keys.len().saturating_sub(longest)..keys.len()).filter(|&start| ends[start]) {
             if self.piece(&[&keys[start..], &[tone]].concat())?.iter().any(|(_, grade)| *grade == Match::Exact) {
                 return Ok(true);
             }
