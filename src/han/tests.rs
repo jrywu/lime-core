@@ -11,7 +11,7 @@ const EVERY_CHARACTER: [(i32, u64); 3] =
 
 /// The same value for the conversion with words. The text has all rows of words.bin of the direction, in their order and
 /// without a space. So words start and end inside other words. tests/test_han_words.py calculates the same values.
-const EVERY_WORD: [(i32, usize, u64); 2] = [(SIMPLIFIED, 1967, 0x5b3b686bce0b6ba1), (TRADITIONAL, 25811, 0xd76e5b7aad72fd4e)];
+const EVERY_WORD: [(i32, usize, u64); 2] = [(SIMPLIFIED, 1973, 0xdd1439ea44b15e52), (TRADITIONAL, 28752, 0x1be8bd59bdba987e)];
 
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |value, byte| (value ^ u64::from(byte)).wrapping_mul(0x100000001b3))
@@ -162,7 +162,7 @@ fn the_examples_of_words() {
             }
         }
     }
-    assert_eq!(counts, [0, 142, 404]);
+    assert_eq!(counts, [0, 149, 549]);
 }
 
 #[test]
