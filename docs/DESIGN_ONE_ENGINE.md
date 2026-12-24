@@ -53,10 +53,34 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 | | Subject | DIME | LIME | Target |
 |---|---|---|---|---|
 | A | A pair that the user taught | -0.1 for one use, nearly the best possible score | The usual score of the pair plus the bonus for the uses | The rule for learning decides. Its worker measures it. |
-| B | An added phrase | -1.5 for its keys | The score of the model, and at least -6, for each input method | Measure both values. The phrase must not get weaker for a user of DIME. The owner wants a strong place, but not always the first one. |
+| B | An added phrase | -1.5 for its keys | The score of the model, and at least -6, for each input method | Measure both values. The phrase must not get weaker for a user of DIME. The owner wants a strong place, but not always the first one. Section 3.1 has the measurement. Proposal: -2.5 for both. |
 | C | A positive mark, from a trial version of DIME | An added phrase | No mark in the rows with keys | The reading of DIME is correct. LIME takes it in its own commit. |
 | D | Order at equal scores | The first path, so the order of the table | The front character, then the text | Measure how often it occurs. |
-| E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME, if the model has such pairs. |
+| E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME. The present model has 111,226 pairs of characters, and none of them is outside the basic plane. So the change has no effect today. |
+
+### 3.1 The score of an added phrase (difference B)
+
+The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
+
+| Score of the added phrase | 注音: right in its sentence, new phrase | 注音: right in its sentence, known phrase | 注音: first when typed alone | 注音: other places, worse / better | 二碼: right in its sentence, new / known | 二碼: other places, worse / better |
+|---|---:|---:|---:|---:|---:|---:|
+| -1.5, DIME today | 115 of 125 | 64 of 73 | 178 of 180 | 51 / 25 | 54 of 57 / 45 of 47 | 50 / 6 |
+| **-2.5** | 102 of 125 | 63 of 73 | 177 of 180 | 30 / 23 | 53 of 57 / 42 of 47 | 36 / 6 |
+| -3.5 | 89 of 125 | 44 of 73 | 163 of 180 | 15 / 9 | 47 of 57 / 38 of 47 | 9 / 6 |
+| The model, at least -6, and three uses | 80 of 125 | 59 of 73 | 167 of 180 | 27 / 15 | 44 of 57 / 39 of 47 | 15 / 6 |
+| The model, at least -6, and one use | 66 of 125 | 43 of 73 | 153 of 180 | 16 / 11 | 39 of 57 / 36 of 47 | 10 / 5 |
+| The model, at least -6, LIME today | 34 of 125 | 0 of 73 | 91 of 180 | 2 / 0 | 27 of 57 / 0 of 47 | 3 / 3 |
+
+The size: 1,300 parts of sentences with 11,500 characters for 注音, and 900 parts with 7,987 characters for 二碼. A second test added 663 real words that the model does not have. Typed alone, 645 were first with -1.5, 644 with -2.5, and 474 with the value of LIME. 行列 had only 10 errors, so it shows no difference that counts.
+
+**What this means**
+
+- The value of LIME has no effect for a phrase that the model knows: 0 of 73. A user who adds a phrase because another one is always first sees no change.
+- -2.5 keeps nearly all of the strength of DIME. The phrase is first when the user types it alone. It is right in its sentence nearly as often, but new phrases lose 13 of 125 places. Errors in other places decrease from 51 to 30 in 注音, and from 50 to 36 in 二碼.
+- The new phrases of the first test are often parts of a sentence and no real words. So the numbers for other places are too high for a real user. The order of the values does not depend on this.
+- The rows apply to the keys of the phrase. LIME applies the mark to the text in each input method. The measurement did not test 連打.
+
+No value changes before the owner or the worker for the learning rule decides.
 
 ## 4. The learning
 

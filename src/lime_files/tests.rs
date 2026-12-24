@@ -118,9 +118,9 @@ impl Fixture {
         let texts = ["lime.db", "backup.limedb", "temp", "prefs.json", "out.limedb"].map(|n| (n, self.path(n)));
         let find = |name: &str| Utf8::view(&texts.iter().find(|t| t.0 == name).unwrap().1);
         let result = work(&find, (seen as *mut Seen).cast());
-        // SQLite left no file, and the temporary folder is empty.
+        // SQLite left no file, and the temporary folder is empty. The SQLite of Apple keeps the log of the live file.
         for side in ["-wal", "-shm"] {
-            assert!(!Path::new(&self.path(&format!("lime.db{side}"))).exists());
+            assert!(cfg!(target_vendor = "apple") || !Path::new(&self.path(&format!("lime.db{side}"))).exists());
         }
         // An old journal without pages can stay after a call that writes nothing.
         let journal = self.path("lime.db-journal");

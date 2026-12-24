@@ -203,7 +203,8 @@ jobs:
           file=$(jq -r 'select(.executable != null) | .executable' "$RUNNER_TEMP/build.json" | tail -1)
           test -n "$file"
           echo "TEST_FILE=$file" >> "$GITHUB_ENV"
-      # The user `root` can make a hard link. An app of Android cannot, see `rename_new` in src/model.rs.
+      # `su` starts the tests as a user without the special rights of root, because root can write to a read-only file. The tests can
+      # still make a hard link. An app of Android cannot, see `rename_new` in src/model.rs.
       - name: Run the tests
         run: |
           timeout 300 adb wait-for-device || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
@@ -212,7 +213,7 @@ jobs:
           timeout 60 adb wait-for-device
           adb push "$TEST_FILE" /data/local/tmp/lime_core_tests
           adb shell chmod 755 /data/local/tmp/lime_core_tests
-          adb shell 'cd /data/local/tmp && getprop ro.build.version.release && TMPDIR=/data/local/tmp ./lime_core_tests; echo "exit $?"' | tee "$RUNNER_TEMP/tests.log"
+          adb shell 'cd /data/local/tmp && getprop ro.build.version.release && su shell env TMPDIR=/data/local/tmp ./lime_core_tests; echo "exit $?"' | tee "$RUNNER_TEMP/tests.log"
           grep -q '^exit 0' "$RUNNER_TEMP/tests.log"
 
   ios:
