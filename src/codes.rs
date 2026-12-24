@@ -141,22 +141,21 @@ pub trait Codes {
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>>;
 }
 
-/// Keep each word one time, at its first place and with its best match.
+/// Keep each word one time, at the first place of its best match. A row with another tone can come before the row with the typed
+/// tone, and its place says nothing about the typed one.
 fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
     let mut found: Vec<(Word, Match)> = Vec::new();
-    let mut places = std::collections::HashMap::new();
+    let mut best = std::collections::HashMap::new();
     for (word, grade) in rows {
-        match places.get(&word) {
-            Some(&place) => {
-                let old: &mut (Word, Match) = &mut found[place];
-                old.1 = old.1.min(grade);
-            }
-            None => {
-                places.insert(word.clone(), found.len());
+        match best.get(&word) {
+            Some(old) if *old <= grade => {}
+            _ => {
+                best.insert(word.clone(), grade);
                 found.push((word, grade));
             }
         }
     }
+    found.retain(|(word, grade)| best[word] == *grade);
     found
 }
 

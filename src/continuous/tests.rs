@@ -472,6 +472,26 @@ fn equal_scores_use_the_front_character_and_then_the_text() {
     }
 }
 
+/// The traditional and the simplified form have the same score in the table. 们 also has a row with another tone before all of them.
+#[test]
+fn equal_characters_keep_the_order_of_the_table() {
+    for (keys, characters) in [
+        ("g4", ["是", "試", "试"]), ("w8", ["他", "她", "它"]), ("yji4", ["作", "座", "坐"]), ("fu4", ["氣", "棄", "弃"]), ("ap6", ["門", "們", "们"]),
+    ] {
+        for other_tone in [None, Some(1), Some(2)] {
+            let mut rows: Vec<_> = characters.map(|one| (keys, one)).to_vec();
+            let other = format!("{}3", keys.trim_end_matches(['4', '6']));
+            if let Some(i) = other_tone {
+                rows.insert(0, (&other, characters[i]));
+            }
+            // Space is the first tone.
+            let typed = if keys == "w8" { "w8 " } else { keys };
+            let found = search(&mut Words::default(), &mut Phonetic(Fixed::new(&rows)), typed);
+            assert_eq!(texts(&found.candidates()), characters, "{keys} {other_tone:?}");
+        }
+    }
+}
+
 /// All results of a search, for a comparison.
 fn state(search: &Search) -> (Vec<(Word, f64)>, Vec<Candidate>) {
     (search.results().1.map(|(text, score)| (text.to_vec(), score)).collect(), search.candidates())

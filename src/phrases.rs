@@ -401,10 +401,11 @@ pub(crate) fn clear_marks(db: &mut Connection, word: &[u16], only: i32) -> Resul
 /// Keep the present time for this decision of the user. The caller owns the transaction.
 ///
 /// The last decision can have a time in the future, because it came in a merge from a computer with a wrong clock. This
-/// decision is newer, so it gets the next second. Otherwise the same backup wins again.
+/// decision is newer, so it gets the next second. Otherwise the same backup wins again. The same applies to two decisions in one
+/// second, because with equal times the removal wins.
 pub(crate) fn keep_time(db: &mut Connection, word: &[u16]) -> Result<()> {
     let (now, last) = (clock(), time(db, "main", word)?);
-    set_time(db, word, if last > now { last.saturating_add(1).min(LAST_TIME) } else { now })
+    set_time(db, word, if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now })
 }
 
 /// The time of the last decision about this phrase in `main` or in the attached copy `app`, at most `LAST_TIME`. 0: unknown.

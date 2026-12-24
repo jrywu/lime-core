@@ -16,6 +16,7 @@ use crate::renew;
 use crate::sqlite::Connection;
 use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -185,9 +186,20 @@ fn beside(path: &Path, side: &str) -> bool {
     Path::new(&name).exists()
 }
 
-/// SQLite has no file next to this database.
+/// SQLite has no file with data next to this database.
+///
+/// The library of Apple systems keeps an empty log and its index after a change of the mode from WAL to DELETE. SQLite takes an
+/// empty log as a missing one, so it never deletes these two files. They have no data.
 fn closed(path: &Path) -> Result<()> {
-    if ["-journal", "-wal", "-shm"].iter().any(|side| beside(path, side)) {
+    let mut header = [0; 20];
+    let _ = File::open(path)?.read(&mut header)?;
+    let log = {
+        let mut name = path.as_os_str().to_os_string();
+        name.push("-wal");
+        fs::metadata(name).map_or(0, |file| file.len())
+    };
+    let unused = header[18] == 1 && log == 0;
+    if beside(path, "-journal") || !unused && ["-wal", "-shm"].iter().any(|side| beside(path, side)) {
         return fail(Code::DatabaseBusy, "SQLite did not close a file.");
     }
     Ok(())
@@ -270,7 +282,9 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
         return fail(Code::SameProduct, package::LIME);
     }
     let manifest = Manifest::read(&reader)?;
-    if manifest.product == package::LIME {
+    let lime = manifest.product == package::LIME;
+    // A test version of LIME 7 had a second file for the learning.
+    if lime && manifest.files.iter().any(|file| file.role == package::LEARNING) {
         return fail(Code::SameProduct, package::LIME);
     }
     check::check_version(&manifest)?;
@@ -287,19 +301,24 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     }
     let mut db = Connection::open(text(&pack)?, false)?;
     db.watch();
-    check::check_objects(&mut db, false)?;
+    check::check_objects(&mut db, lime)?;
     db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
     check::check_for_merge(&mut db)?;
-    if check::inspect(&mut db)? != manifest.schema_version {
+    let version = if lime { check_lime(&db)? } else { check::inspect(&mut db)? };
+    if version != manifest.schema_version {
         return fail(Code::Damaged, "version");
     }
+    let learned = if lime { Some(merge::Learned::read(&mut db, None)?) } else { None };
     db.close()?;
     let mut db = open(database)?;
     check_database(&db)?;
     // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
     // bring back deleted phrases. Thus the conversion always comes first.
     let converted = converter::convert(&mut db)?;
-    let mut lines = merge::merge_into_lime(&mut db, text(&pack)?)?;
+    let mut lines = match &learned {
+        Some(learned) => merge::join_lime(&mut db, text(&pack)?, learned)?,
+        None => merge::merge_into_lime(&mut db, text(&pack)?)?,
+    };
     db.close()?;
     closed(database)?;
     let mut counts = String::new();
@@ -311,11 +330,25 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     for line in &lines {
         report.line(line, if line.table == "ngram" { &counts } else { "" });
     }
-    // The settings and the table files of DIME have no use in LIME.
+    // The settings of a package and the table files of DIME have no use in a merge.
     for file in manifest.files.iter().filter(|f| f.path != manifest.database) {
         report.send(PART_PACKAGE, IGNORED, &file.path, [0; 3], "");
     }
     Ok(())
+}
+
+/// Check the database of a LIME package. Return its schema version.
+fn check_lime(db: &Connection) -> Result<i32> {
+    let version = number(db, c"PRAGMA user_version")?;
+    if version > common::VERSION || common::ngram_schema(db)? > common::NGRAM_SCHEMA {
+        return fail(Code::Newer, "database");
+    }
+    for table in common::TABLES.into_iter().chain(["related"]) {
+        if common::exists(db, "main", table)? {
+            return Ok(version);
+        }
+    }
+    fail(Code::OtherSchema, "tables")
 }
 
 fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()> {
@@ -366,11 +399,20 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
     db.close()?;
+    // The new list of `related` hides which pairs the user deleted from the old one.
+    let mut db = open_live(database)?;
+    converter::Deleted::keep(&mut db)?;
+    db.close()?;
     match renew::renew_lime(text(database)?, text(supplied)?, options & WITHOUT_RELATED != 0) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),
     }
+    // A file of an earlier version can lack tables of the common schema.
+    common::complete_file(text(database)?)?;
+    let mut db = open_live(database)?;
+    converter::Deleted::hide(&mut db)?;
+    db.close()?;
     Ok(())
 }
 

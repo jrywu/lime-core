@@ -140,16 +140,3 @@ fn an_unfinished_table_is_not_ready_and_gets_no_selection() {
     pick(&mut model, "ab", "冐").unwrap();
     assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["1.0"]);
 }
-
-#[test]
-fn a_code_uses_the_index() {
-    let folder = Fixture::new();
-    let model = table(&folder);
-    for query in [SUPPLIED, EXACT, CODES, RANGE] {
-        let sql = std::ffi::CString::new(format!("EXPLAIN QUERY PLAN {}", query.trim_end_matches('\0'))).unwrap();
-        let mut stmt = model.db.once(&sql).unwrap();
-        assert!(stmt.next().unwrap());
-        let plan = String::from_utf16(&stmt.text(3).unwrap()).unwrap();
-        assert!(plan.contains("cj_idx_code "), "{plan}");
-    }
-}

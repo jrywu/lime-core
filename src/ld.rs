@@ -143,6 +143,10 @@ impl Dictionary for Files {
     fn blocked(&self, phrase: &[u16]) -> bool {
         self.model.blocked(phrase)
     }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Word, bool)>> {
+        Phrases(&mut self.model).decisions(first)
+    }
 }
 
 /// A row of the host. `used` tells if the user selected it before.

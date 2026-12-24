@@ -194,7 +194,7 @@ pub struct Entry {
     deflate: bool,
     crc: u32,
     start: u64,
-    packed: u64,
+    pub packed: u64,
 }
 
 pub struct Reader {

@@ -78,7 +78,6 @@ impl Fixture {
         for text in [
             "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL, userscore INTEGER NOT NULL DEFAULT 0,
             customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
-            "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
             "INSERT INTO metadata VALUES('ngram_schema','3')",
             "INSERT INTO ngram VALUES('','供應',-1,0,NULL),('','天氣',-2,7,NULL)",
             "INSERT INTO ez(code,word,score) VALUES('a','字',9),('z','別',0)",
@@ -119,8 +118,10 @@ impl Fixture {
         let find = |name: &str| Utf8::view(&texts.iter().find(|t| t.0 == name).unwrap().1);
         let result = work(&find, (seen as *mut Seen).cast());
         // SQLite left no file, and the temporary folder is empty. The SQLite of Apple keeps the log of the live file.
+        // `kept.txt` shows that a test made such files.
+        let kept = cfg!(target_vendor = "apple") || Path::new(&self.path("kept.txt")).exists();
         for side in ["-wal", "-shm"] {
-            assert!(cfg!(target_vendor = "apple") || !Path::new(&self.path(&format!("lime.db{side}"))).exists());
+            assert!(kept || !Path::new(&self.path(&format!("lime.db{side}"))).exists());
         }
         // An old journal without pages can stay after a call that writes nothing.
         let journal = self.path("lime.db-journal");
@@ -222,12 +223,20 @@ fn rollback_journal(clean: &[u8]) -> Vec<u8> {
 fn a_leftover_journal_stops_no_function() {
     let check = |function: &str| {
         let name = "lime.db";
-        for kind in ["empty", "zeros", "hot"] {
+        for kind in ["empty", "zeros", "hot", "log"] {
             let f = Fixture::new();
             assert_eq!(f.convert(&mut Seen::default()), OK);
             f.package();
             f.supplied("new.db", &[("新", 9)]);
-            f.leave_journal(name, kind);
+            if kind == "log" {
+                // Apple systems leave these files after a change from WAL to DELETE.
+                fs::write(f.path("kept.txt"), b"").unwrap();
+                fs::write(f.path("lime.db-wal"), b"").unwrap();
+                fs::write(f.path("lime.db-shm"), vec![0; 32768]).unwrap();
+                assert_eq!(unsafe { lime_learning_settle(Utf8::view(&f.path(name))) }, OK);
+            } else {
+                f.leave_journal(name, kind);
+            }
             let mut seen = Seen::default();
             let result = match function {
                 "convert" => f.convert(&mut seen),
@@ -349,7 +358,7 @@ fn convert_works_one_time() {
     sql_run(&f.open("lime.db"), "PRAGMA journal_mode=WAL").ok();
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
-    assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
+    assert_eq!(seen.lines, ["5 0 ngram 3/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
     assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram"), 5);
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
     assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [2, 2], "the mode of LIME stays");
@@ -370,7 +379,7 @@ fn merge_a_backup_of_dime() {
     let mut seen = Seen::default();
     assert_eq!(f.merge(&mut seen), OK);
     let wanted = [
-        "5 0 ngram 3/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0",
+        "5 0 ngram 4/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0",
         "5 0 cj 2/0/0 added",
         "5 6 ez 0/1/1 partial other-table=1",
         "5 0 related 0/0/0 merged",
@@ -378,7 +387,7 @@ fn merge_a_backup_of_dime() {
     ];
     assert_eq!(seen.lines, wanted);
     assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 3);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 4);
     for phase in 0..3 {
         let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
         assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
@@ -429,7 +438,9 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
         let f = Fixture::new();
         f.package();
         let db = f.open("dime.db");
-        sql_run(&db, "INSERT INTO phonetic(code,word,score) VALUES('x','刪掉',5)").unwrap();
+        // DIME keeps the table of a LIME user under this name.
+        sql_run(&db, "CREATE TABLE lime_phonetic AS SELECT * FROM phonetic").unwrap();
+        sql_run(&db, "INSERT INTO lime_phonetic(_id,code,word,score) VALUES(1,'x','刪掉',5)").unwrap();
         drop(db);
         f.write_package("dime.db", "DIME");
         for call in calls {
@@ -442,7 +453,7 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
         results.push(crate::fixture::rows(&f.open("lime.db"), "ngram"));
     }
     assert_eq!(results[0], results[1]);
-    assert_eq!(results[0].len(), 3);
+    assert_eq!(results[0].len(), 4);
 }
 
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
@@ -455,7 +466,7 @@ fn learned_words_of_the_tables_after_the_conversion() {
     // The first call converts.
     let mut seen = Seen::default();
     assert_eq!(update(&f, &mut seen), OK);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 2);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 3);
     let copy = |name: &str| fs::read(f.path(name)).unwrap();
     let file = copy("lime.db");
     let mut seen = Seen::default();
@@ -492,17 +503,19 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let f = Fixture::new();
     f.package();
     assert_eq!(f.convert(&mut Seen::default()), OK);
+    // The package has a larger score for a character, so the first merge changes the state of the scores.
+    assert_eq!(f.merge(&mut Seen::default()), OK);
     let app = crate::fixture::Fixture::new();
     let copy = app.path("app.db");
     fs::copy(f.path("lime.db"), &copy).unwrap();
     let path = f.path("lime.db");
-    let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     learn::transfer(&path, &copy).unwrap();
     learn::apply(&path, &[use_one(), use_one()], true).unwrap();
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
-    assert_eq!((before[0].len(), before[1].len()), (6, 2));
+    assert_eq!((before[0].len(), before[1].len()), (7, 2));
     let calls: [&dyn Fn() -> FileResult; 4] = [
         &|| f.convert(&mut Seen::default()),
         &|| f.merge(&mut Seen::default()),
@@ -1477,12 +1490,47 @@ fn a_new_model_without_the_supplied_pairs() {
     assert_eq!((pairs().len(), f.count("lime.db", "SELECT score FROM related WHERE cword='習'")), (3, 2));
 }
 
+/// Both sides have decisions about pairs.
+#[test]
+fn a_merge_and_a_package_keep_the_decisions_about_pairs() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    f.package();
+    const TABLE: &str = "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+        PRIMARY KEY(first, second)) WITHOUT ROWID";
+    for (name, rows) in [
+        ("lime.db", "('你','好',0,9),('你','舊',0,3)"),
+        ("dime.db", "('你','好',1,5),('你','舊',1,4),('你','新',1,4),('他','們',1,4)"),
+    ] {
+        sql_run(&f.open(name), TABLE).unwrap();
+        sql_run(&f.open(name), &format!("INSERT INTO pair_decision VALUES{rows}")).unwrap();
+    }
+    // The package also has a pair that it deleted.
+    sql_run(&f.open("dime.db"), "INSERT INTO related(pword,cword,score) VALUES('他','們',7),('留','下',7)").unwrap();
+    f.write_package("dime.db", "DIME");
+    let mut seen = Seen::default();
+    assert_eq!(f.merge(&mut seen), OK);
+    assert!(seen.lines.contains(&"5 0 pair_decision 2/1/0 merged".to_string()), "{:?}", seen.lines);
+    let own = |name: &str| crate::fixture::rows(&f.open(name), "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second");
+    let wanted = ["他|們|1|4", "你|好|0|9", "你|新|1|4", "你|舊|1|4"];
+    assert_eq!(own("lime.db"), wanted);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE cword='們'"), 0);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM related WHERE cword='下'"), 1);
+    let none = || Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), none(), p("out.limedb"), None, None, c) });
+    assert_eq!(result, OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+    reader.extract(entry, &mut File::create(f.path("package.db")).unwrap()).unwrap();
+    assert_eq!(own("package.db"), wanted);
+}
+
 #[test]
 fn write_a_package_that_dime_can_read() {
     let f = Fixture::new();
     fs::write(f.path("prefs.json"), b"{}").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
-    let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
+    let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     crate::learn::apply(&f.path("lime.db"), &[one], true).unwrap();
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
@@ -1512,10 +1560,149 @@ fn write_a_package_that_dime_can_read() {
     let mut seen = Seen { stop_after: Some(3), ..Default::default() };
     assert_eq!(write(&mut seen, false).code, Code::Cancelled as i32);
     assert!(!Path::new(&f.path("out.limedb")).exists());
-    // LIME does not merge its own package.
+    // The own package brings nothing new.
     assert_eq!(write(&mut Seen::default(), false), OK);
     fs::rename(f.path("out.limedb"), f.path("backup.limedb")).unwrap();
-    assert_eq!(f.merge(&mut Seen::default()).code, Code::SameProduct as i32);
+    let state = || crate::fixture::rows(&f.open("lime.db"), "SELECT * FROM ngram ORDER BY context,word");
+    let before = state();
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!(state(), before);
+}
+
+/// Two devices of LIME write a package each, and each device merges the other one. Both then have the same data of the user.
+#[test]
+fn two_devices_of_lime_join_their_learning() {
+    // The second device has learned after the conversion, or it never ran the conversion.
+    for converted in [true, false] {
+        let (a, b) = (Fixture::new(), Fixture::new());
+        let update = |f: &Fixture| f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) });
+        let own = [
+            (&a, "INSERT INTO ez(code,word,score) VALUES('b','甲乙',4);INSERT INTO related(pword,cword,score) VALUES('他','們',7);
+                CREATE TABLE cj_user AS SELECT * FROM cj;INSERT INTO phonetic(code,word,score) VALUES('ru8','注音',2);INSERT INTO cj(code,word,score) VALUES('a','日',6)"),
+            (&b, "UPDATE ez SET score=9 WHERE word='詞語';INSERT INTO related(pword,cword,score) VALUES('大','家',4);INSERT INTO array(code,word,score) VALUES('q','行列',3)"),
+        ];
+        for (f, text) in own {
+            text.split(';').for_each(|one| sql_run(&f.open("lime.db"), one).unwrap());
+        }
+        assert_eq!(update(&a), OK);
+        if converted {
+            assert_eq!(update(&b), OK);
+        }
+        let mut learned = vec![
+            (&a, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',7),('','你好',2),('今天','天氣',3)"),
+            (&a, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1)"),
+            (&a, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+            (&a, "INSERT INTO phrase_time VALUES('移除',50),('加入',10)"),
+        ];
+        if converted {
+            learned.extend([
+                (&b, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',5),('','只有',1),('','移除',8)"),
+                (&b, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-1),('@a c','加入',-2)"),
+                (&b, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+                (&b, "INSERT INTO phrase_time VALUES('移除',40),('加入',20)"),
+                (&b, "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+                    PRIMARY KEY(first, second)) WITHOUT ROWID"),
+                (&b, "INSERT INTO pair_decision VALUES('今天','天氣',1,30)"),
+            ]);
+        }
+        learned.iter().for_each(|(f, text)| sql_run(&f.open("lime.db"), text).unwrap());
+        // A phone can have the mode WAL. A package never has it.
+        a.open("lime.db").query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
+        let none = || Utf8 { data: std::ptr::null(), size: 0 };
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            let package = to.path("backup.limedb");
+            assert_eq!(unsafe { lime_package_write(Utf8::view(&from.path("lime.db")), none(), Utf8::view(&package), None, None, std::ptr::null_mut()) }, OK);
+            let reader = Reader::open(File::open(&package).unwrap()).unwrap();
+            let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
+            let mut data = Vec::new();
+            reader.extract(entry, &mut data).unwrap();
+            assert_eq!(data[18..20], [1, 1], "The package has the mode WAL.");
+        }
+        a.open("lime.db").query(c"PRAGMA journal_mode=DELETE", &[]).unwrap().finish().unwrap();
+        let state = |f: &Fixture| {
+            let db = f.open("lime.db");
+            let mut found = Vec::new();
+            for sql in [
+                "SELECT context,word,userscore,customorder FROM ngram ORDER BY 1,2", "SELECT * FROM phrase_time ORDER BY 1",
+                "SELECT pword,cword,score FROM related ORDER BY 1,2", "SELECT code,word,score FROM ez ORDER BY 1,2",
+                "SELECT code,word,score FROM cj ORDER BY 1,2", "SELECT code,word,score FROM phonetic ORDER BY 1,2",
+                "SELECT code,word,score FROM array ORDER BY 1,2",
+            ] {
+                found.push(crate::fixture::rows(&db, sql));
+            }
+            found.push(if common::exists(&db, "main", "pair_decision").unwrap() { crate::fixture::rows(&db, "SELECT * FROM pair_decision") } else { vec![] });
+            found
+        };
+        for f in [&a, &b] {
+            let mut seen = Seen::default();
+            assert_eq!(f.merge(&mut seen), OK, "{:?}", seen.lines);
+        }
+        let joined = state(&a);
+        assert_eq!(joined, state(&b), "{converted}");
+        let words = &joined[0];
+        for one in ["|天氣|7|~", "|你好|2|~", "今天|天氣|3|~", "@a b|移除|0|-2", "|詞語|9|~", "學|習|2|~", "大|家|4|~"] {
+            assert!(words.contains(&one.to_string()), "{converted} {one}: {words:?}");
+        }
+        assert_eq!(words.contains(&"@a c|加入|0|-2".to_string()), converted, "{words:?}");
+        assert_eq!(joined[4..7], [vec!["a|日|6".to_string()], vec!["ru8|注音|2".into()], vec!["q|行列|3".into()]]);
+        assert_eq!(joined[7], if converted { vec!["今天|天氣|1|30".to_string()] } else { vec![] });
+        // The second merge changes nothing, and the tables have no new learning.
+        for f in [&a, &b] {
+            assert_eq!(f.merge(&mut Seen::default()), OK);
+            assert_eq!((update(f), state(f)), (OK, joined.clone()), "{converted}");
+        }
+    }
+}
+
+/// The way back: LIME 6.1.38 restores the package, the user types there, and LIME 7 gets the file again. The restore of LIME 6 on
+/// Android and iOS takes each entry with the last name `lime.db`. It opens the file with `user_version` 105 without an upgrade. iOS
+/// refuses an entry that is more than 100 times larger than its packed data.
+#[test]
+fn lime_6_can_restore_a_package_and_come_back() {
+    let f = Fixture::new();
+    for text in ["INSERT INTO related(pword,cword,score,basescore) VALUES('他','們',7,3)", "INSERT INTO cj(code,word,score,basescore) VALUES('a','日',6,2)"] {
+        sql_run(&f.open("lime.db"), text).unwrap();
+    }
+    let tables = || common::TABLES.into_iter().chain(["related", "im", "keyboard"]);
+    let state = |name: &str| {
+        let db = f.open(name);
+        let form = "SELECT cid||name||type FROM pragma_table_info('";
+        let there = tables().filter(|table| common::exists(&db, "main", table).unwrap());
+        there.map(|table| (table, crate::fixture::rows(&db, &format!("{form}{table}')")), crate::fixture::rows(&db, table))).collect::<Vec<_>>()
+    };
+    let before = state("lime.db");
+    assert!(before.len() > 5);
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    for sql in ["INSERT INTO ngram(context,word,userscore) VALUES('','只有七',4)", "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-3)"] {
+        sql_run(&f.open("lime.db"), sql).unwrap();
+    }
+    fs::write(f.path("prefs.json"), "{}").unwrap();
+    let write = |f: &Fixture| f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), p("prefs.json"), p("out.limedb"), None, None, c) });
+    assert_eq!(write(&f), OK);
+    let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
+    let last = |name: &str| name.rsplit(['/', '\\']).next().unwrap().to_string();
+    let found: Vec<_> = reader.entries.iter().filter(|entry| last(&entry.name) == "lime.db").collect();
+    assert_eq!(found.len(), 1);
+    assert!(!reader.entries.iter().any(|entry| ["lime.db-journal", "shared_prefs.bak"].contains(&&*last(&entry.name))));
+    assert!(reader.entries.iter().all(|entry| entry.size <= entry.packed * 100));
+    reader.extract(found[0], &mut File::create(f.path("six.db")).unwrap()).unwrap();
+    // LIME 6 finds its version, its tables with the same columns, and all rows.
+    assert_eq!(f.count("six.db", "PRAGMA user_version"), 105);
+    assert_eq!(f.count("six.db", "SELECT count(*) FROM sqlite_schema WHERE type IN ('view','trigger')"), 0);
+    assert_eq!(state("six.db"), before);
+    // The user types in LIME 6, which changes only its own tables. Then LIME 7 is there again.
+    for sql in ["UPDATE related SET score=9 WHERE cword='們'", "INSERT INTO related(pword,cword,score) VALUES('新','對',2)", "UPDATE ez SET score=score+5 WHERE word='詞語'"] {
+        sql_run(&f.open("six.db"), sql).unwrap();
+    }
+    fs::copy(f.path("six.db"), f.path("lime.db")).unwrap();
+    let old = f.count("lime.db", "SELECT userscore FROM ngram WHERE word='詞語'");
+    let update = || f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) });
+    for _ in 0..2 {
+        assert_eq!(update(), OK);
+        for (context, word, uses) in [("", "只有七", 4), ("他", "們", 9), ("新", "對", 2), ("", "詞語", old + 5)] {
+            assert_eq!(f.count("lime.db", &format!("SELECT userscore FROM ngram WHERE context='{context}' AND word='{word}'")), uses, "{context} {word}");
+        }
+    }
 }
 
 #[test]
@@ -1568,7 +1755,7 @@ fn a_backup_keeps_unknown_prefixes() {
     reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
     let found = crate::fixture::rows(&f.open("copy.db"), query);
-    assert_eq!(found, ["@#cj5/a|明|2|~", "@#later9/a #later9/b|明日|3|-1"]);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/a|字|5|~", "@#later9/a #later9/b|明日|3|-1"]);
 }
 
 /// The artificial model works as the supplied file of a LIME database with a model.
@@ -1602,6 +1789,7 @@ fn the_order_rows_come_back_from_dime() {
         let mut wanted: Vec<_> = crate::common::TABLES
             .iter()
             .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
+            .chain(["@#ez/a|字|~|5|~".to_string()]) // The learning of this phone
             .collect();
         wanted.sort();
         let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");

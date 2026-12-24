@@ -57,6 +57,11 @@ impl Open {
     }
 }
 
+/// All next words after this text
+pub(crate) fn next_words(database: &str, text: &str) -> Vec<String> {
+    open_next(database).unwrap_or_else(|_| panic!("open")).texts(text, 0)
+}
+
 fn files() -> (Fixture, String) {
     let folder = Fixture::new();
     let database = folder.database("lime.db");

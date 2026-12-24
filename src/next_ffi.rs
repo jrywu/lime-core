@@ -112,4 +112,4 @@ unsafe extern "C" fn lime_next_close(handle: *mut Handle) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

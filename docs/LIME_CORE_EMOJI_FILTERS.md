@@ -1,5 +1,9 @@
 ﻿# Emoji and filters in lime-core
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** The separate model file, which gives the scores for an import, describes `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 This document describes two parts of lime-core for LIME 7 and DIME: the emoji, and the fixed filter steps between the typed keys and the output.
 
 - **Finished in lime-core:** the 繁簡 conversion in [lime_text.h](../include/lime_text.h), the emoji in [lime_emoji.h](../include/lime_emoji.h), the change of the merge, and the scores for an import in [lime_files.h](../include/lime_files.h). The [README](../README.md) describes them. The headers have the exact rules.

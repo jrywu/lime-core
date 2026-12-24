@@ -182,7 +182,7 @@ pub fn inspect(db: &mut Connection) -> Result<i32> {
 pub fn describe_tables(path: &Path) -> Result<Vec<package::Table>> {
     let mut db = Connection::open(text(path)?, true)?;
     let mut result = Vec::new();
-    let kept = common::KEPT.into_iter().chain(common::EXTRA).map(|(a, b)| if b.starts_with("lime_") { b } else { a });
+    let kept = common::KEPT.into_iter().map(|(_, kept)| kept).chain(common::EXTRA);
     for name in common::TABLES.into_iter().chain(kept).chain(["related"]) {
         let rows = if common::exists(&db, "main", name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
         if rows == 0 {

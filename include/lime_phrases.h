@@ -69,7 +69,7 @@ LimeResult lime_phrase_add(LimeUtf8 database, LimeUtf8 table, const LimeUnit *un
  * the keys of its characters. The mark blocks the text for all keys. The state is
  * then LIME_PHRASE_BLOCKED. The database keeps the time of each addition and each removal. If a backup has the other
  * decision for a phrase, the newer decision wins in a merge. A decision of an earlier version has no time and counts as the
- * older one. Without two different times, the decision of the target stays. On iOS, the file of the keyboard keeps the times
+ * older one. With equal times, the removal wins. On iOS, the file of the keyboard keeps the times
  * too, so a change has its own time in the app, also after a late lime_learn_transfer. Use this function there for each
  * removal, because a phrase that is only missing in one file comes back from the other file. LIME_PHRASE_COUNT_USE gives LIME_ARGUMENT. */
 LimeResult lime_phrase_block(LimeUtf8 database, LimeUtf8 table, const LimeUnit *units, size_t count,

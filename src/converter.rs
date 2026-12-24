@@ -10,6 +10,8 @@
 //! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
 //! `State`.
 use crate::common::{self, TABLES};
+use crate::merge;
+use crate::pairs;
 use crate::sqlite::{Connection, Result};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -44,13 +46,19 @@ pub struct Counts {
     pub long: usize,
     /// Rows that start with a reserved sign.
     pub signs: usize,
+    /// Pairs that the user made or moved up and never used. They are in `pair_decision`.
+    pub own: usize,
+    /// Supplied pairs that the user deleted. See `Deleted`.
+    pub deleted: usize,
 }
 
 impl Counts {
     /// The numbers for the report
     pub fn words(&self) -> String {
-        let Self { phrases, pairs, characters, long, signs } = self;
-        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}")
+        let Self { phrases, pairs, characters, long, signs, own, deleted } = self;
+        let more = |name: &str, count: usize| if count == 0 { String::new() } else { format!(" {name}={count}") };
+        let (own, deleted) = (more("own-pairs", *own), more("deleted-pairs", *deleted));
+        format!("phrases={phrases} pairs={pairs} characters={characters} long={long} signs={signs}{own}{deleted}")
     }
 }
 
@@ -61,6 +69,8 @@ type Key = (Vec<u16>, Vec<u16>);
 #[derive(Default)]
 pub struct Learning {
     rows: HashMap<Key, i32>,
+    /// The pairs that the user made or moved up and never used
+    own: HashSet<Key>,
     skipped: Counts,
 }
 
@@ -76,7 +86,7 @@ fn characters(text: &[u16]) -> Option<usize> {
     Some(count)
 }
 
-fn reserved(text: &[u16]) -> bool {
+pub(crate) fn reserved(text: &[u16]) -> bool {
     text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
 }
 
@@ -121,8 +131,20 @@ impl Learning {
         }
     }
 
-    /// Read a LIME database. The number of columns is different on Android and iOS.
+    /// Read the learning of a LIME database. The scores from before the last reset do not count. See `forget`.
     pub fn read(db: &Connection) -> Result<Self> {
+        let mut result = Self::read_all(db)?;
+        if let Some(base) = State::read_key(db, BASE)? {
+            result.rows.retain(|key, score| {
+                *score -= base.score(key).unwrap_or(0);
+                *score > 0
+            });
+        }
+        Ok(result)
+    }
+
+    /// Read all scores. The number of columns is different on Android and iOS.
+    fn read_all(db: &Connection) -> Result<Self> {
         let mut result = Self::default();
         for table in TABLES {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
@@ -152,11 +174,18 @@ impl Learning {
             while stmt.next()? {
                 result.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
+            drop(stmt);
+            for pair in merge::pairs::of_user(db)? {
+                let good = |text: &[u16]| matches!(characters(text), Some(1..)) && !reserved(text);
+                if good(&pair.0) && good(&pair.1) && !result.rows.contains_key(&pair) {
+                    result.own.insert(pair);
+                }
+            }
         }
         Ok(result)
     }
 
-    /// Write the rows into `ngram`. The caller owns the transaction. `basescore` and `customorder` stay.
+    /// Write the rows into `ngram`, and the pairs without a use into `pair_decision`. The caller owns the transaction. `basescore` and `customorder` stay.
     /// Return the numbers of new and of changed rows.
     pub fn write(&self, db: &mut Connection) -> Result<(i32, i32)> {
         let numbers = |db: &Connection| -> Result<[i32; 2]> {
@@ -173,6 +202,7 @@ impl Learning {
             .finish()?;
         }
         let after = numbers(db)?;
+        pairs::keep(db, self.own.iter())?;
         let added = after[0] - before[0];
         Ok((added, after[1] - before[1] - added))
     }
@@ -209,7 +239,7 @@ impl Learning {
         let phrases = self.rows.keys().filter(|(context, _)| context.is_empty()).count();
         let order: Vec<_> = ORDER.encode_utf16().collect();
         let characters = self.rows.keys().filter(|(context, _)| context.starts_with(&order)).count();
-        Counts { phrases, pairs: self.rows.len() - phrases - characters, ..self.skipped }
+        Counts { phrases, pairs: self.rows.len() - phrases - characters, own: self.own.len(), ..self.skipped }
     }
 }
 
@@ -266,20 +296,122 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
         return Ok(None);
     }
     let rows = Learning::read(db)?;
-    let (identity, mut state) = (new_identity(), State::default());
+    let mut state = State::default();
     state.raise(&rows);
+    let deleted = Deleted::find(db)?;
+    let hidden = deleted.pairs(db)?;
     let mut written = (0, 0);
     db.write(|db| {
         common::add_ngram(db)?;
+        common::complete(db)?;
         written = rows.write(db)?;
+        pairs::hide(db, hidden.iter())?;
         state.write(db)?;
-        db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;
-        db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])?;
+        deleted.0.write_key(db, DELETED)?;
+        write_identity(db)?;
         #[cfg(test)]
         tests::step("converted");
         Ok(())
     })?;
-    Ok(Some((rows.counts(), written.0, written.1)))
+    Ok(Some((Counts { deleted: deleted.0.0.len(), ..rows.counts() }, written.0, written.1)))
+}
+
+/// The supplied pairs that the user deleted in LIME 6. The model can have them, and a deleted pair stays away.
+///
+/// The library has no text of the supplied pairs, only their places in the list. `lime_core` keeps the place of each deleted pair and
+/// the number of rows of its list in the form of `State`. The text comes from the model, because only a pair of the model can
+/// appear. So this work is necessary again for each new model.
+pub struct Deleted(State);
+
+impl Deleted {
+    /// Read the places, or find them the first time. The table `related` must not have a later list yet.
+    fn find(db: &Connection) -> Result<Self> {
+        if let Some(known) = State::read_key(db, DELETED)? {
+            return Ok(Self(known));
+        }
+        let (rows, places) = merge::pairs::deleted_by_user(db)?;
+        Ok(Self(State(places.into_iter().map(|place| (place, rows as i32)).collect())))
+    }
+
+    /// The pairs of the model with these places: a row with a context, or two parts of a phrase. If two pairs fit one place, it is
+    /// not certain which one the user deleted, so both stay.
+    fn pairs(&self, db: &Connection) -> Result<Vec<Key>> {
+        let Some(rows) = self.0.0.values().next().map(|rows| *rows as u64) else { return Ok(Vec::new()) };
+        if !common::exists(db, "main", "ngram")? {
+            return Ok(Vec::new());
+        }
+        let mut found: HashMap<u64, HashSet<(String, String)>> = HashMap::new();
+        let mut look = |first: &str, second: &str| {
+            let place = merge::pairs::place_of(rows, first, second);
+            if self.0.0.contains_key(&place) {
+                found.entry(place).or_default().insert((first.into(), second.into()));
+            }
+        };
+        // The other contexts start with a sign.
+        let mut stmt = db.once(c"SELECT context,word FROM main.ngram WHERE context='' OR context>='\u{3400}'")?;
+        let mut number = 0_usize;
+        while stmt.next()? {
+            number += 1;
+            if number % 4096 == 0 {
+                crate::progress::again()?;
+            }
+            let (context, word) = (String::from_utf16_lossy(&stmt.text(0)?), String::from_utf16_lossy(&stmt.text(1)?));
+            if context.is_empty() {
+                word.char_indices().skip(1).for_each(|(at, _)| look(&word[..at], &word[at..]));
+            } else {
+                look(&context, &word);
+            }
+        }
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let single = found.into_values().filter(|pairs| pairs.len() == 1).flatten();
+        Ok(single.map(|(first, second)| (wide(&first), wide(&second))).filter(|(first, second)| pairs::valid(first, second)).collect())
+    }
+
+    /// Keep the places before an update changes `related`.
+    pub fn keep(db: &mut Connection) -> Result<()> {
+        if State::read_key(db, DELETED)?.is_some() || !common::filled(db, "main", "related")? {
+            return Ok(());
+        }
+        let deleted = Self::find(db)?;
+        db.write(|db| deleted.0.write_key(db, DELETED))
+    }
+
+    /// Hide the deleted pairs of a new model. A present decision stays.
+    pub fn hide(db: &mut Connection) -> Result<()> {
+        let hidden = Self(State::read_key(db, DELETED)?.unwrap_or_default()).pairs(db)?;
+        if hidden.is_empty() { Ok(()) } else { db.write(|db| pairs::hide(db, hidden.iter())) }
+    }
+}
+
+/// Write the marker of the conversion. The caller owns the transaction, and `lime_core` exists.
+fn write_identity(db: &mut Connection) -> Result<()> {
+    let identity = new_identity();
+    db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;
+    db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
+}
+
+/// A reset removed the learning from `ngram`. The scores in the tables stay, because they also give the order of the words
+/// there. Keep the present scores as a base, so that only a later use counts, and mark the file as converted. The base never gets
+/// smaller. The caller owns the transaction.
+pub fn forget(db: &mut Connection) -> Result<()> {
+    if common::filled(db, "main", "related")? {
+        // The reset removed the decisions about the pairs too.
+        State::default().write_key(db, DELETED)?;
+    }
+    let rows = Learning::read_all(db)?;
+    if rows.rows.is_empty() && rows.own.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
+    for (key, score) in &rows.rows {
+        let value = base.0.entry(hash(key)).or_default();
+        *value = (*value).max(*score);
+    }
+    base.write_key(db, BASE)?;
+    // The score 0 shows that the row was there, so a pair of the user without a use does not come back.
+    let keys = rows.rows.keys().chain(&rows.own);
+    State(keys.map(|key| (hash(key), 0)).collect()).write(db)?;
+    if converted(db)? { Ok(()) } else { write_identity(db) }
 }
 
 /// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.
@@ -291,6 +423,12 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
 pub struct State(BTreeMap<u64, i32>);
 
 const STATE: &str = "1:";
+/// The key of the present state in `lime_core`
+const SCORES: &str = "lime_scores";
+/// The key of the scores at the last reset, in the same form
+const BASE: &str = "lime_reset";
+/// The key of the pairs that the user deleted in LIME 6. See `Deleted`.
+const DELETED: &str = "lime_deleted";
 
 fn hash((context, word): &Key) -> u64 {
     let text = |text: &[u16]| String::from_utf16_lossy(text);
@@ -301,10 +439,16 @@ fn hash((context, word): &Key) -> u64 {
 impl State {
     /// Return `None` for a database without a state, for example after a conversion by lime-core 0.2.0, and for damaged data.
     pub fn read(lime: &Connection) -> Result<Option<Self>> {
+        Self::read_key(lime, SCORES)
+    }
+
+    fn read_key(lime: &Connection, key: &str) -> Result<Option<Self>> {
         if !common::exists(lime, "main", LIME_TABLE)? {
             return Ok(None);
         }
-        let mut stmt = lime.once(c"SELECT value FROM main.lime_core WHERE key='lime_scores' AND typeof(value)='text'")?;
+        let sql = format!("SELECT value FROM main.lime_core WHERE key='{key}' AND typeof(value)='text'");
+        let sql = CString::new(sql).map_err(|_| 1)?;
+        let mut stmt = lime.once(&sql)?;
         Ok(if stmt.next()? { Self::parse(&String::from_utf16_lossy(&stmt.text(0)?)) } else { None })
     }
 
@@ -347,9 +491,14 @@ impl State {
 
     /// The caller owns the transaction.
     fn write(&self, lime: &mut Connection) -> Result<()> {
+        self.write_key(lime, SCORES)
+    }
+
+    fn write_key(&self, lime: &mut Connection, key: &str) -> Result<()> {
         lime.execute(c"CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY KEY, value TEXT)", &[])?;
         let text: Vec<_> = self.text().encode_utf16().collect();
-        lime.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_scores',?)", &[&text])
+        let key: Vec<_> = key.encode_utf16().collect();
+        lime.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES(?,?)", &[&key, &text])
     }
 
     fn score(&self, key: &Key) -> Option<i32> {
@@ -361,6 +510,10 @@ impl State {
             let value = self.0.entry(hash(key)).or_default();
             *value = (*value).max(*score);
         }
+        // The score 0 is for a pair without a use.
+        for key in &rows.own {
+            self.0.entry(hash(key)).or_default();
+        }
     }
 
     /// A merge wrote its scores into the tables and also into `ngram`, so they are not new. A row that was
@@ -369,6 +522,8 @@ impl State {
         let Some(mut state) = Self::read(lime)? else { return Ok(()) };
         let mut rows = Learning::read(lime)?;
         rows.rows.retain(|key, _| before.rows.get(key).is_none_or(|score| state.score(key).is_some_and(|old| *score <= old)));
+        // The next `update` takes the new pairs without a use.
+        rows.own.clear();
         let old = state.clone();
         state.raise(&rows);
         if state == old { Ok(()) } else { state.write(lime) }
@@ -405,7 +560,8 @@ pub fn update(db: &mut Connection) -> Result<Update> {
     let removed = removed(db)?;
     let mut new = Learning::default();
     for (key, score) in &rows.rows {
-        let before = state.as_ref().and_then(|state| state.score(key));
+        // A pair without a use has the score 0. Its first use is new.
+        let before = state.as_ref().and_then(|state| state.score(key)).filter(|score| *score > 0);
         if before.is_some_and(|before| *score <= before) || key.0.is_empty() && removed.contains(&key.1) {
             continue;
         }
@@ -421,6 +577,9 @@ pub fn update(db: &mut Connection) -> Result<Update> {
         if take {
             new.rows.insert(key.clone(), *score);
         }
+    }
+    if let Some(state) = &state {
+        new.own = rows.own.iter().filter(|key| state.score(key).is_none()).cloned().collect();
     }
     let mut written = (0, 0);
     if !new.rows.is_empty() || state.as_ref() != Some(&next) {

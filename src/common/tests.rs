@@ -68,7 +68,8 @@ fn check_rows(live: &str, ngram_data: &str) {
     let learned = "SELECT context,word,userscore,customorder FROM ngram WHERE userscore>0 ORDER BY word";
     assert_eq!(rows(&db, learned), ["|天|7|~", "@wu0|添|2|~", "|自己的詞|3|1"]);
     assert_eq!(rows(&db, "SELECT basescore FROM ngram WHERE context='~天'"), ["-4.0"]);
-    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["4", "3", ngram_data, "2"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["1", "4", "3", ngram_data, "2"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key='common_schema'"), ["1"]);
 }
 
 #[test]
@@ -369,4 +370,39 @@ fn a_stop_at_each_step_keeps_the_old_database() {
         assert_eq!(files.upgrade(), Ok(true), "{name}");
         check(&files.live);
     }
+}
+
+/// A common file of lime-core 0.7 gets the tables of the desktop programs without rows, and the number of the common schema.
+#[test]
+fn a_common_file_gets_the_later_tables() {
+    let folder = Fixture::new();
+    let (path, seed) = (folder.database("lime.db"), folder.database("seed.db"));
+    let tables = PLACED.into_iter().chain([ARRAY40]);
+    let number = |path: &str| rows(&open(path), "SELECT value FROM metadata WHERE key='common_schema'");
+    for path in [&path, &seed] {
+        make_common(path);
+        assert_eq!(number(path), ["1"]);
+        assert!(tables.clone().all(|table| rows(&open(path), &format!("SELECT count(*) FROM {table}")) == ["0"]));
+    }
+    let old = |path: &str| {
+        let db = open(path);
+        tables.clone().for_each(|table| run(&db, &format!("DROP TABLE {table}")).unwrap());
+        run(&db, "DELETE FROM metadata WHERE key='common_schema'").unwrap();
+        // The old form without places, and a row that no program supplied
+        run(&db, "CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, word text)").unwrap();
+        run(&db, "INSERT INTO array_special(code,word) VALUES('a','一')").unwrap();
+    };
+    old(&path);
+    assert_eq!(upgrade(&path, &seed), Ok(true));
+    assert_eq!(number(&path), ["1"]);
+    let db = open(&path);
+    assert!(tables.clone().all(|table| exists(&db, "main", table) == Ok(true)));
+    assert_eq!(rows(&db, "SELECT code,word FROM array_special"), ["a|一"]);
+    assert!(PLACED.into_iter().all(|table| has_columns(&db, table) == Ok(table != "array_special")));
+    assert_eq!((upgrade(&path, &seed), complete_file(&path)), (Ok(false), Ok(false)));
+    // A later number stays, and nothing changes.
+    run(&db, "UPDATE metadata SET value='7' WHERE key='common_schema'").unwrap();
+    run(&db, "DROP TABLE array_phrase").unwrap();
+    assert_eq!((upgrade(&path, &seed), complete_file(&path)), (Ok(false), Ok(false)));
+    assert_eq!((number(&path), exists(&db, "main", "array_phrase")), (vec!["7".to_string()], Ok(false)));
 }

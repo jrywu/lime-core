@@ -83,8 +83,13 @@ fn number(path: &str, text: &str) -> i32 {
 /// The learned rows: context, word, uses, and mark
 fn state(path: &str) -> Vec<String> {
     check_model(path);
-    read(&open_file(path), "SELECT context,word,userscore,customorder FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL
-        ORDER BY context,word")
+    let db = open_file(path);
+    let mut found = read(&db, "SELECT context,word,userscore,customorder FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL OR basescore IS NULL
+        ORDER BY context,word");
+    if exists(&db, "main", pairs::TABLE).unwrap() {
+        found.extend(read(&db, "SELECT 'pair',first,second,removed FROM pair_decision ORDER BY first,second"));
+    }
+    found
 }
 
 fn uses(path: &str, word: &str) -> i32 {
@@ -98,7 +103,7 @@ fn blocks(path: &str, word: &str) -> bool {
 
 fn try_learn(path: &str, words: &[&str]) -> Result<bool> {
     let generation = common::generation(&mut open_file(path))?;
-    let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true }).collect();
+    let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true, ..Use::default() }).collect();
     apply(path, &uses, true)
 }
 
@@ -177,7 +182,7 @@ fn a_batch_counts_each_use_one_time() {
     let folder = Fixture::new();
     let path = file(&folder, "learning.db");
     sql(&path, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1),('','匯入',7)");
-    let one = |word: &str, known| Use { word: wide(word), generation: 0, known };
+    let one = |word: &str, known| Use { word: wide(word), generation: 0, known, ..Use::default() };
     sql(&path, "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-5)");
     // The option "only known": the model or the learning has the phrase.
     let list = ["新的", "加入", "匯入", "模型", "移除"].map(|word| one(word, false));
@@ -193,6 +198,79 @@ fn a_batch_counts_each_use_one_time() {
     assert_eq!(apply(&path, &[old.clone()], false), Ok(false));
     assert_eq!(apply(&path, &[old, one("新的", true)], false), Ok(true));
     assert_eq!((uses(&path, "新的"), apply(&path, &[], false)), (3, Ok(true)));
+}
+
+/// The keyboard gets the complete file of the app. After that, each change goes one time in both directions.
+#[test]
+fn a_keyboard_starts_with_a_copy_of_the_app() {
+    // 0: the app never met a keyboard. 1: it has the lists of an earlier keyboard. 2: also a reset.
+    for kind in 0..3 {
+        let folder = Fixture::new();
+        let (app, new) = (file(&folder, "app.db"), folder.path("new.db"));
+        if kind > 0 {
+            let old = file(&folder, "old.db");
+            learn(&old, &["天氣", "學過"]);
+            change(&old, "加入", false, Side::Keyboard);
+            send(&old, &app);
+        }
+        if kind == 2 {
+            reset(&app).unwrap();
+        }
+        sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','程式',4)");
+        change(&app, "移除", true, Side::App);
+        std::fs::copy(&app, &new).unwrap();
+        // A stop leaves the copy as it was.
+        let before = std::fs::read(&new).unwrap();
+        assert_eq!(hooked(|_| Err(STOP), || adopt(&new)), Err(STOP));
+        assert!(before == std::fs::read(&new).unwrap());
+        assert_eq!(adopt(&new), Ok(()));
+        assert_eq!(state(&new), state(&app));
+        let name = |path: &str| read(&open_file(path), "SELECT value FROM lime_core WHERE key='learning_name'");
+        assert!(name(&new).len() == 1 && name(&new) != name(&app));
+        // The second call changes nothing, also with a change that waits.
+        learn(&new, &["程式", "新詞"]);
+        change(&new, "移除", false, Side::Keyboard);
+        let before = std::fs::read(&new).unwrap();
+        assert_eq!(adopt(&new), Ok(()));
+        assert!(before == std::fs::read(&new).unwrap());
+        // A change in the app at the same time
+        change(&app, "後來", true, Side::App);
+        send(&new, &app);
+        assert_eq!((uses(&app, "程式"), uses(&app, "新詞"), blocks(&app, "移除"), blocks(&app, "後來")), (5, 1, false, true), "{kind}");
+        bring(&folder, &app, &new);
+        assert_eq!(state(&new), state(&app), "{kind}");
+        // A reset of the app comes to the keyboard.
+        learn(&new, &["天氣"]);
+        reset(&app).unwrap();
+        send(&new, &app);
+        bring(&folder, &app, &new);
+        assert_eq!((state(&new), state(&app)), (vec![], vec![]), "{kind}");
+    }
+    let folder = Fixture::new();
+    assert_eq!(adopt(&folder.path("missing.db")), Err(14));
+    drop(Connection::create(&folder.path("empty.db")).unwrap());
+    assert_eq!(adopt(&folder.path("empty.db")), Err(1));
+}
+
+/// A new copy with equal content is another copy, and it changes nothing. A copy with a use more is seen.
+#[test]
+fn a_copy_is_known_by_its_time_and_size() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    let copy = folder.path("copy.db");
+    let own = state(&keyboard);
+    for uses_in_app in [1, 2] {
+        // The app counts uses without a revision, and the size of the file stays.
+        sql(&app, &format!("UPDATE ngram SET userscore={uses_in_app} WHERE word='天氣' AND context=''"));
+        let _ = std::fs::remove_file(&copy);
+        sql(&app, &format!("VACUUM INTO '{copy}'"));
+        all(|| take(&copy, &keyboard)).unwrap();
+        assert_eq!(uses(&keyboard, "天氣"), uses_in_app);
+        assert_eq!(state(&keyboard) == own, uses_in_app == 1);
+    }
 }
 
 #[test]
@@ -247,6 +325,14 @@ fn busy_keyboard(folder: &Fixture) -> Vec<String> {
     learn(&keyboard, &["加入", "天氣"]);
     change(&keyboard, "天氣", true, Side::Keyboard);
     learn(&keyboard, &words[..30].iter().map(String::as_str).collect::<Vec<_>>());
+    // Deleted and added pairs, and a use of a deleted pair, which has no effect
+    for (second, removed) in [("氣", true), ("空", true), ("OK", false)] {
+        let (first, second) = (wide("天"), wide(second));
+        let one = PairChange { first: &first, second: &second, removed, added: !removed, side: Side::Keyboard, generation: common::ANY_GENERATION };
+        one.write(&keyboard).unwrap();
+    }
+    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true };
+    assert_eq!(apply(&keyboard, &[one], true), Ok(true));
     vec![keyboard, app]
 }
 
@@ -256,6 +342,10 @@ fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
     for name in ["named", "rows", "rows sent", "mark", "marked", "receive", "received", "remove", "removed"] {
         assert!(names.iter().filter(|found| *found == name).count() > 1, "{name}: {names:?}");
     }
+    // All pairs go in one part.
+    for name in ["pairs", "pairs sent", "pairs done"] {
+        assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
+    }
     let folder = Fixture::new();
     let files = busy_keyboard(&folder);
     let own = state(&files[0]);
@@ -264,6 +354,9 @@ fn a_stop_in_a_transfer_loses_nothing_and_counts_nothing_two_times() {
     assert_eq!((state(&files[0]), state(&files[1])), (own.clone(), own));
     assert_eq!((uses(&files[1], &word(0)), uses(&files[1], &word(PART - 11)), uses(&files[1], &word(PART))), (5, 4, 3));
     assert!(blocks(&files[1], "天氣") && !blocks(&files[1], "加入"));
+    let pairs = ["pair|天|OK|0", "pair|天|氣|1", "pair|天|空|1"].map(String::from);
+    assert!(!state(&files[1]).iter().any(|one| one.starts_with("天|空|")));
+    assert!(pairs.iter().all(|one| state(&files[1]).contains(one)), "{:?}", state(&files[1]).iter().rev().take(9).collect::<Vec<_>>());
 }
 
 /// The app has other learning, and the keyboard has entries that the copy does not have.
@@ -621,7 +714,7 @@ fn a_reset_and_a_restore_make_the_old_entries_invalid() {
     // The live file is missing.
     restored(&backup, &folder.path("missing.db")).unwrap();
     assert!(number(&backup, "SELECT value FROM metadata WHERE key='generation'") > 1000);
-    assert!(!Path::new(&folder.path("missing.db")).exists());
+    assert!(!std::path::Path::new(&folder.path("missing.db")).exists());
 }
 
 /// Finding 1 of the review: a take after a reset stops, or it waits for its next call. A transfer then sent the old words back.
@@ -1343,4 +1436,53 @@ fn the_lost_file_can_come_back() {
     }
     send(&keyboard, &app);
     assert!(uses(&app, "新詞") > 0);
+}
+
+/// Two decisions in one second. The later one wins in the app, and with equal times of two devices the removal wins on both.
+#[test]
+fn decisions_in_one_second_end_equal() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    send(&keyboard, &app);
+    for list in [&[true, false][..], &[false, true, false], &[true, false, true]] {
+        for sent in [true, false] {
+            for &block in list {
+                // Each decision has this second in the clock.
+                TIME.set(Some(2000));
+                change(&keyboard, "天氣", block, Side::Keyboard);
+                if sent {
+                    send(&keyboard, &app);
+                }
+            }
+            send(&keyboard, &app);
+            bring(&folder, &app, &keyboard);
+            let last = *list.last().unwrap();
+            assert_eq!([&app, &keyboard].map(|path| blocks(path, "天氣")), [last; 2], "{list:?} {sent}");
+            assert_eq!(time_of(&app, "天氣"), time_of(&keyboard, "天氣"));
+        }
+    }
+    TIME.set(None);
+    for (own, other) in [(-1, -2), (-2, -1)] {
+        let (path, backup) = (backup_with(&folder, own, 7000 + own), backup_with(&folder, other, 7000 + own));
+        merge_backup(&path, &backup);
+        assert!(blocks(&path, "天氣"), "{own}");
+    }
+}
+
+/// The app was reset. The old scores in the tables of the keyboard do not come back.
+#[test]
+fn a_reset_of_the_app_counts_for_the_tables_of_the_keyboard() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    sql(&keyboard, "CREATE TABLE cj(_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER, basescore INTEGER)");
+    sql(&keyboard, "INSERT INTO cj(code,word,score) VALUES('a','舊詞',900)");
+    crate::converter::convert(&mut open_file(&keyboard)).unwrap();
+    bring(&folder, &app, &keyboard);
+    send(&keyboard, &app);
+    reset(&app).unwrap();
+    bring(&folder, &app, &keyboard);
+    assert_eq!(uses(&keyboard, "舊詞"), 0);
+    sql(&keyboard, "UPDATE cj SET score=901");
+    crate::converter::update(&mut open_file(&keyboard)).unwrap();
+    assert_eq!(uses(&keyboard, "舊詞"), 1);
 }

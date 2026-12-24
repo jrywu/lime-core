@@ -22,8 +22,9 @@ fn lime(path: &Path) {
 fn check_result(computer: &Computer) {
     let live = open(&computer.path("data/lime.db"));
     assert!(common::is_common(&live).unwrap());
-    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word";
-    assert_eq!(rows(&live, learned), ["|你好|5", "|天氣|40", "你|好|6"]);
+    // One test adds many rows to `ez`.
+    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 AND context NOT LIKE '@#ez/%' ORDER BY context,word";
+    assert_eq!(rows(&live, learned), ["|你好|5", "|天氣|40", "@#cj/a|日|4", "@#cj/xx|日|2", "@#dayi/1f|詩|3", "@#phonetic/su3|你|9", "你|好|6"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM cj WHERE score>0 ORDER BY _id"), ["a|日|4", "xx|日|2"]);
     assert_eq!(rows(&live, "SELECT word FROM lime_dayi"), ["詩"]);
     assert_eq!(rows(&live, "SELECT code,word,score FROM lime_cj"), ["a|日|4", "xx|日|2"]);
@@ -118,7 +119,7 @@ fn split(source: &Path, model: &Path) {
     let mut known = Connection::open(":memory:", false).unwrap();
     known.write(|db| common::create_tables(db)).unwrap();
     let known = rows(&known, "SELECT name FROM sqlite_master");
-    let own = |name: &str| !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
+    let own = |name: &str| name == "metadata" || !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
     let tables: Vec<_> = rows(&db, "SELECT name FROM main.sqlite_master WHERE type='table'").into_iter().filter(|name| own(name)).collect();
     for name in tables {
         let text = rows(&db, &format!("SELECT sql FROM main.sqlite_master WHERE name='{name}'")).remove(0);
@@ -265,7 +266,7 @@ fn the_learning_of_lime_can_be_in_one_database() {
             let line = "Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0";
             assert_eq!(lines.iter().filter(|l| l.contains("ngram") || l.contains("phrase_time")).collect::<Vec<_>>(), [line], "{place:?}");
             let db = open(&live);
-            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
+            assert_eq!(rows(&db, user), ["|天氣|41|~", "|新詞|7|~", "@#cj/a|日|4|~", "@#cj/xx|日|2|~", "@#dayi/1f|詩|3|~", "@#phonetic/su3|你|9|~", "@a b|刪除|0|-2", "@su3 cl3|自造|0|-1", "你|們|6|~", "你|好|6|~"], "{place:?}");
             assert_eq!(rows(&db, "SELECT word,time FROM phrase_time ORDER BY time"), ["自造|5", "刪除|6"]);
             assert_eq!((rows(&db, supplied), common::ngram_data(&db), computer.generation()), before, "{place:?}");
             let after = (rows(&db, "ngram"), rows(&db, "related"), rows(&db, "lime_phonetic"), rows(&db, "lime_cj"));
@@ -298,10 +299,11 @@ fn a_package_from_the_writer_of_lime_seven() {
     for _ in 0..2 {
         let (result, lines) = computer.restore(&file);
         result.unwrap();
-        // The tables learn_taken, learn_changed, and learn_files have rows, and nothing of the learning stayed out.
+        // The tables learn_taken, learn_changed, and learn_files have rows. The package is older than the rows for the order of
+        // the characters, so the score of one character is only in its table.
         let wanted = [
             "Safety Done safety.limedb",
-            "Rows Done ngram merged phrases=0 pairs=0 characters=0 long=0 signs=0",
+            "Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0",
             "Rows Kept cj not-in-package",
             "Rows Kept dayi not-in-package",
             "Rows Done lime_phonetic added unused",
@@ -413,8 +415,8 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
     let changes = [
         &LEARNING_ROWS[..],
         &[
-            "CREATE TABLE pair_decision(pword TEXT, cword TEXT, time INTEGER)",
-            "INSERT INTO pair_decision VALUES('你','們',5)",
+            "CREATE TABLE later_pairs(pword TEXT, cword TEXT, time INTEGER)",
+            "INSERT INTO later_pairs VALUES('你','們',5)",
             "CREATE TABLE later_empty(x)",
             // The exchange between the app and the keyboard of iOS. Its uses are in ngram too.
             "CREATE TABLE learn_waiting(x)", "INSERT INTO learn_waiting VALUES(1)",
@@ -439,7 +441,7 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
             "Rows Partial ngram partial unknown-mark={number} unknown-column={} only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0",
             number * 2
         );
-        assert_eq!(found, [ngram.as_str(), "Rows Ignored pair_decision unknown-table"], "{place:?}");
+        assert_eq!(found, [ngram.as_str(), "Rows Ignored later_pairs unknown-table"], "{place:?}");
     }
     // A column in a table of LIME
     let folder = Folder::new();

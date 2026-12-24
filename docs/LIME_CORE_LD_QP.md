@@ -1,5 +1,9 @@
 ﻿# LD and QP in lime-core: plan for discussion
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** The separate model file and `learning.db` describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 > **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
 
 This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. It started as a discussion of architecture and feasibility. **The owner approved the start of the engine work on 2026-12-23** (decision 14 in section 12).
@@ -149,7 +153,7 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 25 | Dayi 二碼模式: each character has two keys, the first and the last key of its code. | Decided (section 4.6) |
 | 26 | Dayi 二碼模式: two keys need no end key. A character with a one-key code uses this key and then Space. With no open code, Space adds a blank. | Decided ([LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md), section 2) |
 | 27 | Array has no first-and-last-key rule and no QP. LD treats a short code as one more code of the character. | First part decided. Second part proposal (section 4.7). |
-| 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
+| 28 | The order of the results depends only on the keys and the data. With equal scores, the phrase with the best front character is first. Single characters keep the order of the table. Only the rows with the typed tone give this order. The typing speed has no effect. | Same as the LIME fix of 2026-12-23 |
 | 29 | A learning batch belongs to one input and to its table. A change to another table ends the open phrase. A changed row in the same table does not end it, because LIME writes the scores of characters during the input. | The first part is the same as the LIME fix of 2026-12-23. The last sentence is from the session (2026-12-24). |
 | 30 | Input with tones: a phrase row matches if each of its characters has the typed syllable and tone in the table. The row itself has no tones, so the core checks the characters. | Decided (rules of LIME, 2026-12-23) |
 | 31 | The list has this order: at most 3 phrases, at most 5 characters of the first syllable, the other phrases, the other characters, and last the rows that contradict a typed tone. The last group is no exact match. A phrase with more keys is before a phrase with fewer keys. With equal keys, the rows of the table are first, then the phrases that the model knows as a whole, and then the phrases from parts. In each of these groups, the order of the table or the score decides. If the full input is one code, at most 5 characters are before the phrases. | Decided (rules of LIME, 2026-12-23) |
@@ -1238,7 +1242,7 @@ The present upgrade compares only `user_version`. It never removes a row, and it
 | Number | Meaning | When it changes |
 |---|---|---|
 | `user_version` | The tables of LIME. It stays 105. | A LIME table gets another form. |
-| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. It stays 3. | `ngram` gets another form. |
+| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. | Never. [DIME 2.0 refuses a larger number](DESIGN_ONE_DATABASE.md#11-the-version-numbers-a-fixed-limit). |
 | **`ngram_data` in `metadata` (new)** | The supplied rows of `ngram` and `related`. A whole number. A missing key means 0. | Each release with another model. The first patched model has 1. |
 
 - A new model must not change `user_version`, because LIME for iOS refuses a number above 105.

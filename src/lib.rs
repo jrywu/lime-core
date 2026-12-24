@@ -93,6 +93,12 @@ mod ngram;
 #[cfg(feature = "backup")]
 mod package;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+// Without the merge and the functions for LIME, only a part is in use.
+#[cfg_attr(not(all(feature = "backup", feature = "continuous")), allow(dead_code))]
+mod pairs;
+#[cfg(all(feature = "backup", feature = "continuous"))]
+mod pairs_ffi;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod phrases;
 #[cfg(feature = "backup")]

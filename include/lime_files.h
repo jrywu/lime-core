@@ -51,7 +51,7 @@ enum {
     LIME_READ_ONLY = 16,
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
     LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. Or `supplied` has no list. */
-    LIME_SAME_PRODUCT = 19,    /* The package is from LIME. Use the full restore. */
+    LIME_SAME_PRODUCT = 19,    /* The package is from LIME 6 or from a test version of LIME 7. Use the full restore. */
     LIME_OUTDATED = 20,        /* A restore changed the generation, or the table changed. Not in this header. */
     LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
     LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. No file changed. */
@@ -122,7 +122,9 @@ LimeResult lime_learning_settle(LimeUtf8 database);
  * The line of "ngram" has the words that stay out ("only-in-tables"). The status is LIME_STATUS_PARTIAL then. */
 LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, void *context);
 
-/* Merge a backup of DIME into a private copy of lime.db. If the copy is not converted, the function converts first, as
+/* Merge a backup of DIME, or a package of another device with LIME (lime_package_write), into a private copy of lime.db. If two devices
+ * merge the package of each other, both have the learning of both. For each number the larger one counts, so a second merge changes nothing.
+ * For a removed phrase and a deleted pair, the later decision counts. If the copy is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
  * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it.

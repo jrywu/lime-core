@@ -568,6 +568,43 @@ fn the_database_can_be_in_a_folder_without_write_access() {
     result.unwrap();
 }
 
+/// Without write access, SQLite reads a file in the mode WAL only with its two other files.
+#[cfg(unix)]
+#[test]
+fn a_log_in_a_folder_without_write_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let (folder, database) = files();
+    let lock = |mode: u32| std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(mode)).unwrap();
+    let app = open_file(&database);
+    let mut mode = app.once(c"PRAGMA journal_mode=WAL").unwrap();
+    assert!(mode.next().unwrap());
+    drop(mode);
+    sql(&app, "UPDATE ngram SET userscore=userscore").unwrap();
+    let mut desk = Desk::new(ROWS);
+    lock(0o555);
+    // The user root can write in each folder.
+    let root = std::fs::write(folder.path("probe"), "").is_ok();
+    // The app has the file open, so both files are there.
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let ld = desk.open(&database, true);
+        assert_eq!(ld.texts("su3cl3")[0], "你好");
+        ld.close();
+    }));
+    lock(0o755);
+    result.unwrap();
+    app.delete_log_at_close();
+    app.close().unwrap();
+    assert!(!std::path::Path::new(&format!("{database}-wal")).exists());
+    lock(0o555);
+    let mut ld = std::ptr::dangling_mut();
+    let result = unsafe { lime_ld_open(&desk.options(&database, true), &mut ld) };
+    if result == OK {
+        Handle(ld).close();
+    }
+    lock(0o755);
+    assert_eq!(result == OK, root, "{result:?}");
+}
+
 /// iOS ends a process that has a lock on a file in the shared folder when it stops the process.
 #[test]
 fn no_lock_stays_after_a_search() {

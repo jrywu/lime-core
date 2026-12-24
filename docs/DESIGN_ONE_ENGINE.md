@@ -58,6 +58,12 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 | D | Order at equal scores | The first path, so the order of the table | The front character, then the text | Measure how often it occurs. |
 | E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME. The present model has 111,226 pairs of characters, and none of them is outside the basic plane. So the change has no effect today. |
 
+**One change that is already in the branch.** `codes.rs` takes the place of a character only from the rows with the typed tone (`6689ece`). So 連打 with the table `phonetic` gives another order for characters with equal scores: `rm4` gives 據 before 据. We compared 586 lists of 50 random texts before and after the commits up to `da72b34`:
+
+- 134 of the 345 lists with tones have another order. Each of them has the same results as before. The first change is at place 10 or later in 113 lists, and at the first place in 1 list.
+- The 241 lists without tones are the same.
+- 快拼, `cj`, the next words, and 智慧選字 did not change in the other comparison.
+
 ### 3.1 The score of an added phrase (difference B)
 
 The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
@@ -111,7 +117,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
 | 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
-| 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | Open |
+| 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | DIME: done for `cj` and `dayi`, see section 7. LIME: open |
 | 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
 | 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
 | 9 | One session on the desktop for DIME and LIME macOS. [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md), section 4, has its form | No, after a comparison | 8 | Open |
@@ -189,9 +195,30 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 | Pattern | The same pattern, the most common characters first | DIME |
 | Word | All codes of a word | DIME, and the reverse search of LIME |
 
+**The state on 2026-12-25.** `cj.rs` and `dayi.rs` have no search of their own now. Their C functions did not change.
+
+- `cj.rs` gives the order: the supplied order for 智慧選字 and for the codes of a word, and the selections first for the other lists.
+- `dayi.rs` reads its version and its two limits in the same read transaction. It takes only the rows between the limits. 二碼 and the import of the table on the PC of the user are as before.
+- These two functions do not look at the state of the table for each key. The host asks one time for `cj`, and the version is the check for `dayi`.
+- The reader looks for an empty word in Rust. The same check in SQL made each row slower.
+
+`scripts/compare_tables.py` compared 1,000 lists for each of two groups of random texts, with selections and rows of a user. No list was different. The time for one call is the median of the best of five calls, in microseconds:
+
+| Search | Before | After |
+|---|---:|---:|
+| `cj`, one code, supplied order | 26.3 and 24.8 | 26.6 and 25.4 |
+| `cj`, one code, selections first | 26.4 and 24.4 | 26.7 and 24.8 |
+| `cj`, pattern in the order of the codes | 648 and 418 | 671 and 392 |
+| `cj`, pattern, most common first | 304 and 431 | 283 and 458 |
+| `cj`, codes of a word | 4,833 and 4,248 | 4,687 and 4,255 |
+| `dayi`, one code | 30.5 and 29.2 | 31.9 and 30.4 |
+| `dayi`, shortcut | 48.0 and 38.6 | 49.7 and 33.0 |
+| `dayi`, pattern | 152 and 204 | 141 and 217 |
+| `dayi`, codes of a word | 1,883 and 1,600 | 1,613 and 1,422 |
+
 **Rules**
 
-- The module is `reader.rs` on the branch `jrywu/table-reader`. The worker for the tables of DIME writes it. The one engine and LIME take the same file. The branch `jrywu/one-engine-next` has it together with the steps 1 to 4.
+- The module is `reader.rs`. The one engine, DIME, and LIME take the same file.
 - Each result has the code, the word, the place, and the number of its table. An empty place of 簡碼 is a result.
 - A row without a word has no effect (M5).
 - The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).

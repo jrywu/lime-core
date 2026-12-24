@@ -62,7 +62,7 @@ fn fixed_cases() {
     let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     // One row of the model has a larger number already.
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs + counts.characters - 1);
-    assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
+    assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3, own: 0, deleted: 0 });
     let wanted = [
         "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
         "@#cj/q|𠀀|2", "@#phonetic/su3|你|90", "今天|的天氣很好|2", "你|好|8",
@@ -197,8 +197,9 @@ fn converted_rows_have_no_keys() {
     let before = count(&lime, keys);
     let (counts, ..) = convert(&mut lime).unwrap().unwrap();
     assert!(counts.phrases > 1 && counts.pairs == 1 && counts.characters == TABLES.len());
-    assert_eq!(count(&lime, keys), before);
-    assert_eq!(rows(&lime, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
+    // Only the rows for the order of the characters have a table and a code.
+    assert_eq!(count(&lime, keys).unwrap(), before.unwrap() + TABLES.len() as i32);
+    assert_eq!(rows(&lime, "SELECT DISTINCT context FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY 1"), ["", "明"]);
 }
 
 #[test]
@@ -259,10 +260,10 @@ fn words_that_come_into_the_tables_later() {
     // An imported table
     add(&lime, "dayi", &[("1", "新詞", 5), ("2", "封鎖", 5), ("3", "取代", 5), ("4", "自加", 5), ("5", "匯入", 5), ("6", "無用", 5), ("7", "字", 5)]);
     let before = rows(&lime, "dayi");
-    // 新詞, 自加, and 他們 are new. 增加, 你好, and 匯入 change.
+    // 新詞, 自加, 他們, and the character 字 are new. 增加, 你好, and 匯入 change.
     let left = 7; // 刪除, 刪除又用, 我們, 歸零, 封鎖, 取代, 無用
-    assert_eq!(call(&mut lime), (3, 3, left));
-    let wanted = ["|封鎖|2", "|同樣|4", "|匯入|5", "|新詞|5", "|自加|5", "|增加|6", "|新引擎|9", "他|們|2", "你|好|8"];
+    assert_eq!(call(&mut lime), (4, 3, left));
+    let wanted = ["|封鎖|2", "|同樣|4", "|匯入|5", "|新詞|5", "|自加|5", "|增加|6", "|新引擎|9", "@#dayi/7|字|5", "他|們|2", "你|好|8"];
     assert_eq!(rows(&lime, LEARNED), wanted);
     let marks = "SELECT context,word,userscore,customorder FROM ngram WHERE customorder IS NOT NULL ORDER BY word";
     assert_eq!(rows(&lime, marks).len(), 4);
@@ -391,4 +392,297 @@ fn the_order_of_each_list_stays() {
     let before = rows(&lime, "ngram");
     let update = update(&mut lime).unwrap();
     assert_eq!((update.added, update.changed, rows(&lime, "ngram")), (0, 0, before));
+}
+
+/// The table of LIME has supplied pairs, pairs of the user without a use, and pairs with a use.
+#[test]
+fn a_pair_that_the_user_made_without_a_use_is_not_lost() {
+    const PAIRS: &str = "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second";
+    let folder = Fixture::new();
+    let mut lime = files(&folder);
+    let supplied: Vec<_> = (0..2000).map(|i| format!("('前','{}',{},0)", char::from_u32(0x4e00 + i).unwrap(), 5000 - i)).collect();
+    run(&lime, &format!("INSERT INTO related(pword,cword,basescore,score) VALUES{}", supplied.join(","))).unwrap();
+    drop(lime);
+    merge::pairs::publish(&folder.path("lime.db"));
+    lime = open(&folder.path("lime.db"));
+    for sql in [
+        "INSERT INTO related(pword,cword,score) VALUES('自','訂',0),('自','OK',0),('用','過',3),('@','x',0),('','空',0),('自',NULL,0)",
+        // The user moved the first pair up, and the second one down.
+        "UPDATE related SET basescore=9999 WHERE _id=1000",
+        "UPDATE related SET basescore=1 WHERE _id=1001",
+        "UPDATE related SET score=4 WHERE _id=5",
+    ] {
+        run(&lime, sql).unwrap();
+    }
+    let raised = char::from_u32(0x4e00 + 999).unwrap();
+    let (counts, ..) = convert(&mut lime).unwrap().unwrap();
+    assert_eq!((counts.pairs, counts.own), (2, 3));
+    assert!(counts.words().ends_with(" own-pairs=3"));
+    let wanted = [format!("前|{raised}|0|0"), "自|OK|0|0".into(), "自|訂|0|0".into()];
+    assert_eq!(rows(&lime, PAIRS), wanted);
+    // Nothing is new. A deleted pair does not come back, also if the table still has it.
+    run(&lime, "UPDATE pair_decision SET removed=1,time=5 WHERE second='訂'").unwrap();
+    run(&lime, "DELETE FROM pair_decision WHERE second='OK'").unwrap();
+    let left = update(&mut lime).unwrap();
+    assert_eq!((left.added, left.changed, left.left), (0, 0, 0));
+    assert_eq!(rows(&lime, PAIRS), [wanted[0].clone(), "自|訂|1|5".into()]);
+    // A later pair without a use, and the first use of an earlier one
+    run(&lime, "INSERT INTO related(pword,cword,score) VALUES('後','來',0)").unwrap();
+    run(&lime, "UPDATE related SET score=2 WHERE cword='OK'").unwrap();
+    assert_eq!(update(&mut lime).unwrap().added, 1);
+    assert_eq!(rows(&lime, PAIRS), [wanted[0].clone(), "後|來|0|0".into(), "自|訂|1|5".into()]);
+    assert_eq!(rows(&lime, "SELECT userscore FROM ngram WHERE context='自' AND word='OK'"), ["2"]);
+}
+
+/// The scores of the tables stay after a reset, but only the uses after it count.
+#[test]
+fn a_reset_stays_with_each_later_function() {
+    for converted_before in [true, false] {
+        let folder = Fixture::new();
+        let mut lime = files(&folder);
+        let path = folder.path("lime.db");
+        add(&lime, "cj", &[("a", "舊詞", 900), ("b", "別的", 5)]);
+        run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',70),('自','訂',0)").unwrap();
+        if converted_before {
+            convert(&mut lime).unwrap().unwrap();
+            // A use before the reset that no update saw
+            run(&lime, "UPDATE cj SET score=901 WHERE word='舊詞'").unwrap();
+        }
+        drop(lime);
+        for _ in 0..2 {
+            crate::learn::reset(&path).unwrap();
+            lime = open(&path);
+            assert!(convert(&mut lime).unwrap().is_none(), "{converted_before}");
+            let found = update(&mut lime).unwrap();
+            assert_eq!((found.added, found.changed, found.left), (0, 0, 0), "{converted_before}");
+            assert_eq!(rows(&lime, LEARNED), Vec::<String>::new());
+            assert_eq!(rows(&lime, "SELECT count(*) FROM sqlite_schema WHERE name='pair_decision'").len(), 1);
+            if common::exists(&lime, "main", pairs::TABLE).unwrap() {
+                assert_eq!(count(&lime, "SELECT count(*) FROM pair_decision").unwrap(), 0);
+            }
+            drop(lime);
+        }
+        lime = open(&path);
+        // One use in both places, one only in the table, and one of a pair
+        run(&lime, "INSERT INTO ngram(context,word,userscore) VALUES('','舊詞',1)").unwrap();
+        run(&lime, "UPDATE cj SET score=score+1").unwrap();
+        run(&lime, "UPDATE related SET score=score+2").unwrap();
+        let found = update(&mut lime).unwrap();
+        assert_eq!((found.added, found.changed, found.left), (3, 0, 0), "{converted_before}");
+        assert_eq!(rows(&lime, LEARNED), ["|別的|1", "|舊詞|1", "你|好|2", "自|訂|2"]);
+        assert_eq!(update(&mut lime).unwrap().added, 0);
+        // The package of this file has no old learning.
+        let learned = merge::Learned::read(&mut lime, None).unwrap();
+        assert!(learned.rows.is_none() && learned.behind == 0);
+        // A second reset takes the present scores as the new base.
+        drop(lime);
+        crate::learn::reset(&path).unwrap();
+        lime = open(&path);
+        run(&lime, "UPDATE cj SET score=score+1 WHERE word='別的'").unwrap();
+        update(&mut lime).unwrap();
+        assert_eq!(rows(&lime, LEARNED), ["|別的|1"]);
+    }
+}
+
+type Rows = Vec<(String, String, i64)>;
+
+/// Two generated lists. The rows 1000 to 1999 are in both lists, with other numbers. The first list has one pair two times.
+fn supplied(list: usize) -> Rows {
+    let text = |start: u32, i: usize| char::from_u32(start + i as u32).unwrap().to_string();
+    let row = |i: usize| (text(0x4e00, i / 40), text(0x6000, i % 40), if list == 0 { 1 + (i % 700) as i64 } else { 100_000 + 7 * i as i64 });
+    let mut rows: Rows = if list == 0 { (0..2000).map(row).collect() } else { (1000..4000).map(row).collect() };
+    if list == 0 {
+        rows.push((rows[50].0.clone(), rows[50].1.clone(), 900));
+    }
+    rows
+}
+
+/// A file of LIME 6 with these supplied rows, and a model that has all pairs
+fn file_of_lime_6(folder: &Fixture, rows: &[(String, String, i64)], start: usize) -> Connection {
+    merge::pairs::know(&[&supplied(0), &supplied(1)]);
+    let db = files(folder);
+    run(&db, "BEGIN").unwrap();
+    insert(&db, rows, start);
+    for (i, (first, second, _)) in supplied(0).iter().chain(&supplied(1)).enumerate() {
+        // A pair of the model, or a word that contains it
+        let (context, word) = if i % 2 == 0 { (first.clone(), second.clone()) } else { (String::new(), format!("{first}{second}")) };
+        run(&db, &format!("INSERT OR IGNORE INTO ngram VALUES('{context}','{word}',-3,0,NULL)")).unwrap();
+    }
+    run(&db, "COMMIT").unwrap();
+    db
+}
+
+fn insert(db: &Connection, rows: &[(String, String, i64)], start: usize) {
+    for (id, (first, second, base)) in (start..).zip(rows) {
+        run(db, &format!("INSERT INTO related(_id,pword,cword,score,basescore) VALUES({id},'{first}','{second}',0,{base})")).unwrap();
+    }
+}
+
+const REMOVED: &str = "SELECT first||second FROM pair_decision WHERE removed=1 AND time=0 ORDER BY 1";
+
+fn removed_pairs(db: &Connection) -> Vec<String> {
+    if common::exists(db, "main", pairs::TABLE).unwrap() { rows(db, REMOVED) } else { Vec::new() }
+}
+
+/// A pair that the user deleted in LIME 6 stays away, but only if the list of the file is certain.
+#[test]
+fn a_pair_that_the_user_deleted_in_lime_6_stays_away() {
+    let starts = [1, 64_327];
+    let ids = |list: usize| [0, 7, 1200, 1201, 1999].map(|i| starts[list] + i);
+    let delete = |db: &Connection, list: usize| ids(list).iter().for_each(|id| run(db, &format!("DELETE FROM related WHERE _id={id}")).unwrap());
+    let wanted = |list: usize| {
+        let mut found = ids(list).map(|id| supplied(list)[id - starts[list]].clone()).map(|row| row.0 + &row.1).to_vec();
+        found.sort();
+        found
+    };
+    for list in [0, 1] {
+        let other = supplied(1 - list);
+        // The original file
+        let folder = Fixture::new();
+        let mut db = file_of_lime_6(&folder, &supplied(list), starts[list]);
+        assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 0);
+        assert_eq!(removed_pairs(&db), Vec::<String>::new());
+        // Five deleted pairs. The second time, the user also used, edited, and added some pairs.
+        for busy in [false, true] {
+            let folder = Fixture::new();
+            let mut db = file_of_lime_6(&folder, &supplied(list), starts[list]);
+            delete(&db, list);
+            if busy {
+                for sql in ["UPDATE related SET score=9 WHERE _id%50=3", "UPDATE related SET basescore=9999 WHERE _id%500=4",
+                    "INSERT INTO related(pword,cword,score) VALUES('自','訂',0),('用','過',3)"] {
+                    run(&db, sql).unwrap();
+                }
+                // The user learned some pairs that the other list has.
+                for (first, second, _) in other.iter().rev().filter(|row| !supplied(list).iter().any(|own| (&own.0, &own.1) == (&row.0, &row.1))).take(300) {
+                    run(&db, &format!("INSERT INTO related(pword,cword,score) VALUES('{first}','{second}',1)")).unwrap();
+                }
+            }
+            let counts = convert(&mut db).unwrap().unwrap().0;
+            assert_eq!(counts.deleted, 5, "{list} {busy}");
+            assert!(counts.words().ends_with(" deleted-pairs=5"));
+            assert_eq!(removed_pairs(&db), wanted(list), "{list} {busy}");
+            // A later decision of the user stays, also with a new model. The places have no text.
+            run(&db, "UPDATE pair_decision SET removed=0,time=9 WHERE second=(SELECT max(second) FROM pair_decision WHERE removed=1)").unwrap();
+            let after = removed_pairs(&db);
+            assert!(after.len() < 5);
+            Deleted::hide(&mut db).unwrap();
+            assert_eq!(removed_pairs(&db), after);
+            // A reset ends all decisions.
+            drop(db);
+            crate::learn::reset(&folder.path("lime.db")).unwrap();
+            db = open(&folder.path("lime.db"));
+            Deleted::keep(&mut db).unwrap();
+            Deleted::hide(&mut db).unwrap();
+            assert_eq!(removed_pairs(&db), Vec::<String>::new());
+        }
+        // The user added a deleted pair again, so four stay away.
+        let folder = Fixture::new();
+        let mut db = file_of_lime_6(&folder, &supplied(list), starts[list]);
+        delete(&db, list);
+        let (first, second, _) = &supplied(list)[7];
+        run(&db, &format!("INSERT INTO related(pword,cword,score) VALUES('{first}','{second}',0)")).unwrap();
+        assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 4);
+        assert_eq!(removed_pairs(&db).len(), 4);
+        // One of two equal rows is gone, so the pair is still there. The original file also has a row without a second word.
+        if list == 0 {
+            let folder = Fixture::new();
+            let mut db = file_of_lime_6(&folder, &supplied(0)[..900], 1);
+            run(&db, "INSERT INTO related(pword,score,basescore) VALUES('空',0,7)").unwrap();
+            insert(&db, &supplied(0)[900..], 902);
+            run(&db, "DELETE FROM related WHERE _id IN (3,1000,2002)").unwrap();
+            assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 2);
+            let mut wanted = [2, 998].map(|i| supplied(0)[i].clone()).map(|row| row.0 + &row.1).to_vec();
+            wanted.sort();
+            assert_eq!(removed_pairs(&db), wanted);
+            let folder = Fixture::new();
+            let mut db = file_of_lime_6(&folder, &supplied(0), 1);
+            run(&db, "DELETE FROM related WHERE _id=51").unwrap();
+            assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 0);
+        }
+    }
+}
+
+/// The first call of LIME 7 can be the renewal of the model. It replaces the list, and the model comes only then.
+#[test]
+fn a_new_model_hides_the_pairs_that_the_user_deleted_before() {
+    let folder = Fixture::new();
+    let mut db = file_of_lime_6(&folder, &supplied(0), 1);
+    run(&db, "CREATE TEMP TABLE model AS SELECT * FROM ngram").unwrap();
+    run(&db, "DELETE FROM ngram").unwrap();
+    run(&db, "DELETE FROM related WHERE _id IN (3,1500)").unwrap();
+    Deleted::keep(&mut db).unwrap();
+    run(&db, "DELETE FROM related").unwrap();
+    insert(&db, &supplied(1), 64_327);
+    Deleted::keep(&mut db).unwrap();
+    assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 2);
+    assert_eq!(removed_pairs(&db), Vec::<String>::new());
+    run(&db, "INSERT INTO ngram SELECT * FROM temp.model").unwrap();
+    for _ in 0..2 {
+        Deleted::hide(&mut db).unwrap();
+        let mut wanted = [2, 1499].map(|i| supplied(0)[i].clone()).map(|row| row.0 + &row.1).to_vec();
+        wanted.sort();
+        assert_eq!(removed_pairs(&db), wanted);
+    }
+}
+
+/// If the list is not certain, no pair counts as deleted.
+#[test]
+fn an_uncertain_list_gives_no_deletion() {
+    let (old, new) = (supplied(0), supplied(1));
+    let differs = |row: &&(String, String, i64), list: &Rows| !list.iter().any(|own| (&own.0, &own.1) == (&row.0, &row.1));
+    let only_new: Rows = new.iter().filter(|row| differs(row, &old)).cloned().collect();
+    // LIME 6 updated the file: it added the missing pairs, and it can change the numbers of the others.
+    let none = "SELECT 1";
+    let numbers: String = new.iter().map(|(first, second, base)| format!("UPDATE related SET basescore={base} WHERE pword='{first}' AND cword='{second}';")).collect();
+    let mixes: [(&str, Rows, usize, &str); 7] = [
+        ("both lists", [&old[..], &only_new].concat(), 1, none),
+        ("both lists, with a deletion", [&old[..], &only_new].concat(), 1, "DELETE FROM related WHERE _id IN (8,9,1500,2500)"),
+        ("new numbers", [&old[..], &only_new].concat(), 1, &numbers),
+        ("a part of the new list", [&old[..], &only_new[..300]].concat(), 1, "DELETE FROM related WHERE _id IN (8,9)"),
+        // Another version had fewer pairs, or one other pair.
+        ("a shorter list", old[..old.len() - 5].to_vec(), 1, none),
+        ("a list without some pairs", [&old[..100], &old[105..]].concat(), 1, none),
+        ("another pair", old.clone(), 1, "UPDATE related SET cword='換' WHERE _id=9"),
+    ];
+    for (name, rows, start, change) in mixes {
+        let folder = Fixture::new();
+        let mut db = file_of_lime_6(&folder, &rows, start);
+        run(&db, "BEGIN").unwrap();
+        change.split(';').filter(|sql| !sql.is_empty()).for_each(|sql| run(&db, sql).unwrap());
+        run(&db, "COMMIT").unwrap();
+        assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 0, "{name}");
+        assert_eq!(removed_pairs(&db), Vec::<String>::new(), "{name}");
+    }
+    // An unknown list
+    let folder = Fixture::new();
+    let other: Rows = old.iter().map(|row| (row.1.clone(), row.0.clone(), row.2)).collect();
+    let mut db = file_of_lime_6(&folder, &other, 1);
+    run(&db, "DELETE FROM related WHERE _id<9").unwrap();
+    assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 0);
+}
+
+/// The original files of LIME, with the model of LIME 7: LIME_6_FILES has paths of files, separated by `;`, and LIME_7_MODEL is a
+/// database with the model. The files stay private.
+#[test]
+#[ignore = "needs private files"]
+fn the_original_files_of_lime() {
+    let (Ok(list), Ok(model)) = (std::env::var("LIME_6_FILES"), std::env::var("LIME_7_MODEL")) else { return };
+    for path in list.split(';') {
+        for deleted in [0, 5] {
+            let folder = Fixture::new();
+            let copy = folder.path("lime.db");
+            std::fs::copy(path, &copy).unwrap();
+            let mut db = open(&copy);
+            common::add_ngram(&db).unwrap();
+            common::attach(&db, "m", &model).unwrap();
+            run(&db, "INSERT OR IGNORE INTO main.ngram SELECT context,word,basescore,0,NULL FROM m.ngram WHERE basescore IS NOT NULL").unwrap();
+            let sql = format!("DELETE FROM main.related WHERE _id IN (SELECT r._id FROM main.related AS r JOIN main.ngram AS n
+                ON n.context=r.pword AND n.word=r.cword GROUP BY r.pword,r.cword HAVING count(*)=1 ORDER BY r._id*7919%10007 LIMIT {deleted})");
+            run(&db, &sql).unwrap();
+            let start = std::time::Instant::now();
+            let found = convert(&mut db).unwrap().unwrap().0;
+            println!("{} {deleted}: {} {:?}", path.len(), found.words(), start.elapsed());
+            assert_eq!((found.deleted, removed_pairs(&db).len()), (deleted, deleted));
+        }
+    }
 }

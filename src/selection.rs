@@ -49,6 +49,11 @@ pub trait Dictionary {
     fn blocked(&self, _phrase: &[u16]) -> bool {
         false
     }
+    /// The decisions of the user about the pairs with this first text, see `pairs::after`. Only the next words use them.
+    #[cfg_attr(not(feature = "backup"), allow(dead_code))]
+    fn decisions(&mut self, _first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        Ok(Vec::new())
+    }
     /// The supplied score of one word. -100 if the model does not have the row.
     fn supplied(&mut self, context: &[u16], word: &[u16]) -> Result<f64> {
         if context.is_empty() {

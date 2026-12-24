@@ -1,5 +1,9 @@
 ﻿# LIME for macOS on the desktop: what lime-core gives, and when
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** LIME for macOS has one file from the start. The separate files of the phones, which this plan names, describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 This document is a plan. It has no code. It answers the list of needs of LIME, letters A to N.
 
 - We read lime-core `v0.6.1` and the release branch for `v0.7.0`, and DIME 2.0 at `534b863`. DIME 2.0 is not released.
@@ -224,11 +228,11 @@ CREATE INDEX array_ext_b_idx_word ON array_ext_b(word);
 - The tables of the extensions keep the order of the rows. In `array_shortcode`, no row ever moves, because the place is the selection key.
 - Each table has rows in `im`: `version`, `source`, and `amount`. The version starts with `lime-core-array-`, or with `lime-core-phonetic-symbol-`, and has a hash of the rows.
 - `im` also has the rows `selkey`, `endkey`, `imkeys`, and `imkeynames` for each input method. These are the names that LIME uses today. 行列40 needs them: it has the ten selection keys `'[]-="{}_`, its own end keys, and 55 names of keys. 注音 has the end keys `3467`. The row `endkey` has the value of `%endkey` in the `.cin` file. The row `limeendkey` of the phones is another setting.
-- **These tables are only for the desktop.** The released phone apps accept only a fixed list of table names, and no new name is in it.
-- The phones show each code of `im` as an input method. So the `im` rows of these tables must not go into a database of a phone. Today a merge of `array_shortcode` and `array_special` copies the `im` rows too. In `v0.8.0`, the host tells if the target is a desktop. For a phone, a merge leaves out these tables and their `im` rows.
+- **These tables belong to the common schema.** Each `lime.db` has them. On a phone they have no rows. The phone apps take the names of their input methods from their own list.
+- The phones show each code of `im` as an input method. So the `im` rows of these tables must not go into a database of a phone. A package has these tables without rows and without `im` rows, because each desktop program has the supplied rows. If a package has rows of `array_shortcode` or `array_special` that no program supplied, a phone keeps them without the `im` rows.
 - The file `Array-Ext-EF.cin` keeps its name in DIME. Its content is E to J.
 
-**The change in lime-core.** `EXTRA` in `src/common.rs` has two of the names today: `array_shortcode` with `position`, and `array_special` without it. The other five and `phonetic_symbol` are unknown, so a merge leaves them out. `array_special` gets `position`, and each value is 1. A database can already have the old form of `array_special` from an earlier merge. The new version must accept this form and add the column. Today such a difference makes the merge of this table fail.
+**The old form of `array_special`.** A database can have this table without `position` from a merge with lime-core 0.7 or earlier. A merge accepts this form. The order of the rows of one code gives the places.
 
 **The rules for the search**, as DIME has them:
 
@@ -270,7 +274,7 @@ CREATE INDEX array_ext_b_idx_word ON array_ext_b(word);
 
 ### 8.2 The functions
 
-1. **Block.** A new function for the desktop, with the same rules as on the phones. The next words have their own mark for a deleted pair of two words. It comes in the same version ([DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md#10-a-mark-for-a-deleted-pair-v080)). It writes the time of the decision, so a merge can compare two decisions. After it, the session makes the open text again. If the removed phrase was a choice of the user in the open text, the session first releases these units.
+1. **Block.** A new function for the desktop, with the same rules as on the phones. The next words have their own mark for a deleted pair of two words. It comes in the same version ([DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md#10-the-deleted-and-the-added-pairs-v080)). It writes the time of the decision, so a merge can compare two decisions. After it, the session makes the open text again. If the removed phrase was a choice of the user in the open text, the session first releases these units.
 2. **Origin of a row.** Each row of the menu gets bits: from the table, supplied by the model, learned, and added. One row can have several bits, for example a supplied word that the user also uses. "Learned by itself" is not exact: DIME learns from a choice of the user, and it does not count a suggestion that the user only accepts.
 3. **Add with a question.** One function with an option. Without a yes, it writes nothing if the phrase was removed before, and it returns the state "removed". With a yes, it adds. The check and the write are one transaction.
 4. **No learning.** The session has two values. With the setting "no learning", learning and adding stop, and the block works. In a private field, all three stop, because a block also writes the text into the file.

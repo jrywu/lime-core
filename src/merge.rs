@@ -6,6 +6,7 @@
 pub(crate) use crate::common::attach;
 use crate::common::{self, EXTRA, KEPT, KEPT_INPUT, LAST_TIME, NGRAM, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
+use crate::pairs as decisions;
 use crate::phrases::{self, TIMES};
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
@@ -17,12 +18,14 @@ pub(crate) mod pairs;
 mod places;
 mod scores;
 
-/// The product that owns the target.
+/// The product that owns the target, and the source of the package
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
     Dime,
-    /// LIME fills its words before the merge.
+    /// A package of DIME. LIME fills its words before the merge.
     Lime,
+    /// A package of LIME for LIME: both sides have the same layout of the tables.
+    BothLime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,7 +226,7 @@ fn has_times(db: &Connection, schema: &str) -> Result<bool> {
 }
 
 /// A phrase can be added on one side and removed on the other side. The newer decision of the user wins. A decision without a
-/// time is older than one with a time, and equal times keep the decision of the target. A time in the
+/// time is older than one with a time. With equal times the removal wins, so two devices always get the same result. A time in the
 /// future stays as it is: the next decision of the user in the target gets a later time, so the same backup cannot win again.
 ///
 /// Remove the older marks from the target, and give the number of removed rows. `temp.older` gets the phrases with an
@@ -247,7 +250,7 @@ fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
     run(
         db,
         &format!(
-            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
+            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time OR p.time=m.time AND p.blocked AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
             WHERE p.blocked<>m.blocked"
         ),
     )?;
@@ -264,7 +267,6 @@ fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
 
 /// The learning of a LIME package: the rows of its model file, the rows of `ngram` in its database, and the converted rows
 /// of its tables. A package can have each of them.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Learned {
     pub rows: Option<Learning>,
     /// The model file of the package.
@@ -275,7 +277,6 @@ pub struct Learned {
     pub behind: i32,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl Learned {
     /// `lime` is the database of the package, and `model` is its learning file.
     pub fn read(lime: &mut Connection, model: Option<&str>) -> Result<Self> {
@@ -306,7 +307,6 @@ impl Learned {
 /// file has the name `model`. The caller owns the transaction.
 ///
 /// Each step takes the larger value, so a use that is in more than one place counts one time.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn merge_learning(db: &mut Connection, learned: &Learned) -> Result<Line> {
     let mut line = Line::new("ngram", Outcome::Merged);
     if learned.model.is_some() {
@@ -335,13 +335,17 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         // The last unit is the work after this loop.
         tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
         let kept = KEPT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
+            (Target::BothLime, _) => (table, table),
+            // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
+            (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
+        let kept = kept.filter(|_| target != Target::BothLime);
         // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
-        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         if input && common::is_supplied(db, "pack", from)? {
             continue;
         }
@@ -368,14 +372,28 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         }
     }
     tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
-    for (table, columns) in EXTRA {
-        if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
+    for table in EXTRA {
+        let kept = KEPT_INPUT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let (from, to) = match (target, kept) {
+            (Target::Dime, Some(kept)) => (table, kept),
+            (Target::Lime, Some(kept)) if exists(db, "pack", kept)? => (kept, table),
+            _ => (table, table),
+        };
+        if common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
             continue;
         }
-        if let Some(mut line) = merge_extra(db, table, columns)? {
+        if let Some(mut line) = merge_extra(db, table, from, to)? {
             line.unused = true;
             lines.push(line);
         }
+    }
+    // The decisions come first, so that a deleted pair does not come into `related`.
+    if let Some(found) = decisions::merge(db, "pack")? {
+        let mut line = Line::new(decisions::TABLE, Outcome::Merged);
+        (line.added, line.changed) = (found.added, found.changed);
+        line.leave(found.left, "not-usable");
+        line.leave(unknown_columns(db, "pack", decisions::TABLE, &["first", "second", "removed", "time"])?, UNKNOWN_COLUMN);
+        lines.push(line);
     }
     if !exists(db, "pack", "related")? {
         // There are no pairs to merge.
@@ -386,8 +404,8 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let mut own = Base::find(db, "main", None)?;
         own.complete(db)?;
         let mut pack = Base::find(db, "pack", Some(&own))?;
-        // The other side is LIME.
-        (own.exact, pack.exact) = (!dime, dime);
+        // These sides are LIME.
+        (own.exact, pack.exact) = (!dime, target != Target::Lime);
         let unknown = pack.prefer(db, "pack", &own)?;
         let changes = pack.places(db, &own)?;
         let mut line = merge_related(db, &pack, &own, &changes.placed)?;
@@ -470,10 +488,10 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
 /// The package has a table with rows, and this version does not know the table.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
     // On iOS, the tables learn_* have the state of the exchange between the app and the keyboard. The uses are in `ngram` too.
-    const OTHER: [&str; 20] = [
+    const OTHER: [&str; 21] = [
         "android_metadata", "dictionary", "im", "imlist", "keyboard", "learn_changed", "learn_decided", "learn_files", "learn_taken",
         "learn_waiting", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark", "mapping", "metadata", "ngram", TIMES,
-        "related", "emoji_user",
+        decisions::TABLE, "related", "emoji_user",
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
@@ -482,7 +500,6 @@ pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Resul
         let table = name.strip_suffix("_user").unwrap_or(&name);
         let known = TABLES.contains(&table)
             || KEPT.iter().any(|k| k.1 == table)
-            || EXTRA.iter().any(|e| e.0 == name)
             || common::PLACED.contains(&name.as_str())
             || name == common::ARRAY40
             || OTHER.contains(&name.as_str())
@@ -752,28 +769,43 @@ fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
     )
 }
 
-/// Keep a table for a later version. All its rows stay, also rows without a word.
-fn merge_extra(db: &Connection, table: &str, columns: &str) -> Result<Option<Line>> {
-    if !filled(db, "pack", table)? {
+/// Keep a table for a later version. All its rows stay, also rows without a word. DIME keeps `table` under its second name.
+fn merge_extra(db: &Connection, table: &str, from: &str, to: &str) -> Result<Option<Line>> {
+    if !filled(db, "pack", from)? {
         return Ok(None);
     }
-    let names: Vec<_> = columns.split(", ").filter_map(|c| c.split(' ').next()).collect();
-    if !has(db, "pack", table, &names)? || !has(db, "pack", table, &["_id"])? {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    let old = !has(db, "pack", from, &["position"])?;
+    if !has(db, "pack", from, &["_id", "code", "word"])? || old && table != "array_special" {
+        return Ok(Some(Line::new(to, Outcome::Failed)));
     }
-    run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}(_id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"))?;
-    if !has(db, "main", table, &names)? {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    let complete = || has(db, "main", to, &["code", "position", "word"]);
+    if !filled(db, "main", to)? && !complete()? {
+        run(db, &format!("DROP TABLE IF EXISTS main.{to}"))?;
+        if to == table {
+            common::create_for(db, table, false)?;
+            common::create_for(db, table, true)?;
+        } else {
+            run(db, &format!("CREATE TABLE main.{to}(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)"))?;
+            run(db, &format!("CREATE INDEX IF NOT EXISTS main.{to}_idx_code ON {to}(code)"))?;
+        }
     }
-    let names = names.join(",");
-    let mut line = Line::new(table, Outcome::Merged);
-    if filled(db, "main", table)? {
-        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{table} EXCEPT SELECT {names} FROM main.{table})");
+    // The old form of `array_special` has no places. The order of its rows gives them.
+    let names = if old || !complete()? { "code,word" } else { "code,position,word" };
+    let mut line = Line::new(to, Outcome::Merged);
+    if filled(db, "main", to)? {
+        let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{from} EXCEPT SELECT {names} FROM main.{to})");
         line.leave(count(db, &rows)?, "other-table");
     } else {
         line.outcome = Outcome::Added;
-        line.added = changed(db, &format!("INSERT INTO main.{table}({names}) SELECT {names} FROM pack.{table} ORDER BY _id"))?;
-        add_info(db, table, table)?;
+        let place = if old { format!("(SELECT count(*) FROM pack.{from} AS b WHERE b.code IS a.code AND b._id<=a._id)") } else { "position".into() };
+        // Two rows with one place are an error in the package. Only the table with the second name can keep both.
+        let sql = format!("INSERT OR IGNORE INTO main.{to}(code,position,word) SELECT code,{place},word FROM pack.{from} AS a ORDER BY _id");
+        line.added = changed(db, &sql)?;
+        line.leave(count(db, &format!("SELECT count(*) FROM pack.{from}"))? - line.added, "not-usable");
+        // LIME shows each code of `im` as an input method.
+        if to != table {
+            add_info(db, from, to)?;
+        }
     }
     Ok(Some(line))
 }
@@ -921,6 +953,13 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         c"DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.related AS t WHERE t.pword=pairs.pword AND t.cword=pairs.cword)",
         &[],
     )?;
+    if exists(db, "main", decisions::TABLE)? {
+        let deleted = changed(
+            db,
+            "DELETE FROM temp.pairs WHERE EXISTS(SELECT 1 FROM main.pair_decision AS d WHERE d.first=pairs.pword AND d.second=pairs.cword AND d.removed=1)",
+        )?;
+        line.note(deleted, "deleted-pairs");
+    }
     // Each pair that is not certainly a supplied one stays.
     line.added = changed(
         db,
@@ -1157,13 +1196,26 @@ fn merge_use(db: &Connection, lines: &mut Lines) -> Result<()> {
 /// Merge a DIME package into the database of LIME, in one transaction. The rows of the model stay. The learning must be
 /// converted before.
 pub fn merge_into_lime(db: &mut Connection, pack: &str) -> Result<Lines> {
+    merge_package(db, pack, None)
+}
+
+/// The same for a package of LIME, so that two devices have the learning of both. `learned` is the learning of the package.
+pub fn join_lime(db: &mut Connection, pack: &str, learned: &Learned) -> Result<Lines> {
+    merge_package(db, pack, Some(learned))
+}
+
+fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> Result<Lines> {
     tell(Phase::Learning, 0, 1)?;
     let lines = with_package(db, pack, |db| {
-        let mut lines = vec![merge_model(db, "pack")?];
+        let (first, target) = match learned {
+            Some(learned) => (merge_learning(db, learned)?, Target::BothLime),
+            None => (merge_model(db, "pack")?, Target::Lime),
+        };
+        let mut lines = vec![first];
         #[cfg(test)]
         tests::step("model");
         let before = Learning::read(db)?;
-        lines.extend(merge_tables(db, Target::Lime)?);
+        lines.extend(merge_tables(db, target)?);
         converter::State::after_merge(&before, db)?;
         Ok(lines)
     })?;

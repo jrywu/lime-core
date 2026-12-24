@@ -19,6 +19,9 @@
  *   waits up to 0.1 seconds for a write. Then the result is LIME_DATABASE_BUSY. Search again.
  * - iOS ends a process that has a lock on a file of a shared folder when the process stops in the background. So let each call
  *   end before. lime_ld_cancel makes a search short. In a folder without write access, a session can only read.
+ *   The file must then be in the mode DELETE, or SQLite must have left its files `-wal` and `-shm` beside it. Otherwise SQLite
+ *   cannot read a file in the mode WAL, and each call gives LIME_SQLITE. An app that writes in the mode WAL keeps the file open
+ *   or keeps these two files, as the SQLite of Apple systems does.
  * - lime-core gets the rows of the input method from the callback below. The search does not read their tables.
  *
  * Threads:

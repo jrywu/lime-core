@@ -82,23 +82,24 @@ fn the_order_of_the_sources() {
     let phrase = |text, source, flags| one(text, 2, &[1, 1], source, QUICK | flags);
     let expected = [
         one("努", 2, &[2], TABLE, 0),
+        // An added phrase has at least the score of a phrase with about 100 uses that the model does not know.
+        phrase("女屋", LEARNED, 0),
         phrase("女王", MODEL | LEARNED, USED),
         phrase("內外", MODEL | LEARNED, USED),
-        phrase("男王", MODEL | LEARNED, USED),
         one("怒", 2, &[2], TABLE, 0),
+        phrase("男王", MODEL | LEARNED, USED),
         phrase("難忘", TABLE | MODEL, USED),
-        phrase("女屋", LEARNED, 0),
         phrase("你我", MODEL, 0),
         phrase("你王", TABLE | MODEL, 0),
         phrase("內物", TABLE, 0),
     ];
     assert_eq!(ld.search("sj").unwrap(), expected);
     // 女 has two first keys.
-    assert_eq!(ld.search("bj").unwrap(), [phrase("女王", LEARNED, USED), phrase("女屋", LEARNED, 0)]);
+    assert_eq!(ld.search("bj").unwrap(), [phrase("女屋", LEARNED, 0), phrase("女王", LEARNED, USED)]);
     // A change of the learning file has an effect at once.
     sql(&open(&database), "UPDATE ngram SET userscore=20 WHERE word='男王'").unwrap();
     mark(&database, "內外", -2);
-    assert_eq!(ld.texts("sj"), ["努", "男王", "女王", "難忘", "怒", "女屋", "你我", "你王", "內物"]);
+    assert_eq!(ld.texts("sj"), ["努", "女屋", "男王", "女王", "怒", "難忘", "你我", "你王", "內物"]);
     ld.close();
     // Without the learning
     crate::learn::reset(&database).unwrap();

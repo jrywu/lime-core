@@ -13,6 +13,9 @@ pub const OWN: i32 = 2;
 pub const COMPLETION: i32 = 4;
 pub const FOLLOWING: i32 = 8;
 
+/// The mark of an added phrase in `ngram`
+const ADDED: i32 = -1;
+
 /// A pair of the host. `before` is the number of characters of its first text.
 pub struct Pair {
     pub word: Vec<u16>,
@@ -134,6 +137,8 @@ fn probability(entry: &Entry) -> f64 {
 pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair], limit: usize) -> Result<Vec<Next>> {
     let ends = ends(text);
     let mut places = Vec::new();
+    // The texts that the user deleted after each end
+    let mut deleted: Vec<HashSet<Vec<u16>>> = Vec::new();
     for (i, end) in ends.iter().enumerate() {
         let before = ends.len() - i;
         let mut known: HashMap<Vec<u16>, Known> = HashMap::new();
@@ -141,6 +146,12 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
             let one = known.entry(pair.word.clone()).or_default();
             one.add(FOLLOWING, Entry { uses: pair.uses, ..Entry::default() });
             one.pair = one.pair.or(Some(place));
+        }
+        let (gone, added): (Vec<_>, Vec<_>) = db.decisions(end)?.into_iter().partition(|(_, removed)| *removed);
+        deleted.push(gone.into_iter().map(|(word, _)| word).collect());
+        // A pair that the user added and never used. It is no word of the model, so it can have other signs.
+        for (word, _) in added {
+            known.entry(word).or_default().add(FOLLOWING, Entry { order: ADDED, ..Entry::default() });
         }
         let whole = probability(&db.lookup(end)?);
         let words = db.scan(&[], end)?;
@@ -184,6 +195,10 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
             break;
         }
         if db.blocked(&word) || ends.iter().any(|end| db.blocked(&[end, word.as_slice()].concat())) {
+            continue;
+        }
+        // A deleted pair counts for its end of the text and for the shorter ends. A longer end can still give the text.
+        if deleted[..=i].iter().any(|words| words.contains(&word)) {
             continue;
         }
         if seen.insert(word.clone()) {
