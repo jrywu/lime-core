@@ -180,6 +180,36 @@ fn the_rows_are_there_before_the_model() {
     ld.close();
 }
 
+/// 12345 must not become 七山十戶 (issue 235 of LIME). LIME gives the typed keys if the phrase from parts is weak.
+#[test]
+fn a_phrase_with_an_unknown_step_is_loose() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("a", "七"), ("b", "山"), ("c", "使用者"), ("d", "都"), ("e", "很好"), ("f", "天氣"), ("g", "，"), ("h", "𠀀")] {
+        add(&db, "custom", code, word, 0, 0);
+        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
+    }
+    // The three ways to know a step: the pair of words, the pair of characters, and the word of the two characters
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('者','都',-2),('~氣','很',-3),('','都七',-6)").unwrap();
+    let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
+    let flag = |keys: &str, text: &str| {
+        let list = ld.search(keys).unwrap();
+        let one = find(&list, text);
+        (one.source & 8 != 0, one.flags & 16 != 0)
+    };
+    for (keys, text, loose) in [
+        ("ab", "七山", true), ("cd", "使用者都", false), ("fe", "天氣很好", false), ("cda", "使用者都七", false), ("cdab", "使用者都七山", true),
+        ("dg", "都，", false), ("abg", "七山，", true), ("ha", "𠀀七", true),
+    ] {
+        assert_eq!(flag(keys, text), (true, loose), "{text}");
+    }
+    assert!(ld.search("c").unwrap().iter().all(|one| one.flags & 16 == 0));
+    // The user knows a step too.
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('七','山',1)").unwrap();
+    assert_eq!(flag("ab", "七山"), (true, false));
+    ld.close();
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();

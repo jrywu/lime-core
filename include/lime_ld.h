@@ -200,8 +200,12 @@ enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT 
  * only if no complete phrase is there, the user typed a tone, and LIME_LD_TABLE or LIME_LD_LEARNED is set. For example,
  * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase.
  * SHORT_CODE: a phrase of 快拼. `cuts` has one key for each character. A Space or a tone without an effect belongs to the
- * character before it. */
-enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8 };
+ * character before it.
+ * LOOSE: only for a result with LIME_LD_BUILT in a table without tones. Between two of its words, neither the model nor the user
+ * knows the step, for example 七 and 山 in 七山十戶 for 12345. The user has probably typed a number or an English word, so LIME can
+ * give the typed keys as the first choice. The place of the result in the list does not change. A sign, such as a comma, has no
+ * effect on the flag. */
+enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8, LIME_LD_LOOSE = 16 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.

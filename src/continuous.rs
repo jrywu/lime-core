@@ -723,6 +723,20 @@ impl Search {
         parts.into_iter().rev().flatten().collect()
     }
 
+    /// The words of a phrase from parts that takes all keys. It is empty for another text.
+    pub fn parts(&self, text: &[u16]) -> Vec<Word> {
+        let mut end = self.results().0;
+        let Some(mut path) = self.positions[end].paths.iter().find(|path| *path.text == *text) else { return Vec::new() };
+        let mut parts = vec![path.word.to_vec()];
+        while path.start > 0 {
+            end = path.start;
+            path = &self.positions[end].paths[path.prior];
+            parts.push(path.word.to_vec());
+        }
+        parts.reverse();
+        parts
+    }
+
     /// The results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {

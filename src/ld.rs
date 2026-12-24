@@ -11,7 +11,7 @@ use crate::model::{Model, Phrases};
 use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
-use crate::selection::Dictionary;
+use crate::selection::{Dictionary, character};
 use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -335,6 +335,7 @@ pub const USED: u32 = 1;
 pub const OTHER_TONE: u32 = 2;
 pub const UNFINISHED: u32 = 4;
 pub const QUICK: u32 = 8;
+pub const LOOSE: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -465,6 +466,32 @@ impl Session {
         }
     }
 
+    /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
+    /// words can be a pair, or the two characters at this place can be a pair or a word. A sign, such as a comma, can follow each word.
+    fn loose(&mut self, text: &[u16]) -> Result<bool> {
+        let known = |entry: Entry| entry.base > -100.0 || entry.uses > 0 || entry.order != 0;
+        for two in self.search.parts(text).windows(2) {
+            let start = two[0].len() - if matches!(two[0].last(), Some(0xdc00..=0xdfff)) { 2 } else { 1 };
+            let (last, first) = (&two[0][start..], character(&two[1]));
+            if !codes::ideographs(last) || !codes::ideographs(first) {
+                continue;
+            }
+            let texts = [&b"~".map(u16::from)[..], last].concat();
+            let mut found = false;
+            for (context, word) in [(&two[0][..], &two[1][..]), (last, first), (&texts, first), (&[], &[last, first].concat())] {
+                self.files.stop.check()?;
+                found = known(self.files.model.lookup(context, word)?);
+                if found {
+                    break;
+                }
+            }
+            if !found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The keys are the typed ones, and not the keys of the table.
     fn dual(&self) -> bool {
         self.options.phonetic && self.options.keyboard.dual()
@@ -544,6 +571,7 @@ impl Session {
         let kind = match one.kind {
             Kind::Contrary => OTHER_TONE,
             Kind::Completed => UNFINISHED,
+            Kind::Joined if !self.options.phonetic && self.loose(&one.text)? => LOOSE,
             _ => 0,
         };
         let flags = if used { USED } else { 0 } | kind;
