@@ -808,6 +808,17 @@ fn the_tables_of_ios_have_other_columns() {
     assert_eq!(all(&computer, "SELECT * FROM im WHERE code LIKE '%phonetic'").len(), 0);
 }
 
+/// The score of a LIME user goes to an added row of DIME, and the row keeps its sign: a `basescore` below 0.
+#[test]
+fn an_added_row_takes_the_score_and_keeps_its_sign() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    sql(&computer, "INSERT INTO cj(code,word,score,basescore) VALUES('jq','车',0,-1),('xe','氵',0,-1)");
+    sql(&phone, "INSERT INTO cj(code,word,score,basescore) VALUES('jq','车',6,5),('xe','氵',0,5)");
+    into_dime(&computer, &phone);
+    assert_eq!(all(&computer, "SELECT code,score,basescore FROM cj WHERE word IN ('车','氵') ORDER BY _id"), ["jq|6|-1", "xe|0|-1"]);
+}
+
 /// Give a table `im` rows, so that a merge knows its source.
 fn source_of(path: &str, table: &str, source: &str) {
     sql(path, &format!("INSERT INTO im(code,title,desc) VALUES('{table}','source','{source}'),('{table}','amount','9')"));

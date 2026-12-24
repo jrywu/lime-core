@@ -6,6 +6,10 @@ use crate::common::{self, PLACED, TABLES};
 use crate::sqlite::{Connection, Result, Statement};
 use std::ffi::CString;
 
+/// This table can have added rows: rows with a `basescore` below 0. They came later than the other rows, and they never take
+/// the place of one. In the order of `basescore`, they are the last rows of their code.
+const ADDED: &str = "cj";
+
 /// The search methods. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Search {
@@ -17,7 +21,7 @@ pub enum Search {
     Codes,
     /// A code pattern, in the order of the table
     Pattern,
-    /// All codes of a word
+    /// All codes of a word that a program can show with the names of the keys. See `shown`.
     Word,
     /// The longer codes with this start, in the order of the table. `*` and `?` are plain characters.
     Beginning,
@@ -42,6 +46,13 @@ pub enum Order {
     Entered,
 }
 
+/// The selections of the user. Only this place knows where the reader finds them.
+macro_rules! score {
+    () => {
+        "coalesce(score,0)"
+    };
+}
+
 impl Order {
     pub fn from_number(number: i32) -> Option<Self> {
         [Self::Table, Self::Selected, Self::Lime, Self::Entered].into_iter().find(|s| *s as i32 == number)
@@ -50,9 +61,19 @@ impl Order {
     fn columns(self) -> &'static str {
         match self {
             Self::Table => "coalesce(basescore,0) DESC,_id",
-            Self::Selected => "coalesce(score,0) DESC,coalesce(basescore,0) DESC,_id",
-            Self::Lime => "length(word)=1 AND (coalesce(score,0)>0 OR coalesce(basescore,0)>0) DESC,coalesce(score,0) DESC,coalesce(basescore,0) DESC,_id",
+            Self::Selected => concat!(score!(), " DESC,coalesce(basescore,0) DESC,_id"),
+            Self::Lime => concat!("length(word)=1 AND (", score!(), ">0 OR coalesce(basescore,0)>0) DESC,", score!(), " DESC,coalesce(basescore,0) DESC,_id"),
             Self::Entered => "_id",
+        }
+    }
+
+    /// The added rows of `cj` come last in a list with the order of the codes. Without this term, a new code would come
+    /// before the first row that the user knows. A row that the user selected has its usual place.
+    fn added_last(self) -> &'static str {
+        match self {
+            Self::Table => "coalesce(basescore,0)<0,",
+            Self::Selected | Self::Lime => concat!("coalesce(basescore,0)<0 AND ", score!(), "<=0,"),
+            Self::Entered => "",
         }
     }
 }
@@ -133,6 +154,50 @@ pub fn info(db: &mut Connection, source: &Source, title: &str) -> Result<Option<
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
 }
 
+/// The tables of 倉頡. Their keys are the letters. A supplied table has no names of the keys in `im`.
+const CANGJIE: [&str; 5] = ["cj", "cj4", "cj5", "scj", "ecj"];
+
+/// The keys with a name, in lowercase, or `None` if the names are not known.
+fn named(db: &mut Connection, source: &Source) -> Result<Option<Vec<u16>>> {
+    let (keys, names) = match (info(db, source, "imkeys"), info(db, source, "imkeynames")) {
+        // An old file can have no table `im`.
+        (Err(1), _) | (_, Err(1)) => (None, None),
+        (keys, names) => (keys?.filter(|keys| !keys.is_empty()), names?),
+    };
+    let Some(keys) = keys else {
+        return Ok(CANGJIE.contains(&source.name).then(|| (b'a'..=b'z').map(u16::from).collect()));
+    };
+    let names = names.unwrap_or_default();
+    let names: Vec<_> = names.split(|unit| *unit == b'|' as u16).collect();
+    // With another number of names, the name of a key is not certain.
+    Ok((names.len() == keys.len()).then(|| keys.iter().zip(names).filter(|pair| !pair.1.is_empty()).map(|pair| lower(*pair.0)).collect()))
+}
+
+fn lower(unit: u16) -> u16 {
+    if (b'A' as u16..=b'Z' as u16).contains(&unit) { unit + 32 } else { unit }
+}
+
+/// Visit the codes of a word. A program shows them with the names of the keys, and a digit without a name shows itself. A code
+/// with another key without a name is left out, except if the word has no better code. This rule is for every table.
+fn shown(db: &mut Connection, source: &Source, word: &[u16], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
+    let mut rows = Vec::new();
+    every(db, source, Search::Word, word, &mut |row| {
+        rows.push((row.id, [row.place, row.score, row.base], row.code.to_vec()));
+        true
+    })?;
+    if rows.len() > 1
+        && let Some(named) = named(db, source)?
+    {
+        let good = |code: &[u16]| code.iter().all(|&key| named.contains(&lower(key)) || (b'0' as u16..=b'9' as u16).contains(&key));
+        if rows.iter().any(|row| good(&row.2)) {
+            rows.retain(|row| good(&row.2));
+        }
+    }
+    Ok(rows.iter().all(|(id, [place, score, base], code)| {
+        visit(Row { table: 0, text: 0, id: *id, place: *place, score: *score, base: *base, code, word })
+    }))
+}
+
 /// The number of keys of the longest code of one character, with and without its tones. It reads the complete table.
 /// DIME has fixed lengths. The LIME programs use the function.
 #[allow(dead_code)]
@@ -188,6 +253,10 @@ pub fn rows(db: &mut Connection, sources: &[Source], search: Search, texts: &[&[
 
 /// Visit the rows of one table for one text. Return false after a stop. The caller knows the state of the table.
 pub fn one(db: &mut Connection, source: &Source, search: Search, text: &[u16], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
+    if search == Search::Word { shown(db, source, text, visit) } else { every(db, source, search, text, visit) }
+}
+
+fn every(db: &mut Connection, source: &Source, search: Search, text: &[u16], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
     let wild = |ch: &u16| *ch == b'*' as u16 || *ch == b'?' as u16;
     let prefix = &text[..text.iter().position(wild).unwrap_or(text.len())];
     let end = [prefix, &[0xdbff, 0xdfff]].concat();
@@ -255,14 +324,16 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
         (true, _) => "_id",
         (false, _) => source.order.columns(),
     };
+    // The first term reads the complete list before the first row, so only a table that can have added rows gets it.
+    let added = if search == Search::Codes && source.name == ADDED { source.order.added_last() } else { "" };
     let code = if search == Search::Codes && !source.placed { "code," } else { "" };
     if without.is_empty() {
-        return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {code}{order}", source.name);
+        return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {added}{code}{order}", source.name);
     }
     // A number is 0, and the text is NULL, so a search without tones finds nothing.
     let defaults: Vec<_> = without.iter().map(|name| format!("{} AS {name}", if *name == "code3r" { "NULL" } else { "0" })).collect();
     format!(
-        "SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM (SELECT *,{} FROM main.[{}]) WHERE {condition} ORDER BY {code}{order}{}",
+        "SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM (SELECT *,{} FROM main.[{}]) WHERE {condition} ORDER BY {added}{code}{order}{}",
         defaults.join(","),
         source.name,
         if source.placed { ",_id" } else { "" }

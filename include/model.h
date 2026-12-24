@@ -86,7 +86,10 @@ int lime_model_dayi_rows(Model*, Text version, int search, Text text, DayiVisit,
 int lime_model_cj_ready(Model*);
 // Supplied: one code in the supplied order, for 智慧選字. Exact: one code, with the selections of the user first.
 // Codes: a pattern with * and ?, sorted by code. Pattern: the same, with the most common characters first.
-// Word: all codes of a word. The visitor must not throw or use the model. Returns 0 after a failure.
+// Word: the codes of a word, see TableSearch.
+// A row with a basescore below 0 is an added row. In Codes, the added rows come last. Supplied leaves out an added row that
+// 智慧選字 could prefer to another row of the code. A selection of the user gives the row its usual place.
+// The visitor must not throw or use the model. Returns 0 after a failure.
 enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
 int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
 // The input tables. A name is one of the tables of LIME ("array", "phonetic", ...), "array40", or one of the tables with
@@ -98,7 +101,10 @@ enum class TableOrder : int { Table, Selected, Lime, Entered };
 // supplied: a table of the user with the same name counts as missing.
 struct TableSource { Text name; TableOrder order; int supplied; };
 // Exact: one code. Toneless: one code without its tones. Codes: a pattern with * and ?, sorted by code. Pattern: the same,
-// in the order of the table. Word: all codes of a word. Beginning: the longer codes with this start.
+// in the order of the table. Word: the codes of a word. Beginning: the longer codes with this start.
+// Word is for the reverse lookup of a word. The host shows the codes with the names of the keys, and a key without a name shows
+// itself. A code with a key without a name is left out if the word has another code. A digit does not need a name. The names
+// are imkeys and imkeynames in `im`, or the letters a to z for the tables of 倉頡. If the names are not known, all codes stay.
 enum class TableSearch : int { Exact, Toneless, Codes, Pattern, Word, Beginning };
 // table is the place in the list of the call. text is 0. place counts the rows of a code from 1, or it is 0 in a table
 // without places. An empty place of array_shortcode has the word U+2394. score has the selections, and base the order.

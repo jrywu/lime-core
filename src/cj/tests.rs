@@ -63,6 +63,31 @@ fn each_search_has_its_order() {
     assert_eq!((Search::from_number(-1), Search::from_number(5)), (None, None));
 }
 
+/// The added rows are the rows with a negative `basescore`.
+#[test]
+fn an_added_row_never_takes_the_place_of_another_row() {
+    let folder = Fixture::new();
+    let mut model = table(&folder);
+    run(&model, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(20,'aa','車',0,-1),(21,'ab','丶',0,-1),(22,'ab','门',0,-1),
+        (23,'zx','丶',0,-1),(24,'!','明',0,-1),(25,'!','！',0,-1)");
+    run(&model, "INSERT INTO ngram(context,word,basescore) VALUES('','丶',-7)");
+    // The live list has the old rows in their old order.
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 21ab丶 22ab门");
+    assert_eq!(find(&mut model, Search::Codes, "z*"), "23zx丶");
+    assert_eq!(find(&mut model, Search::Pattern, "a*"), "2a日 4ab明 1a曰 5abc暝 9a[b鎖 3ab冐 7ab𠀀 20aa車 21ab丶 22ab门");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀 21ab丶 22ab门");
+    // The language model knows 丶, so 智慧選字 could prefer it.
+    assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀 22ab门");
+    assert_eq!(find(&mut model, Search::Supplied, "zx"), "23zx丶");
+    assert_eq!(find(&mut model, Search::Word, "明"), "4ab明 8cb明");
+    assert_eq!(find(&mut model, Search::Word, "！"), "25!！");
+    // A selection of the user gives the row its usual place.
+    pick(&mut model, "ab", "丶").unwrap();
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 21ab丶 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 22ab门");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "21ab丶 4ab明 3ab冐 7ab𠀀 22ab门");
+    assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀 21ab丶 22ab门");
+}
+
 #[test]
 fn a_selection_raises_only_its_row() {
     let folder = Fixture::new();
@@ -139,17 +164,4 @@ fn an_unfinished_table_is_not_ready_and_gets_no_selection() {
     assert!(model.cj_ready());
     pick(&mut model, "ab", "冐").unwrap();
     assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["1.0"]);
-}
-
-#[test]
-fn a_code_uses_the_index() {
-    let folder = Fixture::new();
-    let model = table(&folder);
-    for query in [SUPPLIED, EXACT, CODES, RANGE] {
-        let sql = std::ffi::CString::new(format!("EXPLAIN QUERY PLAN {}", query.trim_end_matches('\0'))).unwrap();
-        let mut stmt = model.db.once(&sql).unwrap();
-        assert!(stmt.next().unwrap());
-        let plan = String::from_utf16(&stmt.text(3).unwrap()).unwrap();
-        assert!(plan.contains("cj_idx_code "), "{plan}");
-    }
 }

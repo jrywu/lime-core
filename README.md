@@ -63,7 +63,25 @@ The installed database supplies the rows of `cj`, and `lime_model_upgrade` copie
 
 `lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. `score` counts the selections of the user, and it comes before `basescore`. The search `Supplied` and the search for a word do not use `score`. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
 
+A row with a `basescore` below 0 is an **added row**. The supplied table uses the value -1 for the codes that came later than the other ones. An added row never takes the place of another row:
+
+- In a list for one code or for a pattern, the order of `basescore` puts it last.
+- In the list `Codes`, which has the order of the codes, all added rows come after the other rows.
+- `Supplied` leaves out an added row if the language model has its word and the code has another row. 智慧選字 could prefer this word.
+
+If the user selected the row, it has its usual place.
+
 A pair with the context `^#c/` and a code in `lime_model_learn` raises the `score` of one row. This is one `UPDATE` in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
+
+### Reverse lookup
+
+The search for a word gives the codes that a program can show with the names of the keys. This rule is for every table:
+
+- A code is left out if one of its keys has no name, and if the word has another code.
+- A digit does not need a name. It shows itself, for example in the codes `w0` to `w9` of 行列.
+- If each code of a word has a key without a name, all its codes stay, and the key shows itself.
+
+The names are `imkeys` and `imkeynames` in the table `im`. The supplied 倉頡 tables do not have these rows, so the library uses the letters a to z for `cj`, `cj4`, `cj5`, `scj`, and `ecj`. If the names of another table are not known, or if the numbers of keys and names are different, all codes stay.
 
 ### Generation
 
