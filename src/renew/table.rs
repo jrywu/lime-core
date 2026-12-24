@@ -1,7 +1,8 @@
 ﻿//! Give the supplied table `cj` of DIME the rows of another supplied version.
 //!
 //! The row `version` of `cj` in `im` names the version of the rows. `score` belongs to the user, and this step never
-//! changes it. A row without a score that the new version does not have is an old supplied row, so it goes away.
+//! changes it. The selections in `ngram` stay too. A row without a selection that the new version does not have is an old
+//! supplied row, so it goes away.
 //!
 //! The candidates with one code and with equal base scores follow `_id`. So each supplied row gets the `_id` of the seed.
 //! The rows that only the user has come after them.
@@ -95,7 +96,8 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
     step("old rows");
     write(&mut db, Duration::ZERO, |db| {
         // The user can have selected one of these rows in the meantime.
-        run(db, "DELETE FROM main.cj WHERE _id IN (SELECT _id FROM temp.put) AND coalesce(score,0)=0")?;
+        run(db, "DELETE FROM main.cj WHERE _id IN (SELECT _id FROM temp.put) AND coalesce(score,0)=0
+            AND NOT EXISTS(SELECT 1 FROM main.ngram AS n WHERE n.context='@#cj/'||main.cj.code AND n.word=main.cj.word AND n.userscore>0)")?;
         // The keyboard of the row `keyboard` can be a choice of the user.
         run(db, "UPDATE main.im SET desc=(SELECT s.desc FROM seed.im AS s WHERE s.code='cj' AND s.title=main.im.title)
             WHERE code='cj' AND title IN (SELECT title FROM seed.im WHERE code='cj' AND title<>'keyboard')")?;

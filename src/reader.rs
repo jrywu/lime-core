@@ -10,6 +10,9 @@ use std::ffi::CString;
 /// the place of one. In the order of `basescore`, they are the last rows of their code.
 const ADDED: &str = "cj";
 
+/// The table with the selections of the user. `uses::order` gives the context for a list.
+const NGRAM: &str = "ngram";
+
 /// The search methods. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Search {
@@ -38,19 +41,13 @@ impl Search {
 pub enum Order {
     /// The supplied order: the largest `basescore` first, and then `_id`. The selections of the user do not count.
     Table = 0,
-    /// The rows that the user selected come first, the largest `score` first. Then the supplied order.
+    /// The rows that the user selected come first, the largest number of selections first. Then the supplied order.
     Selected,
-    /// The order of LIME for an exact match: single characters with a score first, then `score`, then the supplied order
+    /// The order of LIME for an exact match: single characters with a selection or a `basescore` first, then the number of
+    /// selections, then the supplied order
     Lime,
     /// Only `_id`. LIME uses it if the user switched the sorting off.
     Entered,
-}
-
-/// The selections of the user. Only this place knows where the reader finds them.
-macro_rules! score {
-    () => {
-        "coalesce(score,0)"
-    };
 }
 
 impl Order {
@@ -58,11 +55,12 @@ impl Order {
         [Self::Table, Self::Selected, Self::Lime, Self::Entered].into_iter().find(|s| *s as i32 == number)
     }
 
+    /// `uses` is the number of selections, see `statement`.
     fn columns(self) -> &'static str {
         match self {
             Self::Table => "coalesce(basescore,0) DESC,_id",
-            Self::Selected => concat!(score!(), " DESC,coalesce(basescore,0) DESC,_id"),
-            Self::Lime => concat!("length(word)=1 AND (", score!(), ">0 OR coalesce(basescore,0)>0) DESC,", score!(), " DESC,coalesce(basescore,0) DESC,_id"),
+            Self::Selected => "uses DESC,coalesce(basescore,0) DESC,_id",
+            Self::Lime => "length(word)=1 AND (uses>0 OR coalesce(basescore,0)>0) DESC,uses DESC,coalesce(basescore,0) DESC,_id",
             Self::Entered => "_id",
         }
     }
@@ -72,7 +70,7 @@ impl Order {
     fn added_last(self) -> &'static str {
         match self {
             Self::Table => "coalesce(basescore,0)<0,",
-            Self::Selected | Self::Lime => concat!("coalesce(basescore,0)<0 AND ", score!(), "<=0,"),
+            Self::Selected | Self::Lime => "coalesce(basescore,0)<0 AND uses<=0,",
             Self::Entered => "",
         }
     }
@@ -108,7 +106,7 @@ pub struct Row<'a> {
     pub id: i32,
     /// The place of the word in the list of its code, from 1. It is 0 in a table without places.
     pub place: i32,
-    /// The number of selections by the user, and the supplied order. Both are 0 in a table with places.
+    /// The number of selections by the user in the list of this code, and the supplied order. Both are 0 in a table with places.
     pub score: i32,
     pub base: i32,
     /// The full code, also in a search without tones
@@ -218,11 +216,15 @@ pub fn longest(db: &mut Connection, source: &Source) -> Result<[usize; 2]> {
     }
 }
 
-/// The columns that an old file can lack. The reader uses their default values.
+/// The columns that an old file can lack. The reader uses their default values. `NGRAM` means that the file has no learning.
 fn lacking(db: &Connection, source: &Source) -> Result<Vec<&'static str>> {
     let mut names = if source.placed { vec!["position"] } else { vec!["code3r", "score", "basescore"] };
     let found = common::columns(db, "main", source.name, &names)?;
     names.retain(|name| !found.contains(name));
+    let wanted = ["context", "word", "userscore"];
+    if !source.placed && common::columns(db, "main", NGRAM, &wanted)?.len() < wanted.len() {
+        names.push(NGRAM);
+    }
     Ok(names)
 }
 
@@ -316,7 +318,18 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
         _ if scan => "+code GLOB ?1",
         _ => "code>=?1 AND code<?2 AND code GLOB ?3",
     };
-    let values = if source.placed { "position,0,0" } else { "0,score,basescore" };
+    // A file of LIME 6 without `ngram` has the selections in the column `score`.
+    let values = if source.placed {
+        "position,0 AS uses,0".to_string()
+    } else if without.contains(&NGRAM) {
+        "0,coalesce(score,0) AS uses,basescore".to_string()
+    } else {
+        format!(
+            "0,coalesce((SELECT n.userscore FROM main.ngram AS n WHERE n.context='{}{}/'||t.code AND n.word=t.word),0) AS uses,basescore",
+            crate::uses::ORDER,
+            source.name
+        )
+    };
     // An exact search uses the place, because a merge can change `_id`.
     let order = match (source.placed, search) {
         (true, Search::Exact) => "position",
@@ -328,13 +341,14 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
     let added = if search == Search::Codes && source.name == ADDED { source.order.added_last() } else { "" };
     let code = if search == Search::Codes && !source.placed { "code," } else { "" };
     if without.is_empty() {
-        return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {added}{code}{order}", source.name);
+        return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] AS t WHERE {condition} ORDER BY {added}{code}{order}", source.name);
     }
     // A number is 0, and the text is NULL, so a search without tones finds nothing.
-    let defaults: Vec<_> = without.iter().map(|name| format!("{} AS {name}", if *name == "code3r" { "NULL" } else { "0" })).collect();
+    let defaults = without.iter().filter(|name| **name != NGRAM);
+    let defaults: String = defaults.map(|name| format!(",{} AS {name}", if *name == "code3r" { "NULL" } else { "0" })).collect();
     format!(
-        "SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM (SELECT *,{} FROM main.[{}]) WHERE {condition} ORDER BY {added}{code}{order}{}",
-        defaults.join(","),
+        "SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM (SELECT *{} FROM main.[{}]) AS t WHERE {condition} ORDER BY {added}{code}{order}{}",
+        defaults,
         source.name,
         if source.placed { ",_id" } else { "" }
     )

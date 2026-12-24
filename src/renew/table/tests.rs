@@ -59,6 +59,17 @@ fn a_new_version_gives_its_base_scores_and_the_learned_scores_stay() {
     }
 }
 
+/// The new version does not have these two old rows. The user selected one of them, and `ngram` has the selection.
+#[test]
+fn an_old_row_with_a_selection_stays() {
+    let files = Files::new();
+    let old = open_file(&files.old);
+    run(&old, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(30,'zz','舊',0,0),(31,'zz','無',0,0)").unwrap();
+    run(&old, "INSERT INTO ngram(context,word,userscore) VALUES('@#cj/zz','舊',2),('@#cj5/zz','無',2)").unwrap();
+    assert_eq!(renew(&files.old, &files.new), Ok(true));
+    assert_eq!(rows(&old, "SELECT word FROM cj WHERE code='zz'"), ["舊"]);
+}
+
 /// The sign of an added row is a `basescore` below 0. It also comes to a row that the user already has.
 #[test]
 fn the_added_rows_get_their_sign() {
