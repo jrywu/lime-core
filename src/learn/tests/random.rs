@@ -51,6 +51,8 @@ struct World {
     /// A restored phone made no transfer yet. The two files can be from different moments, so no rule tells which change is later.
     uncertain: bool,
     files: usize,
+    /// The clock. Each step has its own second, because a later decision has a later time.
+    now: i32,
     log: Vec<String>,
 }
 
@@ -74,10 +76,9 @@ impl World {
         let restores_phones = numbers.below(3) == 0;
         let part = 2 + numbers.below(4);
         LIMITS.set(Some(if restores_phones { (part, LONGEST_LIST, RUNS) } else { (part, 6 + 4 * numbers.below(2) as i32, part as i32 + 1) }));
-        TIME.set(Some(1000));
         let mut world = Self {
             folder, keyboard, app, truth: Truth::default(), numbers, backups: vec![], phones: vec![], restores_phones, has_copy: false, lost_copy: false, fresh: false,
-            holds: [false; DECIDED.len()], uncertain: false, files: 0,
+            holds: [false; DECIDED.len()], uncertain: false, files: 0, now: 1000,
             log: vec![],
         };
         world.new_process();
@@ -184,6 +185,8 @@ impl World {
     }
 
     fn step(&mut self) {
+        self.now += 1;
+        TIME.set(Some(self.now));
         let mut choice = self.numbers.below(100);
         if self.restores_phones && (88..95).contains(&choice) {
             choice += 6;

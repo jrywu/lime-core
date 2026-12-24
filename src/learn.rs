@@ -694,14 +694,20 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
             if !is_mark(row) {
                 continue;
             }
-            // A change of the user in the new file stays. But the file can also have an older decision from a backup.
+            // The later decision wins if both times are known. Without a time, a change of the user in the new file stays, but a
+            // decision from a backup does not.
             let there = decision(db, &row.word)?;
-            let older = there.is_some_and(|there| there != (row.order == BLOCKED)) && row.time > phrases::time(db, "main", &row.word)?;
-            if !has_change(db, &row.word)? && (there.is_none() || older) {
+            let (changed, time) = (has_change(db, &row.word)?, phrases::time(db, "main", &row.word)?);
+            let older = there.is_some_and(|there| there != (row.order == BLOCKED)) && row.time > time;
+            if there.is_none() && !changed || older && (time > 0 || !changed) {
                 clear_marks(db, &row.word, 0)?;
                 mark(db, &row.context, &row.word, row.order)?;
                 phrases::set_time(db, &row.word, row.time)?;
             } else if there == Some(row.order == BLOCKED) {
+                // One phrase can have the keys of more than one table.
+                if row.order != BLOCKED && !changed {
+                    mark(db, &row.context, &row.word, row.order)?;
+                }
                 raise_time(db, &row.word, row.time)?;
             }
         }
