@@ -82,6 +82,7 @@ One character cannot know its word. 发 is 發 in 发展 and 髮 in 头发. The 
 2. A place without a word takes the single character.
 3. The result of a word has as many characters as the word.
 4. The result of a word is also in the list, and it does not change. So a text that already has the wanted form stays: 公里 stays 公里, and 计划 stays 计划.
+5. 簡 to 繁 does not change a character that exists only in 繁: 祕, 樑, 癡, 脣, 裏, 爲, and 26 others. The person already typed 繁 there. 尹衍樑 stays 尹衍樑. These are the characters that both tables change. 麽 is the only exception, because China also has it (幺麽). `lime_han_convert` still changes all of them.
 
 **The vocabulary does not change.** 軟體 becomes 软体, and 软件 becomes 軟件. 矽 stays 矽.
 
@@ -105,20 +106,20 @@ All other files are from OpenCC 1.4.2. The header of [the script](../scripts/bui
 | `TWVariants.txt`, `TWVariantsPhrases.txt` | 41, 12 | The forms of Taiwan in the results of 簡 to 繁, and names that keep another form, for example 林杰樑 |
 | `TWVariantsRevPhrases.txt` | 1,128 | 著 in 繁 to 簡, for example 著作 and 顯著. The other rows are vocabulary and have no effect here. |
 | `TWPhrases.txt` | 818 | **Not used.** It changes the vocabulary, for example U盤 to 隨身碟. The rows with the same characters add nothing. |
-| [words.txt](../src/han/words.txt) | 607 entries, 1,871 products | The rules of lime-core. Each group has its reason. |
+| [words.txt](../src/han/words.txt) | 817 entries, 2,710 products | The rules of lime-core. Each group has its reason. |
 
-The dictionary of the 教育部 (重編國語辭典修訂本) and the word list of DIME were only a check. No row comes from them, and no row comes from Apple.
+The project wrote each entry of `words.txt`. The dictionary of the 教育部 (重編國語辭典修訂本), the 第一批异形词整理表 of China (2001), and the 通用规范汉字表 (2013) are the reasons for many of them. The script reads none of them, and no list was copied. The word list of DIME was only a check. No row comes from Apple.
 
 `words.txt` has four kinds of rules:
 
 | Kind | Example | Reason |
 |---|---|---|
 | Two forms of one character | 台 and 臺, 占 and 佔, 布 and 佈 | OpenCC has another form than the table of lime-core. The words keep the form of the table. |
-| A word | 計畫 to 计划, 发霉 to 發霉 | OpenCC does not have the word, or it has a rare one |
+| A word | 計畫 to 计划, 发霉 to 發霉, 铁卷门 to 鐵捲門 | OpenCC does not have the word, or it has a rare one |
 | One character, only for the conversion with words | 藉 to 借, 荧 to 螢, 余 to 余 | The words of the list have the other result, so the character alone is now right in more texts |
-| Each entry on the left with each one on the right | 頭, 長, 白 … before 发表 | Two words with a common character. 外头发表 must not become 外頭髮表. |
+| Each entry on the left with each one on the right | 頭, 長, 白 … before 发表 | Two words with a common character. 外头发表 must not become 外頭髮表. A new short word often needs such a rule: 配制 is 配製, but 分配制度 is 分配制度. |
 
-**Only the necessary words are in the library.** The complete lists have 88,841 words (繁 to 簡) and 89,506 words (簡 to 繁). A word stays out if the shorter words and the single characters give the same result, and if no wrong word can start inside it. The library has 1,825 and 25,125 rows. A test checks that each word of the complete lists has its result.
+**Only the necessary words are in the library.** The complete lists have 88,998 words (繁 to 簡) and 91,105 words (簡 to 繁). A word stays out if the shorter words and the single characters give the same result, and if no wrong word can start inside it. The library has 1,967 and 25,811 rows. A test checks that each word of the complete lists has its result.
 
 To change a word: edit `words.txt` with a reason, run the script, change the numbers in the tests, and run the tests. The script refuses an entry that has no effect.
 
@@ -126,14 +127,14 @@ To change a word: edit `words.txt` with a reason, run the script, change the num
 
 | | Single characters | With words |
 |---|---:|---:|
-| Read-only data | 55,608 bytes | 218,984 bytes more |
-| The library for DIME (x64, release) | 692,224 bytes | 922,112 bytes |
+| Read-only data | 55,608 bytes | 225,676 bytes more |
+| The library for DIME (x64, release) | 692,224 bytes | 928,768 bytes |
 | 4 characters | 0.3 µs | 0.5 µs (繁 to 簡), 0.7 µs (簡 to 繁) |
 | 1,000 characters | 17 µs | 60 µs, 99 µs |
 | 1,000,000 characters | 18 ms | 64 ms, 102 ms |
 | The first call, 4 characters | Less than 15 µs | Less than 50 µs |
 
-The times are from one PC (x64, release build). **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 556 KB. LIME permits about 1 MB for them on the iPhone.
+The times are from one PC (x64, release build). **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 563 KB. LIME permits about 1 MB for them on the iPhone.
 
 ### 3.5 Quality
 
@@ -142,24 +143,29 @@ The test compares real text with a known result. An error is a character that ha
 | Text | Direction | Characters | Errors, single characters | Errors, with words |
 |---|---|---:|---:|---:|
 | Wikipedia sentences in both scripts (Universal Dependencies, Chinese GSD, development and test parts) | 繁 to 簡 | 32,582 | 19 (0.058%) | 4 (0.012%) |
-| The same | 簡 to 繁 | 32,582 | 192 (0.589%) | 42 (0.129%) |
-| News of Taiwan (NTREX-128) | 簡 to 繁 | 64,082 | 214 (0.334%) | 38 (0.059%) |
-| News and blogs of Taiwan (Global Voices), a sample | 簡 to 繁 | 563,295 | 2,280 (0.405%) | 268 (0.048%) |
+| The same | 簡 to 繁 | 32,582 | 189 (0.580%) | 40 (0.123%) |
+| News of Taiwan (NTREX-128) | 簡 to 繁 | 64,082 | 213 (0.332%) | 37 (0.058%) |
+| News and blogs of Taiwan (Global Voices), a sample | 簡 to 繁 | 563,295 | 2,275 (0.404%) | 232 (0.041%) |
 | The Bible of 1919 in both scripts | 繁 to 簡 | 916,512 | 1,562 (0.170%) | 85 (0.009%) |
-| The same | 簡 to 繁 | 916,328 | 2,788 (0.304%) | 868 (0.095%) |
+| The same | 簡 to 繁 | 916,328 | 2,714 (0.296%) | 814 (0.089%) |
+| **Test only:** talks (TED2020, 繁 of Taiwan), the second half | 簡 to 繁 | 5,044,302 | 21,078 (0.418%) | 3,147 (0.062%) |
+| **Test only:** translated news and Wikipedia sentences (PUD) | 簡 to 繁 | 29,776 | 167 (0.561%) | 41 (0.138%) |
+| **Test only:** translated Wikipedia texts for Taiwan (FLORES-200) | 簡 to 繁 | 67,734 | 374 (0.552%) | 47 (0.069%) |
 
-- The two news texts have only 繁. The test converts them to 簡 with lime-core and back. So it finds only the errors of 簡 to 繁.
-- The rules in `words.txt` were made with other parts of these texts. A few general rules came later, after a look at the errors in the table, for example 范 and 余 as surnames. Without a new text, the numbers can be a little too good.
-- A text that already has the wanted form (1,575,249 characters): in 繁, 1,730 characters changed with the single characters and 490 with words. In 簡, 206 and 14.
+- The news texts of Taiwan and the texts with "Test only" have only 繁. The test converts them to 簡 with lime-core and back. So it finds only the errors of 簡 to 繁.
+- The rules in `words.txt` were made with other parts of the first texts and with the first half of TED. A few general rules came after a look at the errors in the table, for example 范 and 余 as surnames. So these numbers can be a little too good.
+- The texts with "Test only" were not used to find rules. The first measurement showed two new errors, 找个赞助商 and 其一只是. They were corrected, and the table has the numbers after that.
+- The second group of rules, after a comparison of LIME with Apple, changed the errors in TED from 3,356 (0.067%) to 3,147. 241 characters became right, and 19 became different from the text. Most of the 19 have two forms in Taiwan, for example 箇中 and 個中, or 壽司卷 and 壽司捲. The corrected words are rare in normal text, so the effect there is small.
+- A text that already has the wanted form (1,575,249 characters): in 繁, 1,730 characters changed with the single characters and 353 with words. In 簡, 206 and 21. Seven of the 21 are 份 in words such as 成份. China writes 分 there.
 - The texts are not in the repository. Some of them have a license with share-alike.
 
-The words of LIME that Apple converts in another way (954 words) were a second check. 489 of them now have the result of Apple. In nearly all others, lime-core is right, or both are right. A few have no single answer, because they are a part of a word (去游) or have two meanings (水里, a place, or 水裡). Examples: 俱樂部 to 俱乐部 (Apple: 具乐部), 噁心 to 恶心, 發明了 to 發明了 (Apple: 發明瞭), and 了解, which the dictionary of the 教育部 has beside 瞭解.
+The words of LIME that Apple converts in another way (954 words) were a second check. 559 of them now have the result of Apple. In nearly all others, lime-core is right, or both are right. A few have no single answer, because they are a part of a word (去游) or have two meanings (水里, a place, or 水裡). Examples: 俱樂部 to 俱乐部 (Apple: 具乐部), 噁心 to 恶心, 發明了 to 發明了 (Apple: 發明瞭), and 了解, which the dictionary of the 教育部 has beside 瞭解.
 
 ### 3.6 Remaining errors
 
 | Kind | Examples of 簡 to 繁 |
 |---|---|
-| The surname 钟 without a title | 钟 before a given name becomes 鐘. 钟先生, 钟小姐, and 姓钟 are right, and also the names that OpenCC has. All 27 names of three characters with 鍾 in the word list of DIME are wrong. |
+| The surname 钟 without a title | 钟 before a given name becomes 鐘. 钟先生, 钟小姐, and 姓钟 are right, and also the names that OpenCC has. 25 of the 27 names of three characters with 鍾 in the word list of DIME are wrong. |
 | The surname 于 without a title | 于 before a given name becomes 於, because 於 is much more common. 于先生 and 于右任 are right. |
 | The surnames 余 and 范 | These are right, also before a given name: all 52 names of three characters in the same list. The price: 余 stays 余 in a rare word with 餘 that the list does not have. |
 | 云, 丰, 涂, 杰, and 后 in names | 云 becomes 雲, 丰 becomes 豐, 涂 becomes 塗, 杰 becomes 傑, and 后 becomes 後. A name with the other character is wrong if the list does not have it. |
@@ -167,6 +173,7 @@ The words of LIME that Apple converts in another way (954 words) were a second c
 | 只 after a space or a noun | 15 只 (with a space) stays 只. 15只 becomes 15隻. |
 | 杯 in the name of a cup | 莱德杯 stays 杯. Taiwan also writes 盃. |
 | 借 and 藉, 制 and 製, 注 and 註, 赞 and 讚 | Some sentences need the meaning: 借宗教之名 |
+| 卷 and 捲, 個中 and 箇中, 盡可能 and 儘可能 | Both forms are common in Taiwan. The conversion gives 肉捲, 個中, and 盡可能. |
 | Two words with a common character | 广告里加上 becomes 廣告里加上, because 里加 (Riga) is a word |
 
 In 繁 to 簡, few errors remain. A character with two results in China, such as 像 and 象, or 鍊 to 炼 and 链, can be wrong in a rare word.
