@@ -115,14 +115,12 @@ pub fn state(db: &mut Connection, sources: &[Source]) -> Result<State> {
                 source.name
             );
         }
-        let mut stmt = match query(db, &sql, &[]) {
-            // The table does not exist.
-            Err(1) => return Ok(State::Missing),
-            stmt => stmt?,
-        };
-        if !stmt.next()? || stmt.int(0) == 0 {
-            return Ok(State::Missing);
+        // SQLite finds a missing table in a new statement, and in the first step of a kept one.
+        let found = query(db, &sql, &[]).and_then(|mut stmt| Ok(stmt.next()? && stmt.int(0) != 0));
+        if !matches!(found, Err(1)) && found? {
+            continue;
         }
+        return Ok(State::Missing);
     }
     Ok(State::Complete)
 }
