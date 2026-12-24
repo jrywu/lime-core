@@ -10,7 +10,6 @@ use crate::{cj, phrases};
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -64,12 +63,33 @@ impl Cache {
 /// memory, so the maximum is about 5 MB, when all results are empty.
 const SCANNED: usize = 30_000;
 
-// Publish only a complete copy. MoveFileW cannot replace another process's winner.
-pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
+/// Give the file a new name. If the new name exists, this call fails and changes nothing.
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(from: *const u16, to: *const u16) -> i32;
     }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    if unsafe { MoveFileW(wide(from).as_ptr(), wide(to).as_ptr()) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Give the file a new name. If the new name exists, this call fails and changes nothing.
+#[cfg(target_os = "macos")]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::{CString, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> i32;
+    }
+    const RENAME_EXCL: u32 = 4;
+    let (from, to) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+    if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+// Publish only a complete copy. The copy of a different process that was first stays.
+pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut source = File::open(seed)?;
     if let Some(parent) = profile.parent() {
@@ -86,14 +106,14 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
     };
     let copied = std::io::copy(&mut source, &mut output);
     drop(output);
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    if copied.is_ok() && unsafe { MoveFileW(wide(&tmp).as_ptr(), wide(profile).as_ptr()) } != 0 {
-        return Ok(());
+    let renamed = copied.map(|_| rename_new(&tmp, profile));
+    if !matches!(renamed, Ok(Ok(()))) {
+        let _ = fs::remove_file(&tmp);
     }
-    let error = std::io::Error::last_os_error();
-    let _ = fs::remove_file(tmp);
-    copied?;
-    if profile.exists() { Ok(()) } else { Err(error) }
+    match renamed? {
+        Err(_) if profile.exists() => Ok(()),
+        result => result,
+    }
 }
 
 // The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
