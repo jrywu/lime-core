@@ -878,3 +878,38 @@ fn corrections_give_the_order_of_the_trial_version() {
     let hash: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(hash, "4e49c9f85c62e5573f3aa77c9d9c4a175009ca08a082dce20145522dd0ea3078");
 }
+
+/// A later version can block a phrase with the mark -2, or write another mark. This version must not take it for an added one.
+#[test]
+fn a_mark_of_a_later_version_is_no_added_phrase() {
+    for mark in ["-2", "-9"] {
+        for uses in [0, 2] {
+            for (context, two_key) in [("@#e/k1 #e/k2", true), ("@f1 f2", false)] {
+                let mut db = Learning::new();
+                crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('{context}','乙丁',NULL,{uses},{mark})")).unwrap();
+                assert_eq!(db.best(two_key), "甲丙", "{mark} {uses} {context}");
+                assert_eq!(db.model.lookup(&wide(context), &wide("乙丁")).unwrap(), Default::default());
+            }
+        }
+    }
+}
+
+/// The same rows in the empty context, which has the shared uses and the import order of Phrase.cin.
+#[test]
+fn a_mark_of_a_later_version_hides_a_word_without_keys() {
+    for (mark, base, uses, wanted) in [
+        ("NULL", "NULL", 0, "甲丙"), ("1", "NULL", 0, "甲丙"), ("1", "-1.0", 0, "乙丁"), ("1", "NULL", 2, "乙丁"),
+        ("-3", "NULL", 2, "乙丁"), ("-3", "NULL", 0, "甲丙"),
+        ("-2", "-1.0", 0, "甲丙"), ("-2", "NULL", 2, "甲丙"), ("-9", "-1.0", 2, "甲丙"),
+    ] {
+        let mut db = Learning::new();
+        crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('','乙丁',{base},{uses},{mark})")).unwrap();
+        for two_key in [true, false] {
+            assert_eq!(db.best(two_key), wanted, "{mark} {base} {uses} {two_key}");
+        }
+        let entry = db.model.lookup(&[], &wide("乙丁")).unwrap();
+        let row = db.model.scan(&[], &wide("乙")).unwrap().into_iter().find(|row| row.0 == wide("乙丁")).map(|row| row.1);
+        assert_eq!(row.unwrap_or_default(), entry, "{mark} {base} {uses}");
+        assert_eq!(entry == Default::default(), ["-2", "-9"].contains(&mark) || base == "NULL" && uses == 0 && mark != "1", "{mark} {base} {uses}");
+    }
+}

@@ -99,12 +99,16 @@ pub(crate) fn initialize(profile: &Path, seed: &Path) -> std::io::Result<()> {
 
 // The mark -3 is an added phrase that a newer correction replaced. The host sees such a row as a row without a
 // mark, and does not see it at all without a score.
+// A later version can write other negative marks, for example -2 for a blocked phrase. The host does not see these rows.
 const EXACT: &std::ffi::CStr =
-    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?";
+    c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 const FOLLOWING: &std::ffi::CStr =
     c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NOT -3 OR userscore>0 OR basescore IS NOT NULL)";
-const RANGE: &std::ffi::CStr = c"SELECT word,basescore,userscore,customorder FROM ngram WHERE context='' AND word>? AND word<?";
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
+const RANGE: &std::ffi::CStr =
+    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
 /// The keys of the two-key mode start with this text.
 pub(crate) const TWO_KEY: [u16; 3] = [b'#' as u16, b'e' as u16, b'/' as u16];
 /// The keys `-#e/xx` of a two-key code. The word is a pattern. FORGET_ANY accepts each character.
