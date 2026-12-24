@@ -206,7 +206,8 @@ impl Connection {
         //
         // On Apple systems, all connections of one process use the lock of the first reader. If this reader opened the file only
         // for reading, a write of another connection fails at once with the error 10 (SQLITE_IOERR_LOCK, EBADF). So a reader
-        // opens the file for both there, and `query_only` stops each write. SQLite opens a file without write access only for reading.
+        // opens the file for both there, and `query_only` stops each write. It also stops temporary tables, temporary views, and
+        // `BEGIN IMMEDIATE`. SQLite opens a file without write access only for reading.
         let shared = cfg!(target_vendor = "apple");
         let connection = Self::with_flags(path, if read_only && !shared { 1 } else { 2 })?;
         if read_only && shared {

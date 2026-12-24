@@ -26,8 +26,10 @@ import json
 import struct
 import sys
 import unicodedata
-import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from download_file import download
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "src/emoji/emoji.bin"
@@ -64,10 +66,7 @@ def sources(folder=None):
         if folder:
             data = (Path(folder) / name).read_bytes()
         else:
-            # The server of Unicode refuses the default name of Python.
-            request = urllib.request.Request(address, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(request, timeout=60) as answer:
-                data = answer.read()
+            data = download(address)
         if hashlib.sha256(data).hexdigest() != wanted:
             raise SystemExit(f"{name} is not the expected file.")
         texts.append(data.decode("utf-8"))
