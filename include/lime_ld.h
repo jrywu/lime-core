@@ -192,6 +192,8 @@ enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.
  * Each text is in the list one time. The first result is the one that the user gets without a choice.
+ * `code` has the keys of the table for this result. It is the code of the row for an unfinished code of a table without tones, and
+ * else the first `keys` keys after the map of the keyboard, with the tones. Learn a phrase with it, not with the typed keys.
  *
  * The order for a table without tones:
  *   1. The rows whose code is exactly the keys, in the order of the table, also a word before a character. The best known phrase
@@ -207,6 +209,7 @@ typedef struct {
     int32_t keys;
     uint32_t source;
     uint32_t flags;
+    LimeUtf8 code;
 } LimeLdResult;
 
 /* The complete list. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and

@@ -74,6 +74,7 @@ pub struct View {
     keys: i32,
     source: u32,
     flags: u32,
+    code: Utf8,
 }
 
 type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
@@ -362,17 +363,19 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
 /// Give the list to the host. No lock is active, so the host can call each function here.
 unsafe fn give(found: &[Found], visit: Visit, context: *mut c_void) {
     let texts: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.text)).collect();
+    let codes: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.code)).collect();
     let cuts: Vec<Vec<i32>> = found.iter().map(|one| one.cuts.iter().map(|&n| n as i32).collect()).collect();
     let list: Vec<View> = found
         .iter()
-        .zip(texts.iter().zip(&cuts))
-        .map(|(one, (text, cuts))| View {
+        .zip(texts.iter().zip(&codes).zip(&cuts))
+        .map(|(one, ((text, code), cuts))| View {
             text: Utf8::view(text),
             cuts: cuts.as_ptr(),
             cut_count: cuts.len(),
             keys: one.keys as i32,
             source: one.source,
             flags: one.flags,
+            code: Utf8::view(code),
         })
         .collect();
     unsafe { visit(context, list.as_ptr(), list.len()) };

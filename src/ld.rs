@@ -250,6 +250,8 @@ pub struct Found {
     pub cuts: Vec<usize>,
     pub source: u32,
     pub flags: u32,
+    /// The code of the row for an unfinished code, else the keys of the result, both as keys of the table
+    pub code: Word,
 }
 
 /// The settings of a session
@@ -379,7 +381,8 @@ impl Session {
                 source |= if has { bit } else { 0 };
             }
             let flags = QUICK | if used(&one.text) || learned.is_some_and(|entry| entry.uses > 0) { USED } else { 0 };
-            found.push(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags });
+            let code = keys[..one.keys].to_vec();
+            found.push(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code });
         }
         Ok(found)
     }
@@ -393,6 +396,8 @@ impl Session {
         // Without tones, only the table gives an unfinished code.
         let begun = one.kind == Kind::Completed && !self.options.phonetic;
         let near = if begun { self.cache.near.get(keys) } else { None };
+        let longer = near.into_iter().flatten().find(|(row, _)| row.word == one.text && row.code.len() > keys.len());
+        let full = longer.map_or_else(|| part.to_vec(), |(row, _)| row.code.clone());
         let rows = rows.iter().chain(near.into_iter().flatten());
         let mut same = rows.filter(|(row, _)| row.word == one.text).peekable();
         let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed)
@@ -409,7 +414,7 @@ impl Session {
             _ => 0,
         };
         let flags = if used { USED } else { 0 } | kind;
-        Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags })
+        Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code: full })
     }
 
     #[cfg(test)]
