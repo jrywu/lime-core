@@ -385,7 +385,18 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// version. `renew` explains the second part. After a failure or a stop, the database is usable, and the caller tries
 /// again later. Error 5 means that another maintenance task is active. Do not
 /// call this function from the thread that handles keys.
+///
+/// The last part gives the lists of 倉頡 the selections of DIME 2.0. It needs no seed.
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
+    let data = upgrade_data(path, seed);
+    match crate::cj::take_places(path) {
+        Ok(true) if data == Ok(false) => Ok(true),
+        Err(error) if data.is_ok() => Err(error),
+        _ => data,
+    }
+}
+
+fn upgrade_data(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
     let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);

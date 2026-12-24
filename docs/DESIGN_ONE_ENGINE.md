@@ -64,6 +64,18 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 - The 241 lists without tones are the same.
 - 快拼, `cj`, the next words, and 智慧選字 did not change in the other comparison.
 
+**Step 5, 2026-12-25.** The learning function of [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md) and the rows `@#table/code` change these results. The comparison had the library before the step (331cf1f) and after it:
+
+| Data of the user | 智慧選字 of DIME | 連打 and 快拼 of LIME |
+|---|---|---|
+| None | The same: 120 sentences in 注音, 二碼, and 行列 | Not compared alone |
+| Used phrases and pairs | The same: 120 sentences | The same: 649 lists |
+| 150 added phrases for each method | 27 of 120 sentences have another score or another result. The score is at least -2.5. Before, it was -1.5 | An added phrase gets a higher place. Without the added phrases, all lists are the same |
+| 150 corrected characters for each method | 注音 23 and 二碼 29 of 40 sentences: one correction has a smaller effect. 行列: the same | Not used |
+| Selections in the lists of `cj` | The same after the upgrade: 5,000 selections | Not compared here. A test of the conversion checks that the order stays |
+
+The test data has much more learning than a usual user, so the numbers show where a difference is possible. They do not show how often a user sees one.
+
 ### 3.1 The score of an added phrase (difference B)
 
 The measurement used 智慧選字 with new texts that are not in the model. For each error in the first half of the texts, the user added one phrase with two to four characters. The model knew some of these phrases, but it preferred another one. Then all texts ran again. "Other places" are all characters outside the added phrases.
@@ -116,7 +128,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
 | 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
-| 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
+| 5 | One learning function | Yes, as the rule says, see section 3 | 4, and the measurements of the rule | Done in lime-core. The programs of LIME must send each selection to `lime_learn.h` and no longer write the column `score` |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | DIME: done for `cj` and `dayi`, see section 7. LIME: open |
 | 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
 | 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
@@ -193,7 +205,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 | Beginning | The rows of longer codes that start with the text, up to a limit | LIME, M1 |
 | Codes | A pattern with `*` and `?`, in the order of the codes | DIME |
 | Pattern | The same pattern, the most common characters first | DIME |
-| Word | All codes of a word | DIME, and the reverse search of LIME |
+| Word | The codes of a word. A code with a key without a name is left out if the word has another code. | DIME, and the reverse search of LIME |
 
 **The state on 2026-12-25.** `cj.rs` and `dayi.rs` have no search of their own now. Their C functions did not change.
 
@@ -223,6 +235,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 - A row without a word has no effect (M5).
 - The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).
 - 智慧選字 always gets the order of the table.
+- A row of `cj` with a `basescore` below 0 is an added row. It comes after all other rows, also in the search "Codes". [README.md](../README.md#倉頡-table) has the rule.
 - The result has three states: complete, table missing or not finished, and database busy.
 - The reader works with a read-only connection.
 - `array_phrase` has its own type of search. Its rows never go into `ngram`, `related`, the next words, or another input method, because its license does not permit it.
@@ -233,7 +246,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 
 **Points to decide with the workers of DIME and LIME**
 
-- `score` first: DIME wants it only for `cj` and `cj5`, and only for a list. LIME wants it for each table, with a switch. The rule for learning moves these counts to the rows `@#table/code` of `ngram`. Then the switch decides for all tables, and no column `score` is read.
+- `score` first: DIME wants it only for `cj` and `cj5`, and only for a list. LIME wants it for each table, with a switch. The counts are in the rows `@#table/code` of `ngram`, and the reader takes them from there for each table. Only a file of LIME 6 without the table `ngram` still uses the column `score`. DIME copies its old numbers of `cj` in each upgrade (`cj::take_places`), and LIME copies them in its conversion.
 - `table.rs` puts characters before phrases for one code. M2 says that this is wrong, because the author of a table gives the order.
 
 ## 8. One search

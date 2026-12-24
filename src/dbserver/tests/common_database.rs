@@ -58,6 +58,27 @@ fn a_package_of_the_common_database() {
     assert_eq!((second.uses("天氣"), second.uses("乙")), (2, 5));
 }
 
+/// The sign of an added row of `cj` is a `basescore` below 0.
+#[test]
+fn a_package_keeps_the_sign_of_the_added_rows() {
+    let added = "INSERT INTO cj(_id,code,word,score,basescore) VALUES(20,'e','車',0,-1),(21,'f','门',0,-1)";
+    let query = "SELECT _id,code,word,score,basescore FROM cj WHERE basescore<0 ORDER BY _id";
+    let first = upgraded(&[("天氣", 40)]);
+    sql(&first.path("data/lime.db"), added);
+    sql(&first.path("data/lime.db"), "UPDATE cj SET score=3 WHERE word='门'");
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    for supplied in [false, true] {
+        let second = upgraded(&[("天氣", 2)]);
+        if supplied {
+            sql(&second.path("installed/lime.db"), added);
+            sql(&second.path("data/lime.db"), added);
+        }
+        second.restore(&file).0.unwrap();
+        assert_eq!(rows(&open(&second.path("data/lime.db")), query), ["20|e|車|0|-1", "21|f|门|3|-1"]);
+    }
+}
+
 fn names_of(computer: &Computer) -> Vec<String> {
     names(&computer.path("data/Backup"))
 }

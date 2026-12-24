@@ -16,7 +16,7 @@ This repository contains no dictionary and no language model. The library contai
 | [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for each system |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
 | [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
-| [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the score of a selected row |
+| [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the count of a selected row |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
 | [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
@@ -149,9 +149,29 @@ The host parses its source table, generates the three-code shortcuts, and calls 
 
 The installed database supplies the rows of `cj`, and `lime_model_upgrade` copies them into a personal database that does not have this table. `lime_model_cj_ready` returns 1 if the table has rows. If it returns 0, the host can read the installed database.
 
-`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. `score` counts the selections of the user, and it comes before `basescore`. The search `Supplied` and the search for a word do not use `score`. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
+`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The number of selections by the user comes before `basescore`. It is `userscore` in the row of `ngram` with the context `@#cj/` and the code. The search `Supplied` and the search for a word do not use this number. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
 
-A pair with the context `^#c/` and a code in `lime_model_learn` raises the `score` of one row. This is one `UPDATE` in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
+A row with a `basescore` below 0 is an **added row**. The supplied table uses the value -1 for the codes that came later than the other ones. An added row never takes the place of another row:
+
+- In a list for one code or for a pattern, the order of `basescore` puts it last.
+- In the list `Codes`, which has the order of the codes, all added rows come after the other rows.
+- `Supplied` leaves out an added row if the language model has its word and the code has another row. 智慧選字 could prefer this word.
+
+If the user selected the row, it has its usual place.
+
+A pair with the context `^#c/` and a code in `lime_model_learn` adds 1 to the number of selections of one row. This is one statement in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
+
+DIME 2.0 counted the selections in the column `score` of `cj`. `lime_model_upgrade` copies these numbers into `ngram`. The larger number counts, so a user can go back to DIME 2.0 and come again. This part needs no supplied database.
+
+### Reverse lookup
+
+The search for a word gives the codes that a program can show with the names of the keys. This rule is for every table:
+
+- A code is left out if one of its keys has no name, and if the word has another code.
+- A digit does not need a name. It shows itself, for example in the codes `w0` to `w9` of 行列.
+- If each code of a word has a key without a name, all its codes stay, and the key shows itself.
+
+The names are `imkeys` and `imkeynames` in the table `im`. The supplied 倉頡 tables do not have these rows, so the library uses the letters a to z for `cj`, `cj4`, `cj5`, `scj`, and `ecj`. If the names of another table are not known, or if the numbers of keys and names are different, all codes stay.
 
 ### Generation
 
