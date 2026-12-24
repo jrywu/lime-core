@@ -7,11 +7,12 @@ use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
 use crate::keys::{Keyboard, remap};
+use crate::ngram::{self, Words};
+use crate::phrases::ADDED;
 use crate::quick;
 use crate::selection::Dictionary;
-use crate::sqlite::{Connection, Statement};
+use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
-use std::ffi::CStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -25,40 +26,6 @@ const STOPPED: i32 = 9;
 const CODES: usize = 4096;
 /// The addition to the score of a known phrase of the phonetic table. LIME_CORE_LD_QP.md has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
-
-// As in model.rs, the mark -3 is no mark, and the search does not see a row with a mark of a later version.
-const EXACT: &CStr = c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-const FOLLOWING: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-const RANGE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-/// The phrases with a mark of the user. The condition uses the index on `customorder` and leaves out Phrase.cin.
-const MARKED: &CStr = c"SELECT word,customorder FROM ngram WHERE customorder<0 AND substr(context,1,1)='@'";
-/// The phrases that the user selected or added. This statement reads all words, so the session keeps the result.
-const LEARNT: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND (userscore<>0 OR customorder IS NOT NULL)
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
-const ADDED: i32 = -1;
-const BLOCKED: i32 = -2;
-
-fn entry(stmt: &Statement<'_>, column: i32) -> Entry {
-    Entry { base: stmt.base(column), uses: stmt.int(column + 1), order: stmt.int(column + 2) }
-}
-
-fn exact(db: &mut Connection, word: &[u16]) -> Result<Option<Entry>> {
-    let mut stmt = db.query(EXACT, &[&[], word])?;
-    Ok(if stmt.next()? { Some(entry(&stmt, 0)) } else { None })
-}
-
-fn scan(db: &mut Connection, context: &[u16], head: &[u16]) -> Result<Rows> {
-    let end = [head, &[0xdbff, 0xdfff]].concat();
-    let mut stmt = if context.is_empty() { db.query(RANGE, &[head, &end])? } else { db.query(FOLLOWING, &[context])? };
-    let mut rows = Vec::new();
-    while stmt.next()? {
-        rows.push((stmt.text(0)?, entry(&stmt, 1)));
-    }
-    Ok(rows)
-}
 
 /// A stop that another thread can ask for. It is valid for the searches that started before it.
 #[derive(Clone, Default)]
@@ -89,8 +56,8 @@ pub(crate) struct Files {
     /// `data_version` and the generation of the database
     version: [i32; 2],
     /// The marks of the user apply to the text, in each input method.
-    added: HashSet<Word>,
-    blocked: HashSet<Word>,
+    added: Words,
+    blocked: Words,
     /// The host wants 快拼.
     quick: bool,
     /// The index of 快拼. It is none if the host does not want it, or if the database does not have it.
@@ -105,9 +72,9 @@ impl Files {
         let mut db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
         // An error here shows a file without the table.
-        exact(&mut db, &[])?;
+        ngram::exact(&mut db, &[], &[])?;
         let index = if quick { quick::Index::open(&mut db)? } else { None };
-        let (added, blocked) = (HashSet::new(), HashSet::new());
+        let (added, blocked) = (Words::new(), Words::new());
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
         Ok(Self { stop, db, version, added, blocked, quick, index, learned: Vec::new(), learned_version })
     }
@@ -121,18 +88,7 @@ impl Files {
         if version == self.version {
             return Ok(());
         }
-        let (mut added, mut blocked) = (HashSet::new(), HashSet::new());
-        let mut stmt = db.query(MARKED, &[])?;
-        while stmt.next()? {
-            let word = stmt.text(0)?;
-            match stmt.int(1) {
-                ADDED => added.insert(word),
-                // A character always stays, because the table has it.
-                BLOCKED if !codes::one_character(&word) => blocked.insert(word),
-                _ => false,
-            };
-        }
-        drop(stmt);
+        let (added, blocked) = (ngram::added(db, false)?, ngram::blocked(db)?);
         // A renewal of the model can have changed or removed the index.
         self.index = if self.quick { quick::Index::open(db)? } else { None };
         (self.version, self.added, self.blocked) = (version, added, blocked);
@@ -151,7 +107,7 @@ impl Files {
     /// The row of one text
     fn row(&mut self, word: &[u16]) -> Result<Entry> {
         self.stop.check()?;
-        let mut found = exact(&mut self.db, word)?.unwrap_or_default();
+        let mut found = ngram::exact(&mut self.db, &[], word)?;
         if found.order == 0 && self.added.contains(word) {
             found.order = ADDED;
         }
@@ -162,15 +118,7 @@ impl Files {
     fn learned(&mut self, code: &[u16]) -> Result<Vec<quick::Learned>> {
         let (Some(index), db) = (&mut self.index, &mut self.db) else { return Ok(Vec::new()) };
         if self.learned_version != self.version {
-            let mut rows: HashMap<Word, Entry> = HashMap::new();
-            let mut stmt = db.query(LEARNT, &[])?;
-            while stmt.next()? {
-                let one = entry(&stmt, 1);
-                if one.uses != 0 || one.order != 0 {
-                    rows.insert(stmt.text(0)?, one);
-                }
-            }
-            drop(stmt);
+            let mut rows: HashMap<Word, Entry> = ngram::learned(db)?.into_iter().collect();
             for word in &self.added {
                 let one = rows.entry(word.clone()).or_default();
                 one.order = if one.order == 0 { ADDED } else { one.order };
@@ -197,20 +145,9 @@ impl Dictionary for Files {
 
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.stop.check()?;
-        let mut rows = scan(&mut self.db, context, head)?;
+        let mut rows = ngram::scan(&mut self.db, context, head)?;
         if context.is_empty() {
-            // The mark of an added phrase is in the row with its keys. The phrase can be without a row for the text only.
-            let added: Vec<_> = self.added.iter().filter(|word| word.len() > head.len() && word.starts_with(head)).collect();
-            if !added.is_empty() {
-                let places: HashMap<Word, usize> = rows.iter().enumerate().map(|(i, row)| (row.0.clone(), i)).collect();
-                for word in added {
-                    match places.get(word) {
-                        Some(&place) if rows[place].1.order == 0 => rows[place].1.order = ADDED,
-                        Some(_) => {}
-                        None => rows.push((word.clone(), Entry { order: ADDED, ..Entry::default() })),
-                    }
-                }
-            }
+            ngram::include(&mut rows, &self.added, head);
         }
         Ok(rows)
     }

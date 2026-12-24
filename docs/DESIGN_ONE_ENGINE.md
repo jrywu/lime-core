@@ -72,8 +72,8 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | Step | Work | Changes a result? | Needs | State |
 |---:|---|---|---|---|
 | 1 | The parts of DIME compile and pass their tests on each system | No | Nothing | See section 6.1 |
-| 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | See section 6.2 |
-| 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | See section 6.3 |
+| 2 | One reader for `ngram`: the statements, the marks, and the added and removed phrases | No | 1 | Done, see section 6.2 |
+| 3 | One place for the ranking: unknown words, the rest after a word, and the pairs of a word | No | 2 | Done in part, see section 6.3 |
 | 4 | One object for the open database. LIME uses the same one as DIME, with the same cache | No | `jrywu/one-database` | Open |
 | 5 | One learning function | Yes, as the rule says | 4, and the measurements of the rule | Open |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | Open |
@@ -89,7 +89,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 **How a step is checked**
 
 1. The tests of all parts pass on Windows, macOS, Linux, Android, and iOS.
-2. A comparison sends the same calls to the library before and after the step, with the real model. DIME: text after each unit, and menus. LIME: complete lists. Each difference must be in section 3.
+2. A comparison sends the same calls to the library before and after the step, with the real model. DIME: text after each unit, and menus. LIME: complete lists, with `scripts/compare_searches.py`. Each difference must be in section 3.
 3. If a step changes a result, the measurements of the [連打 results](LIME_LD_RESULTS.md) and of the simulated user show which result is better.
 
 ## 6. The first steps
@@ -98,17 +98,35 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 
 - `model`, `selection`, `session`, `cj`, `dayi`, `dayi2`, `table`, and `next` compile where lime-core has SQLite. Windows and Apple systems have it. The feature `backup` adds it on Android and Linux.
 - The first copy of a database gets its name with a call that never replaces a file. Linux uses a hard link. Android does not permit a hard link in an app. So this function always fails there. LIME makes its database itself and does not call it.
-- The lock for maintenance is an advisory lock on all systems except Windows.
+- The lock for maintenance is an advisory lock on all systems except Windows. The end of the holder releases it with an explicit call, because a new process can have a copy of the file.
 - Only Windows has the C functions of `model.h`, `selection.h`, and `session.h`. Step 8 changes this.
 - Only Windows has the backup of DIME (`dbserver`, `files`).
 
 ### 6.2 Step 2: one reader
 
-`ngram.rs` has all statements that read a word, a list of words, and the marks. `model.rs`, `table.rs`, and `ld.rs` have no such statement of their own.
+Done on 2026-12-25.
+
+- `ngram.rs` has all statements that a search uses to read a word, a list of words, and the marks. `model.rs`, `table.rs`, and `ld.rs` call it.
+- Difference C stays. It is now one parameter: `placed` of `ngram::added`.
+- A list of `ld.rs` had rows with the mark -3 and without a score. These rows have no information, and the shared reader leaves them out. No result changes.
+
+`scripts/compare_searches.py` compared the library before and after steps 2 and 3. It used the real model, the tables of LIME, and random data of three users: uses, pairs, and each kind of mark.
+
+| Program | Kind | Lists | Different |
+|---|---|---:|---:|
+| LIME | 連打 with the table `phonetic` | 4,238 | 0 |
+| LIME | 連打 with the table `cj` | 5,547 | 0 |
+| LIME | 快拼 | 1,580 | 0 |
+| LIME | Next words | 360 | 0 |
+| DIME | 智慧選字 for 注音, 大易 二碼, and 行列: 100 sentences each, without and with data of a user | 14,308 results and menus | 0 |
 
 ### 6.3 Step 3: one ranking
 
-`rank.rs` has the score of an unknown word, the rest after a word, and the contexts of a word. `score` and `highest` stay in `selection.rs` for now, because two other branches change them. They move after these branches are merged.
+Done on 2026-12-25, except the points that wait for other branches.
+
+- `rank.rs` has the score of an unknown word and the rest after a word. 連打 uses both. 智慧選字 uses the first one.
+- 智慧選字 calculates the rest itself until `jrywu/sentence-limits` and `jrywu/learn-corrections` are merged. Both change this line. `score` and `highest` stay in `selection.rs` for the same reason.
+- The comparison of section 6.2 includes this step.
 
 ## 7. One reader for all input tables
 
@@ -127,6 +145,7 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 
 **Rules**
 
+- The module is `reader.rs` on the branch `jrywu/table-reader`. The worker for the tables of DIME writes it. The one engine takes the same file.
 - Each result has the code, the word, the place, and the number of its table. An empty place of 簡碼 is a result.
 - A row without a word has no effect (M5).
 - The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. With the order of the user, `score` comes first. Without it, `score` has no effect (M7).

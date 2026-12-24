@@ -23,7 +23,7 @@ const RANGE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FR
 const BLOCKED: &CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
 const MARKED: &CStr = c"SELECT word FROM ngram WHERE customorder=-1 AND substr(context,1,1)='@'";
 const PLACED: &CStr = c"SELECT word FROM ngram WHERE customorder>0 AND substr(context,1,1)='@'";
-/// This statement reads all words.
+/// This statement reads all words, so the session keeps the result.
 #[cfg(all(feature = "backup", feature = "continuous"))]
 const LEARNED: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=''
     AND (userscore<>0 OR customorder IS NOT NULL) AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
