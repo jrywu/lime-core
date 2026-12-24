@@ -72,6 +72,9 @@ const PREFIXES: [(Method, &str, &str); 5] = [
 const PHONETIC: &str = "phonetic";
 /// The two-key mode uses the table `dayi`. Its keys have their own name in the C interface.
 const DAYI_TWO_KEY: &str = "dayi_two_key";
+/// 行列40 of DIME. LIME has no such table, but its lists and packages keep the phrases with the prefix `#array40/`.
+#[cfg(feature = "backup")]
+const ARRAY40: &str = "array40";
 
 #[cfg_attr(not(windows), allow(dead_code))] // Only DIME uses the numbers of the methods.
 impl Method {
@@ -103,7 +106,7 @@ pub struct Table(&'static str);
 #[cfg(feature = "backup")]
 impl Table {
     fn all() -> impl Iterator<Item = Self> {
-        TABLES.into_iter().chain([DAYI_TWO_KEY]).map(Self)
+        TABLES.into_iter().chain([DAYI_TWO_KEY, ARRAY40]).map(Self)
     }
 
     /// Only the known names are tables.

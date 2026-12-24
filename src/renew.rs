@@ -8,6 +8,9 @@
 //! scores, which each reader can use. `ngram_data` gets the new number at the end, so the next call finds the
 //! remaining differences.
 //!
+//! The index of 快拼 belongs to one version of the model. The value `quick` in `metadata` goes away before the first
+//! change and comes back after the last one, so no session uses an index with other rows.
+//!
 //! A build without the feature `backup` cannot identify the pairs of the user in `related`, because the list of the
 //! supplied pairs needs a hash. Only a merge makes such a list. If a database has it, this build leaves `related` for a
 //! build with the feature, and `related_data` in `metadata` keeps the old number of these rows.
@@ -99,11 +102,23 @@ fn has_model(db: &Connection, schema: &str) -> Result<bool> {
     Ok(known && common::columns(db, schema, "ngram", &wanted)?.len() == wanted.len() && common::filled(db, schema, "ngram")?)
 }
 
+/// A database of LIME without a model, for example from LIME 6, or from a stopped call
+fn accepts_model(db: &Connection) -> Result<bool> {
+    let ready = !common::exists(db, "main", "ngram")? || number(db, "main", "ngram_schema")? == NGRAM_SCHEMA;
+    Ok(ready && count(db, "PRAGMA main.user_version")? == VERSION && common::exists(db, "main", "related")?)
+}
+
+/// The version of the form of the index of 快拼, or 0 without an index
+fn index(db: &Connection, schema: &str) -> Result<i32> {
+    number(db, schema, "quick")
+}
+
 /// The work for this database and this seed
 struct Work {
     new: i32,
     old: i32,
     ngram: bool,
+    index: bool,
     pairs: bool,
 }
 
@@ -123,7 +138,9 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
     let pairs = if left == Ok(1) { number(&db, "main", "related_data")? } else { old };
     #[cfg(feature = "backup")]
     let pairs = if merge::pairs::is_newer(&db, "main")? { new } else { pairs };
-    let work = Work { new, old, ngram: new > old, pairs: new > old || cfg!(feature = "backup") && new > pairs };
+    // An older seed does not change a newer model, and its index does not fit there.
+    let missing = new >= old && index(&db, "seed")? != 0 && index(&db, "main")? == 0;
+    let work = Work { new, old, ngram: new > old, index: new > old || missing, pairs: new > old || cfg!(feature = "backup") && new > pairs };
     Ok((db, work))
 }
 
@@ -131,7 +148,7 @@ fn open(path: &str, seed: &str, read_only: bool) -> Result<(Connection, Work)> {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn needed(path: &str, seed: &str) -> Result<bool> {
     let (_, work) = open(path, seed, true)?;
-    Ok(work.ngram || work.pairs)
+    Ok(work.ngram || work.pairs || work.index)
 }
 
 /// Both databases have a model of the current form.
@@ -178,7 +195,7 @@ fn needs_list(path: &str, seed: &str) -> Result<bool> {
 
 fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool) -> Result<Option<Renewal>> {
     let (mut db, work) = open(path, seed, false)?;
-    if !work.ngram && !work.pairs {
+    if !work.ngram && !work.pairs && !work.index {
         return Ok(None);
     }
     db.execute(c"PRAGMA temp_store=MEMORY", &[])?;
@@ -187,15 +204,29 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool)
     common::erase_deleted(&mut db)?;
     #[cfg(feature = "backup")]
     db.watch();
-    if !has_model(&db, "seed")? || !has_model(&db, "main")? {
+    if !has_model(&db, "seed")? {
+        return Err(1);
+    }
+    let empty = !has_model(&db, "main")?;
+    if empty && !(lime && accepts_model(&db)?) {
         return Err(1);
     }
     check_seed(&mut db)?;
+    if empty {
+        db.write(|db| common::add_ngram(db))?;
+    }
+    if work.index && index(&db, "main")? != 0 {
+        run(&db, "DELETE FROM main.metadata WHERE key='quick'")?;
+    }
     let old_free = count(&db, "PRAGMA main.freelist_count")?;
     let mut result = Renewal::default();
     if work.ngram {
         renew_ngram(&mut db, part, pause, &mut result)?;
         step("ngram");
+    }
+    if work.index {
+        renew_index(&mut db, part, pause)?;
+        step("index");
     }
     let mut left = false;
     if common::filled(&db, "seed", "related")? && common::exists(&db, "main", "related")? {
@@ -317,6 +348,59 @@ fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime:
         result.pairs = Some(new);
     }
     Ok(true)
+}
+
+/// Replace the index of 快拼 with the one of the seed. The database has no value `quick` before it. Without an index in the
+/// seed, the tables go away.
+fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> {
+    let form = index(db, "seed")?;
+    for (table, key, value) in [("quick", "code", "words"), ("quick_keys", "word", "keys")] {
+        if form == 0 {
+            db.write(|db| run(db, &format!("DROP TABLE IF EXISTS main.{table}")))?;
+            continue;
+        }
+        run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}({key} TEXT PRIMARY KEY, {value} TEXT NOT NULL) WITHOUT ROWID"))?;
+        let sql = |text: String| std::ffi::CString::new(text).map_err(|_| 1);
+        let end = sql(format!("SELECT {key} FROM seed.{table} WHERE {key}>? ORDER BY {key} LIMIT 1 OFFSET {}", part - 1))?;
+        // The last part has no end. A text is always smaller than a blob.
+        let new = format!("FROM seed.{table} AS s WHERE {key}>?1 AND {key}<=coalesce(nullif(?2,''),x'')
+            AND NOT EXISTS(SELECT 1 FROM main.{table} AS m WHERE m.{key}=s.{key} AND m.{value}=s.{value})");
+        let old = format!("FROM main.{table} WHERE {key}>?1 AND {key}<=coalesce(nullif(?2,''),x'')
+            AND {key} NOT IN (SELECT {key} FROM seed.{table} WHERE {key}>?1 AND {key}<=coalesce(nullif(?2,''),x''))");
+        let find = sql(format!("SELECT EXISTS(SELECT 1 {new}) OR EXISTS(SELECT 1 {old})"))?;
+        let put = sql(format!("INSERT OR REPLACE INTO main.{table}({key},{value}) SELECT {key},{value} {new}"))?;
+        let remove = sql(format!("DELETE {old}"))?;
+        let mut start = Vec::new();
+        loop {
+            let last = {
+                let mut stmt = db.once(&end)?;
+                stmt.bind(&[&start])?;
+                if stmt.next()? { stmt.text(0)? } else { Vec::new() }
+            };
+            let different = {
+                let mut stmt = db.once(&find)?;
+                stmt.bind(&[&start, &last])?;
+                stmt.next()? && stmt.int(0) != 0
+            };
+            if different {
+                let begin = Instant::now();
+                db.write(|db| {
+                    db.execute(&remove, &[&start, &last])?;
+                    db.execute(&put, &[&start, &last])
+                })?;
+                step("index part");
+                std::thread::sleep(pause_after(begin.elapsed(), pause));
+            }
+            if last.is_empty() {
+                break;
+            }
+            start = last;
+        }
+    }
+    if form == 0 {
+        return Ok(());
+    }
+    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('quick','{form}')"))
 }
 
 fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut Renewal) -> Result<()> {

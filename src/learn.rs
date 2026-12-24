@@ -1,4 +1,6 @@
-﻿//! The learning of LIME: the phrases of the user in `learning.db`, and the exchange between the two files on iOS.
+﻿//! The learning of LIME: the phrases of the user in `ngram` of `lime.db`, and the exchange between the two files on iOS.
+//! A row of `ngram` belongs to the user if it has a use or a mark. All other rows are the model. The functions here read
+//! only rows of the user, and they never change or delete a `basescore`.
 //! docs/LIME_CORE_LD_QP.md, sections 15.2 and 15.3, has the rules.
 //!
 //! On iOS, the keyboard and the app have one learning file each. The keyboard saves each change two times in one
@@ -298,9 +300,8 @@ pub struct Use {
     pub known: bool,
 }
 
-/// Write the uses in one transaction. Return false if all of them are from before a restore or a reset. `model` tells
-/// which phrases the model knows.
-pub fn apply(path: &str, uses: &[Use], waiting: bool, mut model: impl FnMut(&[u16]) -> Result<bool>) -> Result<bool> {
+/// Write the uses in one transaction. Return false if all of them are from before a restore or a reset.
+pub fn apply(path: &str, uses: &[Use], waiting: bool) -> Result<bool> {
     let mut db = open(path)?;
     let mut present = false;
     db.write(|db| {
@@ -310,7 +311,7 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, mut model: impl FnMut(&[u1
         let generation = common::generation(db)?;
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
-            if blocked(db, &one.word)? || !one.known && !is_known(db, &one.word)? && !model(&one.word)? {
+            if blocked(db, &one.word)? || !one.known && !is_known(db, &one.word)? {
                 continue;
             }
             add_uses(db, &[], &one.word, 1)?;
@@ -327,7 +328,7 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, mut model: impl FnMut(&[u1
     Ok(present || uses.is_empty())
 }
 
-/// The learning file has the phrase: a use, an import, or a mark of the user.
+/// The database has the phrase: a row of the model, a use, an import, or a mark of the user.
 fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
     let row = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND (userscore>0 OR customorder>0 OR basescore IS NOT NULL)", &[word])?.next()?;
     Ok(row || db.query(c"SELECT 1 FROM main.ngram WHERE customorder<0 AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
@@ -451,13 +452,13 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
     Ok(result)
 }
 
-/// The rows after this place in the order of their keys
+/// The rows of the user after this place in the order of their keys. A row of the model without a use or a mark stays out.
 fn rows(db: &mut Connection, schema: &str, after: &[Vec<u16>; 2]) -> Result<Vec<Row>> {
     let sql = match schema {
         "main" => c"SELECT context,word,userscore,coalesce(customorder,0) FROM main.ngram WHERE (context,word)>(?,?)
-            ORDER BY context,word LIMIT CAST(? AS INTEGER)",
+            AND (userscore<>0 OR customorder IS NOT NULL) ORDER BY context,word LIMIT CAST(? AS INTEGER)",
         _ => c"SELECT context,word,userscore,coalesce(customorder,0) FROM app.ngram WHERE (context,word)>(?,?)
-            ORDER BY context,word LIMIT CAST(? AS INTEGER)",
+            AND (userscore<>0 OR customorder IS NOT NULL) ORDER BY context,word LIMIT CAST(? AS INTEGER)",
     };
     let mut stmt = db.query(sql, &[&after[0], &after[1], &wide(limits().0)])?;
     let mut result = Vec::new();
@@ -975,7 +976,11 @@ fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<(
 
 /// After a restore or a reset of the app: remove what the copy does not have, except the new changes of the user.
 fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
-    let mut stmt = db.query(c"SELECT customorder FROM app.ngram WHERE context=? AND word=?", &[&row.context, &row.word])?;
+    // A row of the model without data of the user says nothing.
+    let mut stmt = db.query(
+        c"SELECT customorder FROM app.ngram WHERE context=? AND word=? AND (userscore<>0 OR customorder IS NOT NULL)",
+        &[&row.context, &row.word],
+    )?;
     let (there, order) = if stmt.next()? { (true, stmt.int(0)) } else { (false, 0) };
     drop(stmt);
     if !there {
@@ -998,11 +1003,12 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
     if is_mark(row) && decision(db, &row.word)?.is_none() { phrases::set_time(db, &row.word, 0) } else { Ok(()) }
 }
 
-/// Remove all learning. The generation shows that older entries, batches, and copies are invalid.
+/// Remove all learning. The rows of the model stay. The generation shows that older entries, batches, and copies are invalid.
 pub fn reset(path: &str) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
-        run(db, "DELETE FROM main.ngram")?;
+        run(db, "DELETE FROM main.ngram WHERE basescore IS NULL")?;
+        run(db, "UPDATE main.ngram SET userscore=0,customorder=NULL WHERE userscore<>0 OR customorder IS NOT NULL")?;
         // These tables have words of the user. No entry from before the reset needs them.
         for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES] {
             if exists(db, "main", table)? {

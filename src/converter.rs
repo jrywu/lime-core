@@ -2,8 +2,8 @@
 //! of `ngram`. It never changes the LIME rows.
 //!
 //! The rules use the largest score of a phrase, because one use can raise several rows. Thus a second
-//! run changes no count. It would bring back a phrase that the user deleted, so an identity in both
-//! files prevents it. For words that come into the tables later, `lime.db` also has the scores at the last run. See
+//! run changes no count. It would bring back a phrase that the user deleted, so an identity in `lime_core` and
+//! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
 //! `State`.
 use crate::common::{self, TABLES};
 use crate::sqlite::{Connection, Result};
@@ -191,8 +191,13 @@ fn read_identity(db: &Connection, table: &str) -> Result<Option<Vec<u16>>> {
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
 }
 
-/// The learning file has the learning of this LIME database.
-pub fn converted(lime: &Connection, learning: &Connection) -> Result<bool> {
+/// The learning of the tables is in `ngram`. A restore of another file of tables changes only one of the two values.
+pub fn converted(db: &Connection) -> Result<bool> {
+    converted_into(db, db)
+}
+
+/// The same for a package of a test version, which has the learning in a second file
+pub fn converted_into(lime: &Connection, learning: &Connection) -> Result<bool> {
     let found = read_identity(lime, LIME_TABLE)?;
     Ok(found.is_some() && found == read_identity(learning, "metadata")?)
 }
@@ -216,26 +221,26 @@ fn new_identity() -> Vec<u16> {
 /// The table for the identity in `lime.db`. Released LIME ignores it.
 const LIME_TABLE: &str = "lime_core";
 
-/// Convert the learning of a LIME installation one time. LIME has two files, so one transaction for both
-/// is not possible. The identity in `lime.db` is the last step, and a stop before it repeats the work.
-/// Return None if both files have the same identity. DIME has one file and does not use this function.
-pub fn convert(lime: &mut Connection, learning: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
-    if converted(lime, learning)? {
+/// Convert the learning of a LIME installation one time, in one transaction. Another connection can use the database. The
+/// read comes before the lock. A score that LIME writes after it is new for the next `update`.
+/// Return None if the conversion is complete already. DIME does not use this function.
+pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
+    if converted(db)? {
         return Ok(None);
     }
-    let rows = Learning::read(lime)?;
+    let rows = Learning::read(db)?;
     let (identity, mut state) = (new_identity(), State::default());
     state.raise(&rows);
     let mut written = (0, 0);
-    learning.write(|db| {
+    db.write(|db| {
+        common::add_ngram(db)?;
         written = rows.write(db)?;
-        db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])
-    })?;
-    #[cfg(test)]
-    tests::step("learning");
-    lime.write(|db| {
         state.write(db)?;
-        db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])
+        db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;
+        db.execute(c"INSERT OR REPLACE INTO main.lime_core(key,value) VALUES('lime_learning',?)", &[&identity])?;
+        #[cfg(test)]
+        tests::step("converted");
+        Ok(())
     })?;
     Ok(Some((rows.counts(), written.0, written.1)))
 }
@@ -321,7 +326,7 @@ impl State {
         }
     }
 
-    /// A merge wrote its scores into the tables and also into the learning file, so they are not new. A row that was
+    /// A merge wrote its scores into the tables and also into `ngram`, so they are not new. A row that was
     /// new before the merge stays new. The caller owns the transaction.
     pub fn after_merge(before: &Learning, lime: &mut Connection) -> Result<()> {
         let Some(mut state) = Self::read(lime)? else { return Ok(()) };
@@ -334,9 +339,9 @@ impl State {
 }
 
 /// The words with the mark of a blocked phrase or of a replaced phrase
-fn removed(learning: &Connection) -> Result<HashSet<Vec<u16>>> {
+fn removed(db: &Connection) -> Result<HashSet<Vec<u16>>> {
     let mut words = HashSet::new();
-    let mut stmt = learning.once(c"SELECT word FROM main.ngram WHERE context>='@' AND context<'A' AND customorder IN (-2,-3)")?;
+    let mut stmt = db.once(c"SELECT word FROM main.ngram WHERE context>='@' AND context<'A' AND customorder IN (-2,-3)")?;
     while stmt.next()? {
         words.insert(stmt.text(0)?);
     }
@@ -350,24 +355,24 @@ pub struct Update {
     pub left: i32,
 }
 
-/// Take the words that came into the tables after the conversion. Both files must be converted. The learning file gets
-/// the larger score, because one use can be in both places. A word that the user removed stays out:
-/// - A word of the state without a use in the learning file was there before.
+/// Take the words that came into the tables after the conversion. The database must be converted. `ngram` gets the larger
+/// score, because one use can be in both places. A word that the user removed stays out:
+/// - A word of the state without a use in `ngram` was there before.
 /// - A word can have a mark, or a row without a use. A row with an import order or a base score says nothing.
 ///
 /// Without a state, no missing word is certain, so all of them stay out.
-pub fn update(lime: &mut Connection, learning: &mut Connection) -> Result<Update> {
-    let (rows, state) = (Learning::read(lime)?, State::read(lime)?);
+pub fn update(db: &mut Connection) -> Result<Update> {
+    let (rows, state) = (Learning::read(db)?, State::read(db)?);
     let mut next = state.clone().unwrap_or_default();
     next.raise(&rows);
-    let removed = removed(learning)?;
+    let removed = removed(db)?;
     let mut new = Learning::default();
     for (key, score) in &rows.rows {
         let before = state.as_ref().and_then(|state| state.score(key));
         if before.is_some_and(|before| *score <= before) || key.0.is_empty() && removed.contains(&key.1) {
             continue;
         }
-        let mut stmt = learning.query(
+        let mut stmt = db.query(
             c"SELECT userscore,customorder>0 OR basescore IS NOT NULL FROM main.ngram WHERE context=? AND word=?",
             &[&key.0, &key.1],
         )?;
@@ -381,16 +386,13 @@ pub fn update(lime: &mut Connection, learning: &mut Connection) -> Result<Update
         }
     }
     let mut written = (0, 0);
-    if !new.rows.is_empty() {
-        learning.write(|db| {
+    if !new.rows.is_empty() || state.as_ref() != Some(&next) {
+        db.write(|db| {
             written = new.write(db)?;
-            Ok(())
+            next.write(db)
         })?;
     }
-    if state.as_ref() != Some(&next) {
-        lime.write(|db| next.write(db))?;
-    }
-    Ok(Update { added: written.0, changed: written.1, left: rows.behind(learning)? })
+    Ok(Update { added: written.0, changed: written.1, left: rows.behind(db)? })
 }
 
 #[cfg(test)]

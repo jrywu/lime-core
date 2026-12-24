@@ -7,12 +7,10 @@
  * docs/DESIGN_NEXT_WORD.md describes the order and gives the reasons.
  *
  * - These functions write no file, and they keep no text of the user after a call.
- * - The rules for the two files are the same as in lime_ld.h: nobody changes the model while it is open, and only
- *   lime-core opens the learning file. The functions of lime_phrases.h and lime_learn.h can change the learning file while a
- *   handle is open. The next call sees the change. Close the handle before you replace or delete a file.
- * - No function keeps a lock on the learning file after it returns. lime_ld.h has the rules for iOS, also for a keyboard without
- *   full access.
- * - lime-core never opens lime.db. LIME gives the pairs of its table `related` in the call.
+ * - The rules for lime.db are the same as in lime_ld.h. Other connections can change the file while a handle is open. The next
+ *   call sees the change. Close the handle before you replace or delete the file.
+ * - No function keeps a lock on the file after it returns.
+ * - LIME gives the pairs of its table `related` in the call.
  * - A handle can be used in each thread. A second call waits for the first one. No call can run at the same time as
  *   lime_next_close, or after it. Do not call lime_next_words in the thread of the user interface.
  * - LIME checks the field first. Do not give the text of a private field, for example of a password. */
@@ -23,11 +21,10 @@ extern "C" {
 
 typedef struct LimeNext LimeNext;
 
-/* Open the two files. One handle is enough for all tables of LIME. It needs no session of lime_ld.h.
- * `learning` can have the size 0. Then the list has only the words of the model and the pairs of the call.
- * `next` is null after an error. LIME_SQLITE with the SQLite code 14: a file does not exist. LIME_OTHER_SCHEMA: a file has no
+/* Open lime.db. One handle is enough for all tables of LIME. It needs no session of lime_ld.h.
+ * `next` is null after an error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: it has no
  * table `ngram`. LIME_OLD_SQLITE: see lime_sqlite_version. */
-LimeResult lime_next_open(LimeUtf8 model, LimeUtf8 learning, LimeNext **next);
+LimeResult lime_next_open(LimeUtf8 database, LimeNext **next);
 
 /* A pair that LIME has in its own table: the user or LIME wrote it. The supplied rows of `related` are not necessary, because
  * the model replaces them.
@@ -64,7 +61,7 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
  * - `limit` is 1 to 1,000. A list with a larger limit starts with the same results.
  * - No result makes a phrase that the user removed.
  * - LIME_ARGUMENT: a wrong number, a null handle or callback, or a text that is no correct UTF-8. LIME_DATABASE_BUSY: another
- *   connection changes the learning file now. Call it again, or show no list. */
+ *   connection changes the file now. Call it again, or show no list. */
 LimeResult lime_next_words(LimeNext *next, LimeUtf8 text, int32_t last, const LimeNextPair *pairs, size_t count,
                            int32_t limit, LimeNextVisit visit, void *context);
 

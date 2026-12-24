@@ -275,7 +275,7 @@ impl Learned {
         let rows = Learning::read(lime)?;
         if let Some(path) = model {
             let mut file = Connection::open(path, true)?;
-            if converter::converted(lime, &file)? {
+            if converter::converted_into(lime, &file)? {
                 // A phrase that the user deleted must not come back, so these rows stay in the tables.
                 let behind = rows.behind(&mut file)?;
                 return Ok(Self { rows: None, model: Some(path.to_string()), behind });
@@ -1033,20 +1033,19 @@ fn merge_use(db: &Connection, lines: &mut Lines) -> Result<()> {
     Ok(())
 }
 
-/// Merge a DIME package into the two files of LIME. A stop between the files repeats the work, and the
-/// larger value makes that safe. `pack` is the checked database of the package.
-pub fn merge_into_lime(lime: &mut Connection, model: &mut Connection, pack: &str) -> Result<Lines> {
+/// Merge a DIME package into the database of LIME, in one transaction. The rows of the model stay. The learning must be
+/// converted before.
+pub fn merge_into_lime(db: &mut Connection, pack: &str) -> Result<Lines> {
     tell(Phase::Learning, 0, 1)?;
-    let first = with_package(model, pack, |db| merge_model(db, "pack"))?;
-    #[cfg(test)]
-    tests::step("model");
-    let mut lines = vec![first];
-    lines.extend(with_package(lime, pack, |db| {
+    let lines = with_package(db, pack, |db| {
+        let mut lines = vec![merge_model(db, "pack")?];
+        #[cfg(test)]
+        tests::step("model");
         let before = Learning::read(db)?;
-        let lines = merge_tables(db, Target::Lime)?;
+        lines.extend(merge_tables(db, Target::Lime)?);
         converter::State::after_merge(&before, db)?;
         Ok(lines)
-    })?);
+    })?;
     tell(Phase::Tables, TABLES.len() as u64 + 1, TABLES.len() as u64 + 1)?;
     Ok(lines)
 }

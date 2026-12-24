@@ -35,18 +35,15 @@ const PAIRS: usize = 10_000;
 const LONGEST: usize = 64;
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_next_open(model: Utf8, learning: Utf8, output: *mut *mut Handle) -> FileResult {
+unsafe extern "C" fn lime_next_open(database: Utf8, output: *mut *mut Handle) -> FileResult {
     run(|| {
         if output.is_null() {
             return fail(Code::Argument, "next");
         }
         unsafe { output.write(std::ptr::null_mut()) };
         sqlite::version()?;
-        let model = model.path()?;
-        let learning = if learning.is_empty() { None } else { Some(learning.path()?) };
-        let learning = learning.as_deref().map(text).transpose()?;
         // SQLite has the general error 1 for a file without the table.
-        let files = Files::open(text(&model)?, learning, false)
+        let files = Files::open(text(&database.path()?)?, false)
             .or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
         unsafe { output.write(Box::into_raw(Box::new(Handle(Mutex::new(files))))) };
         Ok(())

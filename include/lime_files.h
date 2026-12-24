@@ -6,12 +6,18 @@
 /* Conversion, merge, and backup for LIME on Android and iOS. The library contains these functions only with
  * the Cargo feature "backup". This header is plain C.
  *
- * Rules for each function, except lime_learning_settle and lime_scores_*:
- * - The host gives absolute paths of private copies. No other library can have these files open.
+ * Two kinds of functions:
+ * - lime_convert_files, lime_learning_update, lime_model_renew, lime_package_write, and lime_scores_open use the LIVE lime.db.
+ *   LIME and its sessions can have it open, in the mode DELETE or WAL. lime_ld.h has the rules for the connections. After an
+ *   error, the file is correct, and a second call continues.
+ * - lime_merge_files and lime_related_update use private copies. No other connection can have them open. The databases then have
+ *   the journal mode DELETE, and no journal or WAL file is next to them. After an error, the copies have no defined content.
+ *   Delete them.
+ *
+ * Rules for each function:
+ * - The host gives absolute paths.
  * - The function works in the calling thread. Do not call it in the thread of the user interface.
- * - It closes each file before it returns. Both databases then have the journal mode DELETE, and no journal
- *   or WAL file is next to them.
- * - After an error, the copies have no defined content. Delete them. The function deletes its own files.
+ * - It closes each file before it returns, and it deletes its own files.
  * - All text is UTF-8 with a length in bytes. No text ends with a zero. The library borrows the input until
  *   the return. The text in a callback is valid until the callback returns.
  *   Kotlin: give the bytes of text.toByteArray(Charsets.UTF_8), and read a text with String(bytes, Charsets.UTF_8). The
@@ -31,7 +37,7 @@ typedef struct { int32_t code; int32_t sqlite; } LimeResult;
 enum {
     LIME_OK = 0,
     LIME_BUSY = 1,             /* The callback of the host is busy. Only for lime_ld.h. */
-    LIME_NO_DATABASE = 2,      /* The learning file does not exist. For lime_learning_settle and lime_learn.h. */
+    LIME_NO_DATABASE = 2,      /* The file does not exist. For lime_learning_settle and lime_learn.h. */
     LIME_IO = 3,
     LIME_DISK_FULL = 4,
     LIME_NOT_BACKUP = 5,       /* The file is not a backup package. */
@@ -81,59 +87,48 @@ enum {
 typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8 name, uint64_t added,
                            uint64_t changed, uint64_t skipped, LimeUtf8 detail);
 
-/* Convert the learning of old tables in lime.db into `learning`. If `learning` does not exist, the function
- * makes it. The rows of the tables stay. A second call changes nothing. Its line has LIME_STATUS_KEPT and
+/* Convert the learning in the old tables of LIME into `ngram` of the same file, in one transaction. If `ngram` does not exist,
+ * the function makes it. The rows of the tables stay. A second call changes nothing. Its line has LIME_STATUS_KEPT and
  * "converted-before".
  *
  * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
- * and again after a full restore of an old backup. */
-LimeResult lime_convert_files(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
+ * and again after a full restore of an old backup. lime_model_renew can come before or after it. */
+LimeResult lime_convert_files(LimeUtf8 database, LimeProgress, LimeReport, void *context);
 
-/* Finish the work of a stopped process in the LIVE learning file. A stop during a write leaves a filled journal
- * (learning.db-journal). Without it, the file can have a part of the write, and a copy is damaged.
+/* Finish the work of a stopped process in the LIVE file, for a copy of the file without SQLite. A stop during a write leaves a
+ * filled journal (lime.db-journal) or a WAL file. Without it, a copy of lime.db is damaged. A copy with VACUUM INTO needs no
+ * call of this function. LIME must never delete, rename, or leave out a filled journal.
  *
- * LIME must call this function before each copy of learning.db, when no session of lime_ld.h is open. After LIME_OK, the
- * one file is complete, and no journal or WAL file is next to it. LIME must never delete, rename, or leave out a filled
- * journal. Call the function also when the process starts, before lime_ld_open: a session only reads, so it cannot repair
- * the file, and lime_ld_open gives LIME_READ_ONLY until then. On Apple systems, lime_ld_open and
- * lime_next_open repair the file themselves if the process can write it. They take back only the write that did not end.
- * The keyboard without full access cannot do this. It gets LIME_READ_ONLY until the app repairs the file.
- *
- * - It rolls back an incomplete write and deletes an old journal that has no use. It changes nothing else.
- * - Without a journal, it writes nothing and is fast. A second call and a stop of the process are safe.
+ * After LIME_OK, the one file is complete, and no journal or WAL file is next to it. Close all connections before the call.
+ * - It rolls back an incomplete write, and moves the rows of a WAL file into the file. It changes nothing else.
+ * - Without such a file, it writes nothing and is fast. A second call and a stop of the process are safe.
  * - LIME_NO_DATABASE: the file does not exist. The function does not make it.
- * - LIME_DATABASE_BUSY: another connection reads or writes. The function waited about 0.1 seconds, and up to 0.5 seconds
- *   on Windows, and it lost no data. In the mode WAL, it can have moved committed rows from the log into the file already.
- *   Close all connections first: a connection that is open but does no work gives LIME_DATABASE_BUSY in some modes (WAL, or
- *   TRUNCATE and PERSIST on Windows, there after up to 1.5 seconds), and SQLite does not show it in the mode DELETE.
- *
- * Do not use it for lime.db. The SQLite of LIME finishes that journal at its first read. Do the first read before each
- * copy, close the file, and copy only lime.db. If a file lime.db-journal is still there, copy it too, with the name of the
- * copy and the end "-journal". */
-LimeResult lime_learning_settle(LimeUtf8 learning);
+ * - LIME_DATABASE_BUSY: another connection is open, reads, or writes. The function waited about 0.1 seconds, and up to 0.5
+ *   seconds on Windows, and it lost no data. In the mode DELETE, SQLite does not show a connection that does no work. */
+LimeResult lime_learning_settle(LimeUtf8 database);
 
-/* Take learned words that came into the tables of `lime` after the conversion: from an import of a table, or from the old
- * search. If the files are not converted, the function converts them as lime_convert_files does. Call it after each import
+/* Take learned words that came into the tables of LIME after the conversion: from an import of a table, or from the old
+ * search. If the file is not converted, the function converts it as lime_convert_files does. Call it after each import
  * of a table, and one time before the new search is in use. A second call changes nothing.
- * - Only a word with a larger score than at the last call is new. `lime` has these scores in the table lime_core, as hashes.
- *   A score of `learning` never goes down. It becomes the larger one of the two scores, because one use can be in both files.
- * - A word that the user removed stays out: a word that was in the tables before and has no use in `learning` now, a word
- *   with a row without a use, and a word with the mark -2 or -3 for some keys. A row with an import order only is no
- *   removal.
+ * - Only a word with a larger score than at the last call is new. The table lime_core has these scores as hashes. A score in
+ *   `ngram` never goes down. It becomes the larger one of the two scores, because one use can be in both places.
+ * - A word that the user removed stays out: a word that was in the tables before and has no use in `ngram` now, a word
+ *   of the user with a row without a use, and a word with the mark -2 or -3 for some keys. A row with an import order or a
+ *   supplied score only is no removal.
  * - One removal leaves no trace: the user added a phrase in the new search and removed it, and no call saw it in a table.
  *   If a table has it later, it looks like a new word, so it comes.
- * - lime-core 0.2.0 did not write the scores. The first call then only raises words that `learning` still uses. A missing
+ * - lime-core 0.2.0 did not write the scores. The first call then only raises words that `ngram` still uses. A missing
  *   word stays out, because nothing shows if the user removed it.
  * The line of "ngram" has the words that stay out ("only-in-tables"). The status is LIME_STATUS_PARTIAL then. */
-LimeResult lime_learning_update(LimeUtf8 lime, LimeUtf8 learning, LimeProgress, LimeReport, void *context);
+LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, void *context);
 
-/* Merge a backup of DIME. If the learning file is not converted, the function converts first, as
+/* Merge a backup of DIME into a private copy of lime.db. If the copy is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
  * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
  * gets a new number and keeps its place, as in lime_related_update. The deletions of the package have no effect. */
-LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, LimeUtf8 temp,
+LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);
 
 /* Give a LIME user new supplied rows of `related` without a loss of learned words.
@@ -220,9 +215,10 @@ LimeResult lime_merge_files(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 package, 
  * LIME_OTHER_SCHEMA: `supplied` has no pair, or a table does not have the columns score and basescore. */
 LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
-/* Replace the supplied model rows of `database` with the rows of `supplied`, the newer database from the
- * installation. `database` has the model in the table `ngram`. A database with learning only does not need this
- * function. The function works if the number `ngram_data` in `metadata` of `supplied` is larger.
+/* Replace the supplied model rows of `database`, the live lime.db, with the rows of `supplied`, the newer database from the
+ * installation. The function works if the number `ngram_data` in `metadata` of `supplied` is larger.
+ * - `database` can be a lime.db of LIME 6 without `ngram` and `metadata`, or a restored backup without supplied rows. Its
+ *   user_version must be 105. The function makes the tables and adds the model.
  * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
  * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
  *   away ("kept-for-user" in the report).
@@ -231,34 +227,39 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  *   because it is the database of the installation. Never give a database of a user. The rule for the first call is
  *   also the same: call this function with the supplied file of the installation before the user can edit a pair. If the
  *   numbers are equal, the call only writes the list of the supplied pairs.
- * - The change has many short transactions. After an error or a stop, the rule for private copies does not apply:
- *   `database` is usable, with old and new scores, and the next call continues.
- * The function does not change the index of 快拼 (see lime_ld_quick). Do not use it for a model with this index, because the old
- * index then stays with the new rows. Replace the file of the model.
+ * - The change has many short transactions. After an error or a stop, `database` is usable, with old and new
+ *   scores, and the next call continues.
+ * - The index of 快拼 (see lime_ld_quick) goes with the model. During the change, a search has no 快拼. If `supplied` has the
+ *   index and `database` with the same model does not, the function adds it.
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
  * `output` must not exist. The package is not encrypted.
- * iOS has two learning files (lime_learn.h). Always give the file of the app as `learning`. A restore replaces the file of the
+ * The package has one database: the tables, and the rows of `ngram` with data of the user. It has no supplied row of the model and no
+ * index of 快拼. `database` can be the live file, and the package has its state of one moment. The function writes a temporary
+ * copy in a new folder next to `output`. It needs free space for two copies of the database.
+ * To restore a package of version 0.8.0 completely: take databases/lime.db as the private copy, call lime_learning_restored,
+ * put the copy in the place of the live file, and call lime_model_renew.
+ * iOS has two databases (lime_learn.h). Always give the file of the app as `database`. A restore replaces the file of the
  * app, and the keyboard then follows it. A backup of the file of the keyboard would lose the changes of the app that the
  * keyboard did not take yet. */
-LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,
+LimeResult lime_package_write(LimeUtf8 database, LimeUtf8 settings, LimeUtf8 output,
                               LimeProgress, LimeReport, void *context);
 
 /* The scores of characters, for the import of a table that has no scores. They replace getBaseScore and hanconvertv2.db.
- * The library has no scores. It calculates them from `model`, the file with the language model that lime_ld_open uses too.
+ * The library has no scores. It calculates them from the language model in `database`, the live lime.db.
  * The rules are the ones of the file hanconvert.txt for LIME 6 (scripts/build_hanconvert_text.py), so the same model gives the
  * same scores. 的 has 310,665. A character that only its 繁 or 簡 partner has in the model gets 2 to 19.
  *
  * Open the scores at the start of an import, and close them at the end. The open reads all words of the model one time. It
  * needs a part of a second, so do not call it in the thread of the user interface, and do not call it for each row. It closes
- * the model before it returns. It makes no file and no lock, and another connection can have the model open. */
+ * the file before it returns. It only reads, so in the mode DELETE another connection cannot write during the open. */
 typedef struct LimeScores LimeScores;
 
 /* `scores` is null after an error. LIME_SQLITE with `sqlite` 14: the file does not exist. LIME_DAMAGED: it is no database.
  * LIME_OTHER_SCHEMA: it has no table `ngram`, or no 的. After an error, LIME can import the table with the score 0. */
-LimeResult lime_scores_open(LimeUtf8 model, LimeScores **scores);
+LimeResult lime_scores_open(LimeUtf8 database, LimeScores **scores);
 
 /* `character` is exactly one character. Another text gives LIME_ARGUMENT and the score 0. A character above U+FFFF has two units
  * in Kotlin and in NSString, but it is one character. LIME gives a word with several characters the score 1 itself, as

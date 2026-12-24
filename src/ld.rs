@@ -1,7 +1,7 @@
-﻿//! One 連打 session for LIME: the language model, the learning file, and the table rows of the host.
+﻿//! One 連打 session for LIME: the language model and the learning in `lime.db`, and the table rows of the host.
 //!
-//! The session opens two files. It never opens `lime.db`, because on Android another copy of SQLite has that file
-//! open, and two copies in one process can damage it. The host gives the rows of the table through a callback.
+//! A row of `ngram` has the score of the model in `basescore`, and the data of the user in `userscore` and `customorder`.
+//! The session only reads. All connections of the process to this file must be from the same copy of SQLite.
 use crate::codes::{self, Column, Phonetic, Plain, Row, Table, Word};
 use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
@@ -35,7 +35,7 @@ const RANGE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FR
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 /// The phrases with a mark of the user. The condition uses the index on `customorder` and leaves out Phrase.cin.
 const MARKED: &CStr = c"SELECT word,customorder FROM ngram WHERE customorder<0 AND substr(context,1,1)='@'";
-/// The phrases that the user selected or added
+/// The phrases that the user selected or added. This statement reads all words, so the session keeps the result.
 const LEARNT: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND (userscore<>0 OR customorder IS NOT NULL)
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 const ADDED: i32 = -1;
@@ -60,20 +60,6 @@ fn scan(db: &mut Connection, context: &[u16], head: &[u16]) -> Result<Rows> {
     Ok(rows)
 }
 
-/// The model has this phrase.
-pub fn in_model(model: &mut Connection, word: &[u16]) -> Result<bool> {
-    Ok(exact(model, word)?.is_some_and(|entry| entry.base > -100.0))
-}
-
-/// One row from the two files. The model has the score, and the larger number of uses counts.
-fn combined(model: Entry, learned: Entry) -> Entry {
-    Entry {
-        base: if model.base > -100.0 { model.base } else { learned.base },
-        uses: model.uses.max(learned.uses),
-        order: if learned.order != 0 { learned.order } else { model.order },
-    }
-}
-
 /// A stop that another thread can ask for. It is valid for the searches that started before it.
 #[derive(Clone, Default)]
 pub struct Stop {
@@ -96,17 +82,18 @@ impl Stop {
     }
 }
 
-/// The model and the learning file as one dictionary
+/// The table `ngram` of the open database as a dictionary
 pub(crate) struct Files {
     stop: Stop,
-    model: Connection,
-    learning: Option<Connection>,
-    /// `data_version` and the generation of the learning file
+    db: Connection,
+    /// `data_version` and the generation of the database
     version: [i32; 2],
     /// The marks of the user apply to the text, in each input method.
     added: HashSet<Word>,
     blocked: HashSet<Word>,
-    /// The index of 快拼. It is none if the host does not want it, or if the model does not have it.
+    /// The host wants 快拼.
+    quick: bool,
+    /// The index of 快拼. It is none if the host does not want it, or if the database does not have it.
     index: Option<quick::Index>,
     /// The learned phrases for 快拼, with their number of characters, and the version that they belong to
     learned: Vec<(usize, Word, Entry)>,
@@ -114,26 +101,20 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    pub(crate) fn open(model: &str, learning: Option<&str>, quick: bool) -> Result<Self> {
-        let mut model = Connection::open_immutable(model)?;
-        // An error here shows a file that is no model.
-        exact(&mut model, &[])?;
-        let index = if quick { quick::Index::open(&mut model)? } else { None };
-        let learning = learning.map(|path| -> Result<Connection> {
-            let mut db = Connection::open(path, true)?;
-            db.execute(c"PRAGMA busy_timeout=100", &[])?;
-            exact(&mut db, &[])?;
-            Ok(db)
-        });
-        let learning = learning.transpose()?;
+    pub(crate) fn open(database: &str, quick: bool) -> Result<Self> {
+        let mut db = Connection::open(database, true)?;
+        db.execute(c"PRAGMA busy_timeout=100", &[])?;
+        // An error here shows a file without the table.
+        exact(&mut db, &[])?;
+        let index = if quick { quick::Index::open(&mut db)? } else { None };
         let (added, blocked) = (HashSet::new(), HashSet::new());
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
-        Ok(Self { stop, model, learning, version, added, blocked, index, learned: Vec::new(), learned_version })
+        Ok(Self { stop, db, version, added, blocked, quick, index, learned: Vec::new(), learned_version })
     }
 
-    /// Start to read one state of the learning file.
+    /// Start to read one state of the database.
     pub(crate) fn begin(&mut self) -> Result<()> {
-        let Some(db) = &mut self.learning else { return Ok(()) };
+        let db = &mut self.db;
         db.execute(c"BEGIN", &[])?;
         let generation = common::generation(db)?;
         let version = [db.number(c"PRAGMA data_version")?, generation];
@@ -152,36 +133,34 @@ impl Files {
             };
         }
         drop(stmt);
+        // A renewal of the model can have changed or removed the index.
+        self.index = if self.quick { quick::Index::open(db)? } else { None };
         (self.version, self.added, self.blocked) = (version, added, blocked);
         Ok(())
     }
 
     fn read_generation(&mut self) -> Result<i32> {
-        self.learning.as_mut().map_or(Ok(-1), common::generation)
+        common::generation(&mut self.db)
     }
 
     pub(crate) fn end(&mut self) {
-        if let Some(db) = &self.learning {
-            // Without a transaction, this statement is an error without an effect.
-            let _ = db.execute(c"ROLLBACK", &[]);
-        }
+        // Without a transaction, this statement is an error without an effect.
+        let _ = self.db.execute(c"ROLLBACK", &[]);
     }
 
-    /// The rows of the model and of the learning file for one text
-    fn both(&mut self, word: &[u16]) -> Result<(Entry, Entry)> {
+    /// The row of one text
+    fn row(&mut self, word: &[u16]) -> Result<Entry> {
         self.stop.check()?;
-        let model = exact(&mut self.model, word)?.unwrap_or_default();
-        let learned = self.learning.as_mut().map(|db| exact(db, word)).transpose()?.flatten();
-        let mut learned = learned.unwrap_or_default();
-        if learned.order == 0 && self.added.contains(word) {
-            learned.order = ADDED;
+        let mut found = exact(&mut self.db, word)?.unwrap_or_default();
+        if found.order == 0 && self.added.contains(word) {
+            found.order = ADDED;
         }
-        Ok((model, learned))
+        Ok(found)
     }
 
     /// The learned phrases with this short code
     fn learned(&mut self, code: &[u16]) -> Result<Vec<quick::Learned>> {
-        let (Some(index), Some(db)) = (&mut self.index, &mut self.learning) else { return Ok(Vec::new()) };
+        let (Some(index), db) = (&mut self.index, &mut self.db) else { return Ok(Vec::new()) };
         if self.learned_version != self.version {
             let mut rows: HashMap<Word, Entry> = HashMap::new();
             let mut stmt = db.query(LEARNT, &[])?;
@@ -202,10 +181,9 @@ impl Files {
             self.learned_version = self.version;
         }
         let mut found = Vec::new();
-        for (_, word, learned) in self.learned.iter().filter(|(count, ..)| *count == code.len()) {
-            if !self.blocked.contains(word) && index.fits(&mut self.model, word, code)? {
-                let model = exact(&mut self.model, word)?.unwrap_or_default();
-                found.push(quick::Learned { word: word.clone(), entry: combined(model, *learned) });
+        for (_, word, entry) in self.learned.iter().filter(|(count, ..)| *count == code.len()) {
+            if !self.blocked.contains(word) && index.fits(db, word, code)? {
+                found.push(quick::Learned { word: word.clone(), entry: *entry });
             }
         }
         Ok(found)
@@ -214,27 +192,23 @@ impl Files {
 
 impl Dictionary for Files {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
-        self.both(word).map(|(model, learned)| combined(model, learned))
+        self.row(word)
     }
 
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         self.stop.check()?;
-        let mut rows = scan(&mut self.model, context, head)?;
-        let mut learned = self.learning.as_mut().map(|db| scan(db, context, head)).transpose()?.unwrap_or_default();
+        let mut rows = scan(&mut self.db, context, head)?;
         if context.is_empty() {
-            let known: HashSet<_> = learned.iter().map(|row| row.0.clone()).collect();
-            let added = self.added.iter().filter(|word| word.len() > head.len() && word.starts_with(head));
-            learned.extend(added.filter(|word| !known.contains(*word)).map(|word| (word.clone(), Entry::default())));
-            for row in learned.iter_mut().filter(|row| row.1.order == 0 && self.added.contains(&row.0)) {
-                row.1.order = ADDED;
-            }
-        }
-        if !learned.is_empty() {
-            let places: HashMap<Word, usize> = rows.iter().enumerate().map(|(i, row)| (row.0.clone(), i)).collect();
-            for (word, entry) in learned {
-                match places.get(&word) {
-                    Some(&place) => rows[place].1 = combined(rows[place].1, entry),
-                    None => rows.push((word, entry)),
+            // The mark of an added phrase is in the row with its keys. The phrase can be without a row for the text only.
+            let added: Vec<_> = self.added.iter().filter(|word| word.len() > head.len() && word.starts_with(head)).collect();
+            if !added.is_empty() {
+                let places: HashMap<Word, usize> = rows.iter().enumerate().map(|(i, row)| (row.0.clone(), i)).collect();
+                for word in added {
+                    match places.get(word) {
+                        Some(&place) if rows[place].1.order == 0 => rows[place].1.order = ADDED,
+                        Some(_) => {}
+                        None => rows.push((word.clone(), Entry { order: ADDED, ..Entry::default() })),
+                    }
                 }
             }
         }
@@ -348,9 +322,9 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(model: &str, learning: Option<&str>, options: Options, longest: usize) -> Result<Self> {
+    pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
         Ok(Self {
-            files: Files::open(model, learning, options.quick && options.phonetic)?,
+            files: Files::open(database, options.quick && options.phonetic)?,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
             cache: Cache { longest, ..Cache::default() },
             options,
@@ -358,7 +332,7 @@ impl Session {
         })
     }
 
-    /// The model has the index of 快拼, and the host wants it.
+    /// The database has the index of 快拼, and the host wants it.
     pub fn quick(&self) -> bool {
         self.files.index.is_some()
     }
@@ -368,7 +342,7 @@ impl Session {
         self.files.version[1]
     }
 
-    /// The generation of the learning file, or -1 without a file
+    /// The generation of the learning
     pub fn generation(&mut self) -> Result<i32> {
         self.files.read_generation()
     }
@@ -389,7 +363,7 @@ impl Session {
             self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
             self.cache.limit();
         }
-        // Ask the host before the read of the learning file starts, so that a slow host does not stop a write there.
+        // Ask the host before the read of `ngram` starts, so that a slow host does not stop a write there.
         self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
         let result = self.files.begin().and_then(|()| self.find(host, column, &keys));
         self.files.end();
@@ -420,7 +394,7 @@ impl Session {
         self.files.stop.check()?;
         let learned = self.files.learned(code.keys())?;
         let index = self.files.index.as_ref().unwrap();
-        let mut phrases = index.phrases(&mut self.files.model, code.keys())?;
+        let mut phrases = index.phrases(&mut self.files.db, code.keys())?;
         phrases.retain(|word| !self.files.blocked.contains(word));
         let rows = self.cache.rows.get(code.keys()).map_or(&[][..], |rows| rows);
         let table: HashMap<Word, bool> = rows.iter().fold(HashMap::new(), |mut found, (row, used)| {
@@ -451,8 +425,8 @@ impl Session {
     }
 
     fn found(&mut self, one: Candidate, keys: &[u16]) -> Result<Found> {
-        let (model, learned) = self.files.both(&one.text)?;
-        let known = |entry: Entry| entry.base > -100.0 || entry.uses != 0 || entry.order != 0;
+        let row = self.files.row(&one.text)?;
+        let (model, learned) = (row.base > -100.0, row.uses != 0 || row.order != 0);
         let part = &keys[..one.keys];
         let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
@@ -461,10 +435,10 @@ impl Session {
             || same.peek().is_some()
             || (one.kind == Kind::Completed && self.search.completed_in_table(&one.text));
         let mut source = 0;
-        for (has, bit) in [(table, TABLE), (known(model), MODEL), (known(learned), LEARNED), (one.kind == Kind::Joined, BUILT)] {
+        for (has, bit) in [(table, TABLE), (model, MODEL), (learned, LEARNED), (one.kind == Kind::Joined, BUILT)] {
             source |= if has { bit } else { 0 };
         }
-        let used = learned.uses > 0 || same.any(|(_, used)| *used);
+        let used = row.uses > 0 || same.any(|(_, used)| *used);
         let kind = match one.kind {
             Kind::Contrary => OTHER_TONE,
             Kind::Completed => UNFINISHED,
