@@ -93,12 +93,16 @@ enum {
 /* Search in the English and in the Chinese names and tags. `limit` counts only the emoji that the device can show. LIME uses
  * 8 for candidates. SIZE_MAX gives all.
  *
- * - The order is: the recent emoji with the last use first, and then the order of Unicode.
+ * - The order is: the recent emoji with the last use first, and then the order of Unicode. A candidate has two groups with
+ *   this order, see below.
  * - A typed word finds each word that starts with it. Capital letters and accents have no effect. A `_` divides a typed
  *   word, and all its parts must match. Other punctuation in a word has no effect.
  * - Panel: all typed words must match.
  * - Candidate: one matching word is sufficient. One single letter from A to Z finds nothing. A word that starts with a
  *   Chinese character also finds the words that start with this character, so 國旗 also finds the emoji of 國.
+ *   The first group has the emoji of the whole typed word. The second group has the emoji that match only its first
+ *   character. So 飛機 gives the emoji of 飛機 first, and then the others of 飛. A recent emoji of the second group stays
+ *   behind the first group. `limit` counts both groups together.
  * - AND, OR, and NOT are normal words.
  *
  * Give the original text of a candidate, and not the text after the 繁簡 conversion. */

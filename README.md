@@ -115,7 +115,7 @@ cargo test --features backup emoji::
 
 The script and the Python test read the three files from the network. To work without a network, give the script a folder with these files, and set `LIME_EMOJI` to this folder for the test. The Rust tests compare the search with the search of SQLite in the same data, because LIME used it before (FTS4 on Android, FTS5 on the iPhone).
 
-On one PC, the open needed 0.4 milliseconds, a search 2.3 microseconds on average, and the slowest search less than 0.1 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
+On one PC, the open needed 0.4 milliseconds, a search less than 4 microseconds on average, and the slowest search about 0.2 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
 
 ```powershell
 cargo test --release measure_the_emoji -- --ignored --nocapture

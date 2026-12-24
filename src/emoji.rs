@@ -100,10 +100,17 @@ fn rows_with(data: &Data, word: &str) -> Option<Rows> {
     result
 }
 
-/// The rows that match the text. The rules are the rules of LIME, `buildEmojiCandidateQuery` and
-/// `buildEmojiPanelSearchQuery` in LimeDB.java.
-fn search(data: &Data, panel: bool, text: &str) -> Rows {
-    let mut result: Option<Rows> = None;
+/// The rows that match the text, in two groups. The list has the first group before the second one, and `ordered` gives the
+/// order inside each group. A row can be in both groups. Then it belongs to the first one.
+///
+/// Panel: the first group has the rows that match all words, and the second one is empty.
+/// Candidate: the first group has the rows that match one of the typed words. The second one has the rows that match only
+/// the first character of a Chinese word.
+///
+/// The matches are the matches of LIME, `buildEmojiCandidateQuery` and `buildEmojiPanelSearchQuery` in LimeDB.java. The two
+/// groups of the candidates are a decision of the owner. The complete rule for them is in this function.
+fn search(data: &Data, panel: bool, text: &str) -> [Rows; 2] {
+    let (mut words, mut characters) = (None::<Rows>, Rows::new(data.row_count(), false));
     for word in text.split_whitespace() {
         let word: String = word.chars().filter(|&ch| ch == '_' || ch.is_alphanumeric()).collect();
         let mut letters = word.chars();
@@ -111,16 +118,16 @@ fn search(data: &Data, panel: bool, text: &str) -> Rows {
         if !panel && !more && first.is_some_and(|letter| letter.is_ascii_alphabetic()) {
             continue;
         }
-        let Some(mut found) = rows_with(data, &word) else { continue };
+        let Some(found) = rows_with(data, &word) else { continue };
         if let Some(first) = first.filter(|&first| !panel && more && is_chinese(first)) {
-            found.join(&rows_with(data, first.encode_utf8(&mut [0; 4])).unwrap(), |a, b| a | b);
+            characters.join(&rows_with(data, first.encode_utf8(&mut [0; 4])).unwrap(), |a, b| a | b);
         }
-        match &mut result {
-            Some(result) => result.join(&found, if panel { |a, b| a & b } else { |a, b| a | b }),
-            None => result = Some(found),
+        match &mut words {
+            Some(words) => words.join(&found, if panel { |a, b| a & b } else { |a, b| a | b }),
+            None => words = Some(found),
         }
     }
-    result.unwrap_or_else(|| Rows::new(data.row_count(), false))
+    [words.unwrap_or_else(|| Rows::new(data.row_count(), false)), characters]
 }
 
 /// An emoji can occur with and without U+FE0F.
@@ -153,14 +160,20 @@ impl Session {
         self.host().used = used;
     }
 
-    /// The first rows of a search: the recent emoji, and then the others in the order of Unicode
-    fn ordered(&self, mut found: Rows, limit: usize) -> Vec<usize> {
+    /// The first rows of a search. Each group has the recent emoji first, and then the others in the order of Unicode. The
+    /// limit counts all groups together.
+    fn ordered(&self, groups: [Rows; 2], limit: usize) -> Vec<usize> {
         let host = self.host();
-        found.join(&host.shown, |a, b| a & b);
-        let mut rows: Vec<_> = host.used.iter().copied().filter(|&row| found.has(row)).take(limit).collect();
-        rows.iter().for_each(|&row| found.remove(row));
-        let left = limit - rows.len();
-        rows.extend((0..self.data.row_count()).filter(|&row| found.has(row)).take(left));
+        let mut rows = Vec::new();
+        for mut found in groups {
+            found.join(&host.shown, |a, b| a & b);
+            rows.iter().for_each(|&row| found.remove(row));
+            let recent = rows.len();
+            rows.extend(host.used.iter().copied().filter(|&row| found.has(row)).take(limit - recent));
+            rows[recent..].iter().for_each(|&row| found.remove(row));
+            let left = limit - rows.len();
+            rows.extend((0..self.data.row_count()).filter(|&row| found.has(row)).take(left));
+        }
         rows
     }
 }

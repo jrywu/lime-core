@@ -1,6 +1,6 @@
 ﻿//! Released LIME searches with the full-text search of SQLite: FTS4 on Android, FTS5 on the iPhone. These tests make the
 //! same tables from the names and tags of emojibase, and they compare both searches with the C functions. The queries
-//! are the queries of LimeDB.java and LimeDB.swift.
+//! are the queries of LimeDB.java and LimeDB.swift. `check` describes the comparison of the new order of the candidates.
 use super::*;
 use crate::common::run;
 use crate::sqlite::Connection;
@@ -9,6 +9,9 @@ const FTS4: &str = "CREATE VIRTUAL TABLE emoji_fts USING fts4(name_en,name_tw,ta
     tokenize=unicode61 \"remove_diacritics=1\",content=emoji_data)";
 const FTS5: &str = "CREATE VIRTUAL TABLE emoji_fts USING fts5(name_en,name_tw,tags_en,tags_tw,
     content='emoji_data',content_rowid='rowid',tokenize='unicode61 remove_diacritics 1')";
+
+/// No limit, for SQLite
+const ALL: usize = 1_000_000;
 
 struct Lime {
     db: Connection,
@@ -82,8 +85,9 @@ fn tokens(text: &str) -> Vec<String> {
     text.split_ascii_whitespace().map(|part| part.chars().filter(good).collect::<String>()).filter(|part| !part.is_empty()).collect()
 }
 
-/// `buildEmojiPanelSearchQuery` and `buildEmojiCandidateQuery`
-fn query(mode: i32, text: &str) -> String {
+/// `buildEmojiPanelSearchQuery` and `buildEmojiCandidateQuery`. Without `characters`, the query for the candidates has only the
+/// whole words.
+fn query(mode: i32, text: &str, characters: bool) -> String {
     let mut terms = Vec::new();
     for token in tokens(text) {
         if mode == PANEL {
@@ -91,12 +95,36 @@ fn query(mode: i32, text: &str) -> String {
         } else if token.len() != 1 || !token.as_bytes()[0].is_ascii_alphabetic() {
             let first = token.chars().next().unwrap();
             terms.push(format!("{token}*"));
-            if is_chinese(first) && token.chars().count() > 1 {
+            if characters && is_chinese(first) && token.chars().count() > 1 {
                 terms.push(format!("{first}*"));
             }
         }
     }
     terms.join(if mode == PANEL { " " } else { " OR " })
+}
+
+/// Compare one search with SQLite. Return false for a text without a result.
+///
+/// The panel has the order of released LIME. The candidates have a new order, so their comparison has two steps. First, the
+/// set of all matches is the set of released LIME. Then, the list is the list of a separate calculation: SQLite finds the
+/// whole words alone, and the rest of its matches follows. SQLite also gives the order inside both parts.
+fn check(host: &Host, lime: &mut Lime, mode: i32, text: &str, limit: usize) -> bool {
+    let all = query(mode, text, true);
+    if mode == PANEL {
+        let wanted = lime.find(&all, limit);
+        assert_eq!(host.search(mode, text, limit), wanted, "{} {text}", lime.name);
+        return !wanted.is_empty();
+    }
+    let (whole, matches) = (query(mode, text, false), lime.find(&all, ALL));
+    let found = host.search(mode, text, usize::MAX);
+    let set = |list: &[String]| list.iter().cloned().collect::<BTreeSet<_>>();
+    assert_eq!((found.len(), set(&found)), (matches.len(), set(&matches)), "{} {text}", lime.name);
+    let mut wanted = if whole == all { matches.clone() } else { lime.find(&whole, ALL) };
+    let first = set(&wanted);
+    wanted.extend(matches.into_iter().filter(|emoji| !first.contains(emoji)));
+    assert_eq!(found, wanted, "{} {text}", lime.name);
+    assert_eq!(host.search(mode, text, limit), wanted[..limit.min(wanted.len())], "{} {text}", lime.name);
+    !wanted.is_empty()
 }
 
 /// 60 emoji with a use, as in the comparison of LIME
@@ -118,9 +146,7 @@ fn compare(mode: i32, texts: &BTreeSet<String>, name: &str) {
         host.set_used(&used);
         let mut found = 0;
         for text in texts {
-            let wanted = lime.find(&query(mode, text), limit);
-            assert_eq!(host.search(mode, text, limit), wanted, "{} {text}", lime.name);
-            found += usize::from(!wanted.is_empty());
+            found += usize::from(check(&host, &mut lime, mode, text, limit));
         }
         println!("{name}, {engine}: {} searches, {found} with a result, no difference", texts.len());
         assert!(found * 10 > texts.len() * 9);
@@ -191,9 +217,7 @@ fn special_texts() {
         "24", "é", "太陽 臉", "國旗 cat", "國 旗", "❤️", "❤️heart", "👍🏽 cat", "👨‍👩‍👧family", "cat👍🏽", "1️⃣", "a", "a b", "s cat", "ㄅ", "字字", "\u{20bb7}家",
     ] {
         for mode in [CANDIDATE, PANEL] {
-            let wanted = lime.find(&query(mode, text), 1_000);
-            assert_eq!(host.search(mode, text, 1_000), wanted, "{mode} {text}");
-            found += usize::from(!wanted.is_empty());
+            found += usize::from(check(&host, &mut lime, mode, text, 1_000));
         }
     }
     assert!(found > 50, "{found}");
@@ -227,17 +251,16 @@ fn the_real_data_of_lime() {
                     .unwrap();
                     lime.set_used(used);
                     let old: HashSet<String> = crate::fixture::rows(&lime.db, "SELECT value FROM emoji_data").into_iter().collect();
-                    assert_eq!(old.len(), 1707);
+                    // The file of LIME 6, and the one with the 207 other emoji
+                    assert!(matches!(old.len(), 1707 | 1914));
                     let host = Host::new();
-                    // LIME does not have 207 emoji. The rows of the others are the same.
+                    // The rows that LIME has are the same.
                     host.show_only(&old);
                     host.set_used(used);
                     let mut found = 0;
                     for text in part {
                         for (mode, limit) in [(CANDIDATE, 8), (PANEL, 80)] {
-                            let wanted = lime.find(&query(mode, text), limit);
-                            assert_eq!(host.search(mode, text, limit), wanted, "{engine} {mode} {text}");
-                            found += usize::from(!wanted.is_empty());
+                            found += usize::from(check(&host, &mut lime, mode, text, limit));
                         }
                     }
                     println!("{engine}: {} searches, {found} with a result, no difference", part.len() * 2);

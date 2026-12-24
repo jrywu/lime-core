@@ -177,6 +177,61 @@ fn the_words_of_a_search() {
     assert_eq!(panel(&host, "cat AND face"), panel(&host, "face cat and"));
 }
 
+/// The owner decided this order for the candidates: first the emoji of the whole word, then the ones of its first character.
+#[test]
+fn the_whole_word_comes_before_its_first_character() {
+    let host = Host::new();
+    let joined = |parts: &[&str]| {
+        let mut rows: Vec<String> = Vec::new();
+        parts.iter().flat_map(|part| panel(&host, part)).for_each(|emoji| if !rows.contains(&emoji) { rows.push(emoji) });
+        rows
+    };
+    // 😘 has 飛吻. It was the first one before.
+    let (plane, kiss, airplane) = ("✈️".to_string(), "😘".to_string(), candidates(&host, "飛機"));
+    let words = panel(&host, "飛機").len();
+    assert!(airplane[..words.min(8)].contains(&plane) && airplane[words..].contains(&kiss), "{airplane:?}");
+    assert_eq!(panel(&host, "飛")[0], kiss);
+    assert!(words < airplane.len());
+    assert_eq!(airplane, joined(&["飛機", "飛"]));
+    // A use changes the order inside a group only. Both groups have a recent emoji here, and 😘 has the last use of all.
+    let (last, other) = (airplane[words - 1].clone(), airplane[words + 3].clone());
+    host.set_used(&[(&last, 5), (&kiss, 9), (&other, 7)]);
+    let found = candidates(&host, "飛機");
+    assert_eq!((&found[0], &found[words..words + 2]), (&last, &[kiss.clone(), other][..]));
+    assert_eq!(found, joined(&["飛機", "飛"]));
+    // The panel does not change: it has the whole word only.
+    assert_eq!(panel(&host, "飛機"), found[..words]);
+    // The limit counts both groups together.
+    for limit in [0, 1, words - 1, words, words + 1, words + 2, found.len(), usize::MAX] {
+        assert_eq!(host.search(CANDIDATE, "飛機", limit), found[..limit.min(found.len())]);
+    }
+    // One word of several is sufficient for the first group. One character alone is a whole word.
+    assert_eq!(candidates(&host, "飛"), panel(&host, "飛"));
+    assert_eq!(candidates(&host, "飛 國旗"), joined(&["飛", "國"]));
+    let (cat, dog) = (panel(&host, "貓咪"), panel(&host, "cat"));
+    let both = candidates(&host, "貓咪 cat");
+    let first: HashSet<_> = cat.iter().chain(&dog).collect();
+    assert_eq!(both[..first.len()].iter().collect::<HashSet<_>>(), first);
+    // A hidden emoji leaves its group, and the next ones move up.
+    host.show_only(&found.iter().filter(|&emoji| *emoji != last).cloned().collect());
+    assert_eq!(candidates(&host, "飛機"), found[1..]);
+}
+
+/// The lists that LIME expects for its new order, when nobody used an emoji. They came with the exact rule of LIME.
+#[test]
+fn the_expected_lists_of_lime() {
+    let host = Host::new();
+    for (text, wanted) in [
+        ("愛心", "💓 ❤️ 🤎 🩶 🤍 🫰 🫶 🥰"),
+        ("太陽", "😎 ☀️ 🌞 🕶️ 😳 👵 🧑‍🚀 👨‍🚀"),
+        ("飛機", "🧑‍✈️ ✈️ 🛫 🛬 😘 👨‍✈️ 👩‍✈️ 🕊️"),
+    ] {
+        assert_eq!(host.search(CANDIDATE, text, 8).join(" "), wanted, "{text}");
+    }
+    // The whole word finds nothing, so only its first character counts.
+    assert_eq!(host.search(CANDIDATE, "愛的人", 8), host.search(CANDIDATE, "愛", 8));
+}
+
 #[test]
 fn an_emoji_in_the_text_has_no_effect() {
     let host = Host::new();

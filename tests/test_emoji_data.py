@@ -118,13 +118,20 @@ class EmojiData(unittest.TestCase):
     def test_the_rows_of_lime_stay(self):
         path = Path(os.environ['LIME_EMOJI_DB']).resolve().as_uri() + '?mode=ro&immutable=1'
         with contextlib.closing(sqlite3.connect(path, uri=True)) as db:
-            old = db.execute('SELECT value,name_en,name_tw,group_name,version*10 FROM emoji_data ORDER BY sort_order').fetchall()
-        rows = {emoji: (emoji, *names, script.GROUPS[group], version) for emoji, *names, group, version in self.rows}
-        self.assertEqual(len(old), 1707)
+            old = db.execute('SELECT value,name_en,name_tw,group_name,version*10,tags_en,tags_tw FROM emoji_data ORDER BY sort_order')
+            old = old.fetchall()
+        rows = {row[0]: row for row in script.build(self.texts)}
+        # The file of LIME 6, and the one with the 207 other emoji
+        self.assertIn(len(old), (1707, 1914))
         order = {emoji: number for number, emoji in enumerate(rows)}
         self.assertEqual([order[row[0]] for row in old], sorted(order[row[0]] for row in old))
-        for emoji, name_en, name_tw, group, version in old:
-            self.assertEqual((emoji, name_en, name_tw, group, round(version)), rows[emoji])
+        for emoji, name_en, name_tw, group, version, tags_en, tags_tw in old:
+            _, number, new_version, *english, chinese, chinese_tags = rows[emoji]
+            self.assertEqual((name_en, name_tw, group, round(version)), (english[0], chinese, script.GROUPS[number], new_version))
+            self.assertEqual(sorted(filter(None, tags_en.split('|'))), sorted(english[1]))
+            # LIME also adds each Chinese character of a tag.
+            characters = {c for tag in chinese_tags for c in tag if '\u3400' <= c <= '\u9fff'}
+            self.assertEqual(set(filter(None, tags_tw.split('|'))), characters.union(chinese_tags))
 
 
 if __name__ == '__main__':

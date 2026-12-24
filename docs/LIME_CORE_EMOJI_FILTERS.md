@@ -45,7 +45,10 @@ The Unicode file `emoji-test.txt` 17.0 has 1,914 complete emoji without skin ton
 
 **Repair:** compare the codes without U+FE0F. Then all 1,914 emoji have a name and search words in both languages.
 
-A comparison with `emoji.db` showed that the 1,707 old rows are equal: names, versions, groups, and order. The searches in section 2.1 compare the search words.
+**Comparison with LIME:** names, search words, versions, groups, and order are equal
+
+- for the 1,707 rows of the released `emoji.db`, and
+- for all 1,914 rows of the new `emoji.db` in [pull request 323](https://github.com/lime-ime/limeime/pull/323) of LIME.
 
 The user sees the change. A search for 飛機 finds ✈️, and a search for 太陽 finds ☀️. The apps of today cannot find them.
 
@@ -160,7 +163,7 @@ LimeResult lime_emoji_close(LimeEmoji *session);
 | Threads | Each thread can call the functions at the same time, except `lime_emoji_close`. The callbacks run in the thread of the caller. |
 | Callbacks | They must not throw. They can call the functions of the same session, except `lime_emoji_close`. |
 | Memory | The recent emoji and one bit for each emoji (240 bytes), so less than 1,000 bytes after the open. Nothing stays from one search to the next. A search needs less than 150 KB for a moment. |
-| Time | On one PC (x64, release build): 0.4 ms for the open, 0.0023 ms for a search on average, and less than 0.1 ms for the slowest search. The target is 5 ms on a phone. **No phone was measured.** |
+| Time | On one PC (x64, release build): 0.4 ms for the open, less than 0.004 ms for a search on average, and about 0.2 ms for the slowest search. The target is 5 ms on a phone. **No phone was measured.** |
 
 **Open the session at the first search**, or when the user opens the panel. Do not open it when the keyboard starts. The open reads the whole file, because it checks the checksum and each place one time. One session is sufficient for a process.
 
@@ -172,15 +175,52 @@ Three differences from the proposal of LIME:
 
 ### 2.1 Search rules
 
-These are the rules of LIME today. The tests of lime-core compare them with the search of SQLite in the same data. 40,448 searches had no difference, with FTS4 as on Android and with FTS5 as on the iPhone. These numbers contain the kinds of searches that LIME compared before (38,961). A local test with the real `emoji.db` and all words with one to three characters of the LIME tables compared 274,096 more searches. It also found no difference.
+These are the rules of LIME today, except for the order of the candidates (rule 5).
 
 1. A search word matches the beginning of a word in the data. Case and accents have no effect. `_` divides words.
 2. One search covers both languages.
 3. **Panel:** all search words must match.
 4. **Candidates:** one matching word is sufficient. One single letter from A to Z finds nothing. A Chinese word also finds the words that start with its first character, so 國旗 also finds the emoji of 國 and of 國王.
-5. The order is the last use first, then the order of Unicode.
+5. **Order of the candidates (decided by the owner):**
+   - The first group has the emoji of the whole typed word, by rule 1.
+   - If they are fewer than the limit, the second group follows. It has the emoji of the **first** character of a Chinese word, without the emoji that are already in the list. The other characters of the word do not count.
+   - The limit counts both groups together.
+   - An English word has no second group. A single character is a whole word, so its search does not change.
 6. `AND`, `OR`, and `NOT` are normal words. On the iPhone, they cause an error today.
 7. An emoji with and without U+FE0F is the same one in the list of the recent emoji.
+8. The order inside each group, and in the panel, is the last use first, then the order of Unicode.
+
+**Example for rule 5:** in released LIME, the search for 飛機 begins with 😘, because 😘 has the word 飛吻. ✈️ is not one of the eight candidates. With the new order, the list begins with the four emoji of 飛機 (🧑‍✈️ ✈️ 🛫 🛬), and 😘 follows. A recent emoji of the second group stays behind the first group.
+
+This is the exact rule of LIME 6. LIME has not tested it in its apps yet, so a detail can still change. The function `search` in [src/emoji.rs](../src/emoji.rs) has the complete rule for the two groups. The tests contain the lists that LIME expects:
+
+| Text | The first eight, if nobody used an emoji |
+|---|---|
+| 愛心 | 💓 ❤️ 🤎 🩶 🤍 🫰 🫶 🥰 |
+| 太陽 | 😎 ☀️ 🌞 🕶️ 😳 👵 🧑‍🚀 👨‍🚀 |
+| 飛機 | 🧑‍✈️ ✈️ 🛫 🛬 😘 👨‍✈️ 👩‍✈️ 🕊️ |
+| 愛的人 | Nothing for the whole word, so the same as 愛 |
+
+A host can give a text with several words. One matching word is then sufficient for the first group.
+
+**Comparison with SQLite.** The tests search the same data with FTS4, as Android does, and with FTS5, as the iPhone does. They compare 40,448 searches with each. These contain the kinds of searches that LIME compared before (38,961).
+
+| Search | Comparison | Result |
+|---|---|---|
+| Panel (20,267) | The same list as released LIME, with the limit of LIME | No difference |
+| Candidates (20,181), step 1 | The same set of emoji as released LIME, without a limit | No difference |
+| Candidates (20,181), step 2 | The same list as a separate calculation, with the limit 8 and without a limit. SQLite finds the emoji of the whole words alone, and its other results follow. | No difference |
+
+A local test did the same with 274,096 more searches: all words with one to three characters of the LIME tables. It ran with the released `emoji.db` and with the one of pull request 323. It also found no difference.
+
+**More words for the flags: measured, and left out.** The question was why 日本 does not show 🇯🇵, and if the data needs more search words for LIME 7 and DIME.
+
+- **The country names are search words already.** The name of 🇯🇵 is `旗子：日本`. Each word of all 262 names finds its flag, in Chinese and in English. So the names as more search words change nothing.
+- **日本 finds 🇯🇵 at place 9.** Eight other emoji match 日本, and flags are the last ones in the order of Unicode. 🇯🇵 is the only flag whose Chinese name does not show it among the first eight. For 244 of 262 names, the flag is the first one.
+- **The word 國旗 for the 262 flags helps the panel.** The panel then finds 262 flags, and today it finds nothing. The data grows by 538 bytes to 281,835 bytes.
+- **But it disturbs the candidates.** Of 137,048 words of the LIME tables, 223 get another list, and all of them start with 國. The words 國中, 國語, and 國際 then end with 🇦🇨 🇦🇩 🇦🇪 🇦🇫, because 國 also finds 國旗. If the user picked 🇹🇼 before, 🇹🇼 even becomes the first emoji of 國中. No normal word loses an emoji, if nobody used a flag. Only 國旗 itself changes from 🫅 🐉 🥘 🏞️ to eight flags in the order of their letters.
+
+The benefit for the candidates is small, so the data does not change. A rule in `search` can do more than data (decision 15).
 
 The host chooses the text of the search. LIME takes the typed letters first, and then the first candidate if it has fewer than four characters. The host also chooses the limit, which is 8 for candidates today. The text is always the original text before the 繁簡 conversion.
 
@@ -457,11 +497,11 @@ Each host step has its own switch, off at first. The old code stays until the ne
 
 ## 8. Decisions
 
-The decisions 2, 3, 4, 5, and 11 are made. All others are open.
+The decisions 2, 3, 4, 5, 11, and 14 are made. All others are open.
 
 | No. | Decision | Who | Decided, or the recommendation for an open decision |
 |---:|---|---|---|
-| 1 | The 207 missing emoji: only in LIME 7, or also in LIME 6 | Owner | **Also in LIME 6.** It is a small change in the script of LIME. ❤️ is a common emoji. |
+| 1 | The 207 missing emoji: only in LIME 7, or also in LIME 6 | Owner | **Also in LIME 6.** It is a small change in the script of LIME. ❤️ is a common emoji. LIME has pull request 323 for it. |
 | 2 | Word index in the emoji data | LIME and dime | **Decided: with it.** The search runs for each key. The file has 281 KB with the index, which is within the limit of LIME. |
 | 3 | Emoji in DIME with one color | Owner | **Decided: yes, with a setting that is off at first.** Color comes later as its own task. |
 | 4 | Letter flags in DIME | Owner | **Decided: leave them out in one color.** The window shows only two letters. Keycaps are left out in each case. |
@@ -474,5 +514,7 @@ The decisions 2, 3, 4, 5, and 11 are made. All others are open.
 | 11 | Source of the scores for an import | LIME and dime | **Decided: the model file**, section 5. LIME 6 and LIME 7 then give equal scores. |
 | 12 | A filter for words inside 智慧選字 (Big5) | DIME | **Check first** if the automatic text can contain a hidden character. If not, do nothing. |
 | 13 | 簡 to 繁 on the iPhone: the shared table or the conversion of Apple | Owner | **Keep Apple's conversion** in this direction until lime-core can convert words. For example, 公里 and 批准 would become wrong with the shared table. |
+| 14 | Order of the emoji in the candidate bar | Owner | **Decided: the emoji of the whole word first**, then the ones of its first character (2.1, rule 5). LIME 6 gets the same order. |
+| 15 | Flags in LIME 7 and DIME: 日本 for 🇯🇵, and 國旗 | Owner | **A rule, and no new data.** The flag whose complete name is the typed word is one of the first eight. The complete word 國旗 counts as 旗子. Then no other word changes. LIME 6 would not have this rule. |
 
 One fault in LIME does not need lime-core: on the iPhone, the table 輕鬆 uses the keyboard setting of 注音. LIME should repair it now.
