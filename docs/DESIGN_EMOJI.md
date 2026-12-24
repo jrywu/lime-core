@@ -1,4 +1,4 @@
-# Emoji
+﻿# Emoji
 
 This document describes the emoji in lime-core: the data, the search, and the work that stays in the host. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library. [LIME_CORE_EMOJI_FILTERS.md](LIME_CORE_EMOJI_FILTERS.md) has the measurements, the comparison with the earlier search of LIME, and the decisions.
 
@@ -8,13 +8,13 @@ The user types 飛機 and gets ✈️ among the candidates. LIME also has a pane
 
 | Part | State |
 |---|---|
-| Data file, search, groups, recent emoji (`lime_emoji.h`) | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
+| Data file, search, groups, recent emoji (`lime_emoji.h`) | Finished on the branch `jrywu/lime-text`, not in a tag. It comes after v0.5.0. |
+| Places of the flags, 國旗, other names of countries, 臺 and 祕 | The same. Only for LIME 7 and DIME. |
 | The merge of the use counts, also for unknown emoji | The same |
 | Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
 | Use counts in the store of DIME | Designed, not built |
 | Emoji with one color in DIME, off at first | Decided by the owner, not built |
 | Emoji with color in DIME, skin tones | Later work, no design |
-| A better place for the flags of countries | Open decision of the owner |
 
 ## 2. Who does what
 
@@ -60,7 +60,7 @@ lime-core opens no file and no database for emoji. So the functions work in each
 |---|---|
 | Head | The mark `LIMEEMOJ`, the format, the data version, the sizes, a checksum |
 | Rows | The emoji in the order of Unicode |
-| Words | The search words, sorted, without case and accents, each with its rows |
+| Words | The search words, sorted, without case and accents, and with 台 for 臺 and 秘 for 祕. Each word has its rows. |
 | Text | UTF-8 |
 | Notice | The copyright lines |
 
@@ -93,11 +93,11 @@ The library does not contain the file, because not each program needs it. The by
 
 ### 4.1 Rules
 
-1. A typed word matches the beginning of a search word. Capital letters and accents have no effect. `_` divides a word.
+1. A typed word matches the beginning of a search word. Capital letters and accents have no effect. `_` divides a word. 臺 and 台 are the same character, and also 祕 and 秘.
 2. One search covers English and Chinese.
 3. **Panel** (`LIME_EMOJI_PANEL`): all typed words must match.
 4. **Candidate** (`LIME_EMOJI_CANDIDATE`): one matching word is sufficient. One single letter from A to Z finds nothing.
-5. The order is the last use first, and then the order of Unicode.
+5. The order is the last use first, and then the order of Unicode. The [flag of a country](#43-flags) can have another place.
 6. The limit counts only emoji that the device can show.
 
 ### 4.2 The whole word comes first
@@ -116,11 +116,35 @@ flowchart TB
 - A single character is a whole word, so it has one group.
 - An English word has no second group.
 
-**Why:** in the released LIME, both groups were mixed in the order of Unicode. 飛機 then began with 😘, because 😘 has the word 飛吻, and ✈️ was not in the first eight. The second group stays, because 國旗 must also find the emoji of 國.
+**Why:** in the released LIME, both groups were mixed in the order of Unicode. 飛機 then began with 😘, because 😘 has the word 飛吻, and ✈️ was not in the first eight. The second group stays, because 國中 must also find the emoji of 國.
 
-### 4.3 Speed
+### 4.3 Flags
+
+These rules are for LIME 7 and DIME. LIME 6 takes only the list of the other names.
+
+| Typed text | Result |
+|---|---|
+| The complete name of a country or region, for example 日本 or Japan | Its flag has place 2 of the candidates, directly behind the first emoji: 🗾 🇯🇵 🏣 🎎 |
+| The same, but the first emoji is the flag of another country, or no other emoji matches the whole word | The flag has place 1. For 美國, 🇺🇸 comes before 🇺🇲. |
+| Another usual name in Taiwan, for example 韓國 or 香港 | The flag is the first candidate. The panel finds it too. |
+| 國旗 | Only the flags of countries and regions, in the candidates and in the panel. The other flags stay with 旗子. |
+
+- An emoji that the user picked before, and that matches the whole word, stays the first one.
+- Capital letters and accents have no effect. Punctuation around the name and after its first word also has none. So `「日本」` and Timor-Leste work, but `日-本` does not.
+- A flag that the device cannot show gets no place. If the device shows no flag of a country, 國旗 finds nothing. This is so in DIME.
+- 國旗 has the order of the letters of the flags, and a recent flag comes first. So 🇹🇼 is one of the first eight only after the user picked it.
+- The other usual names are 19 rows in [emoji_country_names.txt](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/txt/emoji_country_names.txt). The library contains the file. The rows 臺灣 and 祕魯 have no effect there, because rule 1 finds them already. LIME 6 needs them.
+- **Only the complete word counts**, for the names and for 國旗. All other words that start with 國 stay the same.
+
+**Why place 2:** the first emoji often fits better than the flag. The name of 🗾 is exactly 日本.
+
+**Why a list and no search words:** a search also takes the first character of a word. With 中華民國 as a search word, a user who picked 🇹🇼 before would see it for 中午 too. [The filter document](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/docs/LIME_CORE_EMOJI_FILTERS.md#21-search-rules) has all names, examples, and measurements.
+
+### 4.4 Speed and the length of the text
 
 The words are sorted, so a search finds its first word directly. The session stores nothing between two searches. The [README](../README.md#emoji) has the times on one PC. No phone was measured.
+
+**The host limits the length of the text**, for example to 100 characters. The library has no limit. The time of a search grows with the length, and a user can paste a long text into the search field of the panel. A text of 300 KB can need almost half a second.
 
 ## 5. "Can this device show it?"
 
@@ -202,7 +226,7 @@ LimeEmoji *start(const uint8_t *data, size_t size, const LimeEmojiUse *used, siz
     return session;
 }
 
-/* For the candidate bar. `text` is the original text of the first candidate. */
+/* For the candidate bar. `text` is the original text of the first candidate. The host limits its length. */
 void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 {
     lime_emoji_search(session, LIME_EMOJI_CANDIDATE, text, 8, found, list);
@@ -213,11 +237,12 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 
 1. Open the session at the first search or with the panel, and not when the keyboard starts. One session is sufficient for a process.
 2. Search with the **original** text of the candidate, and not with the text after the [繁簡 conversion](DESIGN_HAN.md). The search words are 繁體.
-3. In DIME, do not search with the typed keys. They are table keys and no English word.
-4. Put the emoji after the words, or at a fixed place. The keys for the selection of the words should not change.
-5. After a pick: send the emoji, save the use in `emoji_user`, and call `lime_emoji_set_used` again.
-6. Do not delete the row of an unknown emoji.
-7. An error or no result means "no emoji". The search for words goes on.
+3. Limit the length of the text, for example to 100 characters.
+4. In DIME, do not search with the typed keys. They are table keys and no English word.
+5. Put the emoji after the words, or at a fixed place. The keys for the selection of the words should not change.
+6. After a pick: send the emoji, save the use in `emoji_user`, and call `lime_emoji_set_used` again.
+7. Do not delete the row of an unknown emoji.
+8. An error or no result means "no emoji". The search for words goes on.
 
 ## 10. Reasons
 
@@ -227,13 +252,13 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 | The host gives the uses | One owner for each file. See [the data files](ARCHITECTURE.md#51-files). | The uses in `learning.db`. They would be missing in the backups of LIME 6. |
 | The host answers `can_show` | Only the host knows the font | A list of versions for each system. A phone can get a new font without a new version. |
 | The larger count in a merge | A second restore changes nothing | Add both counts |
-| No more search words for flags | They change the emoji of normal words such as 國中 | The word 國旗 for each flag |
+| Rules for the flags in the search | No other word changes | More search words, for example 國旗 for each flag. They change the emoji of normal words such as 國中. |
 
 ## 11. Limits
 
 - No skin tones.
 - The panel search finds only the beginning of a word, and not its middle.
-- 日本 does not show 🇯🇵 in the first eight results, because flags are last in the order of Unicode. A rule for this is an [open decision](LIME_CORE_EMOJI_FILTERS.md#8-decisions).
+- Names with an unclear meaning are not in the list of the other names, for example 朝鮮 and 馬其頓.
 - `can_show` has 1,914 questions. The time on a phone is not measured.
 
 ## 12. Tests
@@ -242,6 +267,7 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 |---|---|
 | [src/emoji/tests.rs](../src/emoji/tests.rs) | Rules, order, the expected lists of LIME, limits, recent emoji, threads, memory. Each changed byte and each cut of the data gives an error. |
 | [src/emoji/tests/sqlite.rs](../src/emoji/tests/sqlite.rs) | The same searches with FTS4 and FTS5 of SQLite |
+| [src/emoji/tests/flags.rs](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/src/emoji/tests/flags.rs), [txt/emoji_flag_cases.txt](https://github.com/jrywu/lime-core/blob/jrywu/lime-text/txt/emoji_flag_cases.txt) | The rules for flags, 臺, and 祕, with a list of 108 searches. A host can use the list too. |
 | [tests/test_emoji_data.py](../tests/test_emoji_data.py) | The file is equal to a new one from the sources |
 | [txt/emoji_rows.txt](../txt/emoji_rows.txt) | The rows as text, for the tests |
 | [src/merge/tests.rs](../src/merge/tests.rs) | The use counts in a merge |
