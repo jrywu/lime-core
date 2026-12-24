@@ -1343,6 +1343,30 @@ fn a_time_in_the_future_wins_one_time_only() {
     }
 }
 
+/// The backup and the next decision have the same second. The backup does not undo this decision.
+#[test]
+fn a_backup_of_the_same_second_does_not_undo_a_decision() {
+    for block in [true, false] {
+        let folder = Fixture::new();
+        let app = file(&folder, "app.db");
+        let decide = |block: bool| {
+            TIME.set(Some(1000));
+            change(&app, "天氣", block, Side::App);
+            TIME.set(None);
+        };
+        decide(!block);
+        let backup = folder.path("backup.db");
+        std::fs::copy(&app, &backup).unwrap();
+        decide(block);
+        assert_eq!(time_of(&app, "天氣"), 1001);
+        merge_backup(&app, &backup);
+        assert_eq!(blocks(&app, "天氣"), block);
+        // The newer file wins on the other side too.
+        merge_backup(&backup, &app);
+        assert_eq!(blocks(&backup, "天氣"), block);
+    }
+}
+
 fn side_of_app(side: Side) -> Side {
     if side == Side::One { Side::One } else { Side::App }
 }

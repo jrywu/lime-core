@@ -237,7 +237,7 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 - A pair has one row with its last decision. The row with 0 is necessary: without it, an old backup would delete the pair again.
 - The first decision makes the table. A file without a decision does not change.
 - The table is in `lime.db`, next to `phrase_time`, in all products.
-- If the last decision has a time in the future, the next decision gets the next second after it. `phrase_time` has the same rule.
+- If the last decision has the same second or a time in the future, the next decision gets the next second after it. `phrase_time` has the same rule.
 - The table has texts of the user. A reset of the learning deletes its rows.
 
 A mark in `ngram` was the other choice. The versions up to `v0.7.0` read the pairs of `ngram` for the conversion, and they do not show a row with an unknown mark. Then a deleted pair would lose its score in 連打 and 智慧選字.
