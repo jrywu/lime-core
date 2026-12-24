@@ -118,6 +118,15 @@ impl World {
         if other { 0 } else { revision.min(last) }
     }
 
+    /// The app has a new file, and the keyboard sent nothing to it yet. The next transfer sends each mark with its time.
+    fn new_file(&self) -> bool {
+        let (mut keyboard, mut app) = (open_file(&self.keyboard), open_file(&self.app));
+        let (at, _) = seen(&mut keyboard).unwrap();
+        let (known, there) = (get(&mut keyboard, APP_NAME).unwrap(), app_name(&mut app).unwrap());
+        let generation = common::generation(&mut app).unwrap();
+        at != NO_APP && (at > generation || at == generation && known.is_some() && known != there)
+    }
+
     /// The keyboard has a part of the old rows.
     fn clears(&self) -> bool {
         let db = open_file(&self.keyboard);
@@ -224,8 +233,9 @@ impl World {
                 let follows = self.follows();
                 change(&self.keyboard, word, once, Side::Keyboard);
                 let revision = self.revision();
-                // The app has a change that the keyboard did not see. Then the change in the app counts.
-                self.holds[decided] = follows && revision >= known && !self.uncertain;
+                // The app has a change that the keyboard did not see. Then the change in the app counts. In a new file of the app, the
+                // later change counts.
+                self.holds[decided] = follows && (revision >= known || self.new_file()) && !self.uncertain;
                 if self.uncertain {
                     self.truth.marks[decided] = i32::MIN;
                 } else if self.holds[decided] {
