@@ -63,6 +63,8 @@ void lime_learn_free(LimeLearnBatch *batch);
  * Bring at most 500 waiting changes of the keyboard to the file of the app. `more` gets 1 if more wait: call it again.
  * - LIME holds its lock for the two files (keyboard.flush.lock) during the call, because the app can replace its file.
  * - Each change counts one time, also after a stop and after a restore of the phone.
+ * - An added or removed phrase keeps the time of the change. If the app has a newer decision from a backup, the change has no
+ *   effect, and lime_learn_take brings this decision to the keyboard.
  * - The first calls for an unknown app bring all learned phrases, 500 in each call.
  * - After a restore or a reset of the app, the older changes of the keyboard are dropped. Call lime_learn_take then. Until it
  *   is complete, this function sends nothing, `more` is 0, and the new changes wait. Otherwise the removed phrases would
