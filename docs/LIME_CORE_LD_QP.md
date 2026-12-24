@@ -1456,11 +1456,12 @@ This table needs no new column, so the other versions of lime-core can use the f
 
 | Version | Effect of `phrase_time` in the file of the keyboard |
 |---|---|
-| `v0.4.0`, `v0.5.0` | They ignore the table. A change by them has no new time. |
-| `v0.6.0` | It reads and writes the table only in the file of the app. A change gets the time of the transfer. A reset by this version leaves the texts of the table in the file of the keyboard. |
+| `v0.4.0`, `v0.5.0` | They ignore the table in both files. A change by them has no new time. |
+| `v0.6.0`, `v0.6.1` | They read and write the table only in the file of the app. A change gets the time of the transfer. |
+| `v0.4.0` to `v0.6.1`, a reset | If the keyboard with such a version takes the reset, the texts of the table stay in the file of the keyboard. The next reset with a later version removes them. This occurs only if the user installs an older app over a newer one. |
 | Later versions | An entry of an earlier version has no time. The app then keeps the time that it has, or it has no time for this phrase. |
 
-A new column in `learn_waiting` was the other choice. The old versions name the columns in each statement, so they could work with it. But each existing file would need an `ALTER TABLE`, and the join of `v0.4.0` to `v0.6.0` would lose the times.
+A new column in `learn_waiting` was the other choice. The old versions name the columns in each statement, so they could work with it. But each existing file would need an `ALTER TABLE`, and the join of `v0.4.0` to `v0.6.1` would lose the times.
 
 **Transfer: keyboard to app**
 
