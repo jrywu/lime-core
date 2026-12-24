@@ -3,7 +3,7 @@
 //! The lock is a file in the data folder. On Windows, the holder opens it without sharing. Windows closes and
 //! deletes it when the process ends, so an interrupted task cannot leave a lock behind.
 //!
-//! On macOS, the holder has an advisory lock on the open file. The system releases it when the process ends. The file
+//! On the other systems, the holder has an advisory lock on the open file. The system releases it when the process ends. The file
 //! stays. If a holder deleted it, two tasks could each lock a different file with the same name.
 use std::fs::{File, OpenOptions};
 use std::io::{Error, Result};
@@ -59,7 +59,7 @@ fn hold(folder: &Path, name: &str) -> Result<Lock> {
     Ok(Lock { _file: file })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn hold(folder: &Path, name: &str) -> Result<Lock> {
     let file = OpenOptions::new().write(true).create(true).truncate(false).open(folder.join(name))?;
     file.try_lock()?;
@@ -74,7 +74,7 @@ pub fn mark_update(folder: &Path) -> Option<Lock> {
 /// The holder of the lock updates the database.
 #[cfg(feature = "backup")]
 pub fn updating(folder: &Path) -> bool {
-    // A file without an owner can stay: always on macOS, and after a power failure on Windows. Windows deletes it with
+    // A file without an owner can stay: always on Unix, and after a power failure on Windows. Windows deletes it with
     // this call.
     folder.join(UPDATE).exists() && hold(folder, UPDATE).is_err_and(|e| busy(&e))
 }
@@ -87,7 +87,7 @@ fn busy(error: &Error) -> bool {
     )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn busy(error: &Error) -> bool {
     error.kind() == std::io::ErrorKind::WouldBlock
 }
@@ -109,7 +109,7 @@ mod tests {
             drop(held);
             assert!(waiting.join().unwrap());
         });
-        assert_eq!(folder.join(NAME).exists(), cfg!(target_os = "macos"));
+        assert_eq!(folder.join(NAME).exists(), cfg!(unix));
         assert!(lock(&folder.join("missing"), Duration::ZERO).is_err());
     }
 }

@@ -76,7 +76,7 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Give the file a new name. If the new name exists, this call fails and changes nothing.
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::{CString, c_char};
     use std::os::unix::ffi::OsStrExt;
@@ -86,6 +86,14 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     const RENAME_EXCL: u32 = 4;
     let (from, to) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
     if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Give the file a new name. If the new name exists, this call fails and changes nothing. Android does not permit the hard
+/// link, so there it always fails. LIME makes its database itself.
+#[cfg(not(any(windows, target_vendor = "apple")))]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
 }
 
 // Publish only a complete copy. The copy of a different process that was first stays.

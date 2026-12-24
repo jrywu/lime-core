@@ -1052,5 +1052,5 @@ pub fn accepted_choices(units: &[Unit]) -> Vec<(Word, Word)> {
         .collect()
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_vendor = "apple", feature = "backup")))]
 mod tests;

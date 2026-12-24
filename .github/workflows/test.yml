@@ -93,8 +93,8 @@ jobs:
       - name: Test the emoji data
         run: python tests/test_emoji_data.py
 
-  # Linux uses the same SQLite source as Android and has no desktop parts. macOS uses the system library, as iOS does,
-  # and also tests the desktop parts: the model, the session, 倉頡, 大易, and the tables.
+  # Linux uses the same SQLite source as Android. macOS uses the system library, as iOS does. All systems test the same
+  # parts. Only the backup of DIME is for Windows alone.
   unix:
     name: Tests on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -103,8 +103,8 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, name: ubuntu-latest }
-          - { os: macos-latest, name: macos-latest, desktop: true }
-          - { os: macos-15-intel, name: macOS on Intel, desktop: true }
+          - { os: macos-latest, name: macos-latest }
+          - { os: macos-15-intel, name: macOS on Intel }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,8 +115,7 @@ jobs:
           rustup default "$RUST_VERSION"
       - name: Run the Rust tests
         run: cargo test --locked --all-features
-      - name: Run the Rust tests of the desktop parts alone
-        if: matrix.desktop
+      - name: Run the Rust tests without the features
         run: |
           uname -m
           cargo test --locked
@@ -164,6 +163,76 @@ jobs:
           for name in _lime_merge_files _lime_ld_search _lime_han_convert _lime_next_words; do echo "$names" | grep -qx "$name"; done
           if echo "$names" | grep -v '^_lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
           for name in $names; do grep -qw "${name#_}" include/lime_*.h || { echo "$name is not in a header for LIME."; exit 1; }; done
+
+  # The tests on Android 7.1, the oldest version of LIME, in an emulator. The names of its programs are in the Android SDK.
+  android:
+    name: Tests on Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TARGET: x86_64-linux-android
+      IMAGE: system-images;android-25;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET"
+          rustup default "$RUST_VERSION"
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --licenses > "$RUNNER_TEMP/licenses.log"
+          "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" > "$RUNNER_TEMP/sdk.log"
+          echo no | "$tools/avdmanager" create avd --name test --package "$IMAGE"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - name: Build the tests
+        run: |
+          bin="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_x86_64_linux_android="$bin/x86_64-linux-android25-clang" AR_x86_64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
+          cargo test --locked --all-features --target "$TARGET" --no-run --message-format=json > "$RUNNER_TEMP/build.json"
+          file=$(jq -r 'select(.executable != null) | .executable' "$RUNNER_TEMP/build.json" | tail -1)
+          test -n "$file"
+          echo "TEST_FILE=$file" >> "$GITHUB_ENV"
+      # The user `root` can make a hard link. An app of Android cannot, see `rename_new` in src/model.rs.
+      - name: Run the tests
+        run: |
+          timeout 600 adb wait-for-device
+          timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
+          adb root
+          timeout 60 adb wait-for-device
+          adb push "$TEST_FILE" /data/local/tmp/lime_core_tests
+          adb shell chmod 755 /data/local/tmp/lime_core_tests
+          adb shell 'cd /data/local/tmp && getprop ro.build.version.release && TMPDIR=/data/local/tmp ./lime_core_tests; echo "exit $?"' | tee "$RUNNER_TEMP/tests.log"
+          grep -q '^exit 0' "$RUNNER_TEMP/tests.log"
+
+  ios:
+    name: Tests on the iOS simulator
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-ios-sim
+          rustup default "$RUST_VERSION"
+      - name: Run the tests
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[]][0].udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn $device"
+          cargo test --locked --all-features --target aarch64-apple-ios-sim
 
   # This job compiles and links the library. No device runs it.
   mobile:

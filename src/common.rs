@@ -2,11 +2,9 @@
 //!
 //! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
 //! version of the model tables. The number alone does not show that a database has a model.
-#[cfg(any(windows, target_os = "macos"))]
 use crate::{maintenance, model, renew};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
-#[cfg(any(windows, target_os = "macos"))]
 use std::{path::Path, time::{Duration, Instant}};
 
 /// The number in `user_version` of a common database and of a LIME database.
@@ -36,30 +34,23 @@ pub const EXTRA: [(&str, &str); 2] = [
     ("array_special", "code text, word text"),
 ];
 
-#[cfg(any(windows, target_os = "macos", test))]
 const SCHEMA: &str = include_str!("common/schema.sql");
 
 /// The columns that two databases have in common are the columns of these lists.
-#[cfg(any(windows, target_os = "macos"))]
 const ROWS: &str = "code,code3r,word,related,score,basescore";
-#[cfg(any(windows, target_os = "macos"))]
 const INFO: &str = "code,title,desc,keyboard,disable,selkey,endkey,spacestyle";
-#[cfg(any(windows, target_os = "macos"))]
 const PAIRS: &str = "pword,cword,score,basescore";
-#[cfg(any(windows, target_os = "macos"))]
 const KEYBOARDS: &str = "_id,code,name,desc,type,image,imkb,imshiftkb,engkb,engshiftkb,symbolkb,symbolshiftkb,
     defaultkb,defaultshiftkb,extendedkb,extendedshiftkb,disable";
 
 /// This value in `metadata` has the names of the tables that an upgrade fills now, with a comma between two names.
 /// Such a table can have only a part of its rows. The number in `user_version` stays old at this time. A table of the
 /// user is never in this list.
-#[cfg(any(windows, target_os = "macos"))]
 const UNFINISHED: &str = "unfinished_tables";
 
 /// The tests stop the process at each of these places.
-#[cfg(any(windows, target_os = "macos", test))]
 fn step(_name: &str) {
-    #[cfg(all(test, any(windows, target_os = "macos")))]
+    #[cfg(test)]
     tests::step(_name);
 }
 
@@ -81,7 +72,6 @@ pub(crate) fn generation(db: &mut Connection) -> Result<i32> {
 }
 
 /// The caller makes sure that the live database never had this value.
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn set_generation(db: &mut Connection, value: i32) -> Result<()> {
     let value: Vec<_> = value.to_string().encode_utf16().collect();
     db.execute(
@@ -111,13 +101,11 @@ pub(crate) fn attach(db: &Connection, name: &str, path: &str) -> Result<()> {
 
 /// Attach a database file that SQLite must not write. A usual ATTACH opens it for writes if the process can write it.
 /// Then each write transaction locks this file too, and makes one more journal file.
-#[cfg(any(windows, target_os = "macos", feature = "backup"))]
 pub(crate) fn attach_read_only(db: &Connection, name: &str, path: &str) -> Result<()> {
     attach(db, name, &(uri(path) + "?mode=ro"))
 }
 
 /// The name of a file for SQLite, so that options can follow it.
-#[cfg(any(windows, target_os = "macos", feature = "backup"))]
 pub(crate) fn uri(path: &str) -> String {
     let mut uri = String::from(if path.starts_with("//") { "file://" } else { "file:" });
     for c in path.chars() {
@@ -228,21 +216,18 @@ pub(crate) fn is_common_file(path: &str) -> bool {
 }
 
 /// The attached database `seed` is a common database.
-#[cfg(any(windows, target_os = "macos"))]
 fn common_seed(db: &Connection) -> Result<bool> {
     let schema = c"SELECT CAST(value AS INTEGER) FROM seed.metadata WHERE key='ngram_schema'";
     Ok(db.number(c"PRAGMA seed.user_version")? == VERSION && number(db, schema)? == NGRAM_SCHEMA)
 }
 
 /// The attached database `seed` has the current model tables.
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn model_seed(db: &Connection) -> bool {
     db.number(c"PRAGMA seed.user_version") == Ok(NGRAM_SCHEMA) || common_seed(db) == Ok(true)
 }
 
 /// Create the missing tables. `fill` then writes rows, before SQLite makes the indexes.
 /// The caller owns the transaction.
-#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<()>) -> Result<()> {
     let statements = || SCHEMA.trim_start_matches('\u{feff}').split(';').filter(|s| s.contains("EXISTS"));
     let last = |sql: &str| sql.contains(" INDEX ") || sql.contains(" VIRTUAL ");
@@ -282,7 +267,6 @@ pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[
 }
 
 /// Add the tables of the model and the learning to a database of LIME. Present tables stay. The caller owns the transaction.
-#[cfg(any(windows, feature = "backup"))]
 pub(crate) fn add_ngram(db: &Connection) -> Result<()> {
     for sql in [
         "CREATE TABLE IF NOT EXISTS main.ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
@@ -317,7 +301,6 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// version. `renew` explains the second part. After a failure or a stop, the database is usable, and the caller tries
 /// again later. Error 5 means that another maintenance task is active. Do not
 /// call this function from the thread that handles keys.
-#[cfg(any(windows, target_os = "macos"))]
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
@@ -343,13 +326,11 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 }
 
 /// Add the missing tables only. The caller has the lock, or no other process uses the file.
-#[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(not(feature = "backup"), allow(dead_code))]
 pub(crate) fn upgrade_private(path: &str, seed: &str) -> Result<bool> {
     upgrade_tables(path, seed, renew::PART, Duration::ZERO)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Result<bool> {
     let mut db = Connection::open(path, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
@@ -377,7 +358,6 @@ fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Resul
 }
 
 /// The columns of a supplied table
-#[cfg(any(windows, target_os = "macos"))]
 fn supplied_columns(table: &str) -> &'static str {
     match table {
         "related" => PAIRS,
@@ -387,7 +367,6 @@ fn supplied_columns(table: &str) -> &'static str {
 }
 
 /// The tables that come from the seed: the missing tables, and the tables of an upgrade that did not end.
-#[cfg(any(windows, target_os = "macos"))]
 fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
     let unfinished = unfinished(db)?;
     let mut new = Vec::new();
@@ -401,12 +380,10 @@ fn new_tables(db: &Connection) -> Result<Vec<&'static str>> {
 }
 
 /// An upgrade still fills this table. Its rows are not complete, and the next upgrade can write them again.
-#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn is_unfinished(db: &Connection, table: &str) -> Result<bool> {
     Ok(unfinished(db)?.contains(&table))
 }
 
-#[cfg(any(windows, target_os = "macos"))]
 fn unfinished(db: &Connection) -> Result<Vec<&'static str>> {
     if !exists(db, "main", "metadata")? {
         return Ok(Vec::new());
@@ -433,7 +410,6 @@ pub(crate) fn remove_unfinished(db: &mut Connection) -> Result<()> {
 }
 
 /// Run the statements of the schema for one table: `CREATE TABLE` or `CREATE INDEX`.
-#[cfg(any(windows, target_os = "macos"))]
 fn create_for(db: &Connection, table: &str, index: bool) -> Result<()> {
     let before = if index { " ON " } else { "CREATE TABLE IF NOT EXISTS " };
     let starts = [format!("{before}[{table}]("), format!("{before}{table}(")];
@@ -444,7 +420,6 @@ fn create_for(db: &Connection, table: &str, index: bool) -> Result<()> {
 }
 
 /// Error 5 means that another process does the same work.
-#[cfg(any(windows, target_os = "macos"))]
 fn add_tables(db: &mut Connection, part: usize, pause: Duration) -> Result<bool> {
     let version = db.number(c"PRAGMA main.user_version")?;
     if !(1..=NGRAM_SCHEMA).contains(&version) {
@@ -501,7 +476,6 @@ fn add_tables(db: &mut Connection, part: usize, pause: Duration) -> Result<bool>
 }
 
 /// Write one short transaction. Then give the database to the other processes.
-#[cfg(any(windows, target_os = "macos"))]
 fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {
     let begin = Instant::now();
     db.write(work)?;
@@ -513,7 +487,6 @@ fn timed(db: &mut Connection, pause: Duration, work: impl FnOnce(&mut Connection
 }
 
 /// Copy the rows of one table in parts. After a stop, continue after the last row.
-#[cfg(any(windows, target_os = "macos"))]
 fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) -> Result<()> {
     let columns = supplied_columns(table);
     let (mut rows, mut last) = match filled_part(db, table, columns)? {
@@ -560,14 +533,12 @@ fn fill_table(db: &mut Connection, table: &str, part: usize, pause: Duration) ->
 }
 
 /// Another process can finish the table. Then its rows belong to the user.
-#[cfg(any(windows, target_os = "macos"))]
 fn require_unfinished(db: &Connection, table: &str) -> Result<()> {
     if is_unfinished(db, table)? { Ok(()) } else { Err(5) }
 }
 
 /// The number of rows in the table and the last `_id` of these rows in the seed. Return `None` if the rows are not equal
 /// to the first rows of the seed.
-#[cfg(any(windows, target_os = "macos"))]
 fn filled_part(db: &Connection, table: &str, columns: &str) -> Result<Option<(i32, i32)>> {
     let values: Vec<_> = columns.split(',').map(|name| format!("quote({})", name.trim())).collect();
     let select = |schema: &str| {
@@ -588,7 +559,6 @@ fn filled_part(db: &Connection, table: &str, columns: &str) -> Result<Option<(i3
 }
 
 /// Add the tables without rows and the information about the new tables, and set the version.
-#[cfg(any(windows, target_os = "macos"))]
 fn finish(db: &mut Connection) -> Result<()> {
     if db.number(c"PRAGMA main.user_version")? != NGRAM_SCHEMA {
         return Err(5);
@@ -625,5 +595,5 @@ fn finish(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(test)]
 pub(crate) mod tests;
