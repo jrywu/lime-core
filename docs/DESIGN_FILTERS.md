@@ -1,4 +1,4 @@
-# Filters for keys, candidates, and text
+﻿# Filters for keys, candidates, and text
 
 This document describes the fixed steps between a typed key and the output, and how to add a filter. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
 
@@ -12,6 +12,7 @@ A **filter** changes the data between two steps and knows nothing about the sear
 | Key filter for all searches: 標準, 倚天, 許氏, 倚天 26, 大易, 行列 | Key | **Designed, not built** |
 | "Can this device show the emoji?" (`lime_emoji_filter`) | Candidate | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
 | Blocked phrases in 連打 | Candidate, inside the search | Released in `v0.4.0` |
+| Blocked phrases in 智慧選字 | Candidate, inside the graph | On the branch `jrywu/lime7-quick`, after v0.5.0 |
 | A filter for words, for example Big5 in DIME | Candidate | Open decision. DIME has its own filter for its tables. |
 | 繁簡 (`lime_han_convert`) | Text | Finished on the branch `jrywu/lime-text`, not in a tag. Under review. It comes after v0.5.0. |
 | Full-width characters | Text | Stays in the hosts |
@@ -145,7 +146,7 @@ flowchart LR
 
 **Emoji.** `lime_emoji_filter` asks the host for each emoji and keeps the answers. [DESIGN_EMOJI.md](DESIGN_EMOJI.md#5-can-this-device-show-it) describes it.
 
-**Blocked phrases.** The 連打 search leaves out a phrase that the user removed. This is a part of the search and not a separate step, because the search must also not build the phrase from its parts. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
+**Blocked phrases.** The 連打 search leaves out a phrase that the user removed. This is a part of the search and not a separate step, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph (branch `jrywu/lime7-quick`). [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
 
 **A filter must run before the limit of a list.** Otherwise a list for eight emoji shows only five if the device cannot show three of them.
 

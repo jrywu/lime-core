@@ -1,4 +1,4 @@
-# 智慧選字 and 智慧組詞
+﻿# 智慧選字 and 智慧組詞
 
 This document describes how lime-core selects characters and phrases with the language model, and how it learns from the user. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
 
@@ -11,7 +11,7 @@ One code of an input method often has several characters. 智慧選字 uses the 
 | 智慧選字 | DIME | The user types complete codes. lime-core converts the whole text again after each code. The user can correct each character before the text goes to the application. | Released in `v0.4.0` |
 | 智慧組詞 | LIME | An option of 連打: lime-core also joins known words to a new phrase | Released in `v0.4.0` |
 | Forced learning (加入詞庫) | DIME, LIME | The user adds a phrase | Released in `v0.4.0` |
-| Blocked phrase | LIME | The user removes a phrase, and it stays away | Released in `v0.4.0` |
+| Blocked phrase | LIME | The user removes a phrase, and it stays away | Released in `v0.4.0` for 連打. The rules for 智慧選字 and for a merge are on the branch `jrywu/lime7-quick`, see [section 6](#6-forced-learning-and-blocked-phrases). |
 
 - LIME does not use the graph of this document for a composition. It uses the same scores inside [連打](DESIGN_LD_QP.md).
 - The functions of `model.h`, `selection.h`, and `session.h` exist only in a Windows build.
@@ -152,7 +152,7 @@ The best path has the largest sum. The numbers are logarithms, so a sum is a pro
 
 ### 4.3 The menu
 
-`lime_graph_menu` gives the list at the cursor: the phrases that contain this unit, and then all candidates of the unit in the order of the table. Longer phrases come first. Phrases of the same length are in the order of their score.
+`lime_graph_menu` gives the list at the cursor: the phrases that contain this unit, and then all candidates of the unit. The candidates are in the order of the table. In 二碼模式, their scores give the order, and a punctuation mark stays in front. Longer phrases come first. Phrases of the same length are in the order of their score.
 
 The menu needs a graph without the locked choices, so it makes a new one. In 二碼模式, `lime_graph_current_menu` takes the graph of the text if that is possible. If it returns 0, call `lime_graph_menu`.
 
@@ -181,6 +181,8 @@ LIME has [its own learning functions](DESIGN_LD_QP.md#5-learning).
 
 A new choice for the same keys sets the uses of the other words with these keys to 0. So one correction is sufficient, also after many uses of the old word.
 
+In 二碼模式, the function deletes the earlier choices for the same keys if they have other characters. The row of an added phrase stays, with the mark -3.
+
 The write can wait one second for another process. A read waits only 30 milliseconds. So the host learns in a worker, and it gives the `generation` that it saw at the start of the composition. After a restore, the number is different, and the function writes nothing.
 
 ### 5.3 智慧組詞 in LIME
@@ -204,13 +206,21 @@ The field `build` of `LimeLdOptions` is this setting.
 - The 連打 search does not give the text, for all keys. It also does not build it from its parts. The blocked text can still be the start of a longer phrase.
 - The learning never counts a use of it.
 - Only `lime_phrase_add` brings it back. There is no function that restores the state before the block. An undo button (復原) is later work.
-- `lime_phrase_state` gives `LIME_PHRASE_RESERVED` for it.
+- `lime_phrase_state` gives `LIME_PHRASE_RESERVED` for it. The branch `jrywu/lime7-quick` adds the name `LIME_PHRASE_BLOCKED` with the same number.
 - A single character is never hidden, because the table has it.
 
-**Limits of the mark -2**
+**The mark -2 outside 連打**
 
-- **智慧選字 does not know it.** The graph tests only for a number that is not 0, so it would handle the row as an added phrase. DIME has no function that writes the mark.
-- **A merge between LIME and DIME does not take it.** The report has the reason `unknown-mark`. So the mark does not come into a database of DIME.
+| | `v0.4.0` and `v0.5.0` | Branch `jrywu/lime7-quick`, after `v0.5.0` |
+|---|---|---|
+| 智慧選字 | The graph handles the row as an added phrase | The graph and the menu do not offer the phrase, for all keys. The user can still get the same characters one by one. |
+| Merge between LIME and DIME | The mark stays out, with the reason `unknown-mark` | The mark goes in both directions |
+| Two different decisions about one phrase | The decision of the target stays | The newer decision wins |
+
+- The table `phrase_time` has the time of the last decision about each phrase: an addition or a removal. A decision without a time comes from an earlier version and counts as older. If both sides have no time or the same time, the decision of the target stays.
+- On the iPhone, the file of the keyboard has no times, because no text may stay there after a reset. The app has them.
+- DIME has no function that writes the mark -2. It can get the mark only with a merge.
+- A version without this change still leaves the mark out of a merge. It ignores the table `phrase_time`.
 
 ## 7. 二碼模式
 
@@ -234,7 +244,7 @@ Differences in the graph (bit 8 of `Input::kind`):
 The host has at least one unit in `inputs`, and `before` has the text before the composition. The model is open.
 
 ```cpp
-#include <cstddef>  // before the headers: they use size_t
+#include <cstddef>  // before the headers: up to v0.5.0, model.h uses size_t without it
 #include "selection.h"
 using namespace LimeStore;
 
@@ -279,7 +289,7 @@ Keep the `Graph` and the `State` for the next key of the same composition. Relea
 | Data | One database | Model, learning file, and rows from LIME |
 | Learns | Corrections | Picked phrases of two to four characters |
 | Choices for keys | Yes | No, only for the text |
-| Blocked phrases | No | Yes |
+| Blocked phrases | On the branch `jrywu/lime7-quick`: a phrase that came with a merge is not offered | Yes |
 
 ## 11. Reasons
 
