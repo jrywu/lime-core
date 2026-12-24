@@ -620,3 +620,21 @@ fn the_number_of_the_pairs_follows_the_table() {
         assert_eq!((stored(&second), supplied(&second)), (own as i64, vec!["50".to_string()]));
     }
 }
+
+/// A corrected character teaches the phrases with its neighbors. These are the rows that DIME 2.0 and LIME know.
+#[test]
+fn the_corrections_survive_a_backup_in_both_directions() {
+    let change = "INSERT INTO ngram VALUES('','林育',NULL,1,NULL),('@xup6 m4','林育',NULL,1,NULL),('林','@m4:育',NULL,2,NULL)";
+    let query = "SELECT context,word,userscore FROM ngram WHERE word IN('林育','@m4:育') ORDER BY context,word";
+    let wanted = ["|林育|1", "@xup6 m4|林育|1", "林|@m4:育|2"];
+    let folder = Folder::new();
+    let file = package_with(&folder, true, change);
+    let computer = upgraded(&[("天氣", 40)]);
+    computer.restore(&file).0.unwrap();
+    assert_eq!(rows(&open(&computer.path("data/lime.db")), query), wanted);
+    let copy = folder.join("dime.limedb");
+    computer.backup(&copy).0.unwrap();
+    let other = upgraded(&[("別的", 1)]);
+    other.restore(&copy).0.unwrap();
+    assert_eq!(rows(&open(&other.path("data/lime.db")), query), wanted);
+}

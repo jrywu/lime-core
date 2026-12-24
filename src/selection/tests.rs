@@ -892,6 +892,76 @@ fn a_phrase_of_the_user_keeps_its_place_in_the_menu() {
     assert_eq!(db.menu("tj/6 fu/4")[..2], ["重慶", "蟲慶"]);
 }
 
+/// The score of the character for its keys after the number of corrections, and the score without one.
+fn learned_character(uses: i32, shares: bool) -> f64 {
+    let mut db = Readings::new();
+    db.insert("", "蟲", "-4.2", uses, "NULL");
+    f64::from_bits(db.read("tj/6", shares, None, "蟲").1[0])
+}
+
+#[test]
+fn one_corrected_character_has_a_small_effect() {
+    let same = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    same(learned_character(0, true), -4.2);
+    same(learned_character(1, true), -4.2 + 0.3);
+    same(learned_character(2, true), -4.2 + 0.6);
+    // Many corrections have at most the effect that each selection had before.
+    same(learned_character(20, true), -4.2 + 601f64.log10());
+    // A negative number from a damaged row has no effect.
+    same(learned_character(-1, true), -4.2);
+    // One correction of 蟲 does not change the phrase 重慶.
+    let mut db = Readings::new();
+    db.insert("", "蟲", "-4.2", 1, "NULL");
+    db.insert("@tj/6", "蟲", "NULL", 1, "NULL");
+    assert_eq!(db.best("tj/6 fu/4"), "重慶");
+    // The character alone changes only after more corrections.
+    assert_eq!(db.best("tj/6"), "重");
+    db.insert("", "蟲", "-4.2", 3, "NULL");
+    assert_eq!(db.best("tj/6"), "蟲");
+}
+
+#[test]
+fn a_corrected_character_is_weaker_than_a_phrase_after_a_word() {
+    let mut db = Readings::new();
+    db.insert("看", "@2k7:得", "NULL", 1, "NULL");
+    let after = |db: &mut Readings, text| db.read("d04 2k7", true, None, text).1.iter().map(|&s| f64::from_bits(s)).fold(f64::MIN, f64::max);
+    let one = after(&mut db, "得");
+    db.insert("看", "@2k7:得", "NULL", 2, "NULL");
+    // The second use divides the deduction by two.
+    assert!((after(&mut db, "得") - one - 0.5).abs() < 1e-9);
+    let mut db = Readings::new();
+    db.insert("看", "@w8 2k7:他的", "NULL", 1, "NULL");
+    let before = f64::from_bits(db.read("d04", true, None, "看").1[0]);
+    let phrase = db.read("d04 w8 2k7", true, None, "他的").1.iter().map(|&s| f64::from_bits(s)).fold(f64::MIN, f64::max);
+    assert!((phrase - before + 0.1).abs() < 1e-9 && (one - before + 1.0).abs() < 1e-9, "{before} {phrase} {one}");
+}
+
+#[test]
+fn a_corrected_character_teaches_the_phrases_with_its_neighbors() {
+    let text: Vec<Word> = "在臺灣嗎".chars().map(|c| wide(&c.to_string())).collect();
+    let key = wide("a");
+    let rows = |locked: &[usize], marks: &[usize]| -> Vec<String> {
+        let units: Vec<_> = text
+            .iter()
+            .enumerate()
+            .map(|(i, w)| Unit {
+                words: vec![&w[..]], value: w, key: if marks.contains(&i) { &[] } else { &key[..] },
+                locked: locked.contains(&i), span: usize::from(locked.contains(&i)), ..Default::default()
+            })
+            .collect();
+        corrections(&units, true).iter().map(|w| String::from_utf16(w).unwrap()).collect()
+    };
+    assert_eq!(rows(&[1], &[]), ["在臺", "臺灣"]);
+    assert_eq!(rows(&[0], &[]), ["在臺"]);
+    assert_eq!(rows(&[3], &[]), ["灣嗎"]);
+    // A mark is no neighbor. Without a neighbor, the character stays alone.
+    assert_eq!(rows(&[1], &[0]), ["臺灣"]);
+    assert_eq!(rows(&[1], &[0, 2]), ["臺"]);
+    // Two selected characters are one phrase, as before.
+    assert_eq!(rows(&[1, 2], &[]), ["臺灣"]);
+    assert_eq!(rows(&[], &[]), [""; 0]);
+}
+
 /// 300 random profiles with 6 selections each, half of them with added phrases of the trial version. The number is
 /// the hash of all results and all path scores of the code before the marks (commit 61b4f85).
 /// The scores of one learned character changed later, see `character_bonus`. With the old scores (`weak` = false and
