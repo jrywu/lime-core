@@ -106,6 +106,11 @@ fn the_merge_upgrades_or_creates_the_live_database_first() {
 
 /// A package of the next LIME release: two files and a manifest.
 fn new_package(folder: &Folder, converted: bool) -> PathBuf {
+    package_with(folder, converted, "SELECT 1")
+}
+
+/// As `new_package`, with one more statement for the learning file.
+fn package_with(folder: &Folder, converted: bool, change: &str) -> PathBuf {
     let (source, model) = (folder.join("source.db"), folder.join("model.db"));
     lime(&source);
     database(&model, 3, &[("手機", 8)]);
@@ -114,6 +119,9 @@ fn new_package(folder: &Folder, converted: bool) -> PathBuf {
         // LIME deleted this phrase in both places, and then a table got its old row back.
         sql(&model, "DELETE FROM ngram WHERE word='你好'");
     }
+    let db = open(&model);
+    change.split(';').for_each(|one| common::run(&db, one).unwrap());
+    drop(db);
     let (data, rows) = (fs::read(source).unwrap(), fs::read(model).unwrap());
     let mut content = manifest(&data, &[("databases/learning.sqlite", package::LEARNING, &rows)]);
     content.product = package::LIME.into();
@@ -141,6 +149,40 @@ fn a_backup_of_the_next_lime() {
     let computer = upgraded(&[("天氣", 40)]);
     computer.restore(&new_package(&folder, false)).0.unwrap();
     assert_eq!((computer.uses("手機"), computer.uses("你好")), (8, 5));
+}
+
+/// A phrase that the user removed in LIME goes to DIME, into a backup of DIME, to a second computer, and back to a phone.
+#[test]
+fn a_removed_phrase_stays_removed_in_each_backup() {
+    let folder = Folder::new();
+    let file = package_with(&folder, true, "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2);
+        CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL);INSERT INTO phrase_time VALUES('天氣',50),('明日',50)");
+    let computer = upgraded(&[("天氣", 40)]);
+    // The user added both phrases in DIME: one before the removal in LIME, and one after it.
+    sql(&computer.path("data/lime.db"), "INSERT INTO ngram VALUES('@#d/a #d/b','天氣',NULL,0,-1),('@#d/a #d/c','明日',NULL,0,-1)");
+    sql(&computer.path("data/lime.db"), "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)");
+    sql(&computer.path("data/lime.db"), "INSERT INTO phrase_time VALUES('天氣',49),('明日',51)");
+    let marks = "SELECT context,word,customorder,time FROM ngram JOIN phrase_time USING(word) WHERE customorder<0 ORDER BY word";
+    let wanted = ["@wu0 fu4|天氣|-2|50", "@#d/a #d/c|明日|-1|51"];
+    for _ in 0..2 {
+        let (result, lines) = computer.restore(&file);
+        result.unwrap();
+        assert!(!lines.iter().any(|line| line.contains("phrase_time") || line.contains("unknown-mark")), "{lines:?}");
+        assert_eq!(rows(&open(&computer.path("data/lime.db")), marks), wanted);
+    }
+    let copy = folder.join("dime.limedb");
+    computer.backup(&copy).0.unwrap();
+    let second = upgraded(&[("別的", 1)]);
+    second.restore(&copy).0.unwrap();
+    assert_eq!(rows(&open(&second.path("data/lime.db")), marks), wanted);
+    let (phone, model) = (folder.join("phone.db"), folder.join("phone-model.db"));
+    lime(&phone);
+    database(&model, 3, &[("手機", 8)]);
+    converter::convert(&mut open(&phone), &mut open(&model)).unwrap().unwrap();
+    let pack = second.path("data/lime.db");
+    let lines = crate::merge::merge_into_lime(&mut open(&phone), &mut open(&model), pack.to_str().unwrap()).unwrap();
+    assert!(!lines.iter().any(|line| line.table == "phrase_time"), "{lines:?}");
+    assert_eq!(rows(&open(&model), marks), wanted);
 }
 
 #[test]

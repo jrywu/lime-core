@@ -6,7 +6,7 @@
 pub(crate) use crate::common::attach;
 use crate::common::{self, EXTRA, KEPT, TABLES, changed, count, exists, filled, run};
 use crate::converter::{self, Learning};
-use crate::phrases;
+use crate::phrases::{self, TIMES};
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use pairs::Base;
@@ -174,22 +174,37 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
     )?;
-    // A phrase that the user added on one side is an added phrase in the result.
-    let (added, mark) = (phrases::IS_ADDED, phrases::ADDED);
+    let removed = older_decisions(db, from)?;
+    // A phrase that the user added or removed on one side has this state in the result.
+    let (known, mark) = (format!("({} OR {})", phrases::IS_ADDED, phrases::IS_BLOCKED), phrases::ADDED);
     all += changed(
         db,
         &format!(
             "INSERT INTO main.ngram(context,word,customorder)
-            SELECT context,word,CASE customorder WHEN -3 THEN -3 ELSE {mark} END FROM {from}.ngram AS p
-            WHERE {added} AND {good} AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
+            SELECT context,word,CASE WHEN customorder IN (-2,-3) THEN customorder ELSE {mark} END FROM {from}.ngram AS p
+            WHERE {known} AND {good} AND word NOT IN (SELECT word FROM temp.older) AND NOT EXISTS(SELECT 1 FROM main.ngram AS t
                 WHERE t.context=p.context AND t.word=p.word AND t.customorder IS NOT NULL)
             ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder"
         ),
     )?;
-    line.added = rows()? - before;
+    if has_times(db, from)? {
+        run(db, &format!("CREATE TABLE IF NOT EXISTS main.{TIMES}(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"))?;
+        run(
+            db,
+            &format!(
+                "INSERT INTO main.{TIMES}(word,time) SELECT word,min(time,{now}) FROM {from}.{TIMES}
+                WHERE typeof(time)='integer' AND time>0 AND word NOT IN (SELECT word FROM temp.older)
+                AND word IN (SELECT word FROM {from}.ngram WHERE {known} AND {good})
+                ON CONFLICT(word) DO UPDATE SET time=excluded.time WHERE excluded.time>time",
+                now = common::clock()
+            ),
+        )?;
+    }
+    run(db, "DROP TABLE temp.older")?;
+    line.added = rows()? - before + removed;
     line.changed = all - line.added;
     line.leave(
-        count(db, &format!("SELECT count(*) FROM {from}.ngram WHERE {phrase} AND typeof(customorder)='integer' AND {good} AND NOT ({added})"))?,
+        count(db, &format!("SELECT count(*) FROM {from}.ngram WHERE {phrase} AND typeof(customorder)='integer' AND {good} AND NOT {known}"))?,
         "unknown-mark",
     );
     let bad = format!(
@@ -198,6 +213,50 @@ pub fn merge_model(db: &Connection, from: &str) -> Result<Line> {
     );
     line.leave(count(db, &bad)?, "wrong-type");
     Ok(line)
+}
+
+fn has_times(db: &Connection, schema: &str) -> Result<bool> {
+    has(db, schema, TIMES, &["word", "time"])
+}
+
+/// A phrase can be added on one side and removed on the other side. The newer decision of the user wins. A decision without a
+/// time is older than one with a time, and equal times keep the decision of the target. A time in the future counts as now.
+///
+/// Remove the older marks from the target, and give the number of removed rows. `temp.older` gets the phrases with an
+/// older decision in `from`.
+fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
+    let now = common::clock();
+    let decisions = |schema: &str| -> Result<String> {
+        let time = match has_times(db, schema)? {
+            true => format!("(SELECT min(time,{now}) FROM {schema}.{TIMES} AS t WHERE t.word=n.word AND typeof(time)='integer')"),
+            false => "NULL".to_string(),
+        };
+        Ok(format!(
+            "SELECT word,max({blocked}) AS blocked,coalesce({time},0) AS time FROM {schema}.ngram AS n
+            WHERE customorder IS NOT NULL AND ({added} OR {blocked}) AND typeof(word)='text' GROUP BY word",
+            added = phrases::IS_ADDED,
+            blocked = phrases::IS_BLOCKED
+        ))
+    };
+    let (pack, own) = (decisions(from)?, decisions("main")?);
+    run(db, "DROP TABLE IF EXISTS temp.older")?;
+    run(db, "DROP TABLE IF EXISTS temp.newer")?;
+    run(
+        db,
+        &format!(
+            "CREATE TEMP TABLE newer AS SELECT p.word AS word,p.time>m.time AS wins FROM ({pack}) AS p JOIN ({own}) AS m ON m.word=p.word
+            WHERE p.blocked<>m.blocked"
+        ),
+    )?;
+    let marks = format!(
+        "customorder IS NOT NULL AND ({} OR {}) AND word IN (SELECT word FROM temp.newer WHERE wins)",
+        phrases::IS_ADDED, phrases::IS_BLOCKED
+    );
+    let removed = changed(db, &format!("DELETE FROM main.ngram WHERE {marks} AND basescore IS NULL AND userscore=0"))?;
+    run(db, &format!("UPDATE main.ngram SET customorder=NULL WHERE {marks}"))?;
+    run(db, "CREATE TEMP TABLE older AS SELECT word FROM temp.newer WHERE NOT wins")?;
+    run(db, "DROP TABLE temp.newer")?;
+    Ok(removed)
 }
 
 /// The learning of a LIME package: the rows of its model file, or the converted rows of its tables.
@@ -300,9 +359,9 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
 
 /// The package has a table that this version does not know. Its name does not go into SQL.
 fn unknown_tables(db: &Connection, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 14] = [
+    const OTHER: [&str; 15] = [
         "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
-        "mapping", "metadata", "ngram", "related", "emoji_user",
+        "mapping", "metadata", "ngram", TIMES, "related", "emoji_user",
     ];
     let mut stmt = db.once(c"SELECT name FROM pack.sqlite_master WHERE type='table' ORDER BY name")?;
     while stmt.next()? {

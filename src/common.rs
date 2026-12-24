@@ -7,7 +7,7 @@ use crate::{maintenance, model, renew};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
 #[cfg(windows)]
-use std::{path::Path, time::{Duration, Instant}};
+use std::{path::Path, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 /// The number in `user_version` of a common database and of a LIME database.
 pub const VERSION: i32 = 105;
@@ -136,6 +136,12 @@ pub(crate) fn uri(path: &str) -> String {
 /// them, and it would lock the database for too long. `dbserver` uses it for the copy in a package.
 pub(crate) fn erase_deleted(db: &mut Connection) -> Result<()> {
     db.query(c"PRAGMA secure_delete=ON", &[])?.finish()
+}
+
+/// The seconds since 2020
+pub(crate) fn clock() -> i32 {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    time.saturating_sub(1_577_836_800).clamp(1, 1 << 30) as i32
 }
 
 /// Run one statement that is not a constant.

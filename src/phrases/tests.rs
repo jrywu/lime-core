@@ -182,6 +182,24 @@ fn a_phrase_of_cangjie_does_not_mix_with_other_tables() {
     assert_eq!(rows(&db, "SELECT context FROM ngram WHERE word='明日'"), ["@#g/ab #g/a"]);
 }
 
+/// LIME can block a phrase with other keys than those of the add. The add takes the removal back, and nothing stays after an undo.
+#[test]
+fn an_add_takes_back_a_removal_with_other_keys() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    db.execute(c"INSERT INTO ngram VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@#a/z','天氣',NULL,3,-2)", &[]).unwrap();
+    assert_eq!(weather().state(&mut db), Ok(State::Blocked));
+    assert_eq!(change(&mut db, &weather(), Change::Remove), State::Blocked);
+    assert_eq!(rows(&db, "SELECT count(*) FROM ngram WHERE customorder=-2"), ["2"]);
+    assert_eq!(change(&mut db, &weather(), Change::Add), State::Blocked);
+    let all = "SELECT context,userscore,customorder FROM ngram WHERE word='天氣' AND context<>'' ORDER BY context";
+    assert_eq!(rows(&db, all), ["@#a/z|3|~", "@wu0 fu4|0|-1"]);
+    assert_eq!(rows(&db, "SELECT word,time>0 FROM phrase_time"), ["天氣|1"]);
+    assert_eq!(change(&mut db, &weather(), Change::Remove), State::Added);
+    assert_eq!(rows(&db, all), ["@#a/z|3|~"]);
+    assert_eq!(rows(&db, "SELECT * FROM phrase_time").len(), 0);
+}
+
 /// The host makes an undo only after the state None. Thus the undo does not delete a mark of a later version.
 #[test]
 fn a_mark_of_a_later_version_has_its_own_state() {
@@ -189,11 +207,11 @@ fn a_mark_of_a_later_version_has_its_own_state() {
     let mut db = open(&folder.database("lime.db"));
     db.execute(c"INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2)", &[]).unwrap();
     let row = "SELECT customorder FROM ngram WHERE context='@wu0 fu4'";
-    assert_eq!(weather().state(&mut db), Ok(State::Reserved));
+    assert_eq!(weather().state(&mut db), Ok(State::Blocked));
     assert_eq!(list(&mut db).unwrap(), []);
-    assert_eq!(change(&mut db, &weather(), Change::Remove), State::Reserved);
+    assert_eq!(change(&mut db, &weather(), Change::Remove), State::Blocked);
     assert_eq!(rows(&db, row), ["-2"]);
-    assert_eq!(change(&mut db, &weather(), Change::Add), State::Reserved);
+    assert_eq!(change(&mut db, &weather(), Change::Add), State::Blocked);
     assert_eq!(rows(&db, row), ["-1"]);
 }
 

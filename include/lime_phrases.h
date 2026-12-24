@@ -30,12 +30,13 @@ extern "C" {
  * LIME must use the same prefixes for all keys that it gives to the learning of lime-core. */
 #define LIME_TABLE_DAYI_TWO_KEY "dayi_two_key"
 
-/* The state of a phrase. RESERVED: a later version gave the phrase a mark, for example for a blocked phrase. Accept
- * other values too, and handle them as RESERVED.
+/* The state of a phrase. BLOCKED: the user removed the phrase, with these or with other keys. A mark of a later version
+ * gives this state too. Accept other values too, and handle them as BLOCKED. RESERVED is the earlier name of BLOCKED.
  *
  * In the two-key mode, a newer correction of the same keys replaces an added phrase. The phrase then has no effect
  * on the conversion until the user selects or adds it again. Its state stays ADDED, and the list has it. */
-enum { LIME_PHRASE_NONE = 0, LIME_PHRASE_ADDED = 1, LIME_PHRASE_RESERVED = 2 };
+enum { LIME_PHRASE_NONE = 0, LIME_PHRASE_ADDED = 1, LIME_PHRASE_BLOCKED = 2,
+       LIME_PHRASE_RESERVED = LIME_PHRASE_BLOCKED };
 
 /* One character and its key: the code of the character, for example "wu0". The library adds the prefix of the
  * table and changes A-Z to a-z. A key can already have the prefix of its table. A key with the prefix of another
@@ -49,8 +50,8 @@ typedef struct { LimeUtf8 key, character; } LimeUnit;
  * With LIME_PHRASE_COUNT_USE, the function also counts one use of the text, as the automatic learning does. It
  * counts only if the phrase was not added before. The options can be 0.
  * `before` gets the old state. It can be null. For the undo, call lime_phrase_remove only if the old state was
- * LIME_PHRASE_NONE, and give it the same options. An add replaces a RESERVED mark, and no function brings it
- * back. Thus ask the user before an add to such a phrase. */
+ * LIME_PHRASE_NONE, and give it the same options. An add takes back a removal, and no function brings the
+ * removal back. Thus ask the user before an add to such a phrase. */
 enum { LIME_PHRASE_COUNT_USE = 1 };
 
 /* iOS has two learning files (lime_learn.h). Add one of these numbers to the options of lime_phrase_add and
@@ -67,7 +68,9 @@ LimeResult lime_phrase_add(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *un
  * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add, but a key can be
  * empty here. LIME needs this for a result with cut_count 0 in lime_ld.h, for example the row `sc` for 你好: LIME does not know
  * the keys of its characters. The mark blocks the text for all keys. The state is
- * then LIME_PHRASE_RESERVED. On iOS, use this function for each removal, because a phrase that is only missing in one
+ * then LIME_PHRASE_BLOCKED. The learning file keeps the time of each addition and each removal. If a backup has the other
+ * decision for a phrase, the newer decision wins in a merge. A decision of an earlier version has no time and counts as the
+ * older one. Without two different times, the decision of the target stays. On iOS, use this function for each removal, because a phrase that is only missing in one
  * file comes back from the other file. LIME_PHRASE_COUNT_USE gives LIME_ARGUMENT. */
 LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                              int32_t options, int32_t generation, int32_t *before);
@@ -81,7 +84,7 @@ LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
 LimeResult lime_phrase_remove(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                               int32_t options, int32_t generation, int32_t *before);
 
-/* Tell if the user added the phrase. */
+/* Tell if the user added or removed the phrase. */
 LimeResult lime_phrase_state(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,
                              int32_t *state);
 
