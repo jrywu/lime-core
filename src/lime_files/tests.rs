@@ -78,7 +78,6 @@ impl Fixture {
         for text in [
             "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL, userscore INTEGER NOT NULL DEFAULT 0,
             customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
-            "CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)",
             "INSERT INTO metadata VALUES('ngram_schema','3')",
             "INSERT INTO ngram VALUES('','供應',-1,0,NULL),('','天氣',-2,7,NULL)",
             "INSERT INTO ez(code,word,score) VALUES('a','字',9),('z','別',0)",

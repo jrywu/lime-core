@@ -110,7 +110,7 @@ impl Files {
             rows(&db, "SELECT _id,pword,cword,score,basescore FROM related ORDER BY _id"),
             ["1|他|們|0|900", "2|你|好|3|800", "3|大|家|0|700", "4|自|己|2|0"]
         );
-        assert_eq!(rows(&db, "SELECT value FROM metadata ORDER BY key"), ["4", "3", "2", "3", "3"]);
+        assert_eq!(rows(&db, "SELECT value FROM metadata ORDER BY key"), ["1", "4", "3", "2", "3", "3"]);
     }
 }
 

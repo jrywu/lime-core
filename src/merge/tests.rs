@@ -1207,17 +1207,25 @@ fn wrong_types_in_a_model_are_not_learning() {
 fn later_tables_of_array_stay_complete() {
     let folder = Fixture::new();
     let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
-    sql(&computer, "CREATE TABLE array_shortcode(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text)");
     sql(&computer, "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'一'),('a',2,NULL),('a',3,''),('a',0,'二')");
+    // The old form without places
+    sql(&computer, "DROP TABLE array_special");
     sql(&computer, "CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, word text)");
-    sql(&computer, "INSERT INTO array_special(code,word) VALUES('x','三'),('x','三')");
+    sql(&computer, "INSERT INTO array_special(code,word) VALUES('x','三'),('y','五'),('x','四')");
     let lines = into_lime(&new, &computer);
     let back = dime(&folder, "back.db");
     into_dime(&back, &new);
     for table in ["array_shortcode", "array_special"] {
         assert_eq!(line(&lines, table), Some((Outcome::Added, true)));
-        assert_eq!(all(&back, table), all(&computer, table));
     }
+    assert_eq!(all(&back, "array_shortcode"), all(&computer, "array_shortcode"));
+    assert_eq!(all(&back, "array_special"), ["1|x|1|三", "2|y|1|五", "3|x|2|四"]);
+    // The old form again, and two rows with one place
+    assert_eq!(left(&into_dime(&back, &computer), "array_special"), []);
+    sql(&back, "DELETE FROM array_shortcode");
+    sql(&computer, "DROP INDEX array_shortcode_idx_code");
+    sql(&computer, "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'六')");
+    assert_eq!(left(&into_dime(&back, &computer), "array_shortcode"), [(1, "not-usable")]);
     assert_eq!(left(&into_dime(&back, &new), "array_special"), []);
 }
 

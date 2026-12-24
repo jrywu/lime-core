@@ -118,7 +118,7 @@ fn split(source: &Path, model: &Path) {
     let mut known = Connection::open(":memory:", false).unwrap();
     known.write(|db| common::create_tables(db)).unwrap();
     let known = rows(&known, "SELECT name FROM sqlite_master");
-    let own = |name: &str| !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
+    let own = |name: &str| name == "metadata" || !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
     let tables: Vec<_> = rows(&db, "SELECT name FROM main.sqlite_master WHERE type='table'").into_iter().filter(|name| own(name)).collect();
     for name in tables {
         let text = rows(&db, &format!("SELECT sql FROM main.sqlite_master WHERE name='{name}'")).remove(0);

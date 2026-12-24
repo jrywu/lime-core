@@ -23,7 +23,7 @@ pub const TABLES: [&str; 24] = [
     "imtable9", "imtable10",
 ];
 
-/// The 40-key 行列 has the columns of the tables above, but only the desktop programs have it.
+/// The 40-key 行列 has the columns of the tables above, but only the desktop programs fill it.
 pub const ARRAY40: &str = "array40";
 /// The other input tables of the desktop programs. They have `code`, `position`, and `word`. `desktop.sql` explains them.
 pub const PLACED: [&str; 7] =
@@ -53,12 +53,14 @@ pub const KEPT: [(&str, &str); 5] =
 /// The same for the tables without data of the user in DIME: a selection in a list does not change their order.
 pub const KEPT_INPUT: [(&str, &str); 2] = [("array", "lime_array"), ("phonetic", "lime_phonetic")];
 
-/// Tables for 行列 in a later version, with their columns. A merge keeps them without a change.
+/// Tables for 行列 that a merge takes from a package if no program supplied the rows. The target must have no rows.
 #[cfg(feature = "backup")]
-pub const EXTRA: [(&str, &str); 2] = [
-    ("array_shortcode", "code text, position integer, word text"),
-    ("array_special", "code text, word text"),
-];
+pub const EXTRA: [&str; 2] = ["array_shortcode", "array_special"];
+
+/// The number of the common schema and its content in `metadata`. `user_version` stays 105, so that LIME 6 can open the file. Each
+/// new table, column, or rule for the content raises this number. A file without it is from lime-core 0.7 or earlier.
+/// 1: the tables of `desktop.sql`.
+const COMMON_SCHEMA: (&str, i32) = ("common_schema", 1);
 
 const SCHEMA: &str = include_str!("common/schema.sql");
 
@@ -268,16 +270,58 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
             result => result?,
         }
     }
-    Ok(())
+    complete(db)
 }
 
-#[cfg(any(windows, test))]
 const DESKTOP: &str = include_str!("common/desktop.sql");
 
 /// Create the missing input tables of the desktop programs, without rows. The caller owns the transaction.
-#[cfg(test)]
 pub(crate) fn create_desktop(db: &Connection) -> Result<()> {
-    DESKTOP.trim_start_matches('\u{feff}').split(';').filter(|sql| sql.contains("EXISTS")).try_for_each(|sql| run(db, sql))
+    PLACED.into_iter().chain([ARRAY40]).try_for_each(|table| {
+        create_for(db, table, false)?;
+        // An old form of `array_special` has no places. The next supplied table replaces it.
+        if has_columns(db, table)? { create_for(db, table, true) } else { Ok(()) }
+    })
+}
+
+/// The file has all tables of the common schema.
+fn is_complete(db: &Connection) -> Result<bool> {
+    let (key, last) = COMMON_SCHEMA;
+    Ok(number(db, &CString::new(format!("SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='{key}'")).map_err(|_| 1)?)? >= last)
+}
+
+/// Add the missing tables of the common schema without rows, and write its number. A later number stays. The caller owns the
+/// transaction.
+pub(crate) fn complete(db: &Connection) -> Result<()> {
+    if is_complete(db)? {
+        return Ok(());
+    }
+    create_desktop(db)?;
+    run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")?;
+    let (key, last) = COMMON_SCHEMA;
+    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{key}','{last}')"))
+}
+
+/// The file has all tables of the common schema, or it is no file with the common tables.
+fn complete_or_other(path: &str) -> Result<bool> {
+    let db = Connection::open(path, true)?;
+    Ok(!is_common(&db)? || is_complete(&db)?)
+}
+
+/// Add the missing tables to a live file. Return false if there was nothing to do.
+pub(crate) fn complete_file(path: &str) -> Result<bool> {
+    // Many processes can call this function. If there is nothing to do, they must not stop each other.
+    if complete_or_other(path)? {
+        return Ok(false);
+    }
+    let mut db = Connection::open(path, false)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    db.write(|db| {
+        complete(db)?;
+        step("complete");
+        Ok(())
+    })?;
+    Ok(true)
 }
 
 pub(crate) fn exists(db: &Connection, schema: &str, table: &str) -> Result<bool> {
@@ -339,7 +383,7 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
-    let new = || Result::Ok(crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);
+    let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);
     if ready == Ok(true) && (!Path::new(seed).is_file() || !new()?) {
         return Ok(false);
     }
@@ -354,6 +398,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
         // A supplied database without the LIME tables can have a newer model too.
         let model = crate::renew::renew(path, seed)?.is_some();
         let rows = crate::renew::table::renew(path, seed)? || model;
+        let rows = complete_file(path)? || rows;
         let rows = crate::renew::supplied::renew(path, seed)? || rows;
         // Such a database cannot give the tables. If its model is in use already, there is nothing to do.
         let ready = tables == Err(14) && !rows && crate::renew::usable(path, seed)?;
@@ -451,8 +496,8 @@ pub(crate) fn is_removed(db: &Connection, table: &str) -> Result<bool> {
     Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?).split(',').any(|name| name == table))
 }
 
-/// Take the supplied input tables out of the copy for a package. Each desktop program has them, and the phones do not
-/// know their names. The next upgrade fills them again.
+/// Take the rows of the supplied input tables out of the copy for a package. Each desktop program has them, and a phone does not
+/// use them. The next upgrade fills the tables again.
 #[cfg(all(windows, feature = "backup"))]
 pub(crate) fn remove_supplied(db: &mut Connection) -> Result<()> {
     db.write(|db| {
@@ -463,7 +508,8 @@ pub(crate) fn remove_supplied(db: &mut Connection) -> Result<()> {
             run(db, &if TABLES.contains(&table) { format!("DELETE FROM main.[{table}]") } else { format!("DROP TABLE main.[{table}]") })?;
             run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
         }
-        Ok(())
+        // A package with the common schema has these tables without rows.
+        if is_common(db)? { create_desktop(db) } else { Ok(()) }
     })
 }
 
@@ -487,7 +533,8 @@ pub(crate) fn remove_unfinished(db: &mut Connection) -> Result<()> {
         for table in tables {
             run(db, &format!("DROP TABLE IF EXISTS main.[{table}]"))?;
         }
-        run(db, &format!("DELETE FROM main.metadata WHERE key='{UNFINISHED}'"))
+        run(db, &format!("DELETE FROM main.metadata WHERE key='{UNFINISHED}'"))?;
+        if is_common(db)? { create_desktop(db) } else { Ok(()) }
     })
 }
 

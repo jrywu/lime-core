@@ -216,14 +216,15 @@ fn a_removed_table_and_an_old_form() {
     for sql in [
         "INSERT INTO metadata VALUES('removed_tables','array_phrase,array40')",
         // The form of lime-core 0.6, from a package
+        "DROP TABLE array_special",
         "CREATE TABLE array_special(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, word text)",
         "INSERT INTO array_special(code,word) VALUES('a','一')",
     ] {
         run(&db, sql).unwrap();
     }
     assert_eq!(files.renew(), Ok(true));
-    assert_eq!(common::exists(&db, "main", "array_phrase"), Ok(false));
-    assert_eq!(common::exists(&db, "main", "array40"), Ok(false));
+    assert_eq!(common::filled(&db, "main", "array_phrase"), Ok(false));
+    assert_eq!(common::filled(&db, "main", "array40"), Ok(false));
     assert_eq!(rows(&db, "SELECT code,position,word FROM array_special"), ["a|1|一", "a|2|二", "a|3|三"]);
     assert_eq!(needed(&files.live, &files.seed), Ok(false));
     run(&db, "DELETE FROM metadata WHERE key='removed_tables'").unwrap();
@@ -243,6 +244,6 @@ fn a_package_has_only_the_tables_of_the_user() {
     assert_eq!(rows(&db, "SELECT count(*) FROM phonetic"), ["0"]);
     assert_eq!(rows(&db, "SELECT DISTINCT code FROM im ORDER BY code"), ["array", "cj"]);
     for table in PLACED.into_iter().chain([ARRAY40]) {
-        assert_eq!(common::exists(&db, "main", table), Ok(false));
+        assert_eq!((common::exists(&db, "main", table), common::filled(&db, "main", table)), (Ok(true), Ok(false)));
     }
 }

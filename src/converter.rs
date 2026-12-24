@@ -271,6 +271,7 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
     let mut written = (0, 0);
     db.write(|db| {
         common::add_ngram(db)?;
+        common::complete(db)?;
         written = rows.write(db)?;
         state.write(db)?;
         db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('lime_learning',?)", &[&identity])?;

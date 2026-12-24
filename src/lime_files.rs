@@ -371,6 +371,8 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
         Err(1) => return fail(Code::OtherSchema, "ngram"),
         Err(e) => return Err(e.into()),
     }
+    // A file of an earlier version can lack tables of the common schema.
+    common::complete_file(text(database)?)?;
     Ok(())
 }
 

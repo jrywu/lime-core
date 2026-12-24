@@ -369,11 +369,11 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         }
     }
     tell(Phase::Tables, TABLES.len() as u64, TABLES.len() as u64 + 1)?;
-    for (table, columns) in EXTRA {
+    for table in EXTRA {
         if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
             continue;
         }
-        if let Some(mut line) = merge_extra(db, table, columns)? {
+        if let Some(mut line) = merge_extra(db, table)? {
             line.unused = true;
             lines.push(line);
         }
@@ -491,7 +491,6 @@ pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Resul
         let table = name.strip_suffix("_user").unwrap_or(&name);
         let known = TABLES.contains(&table)
             || KEPT.iter().any(|k| k.1 == table)
-            || EXTRA.iter().any(|e| e.0 == name)
             || common::PLACED.contains(&name.as_str())
             || name == common::ARRAY40
             || OTHER.contains(&name.as_str())
@@ -762,26 +761,32 @@ fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
 }
 
 /// Keep a table for a later version. All its rows stay, also rows without a word.
-fn merge_extra(db: &Connection, table: &str, columns: &str) -> Result<Option<Line>> {
+fn merge_extra(db: &Connection, table: &str) -> Result<Option<Line>> {
     if !filled(db, "pack", table)? {
         return Ok(None);
     }
-    let names: Vec<_> = columns.split(", ").filter_map(|c| c.split(' ').next()).collect();
-    if !has(db, "pack", table, &names)? || !has(db, "pack", table, &["_id"])? {
+    let old = !has(db, "pack", table, &["position"])?;
+    if !has(db, "pack", table, &["_id", "code", "word"])? || old && table != "array_special" {
         return Ok(Some(Line::new(table, Outcome::Failed)));
     }
-    run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}(_id INTEGER PRIMARY KEY AUTOINCREMENT, {columns})"))?;
-    if !has(db, "main", table, &names)? {
-        return Ok(Some(Line::new(table, Outcome::Failed)));
+    if !filled(db, "main", table)? && !common::has_columns(db, table)? {
+        run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
+        common::create_for(db, table, false)?;
+        common::create_for(db, table, true)?;
     }
-    let names = names.join(",");
+    // The old form of `array_special` has no places. The order of its rows gives them.
+    let names = if old || !common::has_columns(db, table)? { "code,word" } else { "code,position,word" };
     let mut line = Line::new(table, Outcome::Merged);
     if filled(db, "main", table)? {
         let rows = format!("SELECT count(*) FROM (SELECT {names} FROM pack.{table} EXCEPT SELECT {names} FROM main.{table})");
         line.leave(count(db, &rows)?, "other-table");
     } else {
         line.outcome = Outcome::Added;
-        line.added = changed(db, &format!("INSERT INTO main.{table}({names}) SELECT {names} FROM pack.{table} ORDER BY _id"))?;
+        let place = if old { "(SELECT count(*) FROM pack.array_special AS b WHERE b.code IS a.code AND b._id<=a._id)" } else { "position" };
+        // Two rows with one place are an error in the package.
+        let sql = format!("INSERT OR IGNORE INTO main.{table}(code,position,word) SELECT code,{place},word FROM pack.{table} AS a ORDER BY _id");
+        line.added = changed(db, &sql)?;
+        line.leave(count(db, &format!("SELECT count(*) FROM pack.{table}"))? - line.added, "not-usable");
         add_info(db, table, table)?;
     }
     Ok(Some(line))

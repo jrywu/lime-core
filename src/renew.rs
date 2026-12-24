@@ -240,7 +240,7 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool,
     }
     check_seed(&mut db)?;
     if empty {
-        db.write(|db| common::add_ngram(db))?;
+        db.write(|db| common::add_ngram(db).and_then(|()| common::complete(db)))?;
     }
     if work.index && index(&db, "main")? != 0 {
         run(&db, "DELETE FROM main.metadata WHERE key='quick'")?;

@@ -1,5 +1,5 @@
-﻿-- Purpose: the input tables of the desktop programs in the common database. No phone gets them.
--- Use: src/common.rs runs these statements in an upgrade. scripts/add_input_tables.py of DIME runs them in the seed.
+﻿-- Purpose: the input tables of the desktop programs. They belong to the common schema, and they have no rows on a phone.
+-- Use: src/common.rs runs these statements in each new database and in an upgrade. scripts/add_input_tables.py of DIME runs them in the seed.
 -- array40 has the columns of a LIME table. In the other tables, position counts the rows of one code from 1. It never
 -- changes: in array_shortcode it is the place of the selection key, and the word U+2394 is an empty place.
 -- A semicolon ends each statement. Do not use a semicolon in a text or in a comment.
