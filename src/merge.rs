@@ -336,13 +336,15 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         // The last unit is the work after this loop.
         tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
         let kept = KEPT.iter().find(|k| k.0 == table).map(|k| k.1);
+        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
+            // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
+            (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
         // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
-        let input = KEPT_INPUT.iter().any(|k| k.0 == table);
         if input && common::is_supplied(db, "pack", from)? {
             continue;
         }
@@ -373,7 +375,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         if common::is_supplied(db, "pack", table)? || common::is_supplied(db, "main", table)? {
             continue;
         }
-        if let Some(mut line) = merge_extra(db, table)? {
+        if let Some(mut line) = merge_extra(db, table, dime)? {
             line.unused = true;
             lines.push(line);
         }
@@ -761,7 +763,7 @@ fn add_info(db: &Connection, from: &str, to: &str) -> Result<()> {
 }
 
 /// Keep a table for a later version. All its rows stay, also rows without a word.
-fn merge_extra(db: &Connection, table: &str) -> Result<Option<Line>> {
+fn merge_extra(db: &Connection, table: &str, dime: bool) -> Result<Option<Line>> {
     if !filled(db, "pack", table)? {
         return Ok(None);
     }
@@ -787,7 +789,10 @@ fn merge_extra(db: &Connection, table: &str) -> Result<Option<Line>> {
         let sql = format!("INSERT OR IGNORE INTO main.{table}(code,position,word) SELECT code,{place},word FROM pack.{table} AS a ORDER BY _id");
         line.added = changed(db, &sql)?;
         line.leave(count(db, &format!("SELECT count(*) FROM pack.{table}"))? - line.added, "not-usable");
-        add_info(db, table, table)?;
+        // LIME shows each code of `im` as an input method.
+        if dime {
+            add_info(db, table, table)?;
+        }
     }
     Ok(Some(line))
 }

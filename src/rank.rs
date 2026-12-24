@@ -1,17 +1,26 @@
-﻿//! The values of the ranking that 智慧選字 and 連打 share. `score` and `highest` are in selection.rs until the branches that
-//! change them are merged: docs/DESIGN_ONE_ENGINE.md, step 3.
+﻿//! The values of the ranking that 智慧選字 and 連打 share: the score of a word, the score of two words together, and the rest.
 use crate::entry::Entry;
-#[cfg(feature = "continuous")]
-use crate::selection::score;
 
 /// The score of a word that the model and the user do not know
 pub const UNKNOWN: f64 = -10.0;
+
+/// The score of a word from the model, the uses, and the mark. A word that only the user knows has at least -6.
+pub fn score(entry: Entry) -> f64 {
+    let base = if (entry.order != 0 || entry.uses != 0) && entry.base < -10.0 { -6.0 } else { entry.base };
+    base + (1.0 + 30.0 * f64::from(entry.uses.max(0))).log10()
+}
+
+/// The better one of the pair and the word alone. `backoff` is the rest after the word before.
+pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
+    let fallback = unigram + backoff;
+    if bigram > fallback { bigram } else { fallback }
+}
 
 pub fn unknown(entry: Entry) -> bool {
     entry.base <= -100.0 && entry.order == 0 && entry.uses == 0
 }
 
-/// The score of a word
+/// The score of a word, also of an unknown one
 #[cfg(feature = "continuous")]
 pub fn base(entry: Entry) -> f64 {
     if unknown(entry) { UNKNOWN } else { score(entry) }
@@ -19,7 +28,6 @@ pub fn base(entry: Entry) -> f64 {
 
 /// The rest after a word, as a logarithm: the part of the texts that has none of these words next. It is the deduction for
 /// all other words. `rows` are the words of the model after this word.
-#[cfg(feature = "continuous")]
 pub fn rest(rows: &[(Vec<u16>, Entry)]) -> f64 {
     let mut mass = 0.0;
     for (_, entry) in rows {

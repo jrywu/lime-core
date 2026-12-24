@@ -2,6 +2,19 @@
 
 > **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
 
+## The unified model: a fixed rule of the owner
+
+DIME 2 and LIME 7 have four things in common on every platform:
+
+1. **Core.** One engine, lime-core, serves every input method. No old search and no repeated function stays beside it.
+2. **Model.** All products use the same data of the language model, in the table `ngram`.
+3. **Database.** All products use the same schema and one `lime.db`. This file has the tables, the model, and the learning (`userscore`). There is no `learning.db`, no separate model file, no second format, and no schema for one platform.
+4. **Learned context.** All products use the same table, the same meaning of each count, and the same rules for learning. So everything that a user learned can move between DIME and LIME on every platform without a loss.
+
+Only the owner can allow a departure from this rule, and only before somebody builds it. An agreement between other people or programs is no approval.
+
+**A known departure today:** LIME 7 with lime-core up to `v0.7.0` has the model in a separate file and the phrases of the user in `learning.db`. This departure goes away in `v0.8.0`. [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md) describes the change. The documents name this departure where they describe it. A check of all departures is not complete yet.
+
 ## Decision
 
 Use one Rust core, one SQLite schema, and one database workflow for DIME and LIME. Each profile will keep its installed input methods, user tables, language model, and personal learning.
@@ -449,6 +462,10 @@ msbuild src\DIME.sln /p:DimeRustSelection=true /p:Configuration=Release /p:Platf
 ```
 
 The [Rust graph](../src/selection.rs) extends the existing paths as input arrives. It preserves dictionary order for ties, finds segment boundaries, and ranks corrections. It also selects the words and context pairs to learn. The adapter `src/RustSelection.h` in DIME keeps the Windows buffer, graph lifetime, and original candidate indices. Existing graph tests supply their own dictionary through the test adapter.
+
+A model can have scores for the start and the end of a sentence. The context `^^` has the words that start a sentence, and the context `$$` has the words that end one. The row (`$$`, `$`) turns the rules on. Then 注音 always shows the best score, and a reading row has a bonus of 0.4 and not 0.75. The end has an effect only before a mark, and only in 注音 and the two-key mode. A model without these rows gives the result of 0.6.0.
+
+The start has an effect after a mark, also if the caller skips the units up to the mark. It has an effect at the first unit only if the caller adds 2 to `phonetic` in `Buffer`. The caller adds 2 if no text or a mark is directly before the first unit. Without this value, an empty `before` means that the text is unknown. The end has an effect only if the graph gets the text and the mark. So a caller that skips the units up to a mark does not use the end of the sentence.
 
 Run both architecture commands from Stage 2. The script compiles the replay client `src/tests/RustParity/selection_parity.cpp` in DIME separately for C++ and Rust. Each client uses the same read-only seed copy. The traces include selected indices, segment boundaries, menu order, highlights, scores to ten decimal places, and proposed learning records. Both architectures matched across 96 cases and 816 states. The replay checks learning decisions before storage. The database tests check writes separately.
 

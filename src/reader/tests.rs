@@ -200,17 +200,22 @@ fn a_connection_that_cannot_write_and_a_busy_database() {
 fn a_code_uses_the_index() {
     let folder = Fixture::new();
     let db = tables(&folder);
-    for (name, search) in [
-        ("phonetic", Search::Exact),
-        ("phonetic", Search::Beginning),
-        ("phonetic", Search::Codes),
-        ("phonetic", Search::Pattern),
-        ("array40", Search::Exact),
-        ("array_phrase", Search::Exact),
-        ("array_phrase", Search::Pattern),
-        ("array_special", Search::Word),
+    for (name, order, search) in [
+        ("phonetic", Order::Table, Search::Exact),
+        ("phonetic", Order::Table, Search::Beginning),
+        ("phonetic", Order::Table, Search::Codes),
+        ("phonetic", Order::Table, Search::Pattern),
+        ("cj", Order::Selected, Search::Exact),
+        ("cj", Order::Selected, Search::Codes),
+        ("cj", Order::Selected, Search::Pattern),
+        ("dayi", Order::Entered, Search::Exact),
+        ("dayi", Order::Entered, Search::Pattern),
+        ("array40", Order::Table, Search::Exact),
+        ("array_phrase", Order::Table, Search::Exact),
+        ("array_phrase", Order::Table, Search::Pattern),
+        ("array_special", Order::Table, Search::Word),
     ] {
-        let sql = CString::new(format!("EXPLAIN QUERY PLAN {}", statement(&source(name, Order::Table), search, false))).unwrap();
+        let sql = CString::new(format!("EXPLAIN QUERY PLAN {}", statement(&source(name, order), search, false))).unwrap();
         let mut stmt = db.once(&sql).unwrap();
         assert!(stmt.next().unwrap());
         let plan = String::from_utf16(&stmt.text(3).unwrap()).unwrap();

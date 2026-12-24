@@ -169,8 +169,8 @@ pub fn rows(db: &mut Connection, sources: &[Source], search: Search, texts: &[&[
     Ok(State::Complete)
 }
 
-/// Visit the rows of one table for one text. Return false after a stop.
-fn one(db: &mut Connection, source: &Source, search: Search, text: &[u16], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
+/// Visit the rows of one table for one text. Return false after a stop. The caller knows the state of the table.
+pub fn one(db: &mut Connection, source: &Source, search: Search, text: &[u16], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
     let wild = |ch: &u16| *ch == b'*' as u16 || *ch == b'?' as u16;
     let prefix = &text[..text.iter().position(wild).unwrap_or(text.len())];
     let end = [prefix, &[0xdbff, 0xdfff]].concat();
@@ -184,7 +184,12 @@ fn one(db: &mut Connection, source: &Source, search: Search, text: &[u16], visit
     };
     let mut stmt = query(db, &statement(source, search, prefix.is_empty()), values)?;
     while stmt.next()? {
-        let (code, word) = (stmt.text(4)?, stmt.text(5)?);
+        let word = stmt.text(5)?;
+        // A row without a word has no effect. This check is faster here than `trim` in the statement.
+        if word.iter().all(|&unit| unit == b' ' as u16) {
+            continue;
+        }
+        let code = stmt.text(4)?;
         let row = Row { table: 0, text: 0, id: stmt.int(0), place: stmt.int(1), score: stmt.int(2), base: stmt.int(3), code: &code, word: &word };
         if !visit(row) {
             return Ok(false);
@@ -216,8 +221,7 @@ fn statement(source: &Source, search: Search, scan: bool) -> String {
         (false, _) => source.order.columns(),
     };
     let code = if search == Search::Codes && !source.placed { "code," } else { "" };
-    // A row without a word has no effect.
-    format!("SELECT _id,{values},coalesce(code,''),word FROM main.[{}] WHERE {condition} AND trim(word)<>'' ORDER BY {code}{order}", source.name)
+    format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {code}{order}", source.name)
 }
 
 #[cfg(test)]

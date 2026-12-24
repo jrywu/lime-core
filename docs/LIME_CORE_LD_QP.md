@@ -1,5 +1,9 @@
 ﻿# LD and QP in lime-core: plan for discussion
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** The separate model file and `learning.db` describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 > **Old plan.** [ARCHITECTURE.md](ARCHITECTURE.md) and the design documents that it lists describe the present code.
 
 This document plans LD (連打) and QP (快拼) for lime-core, the shared Rust core of DIME and LIME. It describes what to build, the reason, and the order. It started as a discussion of architecture and feasibility. **The owner approved the start of the engine work on 2026-12-23** (decision 14 in section 12).
@@ -1238,7 +1242,7 @@ The present upgrade compares only `user_version`. It never removes a row, and it
 | Number | Meaning | When it changes |
 |---|---|---|
 | `user_version` | The tables of LIME. It stays 105. | A LIME table gets another form. |
-| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. It stays 3. | `ngram` gets another form. |
+| `ngram_schema` in `metadata` | The form of `ngram` and `metadata`. | Never. [DIME 2.0 refuses a larger number](DESIGN_ONE_DATABASE.md#11-the-version-numbers-a-fixed-limit). |
 | **`ngram_data` in `metadata` (new)** | The supplied rows of `ngram` and `related`. A whole number. A missing key means 0. | Each release with another model. The first patched model has 1. |
 
 - A new model must not change `user_version`, because LIME for iOS refuses a number above 105.

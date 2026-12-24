@@ -3,7 +3,7 @@
 use crate::codes::{self, SPACE, Word};
 use crate::continuous::{Candidate, Kind};
 use crate::entry::{Entry, Result};
-use crate::selection::score;
+use crate::rank::score;
 use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;

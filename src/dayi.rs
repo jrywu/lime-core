@@ -3,6 +3,7 @@
 //! The version row commits with the data, so an interrupted import leaves no version.
 use crate::maintenance;
 use crate::model::{self, Model};
+use crate::reader::{self, Order, Source};
 use crate::sqlite::{Connection, Result};
 
 /// Every version from the host starts with this text. Any other table belongs to the user.
@@ -28,30 +29,11 @@ const METADATA: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS \"im\" (
 )";
 const VERSION: &std::ffi::CStr = c"SELECT desc FROM im WHERE code='dayi' AND title='version'";
 
-// One statement reads the version, the row ranges and the rows from the same snapshot.
 // `native` counts the source rows. `amount` also counts the shortcuts. Later rows belong to the user.
-// The unary plus keeps the search on the code index.
-macro_rules! select {
-    ($condition:literal) => {
-        concat!(
-            "SELECT d._id,d.code,d.word FROM im v
-            JOIN im n ON n.code='dayi' AND n.title='native'
-            JOIN im a ON a.code='dayi' AND a.title='amount'
-            LEFT JOIN dayi d ON ",
-            $condition,
-            " WHERE v.code='dayi' AND v.title='version' AND v.desc=?1 ORDER BY d._id\0"
-        )
-    };
-}
-const EXACT: &str = select!("d.code=?2 AND +d._id<=CAST(n.desc AS INTEGER)");
-const SHORTCUT: &str = select!(
-    "d.code=?2 AND +d._id>CAST(n.desc AS INTEGER) AND +d._id<=CAST(a.desc AS INTEGER)"
-);
-const RANGE: &str = select!(
-    "d.code>=?2 AND d.code<?3 AND d.code GLOB ?4 AND +d._id<=CAST(n.desc AS INTEGER)"
-);
-const SCAN: &str = select!("+d.code GLOB ?2 AND d._id<=CAST(n.desc AS INTEGER)");
-const WORD: &str = select!("d.word=?2 AND d._id<=CAST(n.desc AS INTEGER)");
+const RANGES: &std::ffi::CStr = c"SELECT CAST(n.desc AS INTEGER),CAST(a.desc AS INTEGER) FROM im v
+    JOIN im n ON n.code='dayi' AND n.title='native'
+    JOIN im a ON a.code='dayi' AND a.title='amount'
+    WHERE v.code='dayi' AND v.title='version' AND v.desc=?1";
 
 // The version is not part of the search, because a profile with a Dayi.cin does not read the source.
 // The user rows are included. The shortcuts have no two-key code.
@@ -285,27 +267,30 @@ impl Model {
         text: &[u16],
         mut visit: impl FnMut(i32, &[u16], &[u16]),
     ) -> Result<bool> {
-        let wild = |ch: &u16| *ch == b'*' as u16 || *ch == b'?' as u16;
-        let prefix = &text[..text.iter().position(wild).unwrap_or(text.len())];
-        let end = [prefix, &[0xdbff, 0xdfff]].concat();
-        let glob = String::from_utf16_lossy(text).replace('[', "[[]");
-        let glob = wide(&glob);
-        let mut stmt = match search {
-            Search::Exact => self.db.query(sql(EXACT), &[version, text])?,
-            Search::Shortcut => self.db.query(sql(SHORTCUT), &[version, text])?,
-            Search::Word => self.db.query(sql(WORD), &[version, text])?,
-            Search::Pattern if prefix.is_empty() => self.db.query(sql(SCAN), &[version, &glob])?,
-            Search::Pattern => self.db.query(sql(RANGE), &[version, prefix, &end, &glob])?,
+        let kind = match search {
+            Search::Exact | Search::Shortcut => reader::Search::Exact,
+            Search::Pattern => reader::Search::Pattern,
+            Search::Word => reader::Search::Word,
         };
-        let mut current = false;
-        while stmt.next()? {
-            current = true;
-            let id = stmt.int(0); // 0 if no row matches
-            if id > 0 {
-                visit(id, &stmt.text(1)?, &stmt.text(2)?);
-            }
-        }
-        Ok(current)
+        let source = Source::new("dayi", Order::Entered, false).unwrap();
+        // The version, the ranges, and the rows come from the same snapshot.
+        self.read(|model| {
+            let (native, amount) = {
+                let mut stmt = model.db.query(RANGES, &[version])?;
+                if !stmt.next()? {
+                    return Ok(false);
+                }
+                (stmt.int(0), stmt.int(1))
+            };
+            let (before, last) = if search == Search::Shortcut { (native, amount) } else { (0, native) };
+            reader::one(&mut model.db, &source, kind, text, &mut |row| {
+                if row.id > before && row.id <= last {
+                    visit(row.id, row.code, row.word);
+                }
+                row.id < last
+            })?;
+            Ok(true)
+        })
     }
 }
 

@@ -249,19 +249,6 @@ fn searches_return_source_order_and_separate_the_shortcuts() {
         assert_eq!(find(&mut model, V1, search, text).unwrap(), expected, "{search:?} {text}");
         assert_eq!(find(&mut model, V2, search, text), None);
     }
-    let plan = |model: &mut Model, sql: &'static str| {
-        let sql = std::ffi::CString::new(format!("EXPLAIN QUERY PLAN {}", sql.trim_end_matches('\0'))).unwrap();
-        let mut details = String::new();
-        let mut stmt = model.db.query(Box::leak(sql.into_boxed_c_str()), &[]).unwrap();
-        while stmt.next().unwrap() {
-            details += &(String::from_utf16(&stmt.text(3).unwrap()).unwrap() + "; ");
-        }
-        details
-    };
-    for query in [EXACT, SHORTCUT, RANGE] {
-        let details = plan(&mut model, query);
-        assert!(details.contains("dayi_idx_code "), "{details}");
-    }
     // A missing range must not look like an empty result.
     model.db.execute(c"DELETE FROM im WHERE title='native'", &[]).unwrap();
     assert_eq!(find(&mut model, V1, Search::Exact, "abc"), None);

@@ -226,7 +226,11 @@ pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
         &[],
     )?;
     while stmt.next()? {
-        found.entry((stmt.text(0)?, stmt.text(1)?)).or_insert((0, None)).0 = stmt.int(2);
+        let pair = (stmt.text(0)?, stmt.text(1)?);
+        // The model also has rows for the start and the end of a sentence.
+        if valid(&pair.0, &pair.1) {
+            found.entry(pair).or_insert((0, None)).0 = stmt.int(2);
+        }
     }
     Ok(found.into_iter().map(|((first, second), (uses, removed))| Listed { first, second, uses, removed }).collect())
 }
