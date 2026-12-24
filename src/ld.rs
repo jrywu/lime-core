@@ -386,7 +386,7 @@ impl Session {
         let mut list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
         if !self.options.phonetic {
             let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
-            let near = near.filter(|(row, _)| !self.files.blocked.contains(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
+            let near = near.filter(|(row, _)| !self.files.model.blocked(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
             list = self.search.table_candidates(list, near);
         }
         // A tone that counts is no key of a short code.
