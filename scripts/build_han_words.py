@@ -19,6 +19,8 @@
 #   7. A row with a character outside the BMP stays out. A row always has the same length on both sides.
 #   8. A row stays only if it is necessary: the shorter rows and the single characters give another result, or the row
 #      stops a wrong word that starts inside it and ends after it.
+#   9. 簡 to 繁 does not change a character that exists only in 繁, for example 祕 and 樑. The person already typed 繁 there.
+#      These are the characters that the table 繁 to 簡 also changes, if no result of 繁 to 簡 has them. (幺麽小丑 has 麽.)
 # Format of words.bin: all numbers are unsigned, have 16 bits, and are little-endian. The parts have no space between them.
 #   For each direction (繁 to 簡, then 簡 to 繁):
 #     the number of first characters, and the longest length N
@@ -169,7 +171,8 @@ def directions(texts, text):
     answers = []
     for name, single, wanted, parts in zip(DIRECTIONS, singles, wanted_rows(texts, singles[0]), rules(text)):
         forms, words, inner, products = parts
-        base = single | {key: result for key, result in words if len(key) == 1}
+        stay = singles[0].keys() & single.keys() - set("".join(answers[0][2].values())) if answers else ()
+        base = single | {key: key for key in stay} | {key: result for key, result in words if len(key) == 1}
         forms, used, complete = set(forms), set(), {}
         for key, result in wanted.items():
             if len(key) > 1:

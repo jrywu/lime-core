@@ -11,7 +11,7 @@ const EVERY_CHARACTER: [(i32, u64); 3] =
 
 /// The same value for the conversion with words. The text has all rows of words.bin of the direction, in their order and
 /// without a space. So words start and end inside other words. tests/test_han_words.py calculates the same values.
-const EVERY_WORD: [(i32, usize, u64); 2] = [(SIMPLIFIED, 1825, 0xb6cce2efc4deba68), (TRADITIONAL, 25125, 0xacd7ab4e8d4a435f)];
+const EVERY_WORD: [(i32, usize, u64); 2] = [(SIMPLIFIED, 1967, 0x5b3b686bce0b6ba1), (TRADITIONAL, 25811, 0xd76e5b7aad72fd4e)];
 
 fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf29ce484222325, |value, byte| (value ^ u64::from(byte)).wrapping_mul(0x100000001b3))
@@ -162,7 +162,7 @@ fn the_examples_of_words() {
             }
         }
     }
-    assert_eq!(counts, [0, 96, 266]);
+    assert_eq!(counts, [0, 142, 404]);
 }
 
 #[test]
@@ -177,6 +177,7 @@ fn the_old_functions_know_no_words() {
         // One character has another result in the conversion with words.
         (SIMPLIFIED, "藉", "藉", "借"),
         (TRADITIONAL, "荧", "熒", "螢"),
+        (TRADITIONAL, "尹衍樑的祕密", "尹衍梁的秘密", "尹衍樑的祕密"),
     ] {
         assert_eq!((converted(direction, text), with_words(direction, text)), (single.into(), words.into()));
         assert_eq!(with_words(0, text), text);
@@ -213,8 +214,13 @@ fn a_text_without_a_word_has_the_results_of_its_characters() {
     // Each character stands alone, so only the rows with one character differ from the table.
     let text: String = ('\0'..=char::MAX).flat_map(|character| [character, '\n']).collect();
     for (direction, wanted) in [
-        (SIMPLIFIED, "喨亮 囓啮 懃勤 搥捶 摀捂 撢掸 榖谷 疋匹 瘖喑 瞇眯 瞭了 粧妆 罣挂 荳豆 菓果 藉借 藷薯 踫碰 蹧糟 遯遁 鎗枪"),
-        (TRADITIONAL, "余余 侄姪 朴朴 糍糍 范范 荧螢 霉霉"),
+        (SIMPLIFIED, "喨亮 囓啮 懃勤 搥捶 摀捂 撢掸 榖谷 焠淬 疋匹 瘖喑 瞇眯 瞭了 箝钳 粧妆 罣挂 荳豆 菓果 藉借 藷薯 踫碰 蹧糟 遯遁 鎗枪"),
+        // Most of these characters exist only in 繁, so 簡 to 繁 with words does not change them.
+        (
+            TRADITIONAL,
+            "余余 侄姪 僞僞 啓啓 喫喫 嫺嫺 嬀嬀 峯峯 朴朴 樑樑 潙潙 爲爲 牀牀 癡癡 皁皁 祕祕 竈竈 糉糉 糍糍 緼緼 繮繮 纔纔 羣羣 脣脣 \
+             范范 荧螢 蔘蔘 藴藴 衆衆 裏裏 覈覈 輼輼 醖醖 鉢鉢 鍼鍼 霉霉 鮎鮎 麪麪 齶齶",
+        ),
     ] {
         let (single, words) = (converted(direction, &text), with_words(direction, &text));
         let changes: String = (text.chars().zip(single.chars().zip(words.chars())))
