@@ -523,6 +523,8 @@ mod tests {
             assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(1));
             writer.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
             writer.execute(WRITE, &[]).unwrap();
+            // The journal of this write is no journal of a stopped write.
+            assert_eq!(Connection::open(&path, true).unwrap().number(c"SELECT count(*) FROM metadata"), Ok(1));
             // The end of the write waits for the reader.
             assert_eq!(writer.execute(c"COMMIT", &[]), Err(5));
             assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(1));
@@ -531,6 +533,47 @@ mod tests {
             assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(2));
             assert_eq!(reader.execute(WRITE, &[]), Err(8));
             writer.execute(c"DELETE FROM metadata WHERE key='test'", &[]).unwrap();
+        }
+    }
+    /// The keyboard of an iPhone without full access can only read the folder. Another process can still write.
+    #[test]
+    fn a_reader_needs_no_write_access_and_makes_no_file() {
+        let folder = Fixture::new();
+        let path = folder.database("learning.db");
+        assert_eq!(Connection::open(&folder.path("missing.db"), true).err(), Some(14));
+        let protect = |locked: bool, file: bool| {
+            if file {
+                let mut rights = std::fs::metadata(&path).unwrap().permissions();
+                rights.set_readonly(locked);
+                std::fs::set_permissions(&path, rights).unwrap();
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = if locked { 0o555 } else { 0o755 };
+                std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        let state = || {
+            let names: Vec<_> = std::fs::read_dir(&folder.0).unwrap().map(|file| file.unwrap().file_name()).collect();
+            (names, std::fs::read(&path).unwrap(), std::fs::metadata(&path).unwrap().modified().unwrap())
+        };
+        let before = state();
+        assert_eq!(before.0, ["learning.db"]);
+        // The folder alone, and the folder with the file
+        for file in [false, true] {
+            protect(true, file);
+            let result = std::panic::catch_unwind(|| {
+                let reader = Connection::open(&path, true).unwrap();
+                reader.execute(c"BEGIN", &[]).unwrap();
+                assert_eq!(reader.number(c"SELECT count(*) FROM metadata"), Ok(1));
+                reader.execute(c"ROLLBACK", &[]).unwrap();
+                assert_eq!(reader.execute(c"DELETE FROM metadata", &[]), Err(8));
+                drop(reader);
+                assert!(state() == before);
+            });
+            protect(false, file);
+            result.unwrap();
         }
     }
 }
