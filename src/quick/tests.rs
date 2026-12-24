@@ -99,7 +99,7 @@ fn the_order_of_the_sources() {
     // A change of the learning file has an effect at once.
     sql(&open(&database), "UPDATE ngram SET userscore=20 WHERE word='男王'").unwrap();
     mark(&database, "內外", -2);
-    assert_eq!(ld.texts("sj"), ["努", "女屋", "男王", "女王", "怒", "難忘", "你我", "你王", "內物"]);
+    assert_eq!(ld.texts("sj"), ["努", "男王", "女屋", "女王", "怒", "難忘", "你我", "你王", "內物"]);
     ld.close();
     // Without the learning
     crate::learn::reset(&database).unwrap();

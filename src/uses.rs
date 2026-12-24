@@ -28,6 +28,10 @@ pub fn is_order(context: &[u16]) -> bool {
     context.starts_with(&[b'@' as u16, b'#' as u16])
 }
 
+/// SQL: a row for the place in a list. A reset keeps it, as it always kept the scores in the tables, because it is the order that
+/// the user made. `@#c/` with one letter is a correction in 智慧選字 of DIME.
+pub const IS_ORDER: &str = "context GLOB '@#[a-z][a-z0-9_]*/*'";
+
 /// The switches of the user. A switch that is off keeps the learned rows, but nothing new counts. The added and removed phrases
 /// do not depend on the switches.
 #[derive(Clone, Copy, Debug, PartialEq)]

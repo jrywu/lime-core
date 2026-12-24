@@ -1085,8 +1085,8 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
 pub fn reset(path: &str) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
-        run(db, "DELETE FROM main.ngram WHERE basescore IS NULL")?;
-        run(db, "UPDATE main.ngram SET userscore=0,customorder=NULL WHERE userscore<>0 OR customorder IS NOT NULL")?;
+        run(db, &format!("DELETE FROM main.ngram WHERE basescore IS NULL AND NOT {}", uses::IS_ORDER))?;
+        run(db, &format!("UPDATE main.ngram SET userscore=0,customorder=NULL WHERE (userscore<>0 OR customorder IS NOT NULL) AND NOT {}", uses::IS_ORDER))?;
         // These tables have words of the user. No entry from before the reset needs them.
         for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES, pairs::TABLE] {
             if exists(db, "main", table)? {

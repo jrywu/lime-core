@@ -358,7 +358,7 @@ fn convert_works_one_time() {
     sql_run(&f.open("lime.db"), "PRAGMA journal_mode=WAL").ok();
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
-    assert_eq!(seen.lines, ["5 0 ngram 3/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
+    assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
     assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram"), 5);
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
     assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [2, 2], "the mode of LIME stays");
@@ -379,7 +379,7 @@ fn merge_a_backup_of_dime() {
     let mut seen = Seen::default();
     assert_eq!(f.merge(&mut seen), OK);
     let wanted = [
-        "5 0 ngram 4/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0",
+        "5 0 ngram 3/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0",
         "5 0 cj 2/0/0 added",
         "5 6 ez 0/1/1 partial other-table=1",
         "5 0 related 0/0/0 merged",
@@ -387,7 +387,7 @@ fn merge_a_backup_of_dime() {
     ];
     assert_eq!(seen.lines, wanted);
     assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 4);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%'"), 3);
     for phase in 0..3 {
         let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
         assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
@@ -466,7 +466,7 @@ fn learned_words_of_the_tables_after_the_conversion() {
     // The first call converts.
     let mut seen = Seen::default();
     assert_eq!(update(&f, &mut seen), OK);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 3);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%'"), 2);
     let copy = |name: &str| fs::read(f.path(name)).unwrap();
     let file = copy("lime.db");
     let mut seen = Seen::default();
@@ -503,8 +503,6 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let f = Fixture::new();
     f.package();
     assert_eq!(f.convert(&mut Seen::default()), OK);
-    // The package has a larger score for a character, so the first merge changes the state of the scores.
-    assert_eq!(f.merge(&mut Seen::default()), OK);
     let app = crate::fixture::Fixture::new();
     let copy = app.path("app.db");
     fs::copy(f.path("lime.db"), &copy).unwrap();
@@ -1755,7 +1753,7 @@ fn a_backup_keeps_unknown_prefixes() {
     reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
     let found = crate::fixture::rows(&f.open("copy.db"), query);
-    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/a|字|5|~", "@#later9/a #later9/b|明日|3|-1"]);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/ab|詞語|3|~", "@#ez/a|字|5|~", "@#later9/a #later9/b|明日|3|-1"]);
 }
 
 /// The artificial model works as the supplied file of a LIME database with a model.
@@ -1789,7 +1787,7 @@ fn the_order_rows_come_back_from_dime() {
         let mut wanted: Vec<_> = crate::common::TABLES
             .iter()
             .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
-            .chain(["@#ez/a|字|~|5|~".to_string()]) // The learning of this phone
+            .chain(["@#ez/a|字|~|5|~", "@#ez/ab|詞語|~|3|~"].map(String::from)) // The learning of this phone
             .collect();
         wanted.sort();
         let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");

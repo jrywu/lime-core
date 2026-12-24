@@ -24,7 +24,7 @@ impl Host for Table {
 /// Type each phrase of a text, 注音 without tones, and pick it. LD_CASE has the paths of the model, the table, and the phrases
 /// (keys with tones, a tab, and the text), and the method `phonetic` or `other`, with `|` between them. LD_KIND has words: `off` (no learning), `all` (each pick
 /// counts, as LIME does), `changed` (only a pick that is not the first result), `lose` (a wrong first result loses one count),
-/// `half` (a wrong first result keeps half of its count, and one stays one), and `slip=N` (each Nth pick that is not the first result takes the next one).
+/// `half` (a wrong first result keeps half of its count, and one stays one), `down` (the same, but one becomes zero), and `slip=N` (each Nth pick that is not the first result takes the next one).
 /// `old=N`: the first half of the text is the old learning, where each pick counted N times. Only the second half is measured.
 /// `accident`: for each list, the user takes the second result one time by accident, and then the first one again. `first` counts
 /// the lists where one correction is enough, `typed` the lists where the accident changed the first result.
@@ -92,6 +92,9 @@ fn a_user_types_phrases() {
             if again().as_ref() != Some(&list[0]) {
                 typed += 1;
                 add(&list[0], 1);
+                if has("down") {
+                    add(&list[1], -1);
+                }
                 first += usize::from(again().as_ref() == Some(&list[0]));
             }
             run(&learning, "DELETE FROM ngram WHERE basescore IS NULL AND userscore>0").unwrap();
@@ -125,6 +128,9 @@ fn a_user_types_phrases() {
         }
         if has("lose") && let Some(wrong) = list.first().filter(|text| **text != picked) {
             add(wrong, -1);
+        }
+        if has("down") && let Some(wrong) = list.first().filter(|text| **text != picked) {
+            run(&learning, &format!("UPDATE ngram SET userscore=userscore/2 WHERE context='' AND word='{}'", String::from_utf16_lossy(wrong))).unwrap();
         }
         if has("half") && let Some(wrong) = list.first().filter(|text| **text != picked) {
             run(&learning, &format!("UPDATE ngram SET userscore=userscore-userscore/2 WHERE context='' AND word='{}'", String::from_utf16_lossy(wrong))).unwrap();
