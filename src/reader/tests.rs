@@ -215,10 +215,60 @@ fn a_code_uses_the_index() {
         ("array_phrase", Order::Table, Search::Pattern),
         ("array_special", Order::Table, Search::Word),
     ] {
-        let sql = CString::new(format!("EXPLAIN QUERY PLAN {}", statement(&source(name, order), search, false))).unwrap();
+        let sql = CString::new(format!("EXPLAIN QUERY PLAN {}", statement(&source(name, order), search, false, &[]))).unwrap();
         let mut stmt = db.once(&sql).unwrap();
         assert!(stmt.next().unwrap());
         let plan = String::from_utf16(&stmt.text(3).unwrap()).unwrap();
         assert!(plan.contains(&format!("{name}_idx_")), "{plan}");
     }
+}
+
+/// A restored file of an old version can lack a column. Its default value counts, and the other columns stay.
+#[test]
+fn a_missing_column_has_its_default_value() {
+    for (column, selected, toneless, scores) in [
+        ("code3r", "00:5j/4中心 00:5j/4種 00:5j/4重", "", "9,1 7,8 0,8"),
+        ("score", "00:5j/4種 00:5j/4重 00:5j/4中心", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心", "0,8 0,8 0,1"),
+        ("basescore", "00:5j/4中心 00:5j/4種 00:5j/4重", "00:5j/4中心 00:5j/4種 00:5j/中 00:5j/4重", "9,0 7,0 0,0"),
+    ] {
+        let folder = Fixture::new();
+        let mut db = tables(&folder);
+        let table = source("phonetic", Order::Selected);
+        // The first search is before the change, so its statement is a kept one.
+        assert!(!find(&mut db, &[table], Search::Exact, &["5j/4"]).is_empty());
+        let names = ["_id", "code", "code3r", "word", "score", "basescore"].into_iter().filter(|name| *name != column);
+        let names = names.collect::<Vec<_>>().join(",");
+        run(&db, &format!("CREATE TABLE short AS SELECT {names} FROM phonetic"));
+        run(&db, "DROP TABLE phonetic");
+        run(&db, "ALTER TABLE short RENAME TO phonetic");
+        for _ in 0..2 {
+            assert_eq!(find(&mut db, &[table], Search::Exact, &["5j/4"]), selected, "{column}");
+        }
+        assert_eq!(find(&mut db, &[source("phonetic", Order::Lime)], Search::Exact, &["5k4"]).len(), "00:5k4這 00:5k4　".len());
+        let found = find(&mut db, &[source("phonetic", if column == "score" { Order::Table } else { Order::Selected })], Search::Toneless, &["5j/"]);
+        assert_eq!(found, toneless, "{column}");
+        for search in [Search::Codes, Search::Pattern, Search::Beginning, Search::Word] {
+            assert!(!find(&mut db, &[table], search, &[if search == Search::Word { "種" } else { "5j*" }, "5j"]).is_empty() , "{column} {search:?}");
+        }
+        assert_eq!(longest(&mut db, &table), Ok([4, if column == "code3r" { 4 } else { 3 }]), "{column}");
+        let mut found = Vec::new();
+        rows(&mut db, &[table], Search::Exact, &[&wide("5j/4")], |row| {
+            found.push(format!("{},{}", row.score, row.base));
+            true
+        })
+        .unwrap();
+        assert_eq!(found.join(" "), scores, "{column}");
+    }
+    // The old form of `array_special` has no places.
+    let folder = Fixture::new();
+    let mut db = tables(&folder);
+    run(&db, "DROP TABLE array_special");
+    run(&db, "CREATE TABLE array_special(_id INTEGER PRIMARY KEY, code TEXT, word TEXT)");
+    run(&db, "INSERT INTO array_special VALUES(2,'a','乙'),(1,'a','甲')");
+    assert_eq!(find(&mut db, &[source("array_special", Order::Table)], Search::Exact, &["a"]), "00:a甲 00:a乙");
+    // A table without a code or a word is not usable.
+    run(&db, "DROP TABLE array_special");
+    run(&db, "CREATE TABLE array_special(_id INTEGER PRIMARY KEY, code TEXT)");
+    run(&db, "INSERT INTO array_special VALUES(1,'a')");
+    assert_eq!(rows(&mut db, &[source("array_special", Order::Table)], Search::Exact, &[&wide("a")], |_| true), Err(1));
 }

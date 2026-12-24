@@ -137,11 +137,28 @@ pub fn info(db: &mut Connection, source: &Source, title: &str) -> Result<Option<
 /// DIME has fixed lengths. The LIME programs use the function.
 #[allow(dead_code)]
 pub fn longest(db: &mut Connection, source: &Source) -> Result<[usize; 2]> {
-    let toneless = if source.placed { "0" } else { "max(length(code3r))" };
-    let sql = format!("SELECT coalesce(max(length(code)),0),coalesce({toneless},0) FROM main.[{}] WHERE length(word)=1", source.name);
-    let mut stmt = query(db, &sql, &[])?;
-    stmt.next()?;
-    Ok([0, 1].map(|column| stmt.int(column).max(0) as usize))
+    let read = |db: &mut Connection, toneless: &str| {
+        let sql = format!("SELECT coalesce(max(length(code)),0),coalesce({toneless},0) FROM main.[{}] WHERE length(word)=1", source.name);
+        let mut stmt = query(db, &sql, &[])?;
+        stmt.next()?;
+        Ok([0, 1].map(|column| stmt.int(column).max(0) as usize))
+    };
+    if source.placed {
+        return read(db, "0");
+    }
+    match read(db, "max(length(code3r))") {
+        // A code without its tones is never longer than the full code.
+        Err(1) if lacking(db, source)?.contains(&"code3r") => read(db, "max(length(code))"),
+        result => result,
+    }
+}
+
+/// The columns that an old file can lack. The reader uses their default values.
+fn lacking(db: &Connection, source: &Source) -> Result<Vec<&'static str>> {
+    let mut names = if source.placed { vec!["position"] } else { vec!["code3r", "score", "basescore"] };
+    let found = common::columns(db, "main", source.name, &names)?;
+    names.retain(|name| !found.contains(name));
+    Ok(names)
 }
 
 /// Visit the rows of the first table for each text, then the rows of the second one. Codes are in lowercase. `visit`
@@ -182,7 +199,24 @@ pub fn one(db: &mut Connection, source: &Source, search: Search, text: &[u16], v
         _ if prefix.is_empty() => &[&glob],
         _ => &[prefix, &end, &glob],
     };
-    let mut stmt = query(db, &statement(source, search, prefix.is_empty()), values)?;
+    // SQLite gives the error 1 before the first row if a column is missing. Only then the statement has its default value, so a
+    // complete table needs no other question.
+    let mut without = Vec::new();
+    loop {
+        match visit_all(db, &statement(source, search, prefix.is_empty(), &without), values, visit) {
+            Err(1) if without.is_empty() => {
+                without = lacking(db, source)?;
+                if without.is_empty() {
+                    return Err(1);
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
+fn visit_all(db: &mut Connection, sql: &str, values: &[&[u16]], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
+    let mut stmt = query(db, sql, values)?;
     while stmt.next()? {
         let word = stmt.text(5)?;
         // A row without a word has no effect. This check is faster here than `trim` in the statement.
@@ -202,7 +236,8 @@ fn query<'a>(db: &'a mut Connection, sql: &str, values: &[&[u16]]) -> Result<Sta
     db.query(&CString::new(sql).map_err(|_| 1)?, values)
 }
 
-fn statement(source: &Source, search: Search, scan: bool) -> String {
+/// `without` has the columns that the table lacks.
+fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> String {
     let condition = match search {
         Search::Exact => "code=?1",
         Search::Toneless => "code3r=?1",
@@ -221,7 +256,17 @@ fn statement(source: &Source, search: Search, scan: bool) -> String {
         (false, _) => source.order.columns(),
     };
     let code = if search == Search::Codes && !source.placed { "code," } else { "" };
-    format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {code}{order}", source.name)
+    if without.is_empty() {
+        return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] WHERE {condition} ORDER BY {code}{order}", source.name);
+    }
+    // A number is 0, and the text is NULL, so a search without tones finds nothing.
+    let defaults: Vec<_> = without.iter().map(|name| format!("{} AS {name}", if *name == "code3r" { "NULL" } else { "0" })).collect();
+    format!(
+        "SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM (SELECT *,{} FROM main.[{}]) WHERE {condition} ORDER BY {code}{order}{}",
+        defaults.join(","),
+        source.name,
+        if source.placed { ",_id" } else { "" }
+    )
 }
 
 #[cfg(test)]
