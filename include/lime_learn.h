@@ -45,6 +45,11 @@ LimeResult lime_learn_batch(LimeUtf8 database, int32_t known_only, LimeLearnBatc
  * batch is in the file already. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
+/* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. `known_only` has no
+ * effect on it. A pair that the user deleted comes back. LIME_ARGUMENT: a wrong text, or the batch is in the
+ * file already. */
+LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
+
 /* Write the batch in one transaction. A phrase that the user removed stays removed.
  * - `waiting` 1 is for the keyboard of iOS: each use also waits for the file of the app. Android and the app use 0.
  * - After an error, nothing of the batch is in the file. The batch stays valid for another try, except after LIME_OUTDATED.
@@ -84,7 +89,8 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
  *   of the app, the keyboard gets exactly the phrases of the app and its own new changes.
  * - A copy from before a restore or a reset, or from a file that the app lost, changes nothing. If the app has a new file
  *   after an earlier restore or reset, the keyboard takes its copies only after a lime_learn_transfer.
- * - The function calculates a hash of the copy in each call. If the keyboard has this copy already, it changes nothing. */
+ * - If the keyboard has this copy already, the function changes nothing. It knows a copy by its size, the time of its last write, and
+ *   the state of the app in it. It does not read the complete file. Do not set the time of a copy to an older time. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 
 /* Remove all learning from `ngram`. The rows of the model stay. The scores in the tables of LIME stay too. On iOS, call it for the file of the app. The keyboard follows with
@@ -98,6 +104,16 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  * waiting changes have no effect then. `live` is the present file. It can be missing. Without this call, changes from
  * before the restore come back. The import of a table, a conversion, and a merge do not need it. */
 LimeResult lime_learning_restored(LimeUtf8 copy, LimeUtf8 live);
+
+/* Only for iOS: make the first file of the keyboard, or a new one for a damaged file, from a complete copy of the file of the app.
+ * - `database` is a private copy, for example from VACUUM INTO. No other connection has it open. Call the function before the copy
+ *   replaces the file of the keyboard.
+ * - The keyboard then has all tables, the model, and the learning of the app, with a name of its own. No change waits. The next
+ *   lime_learn_transfer sends the new changes, and lime_learn_take brings the later changes of the app.
+ * - If the old file of the keyboard can be read, call lime_learn_transfer for it first. Changes that wait there are lost otherwise.
+ * - A second call changes nothing. Without this call, the keyboard has the name of the app, and changes can get lost.
+ * - A copy of the file of the keyboard for the app needs lime_learning_restored. */
+LimeResult lime_learning_adopt(LimeUtf8 database);
 
 #ifdef __cplusplus
 }

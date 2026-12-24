@@ -13,12 +13,8 @@ use crate::common::{self, attach, count, exists, run, uri};
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fs::File;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::io::Read;
-use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -869,19 +865,12 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
     Ok((revision, decided))
 }
 
-/// The content of a file as a number
-fn fingerprint(path: &str) -> Result<Vec<u16>> {
-    let mut hash = Sha256::new();
-    let mut file = File::open(path).map_err(|_| 14)?;
-    let mut buffer = vec![0; 65536];
-    loop {
-        match file.read(&mut buffer).map_err(|_| 10)? {
-            0 => break,
-            size => hash.update(&buffer[..size]),
-        }
-    }
-    let hash = hash.finalize();
-    Ok(wide(hash[..16].iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
+/// The identity of a copy: its size and the time of its last write. The app writes a new file for each copy, so the time changes. An
+/// equal copy with another time only repeats a merge that changes nothing. A hash of the file would read the complete model.
+fn identity(path: &str) -> Result<String> {
+    let file = std::fs::metadata(path).ok().filter(|file| file.is_file()).ok_or(14)?;
+    let time = file.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
+    Ok(format!("{}-{time}", file.len()))
 }
 
 /// Merge one part of a copy of the file of the app into the file of the keyboard. Return true if more is left.
@@ -889,10 +878,7 @@ fn fingerprint(path: &str) -> Result<Vec<u16>> {
 /// The keyboard keeps the larger number of its uses and of the uses in the copy with the entries that the copy does not
 /// have. After a restore or a reset of the app, the keyboard has only the second number.
 pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
-    if !Path::new(snapshot).is_file() {
-        return Err(14);
-    }
-    let id = fingerprint(snapshot)?;
+    let id = identity(snapshot)?;
     let mut db = open(keyboard)?;
     attach(&db, "app", &(uri(snapshot) + "?mode=ro&immutable=1"))?;
     // An app without an entry or a change does not have these tables.
@@ -913,6 +899,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         false => None,
     };
+    let id = wide(format!("{generation}-{revision}-{id}"));
     let mut more = false;
     db.write(|db| {
         prepare(db, &KEYBOARD_TABLES)?;
@@ -1116,6 +1103,38 @@ pub fn restored(copy: &str, live: &str) -> Result<()> {
     db.write(|db| {
         restart(db, last)?;
         step("restored")
+    })
+}
+
+/// Make the file of the keyboard from a complete copy of the file of the app. Nothing of the keyboard waits in it, and the app
+/// gets the changes from now on. A file that belongs to an app already does not change, so a second call is safe.
+pub fn adopt(path: &str) -> Result<()> {
+    let mut db = open(path)?;
+    db.write(|db| {
+        // A file without the learning tables is no copy of an app.
+        if !exists(db, "main", "ngram")? {
+            return Err(1);
+        }
+        prepare(db, &KEYBOARD_TABLES)?;
+        if get(db, APP)?.is_some() {
+            return Ok(());
+        }
+        let (generation, revision, app) = (common::generation(db)?, get_number(db, REVISION)?, get(db, NAME)?);
+        // The lists of the app about its keyboards, and the waiting entries
+        for table in ["learn_waiting", "learn_decided", "learn_taken", "learn_changed", "learn_files"] {
+            if exists(db, "main", table)? {
+                run(db, &format!("DELETE FROM main.{table}"))?;
+            }
+        }
+        for key in [NAME, SENT, JOINED, PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
+            unset(db, key)?;
+        }
+        name(db)?;
+        set(db, APP, &wide(format!("{generation} {revision}")))?;
+        if let Some(app) = app {
+            set(db, APP_NAME, &app)?;
+        }
+        step("adopt")
     })
 }
 

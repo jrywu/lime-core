@@ -336,10 +336,11 @@ fn wrong_inputs_have_stable_codes() {
         for result in [
             lime_learn_transfer(path, none, &mut more), lime_learn_transfer(none, path, &mut more),
             lime_learn_take(none, path, &mut more), lime_learn_take(path, none, &mut more),
-            lime_learning_reset(none), lime_learning_restored(none, path),
+            lime_learning_reset(none), lime_learning_restored(none, path), lime_learning_adopt(none),
         ] {
             assert_eq!(result.code, wanted);
         }
+        assert_eq!(lime_learning_adopt(Utf8::view("")).code, argument);
         // The live file can be missing.
         let copy = folder.path("copy.db");
         std::fs::copy(&database, &copy).unwrap();

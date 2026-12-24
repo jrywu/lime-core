@@ -200,6 +200,79 @@ fn a_batch_counts_each_use_one_time() {
     assert_eq!((uses(&path, "新的"), apply(&path, &[], false)), (3, Ok(true)));
 }
 
+/// The keyboard gets the complete file of the app. After that, each change goes one time in both directions.
+#[test]
+fn a_keyboard_starts_with_a_copy_of_the_app() {
+    // 0: the app never met a keyboard. 1: it has the lists of an earlier keyboard. 2: also a reset.
+    for kind in 0..3 {
+        let folder = Fixture::new();
+        let (app, new) = (file(&folder, "app.db"), folder.path("new.db"));
+        if kind > 0 {
+            let old = file(&folder, "old.db");
+            learn(&old, &["天氣", "學過"]);
+            change(&old, "加入", false, Side::Keyboard);
+            send(&old, &app);
+        }
+        if kind == 2 {
+            reset(&app).unwrap();
+        }
+        sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('','程式',4)");
+        change(&app, "移除", true, Side::App);
+        std::fs::copy(&app, &new).unwrap();
+        // A stop leaves the copy as it was.
+        let before = std::fs::read(&new).unwrap();
+        assert_eq!(hooked(|_| Err(STOP), || adopt(&new)), Err(STOP));
+        assert!(before == std::fs::read(&new).unwrap());
+        assert_eq!(adopt(&new), Ok(()));
+        assert_eq!(state(&new), state(&app));
+        let name = |path: &str| read(&open_file(path), "SELECT value FROM lime_core WHERE key='learning_name'");
+        assert!(name(&new).len() == 1 && name(&new) != name(&app));
+        // The second call changes nothing, also with a change that waits.
+        learn(&new, &["程式", "新詞"]);
+        change(&new, "移除", false, Side::Keyboard);
+        let before = std::fs::read(&new).unwrap();
+        assert_eq!(adopt(&new), Ok(()));
+        assert!(before == std::fs::read(&new).unwrap());
+        // A change in the app at the same time
+        change(&app, "後來", true, Side::App);
+        send(&new, &app);
+        assert_eq!((uses(&app, "程式"), uses(&app, "新詞"), blocks(&app, "移除"), blocks(&app, "後來")), (5, 1, false, true), "{kind}");
+        bring(&folder, &app, &new);
+        assert_eq!(state(&new), state(&app), "{kind}");
+        // A reset of the app comes to the keyboard.
+        learn(&new, &["天氣"]);
+        reset(&app).unwrap();
+        send(&new, &app);
+        bring(&folder, &app, &new);
+        assert_eq!((state(&new), state(&app)), (vec![], vec![]), "{kind}");
+    }
+    let folder = Fixture::new();
+    assert_eq!(adopt(&folder.path("missing.db")), Err(14));
+    drop(Connection::create(&folder.path("empty.db")).unwrap());
+    assert_eq!(adopt(&folder.path("empty.db")), Err(1));
+}
+
+/// A new copy with equal content is another copy, and it changes nothing. A copy with a use more is seen.
+#[test]
+fn a_copy_is_known_by_its_time_and_size() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    learn(&keyboard, &["天氣"]);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    let copy = folder.path("copy.db");
+    let own = state(&keyboard);
+    for uses_in_app in [1, 2] {
+        // The app counts uses without a revision, and the size of the file stays.
+        sql(&app, &format!("UPDATE ngram SET userscore={uses_in_app} WHERE word='天氣' AND context=''"));
+        let _ = std::fs::remove_file(&copy);
+        sql(&app, &format!("VACUUM INTO '{copy}'"));
+        all(|| take(&copy, &keyboard)).unwrap();
+        assert_eq!(uses(&keyboard, "天氣"), uses_in_app);
+        assert_eq!(state(&keyboard) == own, uses_in_app == 1);
+    }
+}
+
 #[test]
 fn only_two_to_four_chinese_characters_are_learned() {
     for (text, good) in [
@@ -640,7 +713,7 @@ fn a_reset_and_a_restore_make_the_old_entries_invalid() {
     // The live file is missing.
     restored(&backup, &folder.path("missing.db")).unwrap();
     assert!(number(&backup, "SELECT value FROM metadata WHERE key='generation'") > 1000);
-    assert!(!Path::new(&folder.path("missing.db")).exists());
+    assert!(!std::path::Path::new(&folder.path("missing.db")).exists());
 }
 
 /// Finding 1 of the review: a take after a reset stops, or it waits for its next call. A transfer then sent the old words back.

@@ -169,5 +169,10 @@ unsafe extern "C" fn lime_learning_restored(copy: Utf8, live: Utf8) -> FileResul
     })
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learning_adopt(database: Utf8) -> FileResult {
+    run(|| Ok(learn::adopt(text(&file(database)?)?)?))
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
