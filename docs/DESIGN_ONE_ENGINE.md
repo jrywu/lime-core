@@ -53,7 +53,7 @@ Each difference needs a measurement before a change. Until then, DIME and LIME k
 | | Subject | DIME | LIME | Target |
 |---|---|---|---|---|
 | A | A pair that the user taught | -0.1 for one use, nearly the best possible score | The usual score of the pair plus the bonus for the uses | The rule for learning decides. Its worker measures it. |
-| B | An added phrase | -1.5 for its keys | The score of the model, and at least -6, for each input method | Measure both values. The phrase must not get weaker for a user of DIME. The owner wants a strong place, but not always the first one. Section 3.1 has the measurement. Proposal: -2.5 for both. |
+| B | An added phrase | -1.5 for its keys | The score of the model, and at least -6, for each input method | Measure both values. The phrase must not get weaker for a user of DIME. The owner wants a strong place, but not always the first one. Section 3.1 has the measurement: the score of the model, and at least -2.5, for both. |
 | C | A positive mark, from a trial version of DIME | An added phrase | No mark in the rows with keys | The reading of DIME is correct. LIME takes it in its own commit. |
 | D | Order at equal scores | The first path, so the order of the table | The front character, then the text | Measure how often it occurs. |
 | E | Pairs of characters outside the basic plane | Not read | Read | The reading of LIME. The present model has 111,226 pairs of characters, and none of them is outside the basic plane. So the change has no effect today. |
@@ -78,9 +78,20 @@ The size: 1,300 parts of sentences with 11,500 characters for 注音, and 900 pa
 - The value of LIME has no effect for a phrase that the model knows: 0 of 73. A user who adds a phrase because another one is always first sees no change.
 - -2.5 keeps nearly all of the strength of DIME. The phrase is first when the user types it alone. It is right in its sentence nearly as often, but new phrases lose 13 of 125 places. Errors in other places decrease from 51 to 30 in 注音, and from 50 to 36 in 二碼.
 - The new phrases of the first test are often parts of a sentence and no real words. So the numbers for other places are too high for a real user. The order of the values does not depend on this.
-- The rows apply to the keys of the phrase. LIME applies the mark to the text in each input method. The measurement did not test 連打.
 
-No value changes before the owner or the worker for the learning rule decides.
+**連打.** The same method with the table `phonetic`: 500 parts of sentences with all tones, and 400 parts without tones. The row of the text got the score, because LIME applies the mark in each input method. A phrase with a better score in the model kept it.
+
+| Score of the added phrase | With tones: right in its sentence, new / known | With tones: other places, worse / better | Without tones: right in its sentence, new / known | Without tones: other places, worse / better |
+|---|---:|---:|---:|---:|
+| -1.5 | 43 of 46 / 29 of 39 | 14 / 15 | 45 of 47 / 48 of 49 | 38 / 18 |
+| **-2.5** | 43 of 46 / 29 of 39 | 12 / 15 | 44 of 47 / 47 of 49 | 26 / 13 |
+| -3.5 | 40 of 46 / 25 of 39 | 6 / 9 | 39 of 47 / 42 of 49 | 16 / 10 |
+| The model, at least -6, and one use | 31 of 46 / 24 of 39 | 9 / 15 | 32 of 47 / 36 of 49 | 18 / 9 |
+| The model, at least -6, LIME today | 19 of 46 / 0 of 39 | 0 / 7 | 20 of 47 / 0 of 49 | 3 / 0 |
+
+-2.5 is as strong as -1.5 here, and it makes fewer errors in other places. So the rule can be the same in both programs: the score of the model, and at least -2.5.
+
+The coordinator accepted -2.5 for the rule on 2026-12-25. The programs keep their present values until step 5.
 
 ## 4. The learning
 
