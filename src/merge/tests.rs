@@ -802,7 +802,6 @@ fn the_newer_decision_of_the_user_wins() {
                 sql(path, &format!("INSERT INTO phrase_time VALUES('天氣',{time})"));
             }
         }
-        let now = i64::from(common::clock());
         let query = "SELECT context,userscore,customorder FROM ngram WHERE word='天氣' AND customorder IS NOT NULL";
         let mut first = None;
         for _ in 0..2 {
@@ -820,7 +819,7 @@ fn the_newer_decision_of_the_user_wins() {
             if exists(&db, "main", TIMES).unwrap() {
                 let time: i64 = all(&here, "SELECT time FROM phrase_time")[0].parse().unwrap();
                 let newest = [target, pack].iter().flatten().map(|d| d.1).max().unwrap();
-                assert!(time == newest || newest == far && (time == far || (now..now + 60).contains(&time)), "{time}");
+                assert!(time == newest || newest == far && time == i64::from(common::LAST_TIME), "{time}");
             }
             let after = state(&here);
             assert_eq!(*first.get_or_insert_with(|| after.clone()), after);

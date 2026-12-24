@@ -220,7 +220,8 @@ The field `build` of `LimeLdOptions` is this setting.
 | Two different decisions about one phrase | The decision of the target stays | The newer decision wins |
 
 - The table `phrase_time` has the time of the last decision about each phrase: an addition or a removal. A decision without a time comes from an earlier version and counts as older. If both sides have no time or the same time, the decision of the target stays.
-- On the iPhone, the file of the keyboard has no times, because no text may stay there after a reset. The app has them.
+- A decision after a time in the future gets the next second after it. Thus a backup from a computer with a wrong clock wins one time at most.
+- On the iPhone, both files have the times. A change of the keyboard goes to the app with its own time, and a new file of the app gets the times of the keyboard. After a reset, the times go away in both files. In `v0.6.0` and `v0.6.1`, only the app had times, and a change got the time of the transfer.
 - DIME has no function that writes the mark -2. It can get the mark only with a merge.
 - An earlier version still leaves the mark out of a merge. It can open and write a file with `phrase_time`, but it writes no times.
 
