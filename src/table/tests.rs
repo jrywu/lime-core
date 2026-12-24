@@ -56,14 +56,15 @@ fn rows_have_the_order_of_lime() {
 }
 
 /// The user replaced an added phrase, and its mark is -3. The search must see the row as a row without a mark, as the model
-/// does. Now only rows with keys have this mark, and this search reads the rows without keys.
+/// does. It must not see a row with a mark of a later version. Now only rows with keys have these marks, and this search
+/// reads the rows without keys.
 #[test]
 fn the_search_ignores_the_mark_of_a_replaced_phrase() {
     let tmp = Fixture::new();
     let path = tmp.database("model.db");
     fixture(&path);
     let mut found = Vec::new();
-    for mark in ["NULL", "-3", "-1", "2"] {
+    for mark in ["NULL", "-3", "-1", "2", "-2", "-9"] {
         let db = crate::sqlite::Connection::open(&path, false).unwrap();
         let sql = format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天器',NULL,0,{mark})");
         db.execute(&std::ffi::CString::new(sql).unwrap(), &[]).unwrap();
@@ -72,7 +73,7 @@ fn the_search_ignores_the_mark_of_a_replaced_phrase() {
         let model = RefCell::new(&mut model);
         found.push(Shared(&model).lookup(&wide("天器")).unwrap().order);
     }
-    assert_eq!(found, [0, 0, -1, 2]);
+    assert_eq!(found, [0, 0, -1, 2, 0, 0]);
 }
 
 #[test]

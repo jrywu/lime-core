@@ -80,6 +80,28 @@ fn the_two_rows_of_one_text() {
     }
 }
 
+/// A later version can write other negative marks. As in the model, the search does not see the uses of such a row.
+#[test]
+fn a_mark_of_a_later_version_hides_the_learned_row() {
+    let folder = Fixture::new();
+    let (model, learning) = (folder.database("model.db"), folder.database("learning.db"));
+    for (mark, wanted) in [("NULL", (4, 0)), ("-1", (4, -1)), ("-3", (4, 0)), ("-2", (0, 0)), ("-9", (0, 0))] {
+        let db = open(&learning);
+        run(&db, "DELETE FROM ngram").unwrap();
+        run(&db, &format!("INSERT INTO ngram VALUES('','天氣',NULL,4,{mark}),('','天器',NULL,4,{mark}),('天','器',NULL,4,{mark})")).unwrap();
+        drop(db);
+        let mut files = Files::open(&model, Some(&learning), false).unwrap();
+        files.begin().unwrap();
+        let (uses, order) = wanted;
+        // The row of the model stays.
+        assert_eq!(files.lookup(&wide("天氣")).unwrap(), Entry { base: -2.75, uses, order }, "{mark}");
+        assert_eq!(files.lookup(&wide("天器")).unwrap(), Entry { uses, order, ..Entry::default() }, "{mark}");
+        let mut words = |context: &str, head: &str| files.scan(&wide(context), &wide(head)).unwrap().len();
+        assert_eq!((words("", "天"), words("天", "")), if uses > 0 { (2, 1) } else { (1, 0) }, "{mark}");
+        files.end();
+    }
+}
+
 /// The list of codes has each code that the search reads for keys without a second tone.
 #[test]
 fn the_wanted_codes_are_complete() {

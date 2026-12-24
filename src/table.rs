@@ -78,7 +78,8 @@ impl Dictionary for Shared<'_> {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
         let mut model = self.0.borrow_mut();
         let mut found = model.db.query(
-            c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word=?",
+            c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word=?
+            AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)",
             &[word],
         )?;
         Ok(if found.next()? {

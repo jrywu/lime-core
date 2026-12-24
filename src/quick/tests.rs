@@ -105,6 +105,20 @@ fn the_order_of_the_sources() {
     ld.close();
 }
 
+/// A later version can write other negative marks. A phrase with such a mark is no phrase of the user.
+#[test]
+fn a_mark_of_a_later_version_is_no_learned_phrase() {
+    let (_folder, model, learning) = files();
+    index(&model, &[("sj", "難王")]);
+    let db = open(&learning);
+    sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','難王',3,-9),('','內外',3,-9),('@table','女屋',0,-9)").unwrap();
+    drop(db);
+    let mut desk = Desk::new(&[("sj3", "努")]);
+    let ld = start(&mut desk, &model, &learning);
+    assert_eq!(ld.search("sj").unwrap(), [one("努", 2, &[2], TABLE, 0), one("難王", 2, &[1, 1], MODEL, QUICK)]);
+    ld.close();
+}
+
 /// The host cannot use 快拼 with this file, and 連打 works as without 快拼.
 #[test]
 fn a_model_without_the_index_still_works() {

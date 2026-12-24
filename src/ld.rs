@@ -26,14 +26,18 @@ const CODES: usize = 4096;
 /// The addition to the score of a known phrase of the phonetic table. LIME_CORE_LD_QP.md has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
 
-const EXACT: &CStr = c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?";
-const FOLLOWING: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?";
-const RANGE: &CStr =
-    c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?";
+// As in model.rs, the mark -3 is no mark, and the search does not see a row with a mark of a later version.
+const EXACT: &CStr = c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
+const FOLLOWING: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
+const RANGE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 /// The phrases with a mark of the user. The condition uses the index on `customorder` and leaves out Phrase.cin.
 const MARKED: &CStr = c"SELECT word,customorder FROM ngram WHERE customorder<0 AND substr(context,1,1)='@'";
 /// The phrases that the user selected or added
-const LEARNT: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND (userscore<>0 OR customorder IS NOT NULL)";
+const LEARNT: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND (userscore<>0 OR customorder IS NOT NULL)
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 const ADDED: i32 = -1;
 const BLOCKED: i32 = -2;
 
