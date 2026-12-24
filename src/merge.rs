@@ -458,9 +458,11 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
 
 /// The package has a table with rows, and this version does not know the table.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
-    const OTHER: [&str; 15] = [
-        "android_metadata", "dictionary", "im", "imlist", "keyboard", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark",
-        "mapping", "metadata", "ngram", TIMES, "related", "emoji_user",
+    // On iOS, the tables learn_* have the state of the exchange between the app and the keyboard. The uses are in `ngram` too.
+    const OTHER: [&str; 20] = [
+        "android_metadata", "dictionary", "im", "imlist", "keyboard", "learn_changed", "learn_decided", "learn_files", "learn_taken",
+        "learn_waiting", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark", "mapping", "metadata", "ngram", TIMES,
+        "related", "emoji_user",
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
