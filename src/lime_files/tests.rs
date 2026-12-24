@@ -411,6 +411,8 @@ fn a_closed_search_gives_the_database_back() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let database = f.path("lime.db");
     sql_run(&f.open("lime.db"), "INSERT INTO ngram(context,word,basescore) VALUES('','天氣',-2.75),('@wu0','天',-1.0),('~天','氣',-4.0)").unwrap();
+    // The session shows the rows of a model only if the model is complete.
+    sql_run(&f.open("lime.db"), "INSERT OR REPLACE INTO metadata(key,value) VALUES('ngram_data','1')").unwrap();
     let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "器"), ("fu4", "氣")]);
     let mut before = 0;
     for round in 0..3 {

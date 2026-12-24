@@ -661,6 +661,9 @@ fn wrong_options_have_stable_codes() {
     assert_eq!(code(&|_| ()), (0, 0));
     assert_eq!(code(&|o| o.database = Utf8::view("")), (18, 0));
     assert_eq!(code(&|o| o.database = Utf8::view(&missing)), (12, 14));
+    // A file without `ngram` has no model yet. A table of another form is an error.
+    assert_eq!(code(&|o| o.database = Utf8::view(&empty)), (0, 0));
+    sql(&open_file(&empty), "CREATE TABLE ngram(a)").unwrap();
     assert_eq!(code(&|o| o.database = Utf8::view(&empty)), (10, 0));
     assert_eq!(code(&|o| o.keyboard = 9), (18, 0));
     assert_eq!(code(&|o| o.longest_code3r = 65), (18, 0));

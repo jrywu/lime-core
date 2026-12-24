@@ -43,14 +43,14 @@ fn both_calls_give_the_same_lists() {
     let (_folder, database) = common_file();
     let db = open_file(&database);
     sql(&db, "UPDATE phonetic SET score=2 WHERE word='天'").unwrap();
-    for (code, word) in [("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] {
+    for (code, word) in [("ab", "明"), ("ab", "你好"), ("a", "日"), ("b", "月")] {
         add(&db, "cj", code, word, 0, 0);
     }
     for (name, phonetic, inputs) in [
         ("phonetic", true, &["s", "su", "su3", "su3cl3", "su3cl", "56j4", "5j", "wu0fu4", "SU3", "su3 cl3", "zzz", ""][..]),
         ("cj", false, &["a", "ab", "aba", "abab", "x"]),
     ] {
-        let mut desk = Desk::new(if phonetic { ROWS } else { &[("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] });
+        let mut desk = Desk::new(if phonetic { ROWS } else { &[("ab", "明"), ("ab", "你好"), ("a", "日"), ("b", "月")] });
         if phonetic {
             desk.rows[5].3 = 2;
         }
