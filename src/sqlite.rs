@@ -15,7 +15,7 @@ const SQL_NULL: i32 = 5;
 #[cfg(any(not(windows), all(feature = "backup", feature = "continuous")))]
 pub const OLDEST: i32 = 3_034_000;
 /// The version of SQLite is lower than `OLDEST`. SQLite does not use this value.
-#[cfg(feature = "backup")]
+#[cfg(any(not(windows), feature = "backup"))]
 pub const OLD: i32 = -3;
 const TRANSIENT: isize = -1;
 

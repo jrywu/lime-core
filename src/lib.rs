@@ -11,15 +11,19 @@ const INTERNAL_ERROR: i32 = 5;
 
 #[cfg(feature = "backup")]
 mod check;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod cj;
-#[cfg(any(windows, feature = "backup"))]
+#[cfg(any(windows, target_os = "macos", feature = "backup"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod common;
 #[cfg(feature = "backup")]
 mod converter;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod dayi;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod dayi2;
 #[cfg(feature = "continuous")]
 #[cfg_attr(not(all(test, windows)), allow(dead_code))] // Only the feature `backup` has the C functions.
@@ -27,7 +31,7 @@ mod codes;
 #[cfg(feature = "continuous")]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod continuous;
-#[cfg(any(windows, feature = "backup", feature = "continuous"))]
+#[cfg(any(windows, target_os = "macos", feature = "backup", feature = "continuous"))]
 #[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
 mod entry;
 #[cfg(feature = "continuous")]
@@ -53,7 +57,7 @@ mod emoji;
 mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
-#[cfg(all(test, any(windows, feature = "backup")))]
+#[cfg(all(test, any(windows, target_os = "macos", feature = "backup")))]
 mod fixture;
 mod han;
 #[cfg(feature = "backup")]
@@ -61,40 +65,49 @@ mod han;
 mod learn;
 #[cfg(feature = "backup")]
 mod lime_files;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod maintenance;
 #[cfg(test)]
 mod memory;
 #[cfg(feature = "backup")]
 mod merge;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod model;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The C functions of DIME. macOS has only their tests.
 mod model_ffi;
-#[cfg(any(windows, all(feature = "backup", feature = "continuous")))]
+#[cfg(any(windows, target_os = "macos", all(feature = "backup", feature = "continuous")))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod next;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod next_ffi;
 #[cfg(feature = "backup")]
 mod package;
-#[cfg(any(windows, feature = "backup"))]
+#[cfg(any(windows, target_os = "macos", feature = "backup"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod phrases;
 #[cfg(feature = "backup")]
 mod phrases_ffi;
 #[cfg(feature = "backup")]
 mod progress;
-#[cfg(any(windows, feature = "backup"))]
+#[cfg(any(windows, target_os = "macos", feature = "backup"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod renew;
-#[cfg(any(windows, feature = "continuous"))]
+#[cfg(any(windows, target_os = "macos", feature = "continuous"))]
 #[cfg_attr(not(windows), allow(dead_code))] // Only the 連打 search uses it there.
 mod selection;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The C functions of DIME. macOS has only their tests.
 mod selection_ffi;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The C functions of DIME. macOS has only their tests.
 mod session;
-#[cfg(any(windows, feature = "backup"))]
+#[cfg(any(windows, target_os = "macos", feature = "backup"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))] // The desktop session of LIME will use it.
 mod sqlite;
-#[cfg(all(windows, feature = "continuous"))]
+#[cfg(all(any(windows, target_os = "macos"), feature = "continuous"))]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod table;
 #[cfg(all(test, feature = "continuous-cases"))]
