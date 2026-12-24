@@ -1,5 +1,7 @@
 ﻿use super::*;
 use crate::common::PLACED;
+#[cfg(feature = "backup")]
+use crate::common::ARRAY40;
 use crate::fixture::{Fixture, make_common, open as open_file, rows};
 use crate::model::Model;
 use crate::reader::{self, Order, Search, Source, State};
@@ -197,8 +199,8 @@ fn the_tables_of_a_lime_user_stay_under_another_name() {
     assert_eq!(rows(&db, "SELECT code,word,score,basescore FROM lime_phonetic"), ["y|她|6|2"]);
     let info = "SELECT code,title,desc FROM im WHERE code LIKE 'lime%' ORDER BY code,title";
     assert_eq!(rows(&db, info), ["lime_array|source|array.lime", "lime_array|version|2020", "lime_phonetic|version|lime-core-phonetic-1-lime"]);
-    let plan = "SELECT name FROM sqlite_master WHERE tbl_name='lime_array' AND type='index'";
-    assert_eq!(rows(&db, plan), ["lime_array_idx_code"]);
+    let indexes = "SELECT name FROM sqlite_master WHERE tbl_name LIKE 'lime%' AND type='index' ORDER BY name";
+    assert_eq!(rows(&db, indexes), ["lime_array_idx_code", "lime_phonetic_idx_code"]);
     // A second table of the user has no free name. Nothing changes, and the program uses its own copy.
     for sql in ["DELETE FROM im WHERE code='array'", "DELETE FROM array WHERE word<>'一'"] {
         run(&db, sql).unwrap();
