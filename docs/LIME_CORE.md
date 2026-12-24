@@ -14,7 +14,7 @@ See the [four-platform plan](LIME_MACOS_PORT.md) for work on LIME macOS, Android
 
 On 2026-12-22, DIME had implemented and committed stages 0 through 4 on `jrywu/dime-2.0`. The default project build uses C++. Set `DimeRustSession=true` to use all three Rust components.
 
-The core is in the public [lime-core repository](https://github.com/jrywu/lime-core) under the BSD 3-Clause License. DIME uses tag [v0.1.0](https://github.com/jrywu/lime-core/tree/v0.1.0) at `src/rust`. The crate is `lime_core`. The C interface uses the `lime_` prefix.
+The core is in the public [lime-core repository](https://github.com/jrywu/lime-core) under the BSD 3-Clause License. DIME has a commit of lime-core in the Git submodule `src/rust`. The crate is `lime_core`. The C interface uses the `lime_` prefix.
 
 | Build option | Rust component |
 |---|---|
@@ -43,7 +43,7 @@ Clone the core repository. Use an MSVC developer shell with Rust and the Windows
 ```powershell
 git clone https://github.com/jrywu/lime-core.git
 cd lime-core
-git switch --detach v0.1.0
+git switch --detach v0.6.0
 cargo build --release --target x86_64-pc-windows-msvc
 cargo test --all-features --target x86_64-pc-windows-msvc
 cargo test --all-features --target i686-pc-windows-msvc

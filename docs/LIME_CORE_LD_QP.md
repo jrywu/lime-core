@@ -1422,9 +1422,10 @@ The keyboard writes to its own `learning.db`. The app has another one. The keybo
 | `learn_waiting` | Keyboard only: number, run, kind, phrase, uses, and the generation and the revision of the app |
 | `learn_taken` | App only: for each run, the last number that the app has, and the order of the runs |
 | `learn_changed` | App only: each phrase that the user added or removed in the app, with its revision. The revision is a counter that grows with each such change. |
+| `phrase_time` | Both files: the time of the last addition or removal of each phrase. All products have this table. |
 | `learn_files` | App only: for each keyboard, the place of the first transfer, or that it is complete |
 
-These are new tables. An older version of lime-core and `DIME.dll` ignore them. They are made only in the files of LIME on iOS, at the first use. So the files and the behavior of DIME do not change.
+The other tables are only for this exchange. An older version of lime-core and `DIME.dll` ignore them. They are made only in the files of LIME on iOS, at the first use. So the files and the behavior of DIME do not change.
 
 **A run.** Each process of the keyboard makes a random number at its start. The run is this number together with the name of the file. A new file starts its numbers at 1 again, so it needs another run, also in the same process. Each entry has its run, and the app stores the last number for each run. This replaces the rule that compares the counter with the number of the app (question 4a of LIME). That rule has a gap. Example: the app knows 120, and a phone is restored to 100. The keyboard then learns 25 new phrases before the first transfer. Its counter is 125, so the comparison sees no problem, and the app skips the new entries 101 to 120. With runs, the new entries are from another run, and the app takes all of them. The old entries up to 100 are from a known run, and the app skips the ones that it has.
 
@@ -1442,6 +1443,24 @@ A second rare case is also a restored phone. The restored file has more than 10,
 
 - "Add" and "remove" have the revision of the app that the keyboard saw last. If `learn_changed` has a later revision for this phrase, the change in the app is newer, and the entry has no effect.
 - "Use" needs no revision. Thus a phrase that the user removed in the app stays blocked when an older use arrives.
+
+**The time of a change.** A backup needs the time of each decision, because the newer decision wins in a merge. The keyboard writes the time into its own `phrase_time` in the same transaction as the entry. The entry itself has no time. The transfer reads the time of its phrase from the table. If more than one change of a phrase waits, all of them get the time of the last one, and only the last one decides.
+
+- If the app has the other decision from a backup, and this decision has a later time, the entry has no effect. The next take brings the decision of the app to the keyboard. A merge changes no revision, so only the times show this case.
+- For a change of the user in the app, the rule with the revision decides, as before.
+- A new file of the app gets each mark with its time. A mark with a later time also replaces the other decision from a backup, but never a change of the user in the new file.
+- A take brings each mark with its time.
+- After a take of a reset or of a restore, a phrase without a mark has no time in the keyboard.
+
+This table needs no new column, so the other versions of lime-core can use the files:
+
+| Version | Effect of `phrase_time` in the file of the keyboard |
+|---|---|
+| `v0.4.0`, `v0.5.0` | They ignore the table. A change by them has no new time. |
+| `v0.6.0` | It reads and writes the table only in the file of the app. A change gets the time of the transfer. A reset by this version leaves the texts of the table in the file of the keyboard. |
+| Later versions | An entry of an earlier version has no time. The app then keeps the time that it has, or it has no time for this phrase. |
+
+A new column in `learn_waiting` was the other choice. The old versions name the columns in each statement, so they could work with it. But each existing file would need an `ALTER TABLE`, and the join of `v0.4.0` to `v0.6.0` would lose the times.
 
 **Transfer: keyboard to app**
 
