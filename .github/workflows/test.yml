@@ -106,6 +106,13 @@ jobs:
           printf '#include "lime_core.h"\n#include "lime_phrases.h"\n#include "lime_ld.h"\n#include "lime_learn.h"\nint main(void) { LimeResult r = {LIME_OK, 0}; return r.code; }\n' > "$RUNNER_TEMP/header.c"
           cc -std=c99 -Wall -Wextra -pedantic -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
           c++ -x c++ -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/header.c"
+      # DIME uses these headers with MSVC. MSVC knows size_t without a header, so only this step finds a missing include.
+      - name: Compile each header for DIME alone
+        run: |
+          for name in model selection session dbserver; do
+            echo "#include \"$name.h\"" > "$RUNNER_TEMP/$name.cpp"
+            c++ -std=c++17 -Wall -Wextra -Werror -Iinclude -fsyntax-only "$RUNNER_TEMP/$name.cpp"
+          done
 
   # This job compiles and links the library. No device runs it.
   mobile:

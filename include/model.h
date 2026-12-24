@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <cstddef>
 
 // Internal Windows ABI. Model owns one connection and serializes access.
 // Input strings and arrays stay valid until return. Lengths count UTF-16 units.
