@@ -1,5 +1,9 @@
 ﻿# The architecture of lime-core
 
+> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+>
+> **Departure:** The three files of LIME and the two learning files on the iPhone (section 5.1) describe `v0.7.0`. This departs from the rule. It goes away in `v0.8.0`, see [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md).
+
 lime-core is the shared engine of two Chinese input methods: [DIME](https://github.com/jrywu/DIME) for Windows and [LIME](https://github.com/lime-ime/limeime) for Android and the iPhone. It is a Rust library with a C interface.
 
 This document is for developers who maintain lime-core, DIME, or LIME and who do not know lime-core. It describes what is built and why. The [design documents](#11-all-documents) have the details of each feature.
@@ -214,7 +218,7 @@ flowchart LR
     end
 ```
 
-**Why LIME has three files.** On Android, the system has its own SQLite, and lime-core has a second copy. Two copies in one process can damage a file that both have open, because the locks of a file belong to the process. So each file has exactly one owner. lime-core never opens the live `lime.db`. The callback `LimeLdRead` gives it the rows.
+**Why LIME has three files.** On Android, the system has its own SQLite, and lime-core has a second copy. Two copies in one process can damage a file that both have open, because the locks of a file belong to the process. So each file has exactly one owner. lime-core never opens the live `lime.db`. The callback `LimeLdRead` gives it the rows. This is the state of `v0.7.0` and departs from the rule at the top. In `v0.8.0`, LIME and lime-core use the same copy of SQLite and one `lime.db`.
 
 **Why DIME has one file.** There lime-core has the only connection, so the problem does not exist. A process in an app container reads the installed file and learns nothing.
 
