@@ -8,6 +8,7 @@ use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
 use crate::model::{Entry, Model, Rows};
 use crate::phrases::{self, Change, Method, Phrase};
+use crate::reader::{self, Order, Source};
 use crate::sqlite::Result;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::null_mut;
@@ -449,7 +450,76 @@ unsafe extern "C" fn lime_model_cj_rows(
     })
 }
 
+#[repr(C)]
+struct TableSource {
+    name: Text,
+    order: i32,
+    supplied: i32,
+}
+
+#[repr(C)]
+struct TableRow {
+    table: usize,
+    text: usize,
+    id: i32,
+    place: i32,
+    score: i32,
+    base: i32,
+    code: Text,
+    word: Text,
+}
+
+type VisitRow = unsafe extern "C" fn(*mut std::ffi::c_void, *const TableRow) -> i32;
+
+/// Return 1 for a complete list, 0 for a table that is not ready, and -1 for an error. A busy database is an error too.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_table_rows(
+    ptr: *mut Model,
+    sources: *const TableSource,
+    count: usize,
+    search: i32,
+    text: Text,
+    visit: Option<VisitRow>,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    let mut result = -1;
+    call(ptr, false, |m| {
+        let sources = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(sources, count) } };
+        let source = |s: &TableSource| Source::new(&String::from_utf16_lossy(s.name.units()), Order::from_number(s.order)?, s.supplied != 0);
+        let sources: Vec<_> = sources.iter().map(source).collect::<Option<_>>().ok_or(phrases::MISUSE)?;
+        let search = reader::Search::from_number(search).ok_or(phrases::MISUSE)?;
+        let state = m.read(|m| match visit {
+            Some(visit) => reader::rows(&mut m.db, &sources, search, &[text.units()], |row| {
+                let (code, word) = (Text::view(row.code), Text::view(row.word));
+                let row = TableRow { table: row.table, text: row.text, id: row.id, place: row.place, score: row.score, base: row.base, code, word };
+                unsafe { visit(context, &row) != 0 }
+            }),
+            None => reader::state(&mut m.db, &sources),
+        })?;
+        result = i32::from(state == reader::State::Complete);
+        Ok(())
+    });
+    result
+}
+
 type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
+
+/// Return 1 for a value, 0 if the table does not have it, and -1 for an error.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_table_info(ptr: *mut Model, name: Text, title: Text, visit: Word, context: *mut std::ffi::c_void) -> i32 {
+    let mut result = -1;
+    call(ptr, false, |m| {
+        let [name, title] = [name, title].map(|text| String::from_utf16_lossy(text.units()));
+        let source = Source::new(&name, Order::Table, false).ok_or(phrases::MISUSE)?;
+        let value = m.read(|m| reader::info(&mut m.db, &source, &title))?;
+        result = i32::from(value.is_some());
+        if let Some(value) = value {
+            unsafe { visit(context, Text::view(&value)) }
+        }
+        Ok(())
+    });
+    result
+}
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_dayi2_rows(

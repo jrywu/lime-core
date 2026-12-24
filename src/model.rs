@@ -266,6 +266,17 @@ impl Model {
         self.blocked.as_ref().is_some_and(|words| words.contains(phrase))
     }
 
+    /// Run the work in one read transaction. If the caller has one, use it.
+    pub fn read<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.reading {
+            return work(self);
+        }
+        self.begin()?;
+        let result = work(self);
+        let _ = self.end();
+        result
+    }
+
     pub fn lookup(&mut self, context: &[u16], word: &[u16]) -> Result<Entry> {
         self.read_blocked()?;
         let key = (context.to_vec(), word.to_vec());
