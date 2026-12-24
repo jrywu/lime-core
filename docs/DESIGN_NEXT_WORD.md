@@ -151,9 +151,31 @@ If the model does not exist, LIME can keep its present search in `related`.
 
 - The function reads the rows for at most eight ends of the text, with the primary key of `ngram`. It keeps no rows after the call.
 - The handle has two connections. The cache of SQLite is the largest part of the memory.
-- Section 9 has the measured values.
 
-## 8. Reasons
+One PC gave these values with the model of DIME and 9,022 calls for 15 results (x64, release build). No learning file was open. No phone was measured.
+
+| | Value |
+|---|---|
+| Open | 1.4 ms, with the file in the memory of the system. The first open needed 2 to 18 ms. |
+| One call, middle | 0.11 ms |
+| One call, 95 % | 0.45 ms |
+| Longest call | 1.83 ms |
+| Memory of the open handle | 3.9 MB |
+
+## 8. Comparison with the table of LIME
+
+[scripts/evaluate_next_words.py](../scripts/evaluate_next_words.py) calls the C functions and the statement of LIME for `related`, without learned pairs. It used the three private texts of section 4. The places were others, but the texts are the same that decided the rule. So the differences can be a little smaller for other texts.
+
+| Case | Result |
+|---|---|
+| The user commits single characters, and LIME gives only the last commit | lime-core was better in all three texts, for the first result, the first 5, and the first 10 |
+| The same, and LIME gives the text before the cursor | lime-core was much better. In each text, its first 5 results had the correct text at least 1.4 times as often. |
+| The user commits a word of two or more characters | The table of LIME knows only single characters, so it nearly never had the next text. lime-core had it much more often in all three texts. |
+| No result | Seldom with both, and more seldom with lime-core |
+
+So the supplied rows of `related` are not necessary with this function. The learned pairs and the added pairs of the user stay in `related`.
+
+## 9. Reasons
 
 | Choice | Reason | Rejected |
 |---|---|---|

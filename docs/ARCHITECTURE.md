@@ -136,7 +136,7 @@ The [table in the README](../README.md#c-interface) lists each header with its f
 | Family | Headers | Language and text | For |
 |---|---|---|---|
 | Windows | [model.h](../include/model.h), [selection.h](../include/selection.h), [session.h](../include/session.h), [dbserver.h](../include/dbserver.h) | C++, namespace `LimeStore`, UTF-16 | DIME |
-| LIME | [lime_files.h](../include/lime_files.h), [lime_phrases.h](../include/lime_phrases.h), [lime_ld.h](../include/lime_ld.h), [lime_learn.h](../include/lime_learn.h) | C99, UTF-8 | LIME |
+| LIME | [lime_files.h](../include/lime_files.h), [lime_phrases.h](../include/lime_phrases.h), [lime_ld.h](../include/lime_ld.h), [lime_learn.h](../include/lime_learn.h), [lime_next.h](../include/lime_next.h) | C99, UTF-8 | LIME |
 | Shared | [lime_text.h](../include/lime_text.h), [lime_emoji.h](../include/lime_emoji.h) | C99, UTF-8. `lime_han_convert_utf16` has UTF-16. | All |
 | Test | [lime_core.h](../include/lime_core.h) | C99, UTF-16 | Tests of the binding |
 
@@ -324,6 +324,7 @@ No test runs on a phone. The hosts test the features in their own applications.
 State on 2026-12-24. The words are:
 
 - **Released:** in the tag in brackets, `v0.4.0`, `v0.5.0`, or `v0.6.0`, and in all later tags. It does not say that a released app uses the feature.
+- **Built:** in the code after the last tag. No tag has it.
 - **Designed:** designed, not built.
 - **Open:** open decision of the owner of DIME and LIME.
 
@@ -338,6 +339,7 @@ State on 2026-12-24. The words are:
 | 快拼 for the table `phonetic` | Released (`v0.5.0`). LIME keeps it off until there are measurements on a phone. | [DESIGN_LD_QP.md](DESIGN_LD_QP.md#6-快拼) |
 | 繁簡 conversion, scores for an import | Released (`v0.6.0`) | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji search | Released (`v0.6.0`) | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
+| Next words after a committed text | Built, for a version after 0.6.1 | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) |
 | Use of emoji in the store of DIME | Designed | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#7-emoji-in-dime) |
 | Key filter for all searches, with 許氏 and 倚天 26 | Designed | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |
 | 連打 for 許氏 and 倚天 26 | Open | [DESIGN_FILTERS.md](DESIGN_FILTERS.md#8-open-decisions) |
@@ -363,6 +365,7 @@ State on 2026-12-24. The words are:
 | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) | 連打 and 快拼 |
 | [DESIGN_HAN.md](DESIGN_HAN.md) | 繁簡 |
 | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) | Emoji |
+| [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) | Next words after a committed text |
 | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) | Key, candidate, and text filters |
 
 **Rules and results: still valid for the named part.**
