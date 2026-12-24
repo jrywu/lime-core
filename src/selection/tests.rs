@@ -587,7 +587,7 @@ fn a_removed_phrase_is_not_offered() {
             assert_eq!(offered(&mut db, two_key), ("甲丙".into(), true));
             let keys = Learning::keys(two_key, 2).join(" ");
             for context in ["".into(), format!("@{keys}"), format!("*{keys}"), format!("+{keys}")] {
-                let sql = format!("INSERT INTO ngram VALUES('{context}','甲丙',NULL,{uses},NULL) ON CONFLICT DO UPDATE SET userscore={uses}");
+                let sql = format!("INSERT INTO ngram VALUES('{context}','甲丙',NULL,{uses},NULL) ON CONFLICT(context,word) DO UPDATE SET userscore={uses}");
                 crate::common::run(&db.model.db, &sql).unwrap();
             }
             // The mark has the keys of another table. A mark for one character has no effect.
