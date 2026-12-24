@@ -104,26 +104,47 @@ fn the_merge_upgrades_or_creates_the_live_database_first() {
     assert_eq!(earlier.state(), before);
 }
 
-/// A package of the next LIME release: two files and a manifest.
-fn new_package(folder: &Folder, converted: bool) -> PathBuf {
-    package_with(folder, converted, "SELECT 1")
+/// A package of the next LIME release: one database and a manifest. The packages of the test versions have two files.
+fn new_package(folder: &Folder, converted: bool, files: usize) -> PathBuf {
+    package_with(folder, converted, files, "SELECT 1")
 }
 
-/// As `new_package`, with one more statement for the learning file.
-fn package_with(folder: &Folder, converted: bool, change: &str) -> PathBuf {
+/// Move the learning of a LIME database into a second file, as the test versions had it.
+fn split(source: &Path, model: &Path) {
+    let db = open(source);
+    common::run(&db, &format!("ATTACH DATABASE '{}' AS other", model.to_str().unwrap())).unwrap();
+    for text in ["DELETE FROM other.ngram", "INSERT INTO other.ngram SELECT * FROM main.ngram", "DELETE FROM other.metadata",
+        "INSERT INTO other.metadata SELECT * FROM main.metadata", "DROP TABLE main.ngram", "DROP TABLE main.metadata"] {
+        common::run(&db, text).unwrap();
+    }
+    if common::exists(&db, "main", "phrase_time").unwrap() {
+        common::run(&db, "CREATE TABLE other.phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)").unwrap();
+        common::run(&db, "INSERT INTO other.phrase_time SELECT * FROM main.phrase_time").unwrap();
+        common::run(&db, "DROP TABLE main.phrase_time").unwrap();
+    }
+}
+
+/// As `new_package`, with one more statement for the learning.
+fn package_with(folder: &Folder, converted: bool, files: usize, change: &str) -> PathBuf {
     let (source, model) = (folder.join("source.db"), folder.join("model.db"));
     lime(&source);
-    database(&model, 3, &[("手機", 8)]);
+    common::add_ngram(&open(&source)).unwrap();
+    sql(&source, "INSERT INTO ngram(context,word,userscore) VALUES('','手機',8)");
+    database(&model, 3, &[]);
     if converted {
-        converter::convert(&mut open(&source), &mut open(&model)).unwrap().unwrap();
+        converter::convert(&mut open(&source)).unwrap().unwrap();
         // LIME deleted this phrase in both places, and then a table got its old row back.
-        sql(&model, "DELETE FROM ngram WHERE word='你好'");
+        sql(&source, "DELETE FROM ngram WHERE word='你好'");
     }
-    let db = open(&model);
+    let db = open(&source);
     change.split(';').for_each(|one| common::run(&db, one).unwrap());
     drop(db);
+    if files == 2 {
+        split(&source, &model);
+    }
     let (data, rows) = (fs::read(source).unwrap(), fs::read(model).unwrap());
-    let mut content = manifest(&data, &[("databases/learning.sqlite", package::LEARNING, &rows)]);
+    let second = [("databases/learning.sqlite", package::LEARNING, &rows[..])];
+    let mut content = manifest(&data, &second[..files - 1]);
     content.product = package::LIME.into();
     content.schema = SCHEMA.into();
     content.schema_version = common::VERSION;
@@ -131,31 +152,39 @@ fn package_with(folder: &Folder, converted: bool, change: &str) -> PathBuf {
     content.database = "databases/lime.db".into();
     content.files[0].path = content.database.clone();
     let file = folder.join("new.limedb");
-    build(&file, &[("databases/lime.db", &data), ("databases/learning.sqlite", &rows), (package::MANIFEST, &content.write())]);
+    let text = content.write();
+    let all = [("databases/lime.db", &data[..]), (package::MANIFEST, &text), ("databases/learning.sqlite", &rows)];
+    build(&file, &all[..files + 1]);
     file
 }
 
 #[test]
 fn a_backup_of_the_next_lime() {
-    let folder = Folder::new();
-    let file = new_package(&folder, true);
-    let computer = upgraded(&[("天氣", 40)]);
-    let (result, lines) = computer.restore(&file);
-    result.unwrap();
-    // The identity is the same in both files, so the converter does not run.
-    assert_eq!((computer.uses("手機"), computer.uses("你好"), computer.uses("天氣")), (8, -1, 40));
-    assert!(lines.contains(&"Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0".to_string()), "{lines:?}");
-    let folder = Folder::new();
-    let computer = upgraded(&[("天氣", 40)]);
-    computer.restore(&new_package(&folder, false)).0.unwrap();
-    assert_eq!((computer.uses("手機"), computer.uses("你好")), (8, 5));
+    for files in [1, 2] {
+        let folder = Folder::new();
+        let file = new_package(&folder, true, files);
+        let computer = upgraded(&[("天氣", 40)]);
+        let (result, lines) = computer.restore(&file);
+        result.unwrap();
+        // The two values of the identity are the same, so the converter does not run.
+        assert_eq!((computer.uses("手機"), computer.uses("你好"), computer.uses("天氣")), (8, -1, 40));
+        assert!(lines.contains(&"Rows Partial ngram partial only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0".to_string()), "{lines:?}");
+        let folder = Folder::new();
+        let computer = upgraded(&[("天氣", 40)]);
+        computer.restore(&new_package(&folder, false, files)).0.unwrap();
+        assert_eq!((computer.uses("手機"), computer.uses("你好")), (8, 5));
+    }
 }
 
 /// A phrase that the user removed in LIME goes to DIME, into a backup of DIME, to a second computer, and back to a phone.
 #[test]
 fn a_removed_phrase_stays_removed_in_each_backup() {
+    [1, 2].into_iter().for_each(removed_phrase);
+}
+
+fn removed_phrase(files: usize) {
     let folder = Folder::new();
-    let file = package_with(&folder, true, "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2);
+    let file = package_with(&folder, true, files, "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2);
         CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL);INSERT INTO phrase_time VALUES('天氣',50),('明日',50)");
     let computer = upgraded(&[("天氣", 40)]);
     // The user added both phrases in DIME: one before the removal in LIME, and one after it.
@@ -175,14 +204,13 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
     let second = upgraded(&[("別的", 1)]);
     second.restore(&copy).0.unwrap();
     assert_eq!(rows(&open(&second.path("data/lime.db")), marks), wanted);
-    let (phone, model) = (folder.join("phone.db"), folder.join("phone-model.db"));
+    let phone = folder.join("phone.db");
     lime(&phone);
-    database(&model, 3, &[("手機", 8)]);
-    converter::convert(&mut open(&phone), &mut open(&model)).unwrap().unwrap();
+    converter::convert(&mut open(&phone)).unwrap().unwrap();
     let pack = second.path("data/lime.db");
-    let lines = crate::merge::merge_into_lime(&mut open(&phone), &mut open(&model), pack.to_str().unwrap()).unwrap();
+    let lines = crate::merge::merge_into_lime(&mut open(&phone), pack.to_str().unwrap()).unwrap();
     assert!(!lines.iter().any(|line| line.table == "phrase_time"), "{lines:?}");
-    assert_eq!(rows(&open(&model), marks), wanted);
+    assert_eq!(rows(&open(&phone), marks), wanted);
 }
 
 #[test]
@@ -428,8 +456,8 @@ fn a_damaged_search_index_does_not_stop_the_merge() {
 fn the_use_of_emoji_in_each_backup() {
     use crate::lime_files::{Utf8, lime_merge_files, lime_package_write};
     let folder = Folder::new();
-    let [six, seven, learning, zip, dime, package, temp] =
-        ["six.db", "seven.db", "learning.db", "six.zip", "dime.limedb", "seven.limedb", "temp"].map(|name| folder.join(name));
+    let [six, seven, zip, dime, package, temp] =
+        ["six.db", "seven.db", "six.zip", "dime.limedb", "seven.limedb", "temp"].map(|name| folder.join(name));
     let used = |path: &Path| rows(&open(path), "SELECT value,last_used,use_count FROM emoji_user ORDER BY value");
     fs::create_dir(&temp).unwrap();
     lime(&six);
@@ -446,15 +474,15 @@ fn the_use_of_emoji_in_each_backup() {
     for text in ["DROP TABLE emoji_fts", "DROP TABLE emoji_data", "INSERT INTO emoji_user VALUES('😀',99,3),('✈️',60,8)"] {
         sql(&seven, text);
     }
-    let texts = [&seven, &learning, &dime, &temp, &package].map(|path| path.to_str().unwrap().to_string());
-    let [seven_text, learning_text, dime_text, temp_text, package_text] = [0, 1, 2, 3, 4].map(|n| Utf8::view(&texts[n]));
+    let texts = [&seven, &dime, &temp, &package].map(|path| path.to_str().unwrap().to_string());
+    let [seven_text, dime_text, temp_text, package_text] = [0, 1, 2, 3].map(|n| Utf8::view(&texts[n]));
     let everything = ["✈️|60|8", "❤️|50|1", "😀|99|4"];
     for _ in 0..2 {
-        let result = unsafe { lime_merge_files(seven_text, learning_text, dime_text, temp_text, None, None, std::ptr::null_mut()) };
+        let result = unsafe { lime_merge_files(seven_text, dime_text, temp_text, None, None, std::ptr::null_mut()) };
         assert_eq!((result.code, used(&seven)), (0, everything.map(String::from).to_vec()));
     }
     let none = Utf8::view("");
-    let result = unsafe { lime_package_write(seven_text, learning_text, none, package_text, None, None, std::ptr::null_mut()) };
+    let result = unsafe { lime_package_write(seven_text, none, package_text, None, None, std::ptr::null_mut()) };
     assert_eq!(result.code, 0);
     let other = upgraded(&[("天氣", 40)]);
     for computer in [&other, &other, &computer] {

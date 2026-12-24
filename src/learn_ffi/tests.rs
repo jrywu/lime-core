@@ -49,34 +49,34 @@ fn input(ld: Handle, keys: &str, texts: &[&str]) {
 
 #[test]
 fn the_phrases_of_an_input_are_learned_and_found() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     assert_ne!(ld.texts("sucl")[0], "妳號");
     input(ld, "sucl", &["妳", "號"]);
     // One pick for all keys is a use of a known phrase. One character is no phrase.
     input(ld, "su3cl3", &["你好"]);
     input(ld, "wu0", &["天"]);
     let (batch, dropped) = finish(ld, false);
-    assert_eq!((dropped, batch.apply(&learning, false), learned(&learning)), (0, OK, vec!["你好|1".into(), "妳號|1".into()]));
+    assert_eq!((dropped, batch.apply(&database, false), learned(&database)), (0, OK, vec!["你好|1".into(), "妳號|1".into()]));
     // The second call has no effect, and the batch accepts no other phrase.
-    assert_eq!((batch.apply(&learning, false), batch.phrase("天氣")), (OK, Code::Argument as i32));
-    assert_eq!(learned(&learning), ["你好|1", "妳號|1"]);
+    assert_eq!((batch.apply(&database, false), batch.phrase("天氣")), (OK, Code::Argument as i32));
+    assert_eq!(learned(&database), ["你好|1", "妳號|1"]);
     // Two sources know the text now, and the open session finds it.
     let list = ld.search("sucl").unwrap();
     assert_eq!(list.iter().find(|one| one.text == "妳號").unwrap().source, 4);
     // Nothing is left for the next batch.
-    assert_eq!((finish(ld, false).0.apply(&learning, false), learned(&learning).len()), (OK, 2));
+    assert_eq!((finish(ld, false).0.apply(&database, false), learned(&database).len()), (OK, 2));
     ld.close();
 }
 
 /// 自動學習新詞 = off: only a phrase that a source has
 #[test]
 fn a_batch_can_have_only_known_phrases() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
     desk.rows.push(("sucl".into(), "sucl".into(), "妳號".into(), 0));
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     // 妳號 is only in the table, and 植物 is in the model. The user picks them in two parts.
     input(ld, "sucl", &["妳", "號"]);
     input(ld, "56j4", &["植", "物"]);
@@ -84,7 +84,7 @@ fn a_batch_can_have_only_known_phrases() {
     input(ld, "suwu0", &["妳", "天"]);
     let (batch, _) = finish(ld, true);
     assert_eq!((batch.phrase("職務"), batch.phrase("王小明")), (0, 0));
-    assert_eq!((batch.apply(&learning, false), learned(&learning)), (OK, ["妳號|1", "植物|1", "職務|1"].map(String::from).to_vec()));
+    assert_eq!((batch.apply(&database, false), learned(&database)), (OK, ["妳號|1", "植物|1", "職務|1"].map(String::from).to_vec()));
     ld.close();
 }
 
@@ -98,25 +98,24 @@ fn phrases_from_separate_inputs() {
         ("成", "tp6"), ("一", "u"), ("詩", "g"), ("斯", "n"), ("名", "au/6"), ("巧", "ful6"), ("鐘", "5j/"),
     ];
     let folder = Fixture::new();
-    let (model, learning) = (folder.database("model.db"), folder.path("learning.db"));
+    let database = folder.database("lime.db");
     for (word, _) in words {
         let score = if "成一詩斯名巧鐘".contains(word) { -2.0 } else { -4.0 };
-        crate::common::run(&open(&model), &format!("INSERT INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
+        crate::common::run(&open(&database), &format!("INSERT INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
     }
-    crate::sqlite::Connection::create(&learning).unwrap().write(crate::common::create_learning).unwrap();
     let mut desk = Desk::new(&words.map(|(word, code)| (code, word)));
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let phrases = [("陳醫師", "tpug"), ("我們公司", "jiapej/n"), ("王小明", "j;vulau/"), ("板橋高中", "10fulel5j/")];
     for (phrase, keys) in phrases {
         assert_ne!(ld.texts(keys)[0], phrase);
         let (batch, _) = finish(ld, false);
-        assert_eq!((batch.phrase(phrase), batch.apply(&learning, false)), (0, OK));
+        assert_eq!((batch.phrase(phrase), batch.apply(&database, false)), (0, OK));
         assert_eq!(ld.texts(keys)[0], phrase);
     }
     // A removed phrase stays away.
-    crate::common::run(&open(&learning), "INSERT INTO ngram(context,word,customorder) VALUES('@x','王小明',-2)").unwrap();
+    crate::common::run(&open(&database), "INSERT INTO ngram(context,word,customorder) VALUES('@x','王小明',-2)").unwrap();
     let (batch, _) = finish(ld, false);
-    assert_eq!((batch.phrase("王小明"), batch.apply(&learning, false)), (0, OK));
+    assert_eq!((batch.phrase("王小明"), batch.apply(&database, false)), (0, OK));
     assert!(!ld.texts("j;vulau/").contains(&"王小明".to_string()));
     for text in ["我", "我們公司的", "我a", "我，", ""] {
         assert_eq!(batch.phrase(text), Code::Argument as i32, "{text}");
@@ -128,11 +127,11 @@ fn phrases_from_separate_inputs() {
 /// Learned phrases can have eight characters. A removed text is not built from its parts.
 #[test]
 fn a_long_added_phrase_is_found_and_a_removed_one_is_not_built() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let (text, keys) = ("你好天氣你好天氣", "su3cl3wu0fu4su3cl3wu0fu4");
-    let sql = |text: &str| crate::common::run(&open(&learning), text).unwrap();
+    let sql = |text: &str| crate::common::run(&open(&database), text).unwrap();
     sql(&format!("INSERT INTO ngram(context,word,customorder) VALUES('@x','{text}',-1)"));
     assert_eq!(ld.search(keys).unwrap()[0].text, text);
     assert_eq!(ld.search(keys).unwrap()[0].source & 4, 4);
@@ -144,14 +143,14 @@ fn a_long_added_phrase_is_found_and_a_removed_one_is_not_built() {
 
 #[test]
 fn the_session_reports_the_phrases_that_it_lost() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     for _ in 0..70 {
         input(ld, "sucl", &["妳", "號"]);
     }
     let (batch, dropped) = finish(ld, false);
-    assert_eq!((dropped, batch.apply(&learning, true), learned(&learning)), (6, OK, vec!["妳號|64".into()]));
+    assert_eq!((dropped, batch.apply(&database, true), learned(&database)), (6, OK, vec!["妳號|64".into()]));
     assert_eq!(finish(ld, false).1, 0);
     // Nobody takes the next phrase, and an open phrase with two picks ends with the session.
     input(ld, "sucl", &["妳", "號"]);
@@ -165,36 +164,36 @@ fn the_session_reports_the_phrases_that_it_lost() {
 /// The keyboard finishes a phrase, and the user resets the learning before the write.
 #[test]
 fn a_reset_makes_a_batch_old() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     input(ld, "sucl", &["妳", "號"]);
     let (batch, _) = finish(ld, false);
-    assert_eq!(unsafe { lime_learning_reset(Utf8::view(&learning)) }, OK);
-    assert_eq!((batch.apply(&learning, false).code, learned(&learning).len()), (Code::Outdated as i32, 0));
+    assert_eq!(unsafe { lime_learning_reset(Utf8::view(&database)) }, OK);
+    assert_eq!((batch.apply(&database, false).code, learned(&database).len()), (Code::Outdated as i32, 0));
     // The session continues. Its next list has the new number.
     input(ld, "sucl", &["妳", "號"]);
-    assert_eq!((finish(ld, false).0.apply(&learning, false), learned(&learning).len()), (OK, 1));
+    assert_eq!((finish(ld, false).0.apply(&database, false), learned(&database).len()), (OK, 1));
     ld.close();
 }
 
 /// Finding 3 of the review: a host that never calls lime_ld_results
 #[test]
 fn a_session_without_a_list_learns_after_a_reset() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let try_batch = || {
         let (batch, _) = finish(ld, false);
         assert_eq!(batch.phrase("妳號"), 0);
-        batch.apply(&learning, false).code
+        batch.apply(&database, false).code
     };
     let renew: [&dyn Fn(); 2] = [&|| drop(ld.search("su3").unwrap()), &|| ld.end()];
     for (i, renew) in renew.into_iter().enumerate() {
-        assert_eq!(unsafe { lime_learning_reset(Utf8::view(&learning)) }, OK);
+        assert_eq!(unsafe { lime_learning_reset(Utf8::view(&database)) }, OK);
         assert_eq!(try_batch(), Code::Outdated as i32, "{i}");
         renew();
-        assert_eq!((try_batch(), learned(&learning)), (0, vec!["妳號|1".into()]), "{i}");
+        assert_eq!((try_batch(), learned(&database)), (0, vec!["妳號|1".into()]), "{i}");
     }
     ld.close();
 }
@@ -202,44 +201,40 @@ fn a_session_without_a_list_learns_after_a_reset() {
 /// 許氏, 倚天 26, and the tables without 連打 have no session.
 #[test]
 fn a_batch_needs_no_session() {
-    let (folder, model, learning) = files();
-    let batch = |learning: &str, model: &str, known_only: i32| {
+    let (folder, database) = files();
+    let batch = |path: &str, known_only: i32| {
         let mut batch = null_mut();
-        (unsafe { lime_learn_batch(Utf8::view(learning), Utf8::view(model), known_only, &mut batch) }, Held(batch))
+        (unsafe { lime_learn_batch(Utf8::view(path), known_only, &mut batch) }, Held(batch))
     };
-    let (result, new) = batch(&learning, "", 0);
-    assert_eq!((result, new.phrase("妳號"), new.phrase("妳號"), new.apply(&learning, false)), (OK, 0, 0, OK));
-    assert_eq!(learned(&learning), ["妳號|2"]);
-    // 自動學習新詞 = off: the model or the learning file must know the phrase.
-    let (_, known) = batch(&learning, &model, 1);
-    assert_eq!((known.phrase("妳號"), known.phrase("職務"), known.phrase("天號"), known.apply(&learning, false)), (0, 0, 0, OK));
-    assert_eq!(learned(&learning), ["妳號|3", "職務|1"]);
-    let (_, known) = batch(&learning, "", 1);
-    assert_eq!((known.phrase("妳號"), known.phrase("植物"), known.apply(&learning, false)), (0, 0, OK));
-    assert_eq!(learned(&learning), ["妳號|4", "職務|1"]);
+    let (result, new) = batch(&database, 0);
+    assert_eq!((result, new.phrase("妳號"), new.phrase("妳號"), new.apply(&database, false)), (OK, 0, 0, OK));
+    assert_eq!(learned(&database), ["妳號|2"]);
+    // 自動學習新詞 = off: the model or the learning must know the phrase.
+    let (_, known) = batch(&database, 1);
+    assert_eq!((known.phrase("妳號"), known.phrase("職務"), known.phrase("天號"), known.apply(&database, false)), (0, 0, 0, OK));
+    assert_eq!(learned(&database), ["妳號|3", "職務|1"]);
     // The batch is from before a reset. The next one has the new number, so the host only makes another batch.
-    let (_, old) = batch(&learning, "", 0);
-    assert_eq!((old.phrase("妳號"), unsafe { lime_learning_reset(Utf8::view(&learning)) }), (0, OK));
-    assert_eq!(old.apply(&learning, false).code, Code::Outdated as i32);
-    let (_, new) = batch(&learning, "", 0);
-    assert_eq!((new.phrase("妳號"), new.apply(&learning, true), learned(&learning)), (0, OK, vec!["妳號|1".into()]));
+    let (_, old) = batch(&database, 0);
+    assert_eq!((old.phrase("妳號"), unsafe { lime_learning_reset(Utf8::view(&database)) }), (0, OK));
+    assert_eq!(old.apply(&database, false).code, Code::Outdated as i32);
+    let (_, new) = batch(&database, 0);
+    assert_eq!((new.phrase("妳號"), new.apply(&database, true), learned(&database)), (0, OK, vec!["妳號|1".into()]));
     // Wrong inputs
     let missing = folder.path("missing.db");
-    for (result, held) in [batch(&missing, "", 0), batch(&learning, &missing, 0)] {
-        assert_eq!((result.code, held.0.is_null()), (Code::NoDatabase as i32, true));
-    }
-    assert_eq!(unsafe { lime_learn_batch(Utf8::view(&learning), Utf8::view(""), 0, null_mut()) }.code, Code::Argument as i32);
+    let (result, held) = batch(&missing, 0);
+    assert_eq!((result.code, held.0.is_null()), (Code::NoDatabase as i32, true));
+    assert_eq!(unsafe { lime_learn_batch(Utf8::view(&database), 0, null_mut()) }.code, Code::Argument as i32);
 }
 
 /// A learned phrase needs a row for each character. The user adds the missing row later.
 #[test]
 fn a_learned_phrase_comes_after_its_last_character_has_a_row() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let rows: Vec<_> = ROWS.iter().copied().filter(|(_, word)| *word != "天").collect();
     let mut desk = Desk::new(&rows);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let (batch, _) = finish(ld, false);
-    assert_eq!((batch.phrase("你好天"), batch.apply(&learning, false)), (0, OK));
+    assert_eq!((batch.phrase("你好天"), batch.apply(&database, false)), (0, OK));
     assert!(!ld.texts("suclwu0").contains(&"你好天".to_string()));
     desk.rows.push(("wu0".into(), "wu0".into(), "天".into(), 0));
     // The session still has the old rows.
@@ -253,27 +248,27 @@ fn a_learned_phrase_comes_after_its_last_character_has_a_row() {
 
 #[test]
 fn a_busy_file_keeps_the_batch() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     input(ld, "sucl", &["妳", "號"]);
     let (batch, _) = finish(ld, false);
-    let other = open(&learning);
+    let other = open(&database);
     crate::common::run(&other, "BEGIN IMMEDIATE").unwrap();
-    assert_eq!(batch.apply(&learning, true).code, Code::DatabaseBusy as i32);
+    assert_eq!(batch.apply(&database, true).code, Code::DatabaseBusy as i32);
     crate::common::run(&other, "ROLLBACK").unwrap();
-    assert_eq!((batch.apply(&learning, true), learned(&learning)), (OK, vec!["妳號|1".into()]));
+    assert_eq!((batch.apply(&database, true), learned(&database)), (OK, vec!["妳號|1".into()]));
     ld.close();
 }
 
 /// The two files of iOS with an open session of the keyboard
 #[test]
 fn the_exchange_works_beside_an_open_session() {
-    let (folder, model, keyboard) = files();
+    let (folder, keyboard) = files();
     let (app, copy) = (folder.path("app.db"), folder.path("copy.db"));
     crate::sqlite::Connection::create(&app).unwrap().write(crate::common::create_learning).unwrap();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &keyboard, true);
+    let ld = desk.open(&keyboard, true);
     input(ld, "sucl", &["妳", "號"]);
     assert_eq!(finish(ld, false).0.apply(&keyboard, true), OK);
     let mut more = 9;
@@ -290,11 +285,11 @@ fn the_exchange_works_beside_an_open_session() {
 
 #[test]
 fn wrong_inputs_have_stable_codes() {
-    let (folder, model, learning) = files();
+    let (folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let missing = folder.path("missing.db");
-    let (path, none) = (Utf8::view(&learning), Utf8::view(&missing));
+    let (path, none) = (Utf8::view(&database), Utf8::view(&missing));
     let (batch, _) = finish(ld, false);
     let mut more = 0;
     let argument = Code::Argument as i32;
@@ -320,11 +315,11 @@ fn wrong_inputs_have_stable_codes() {
         }
         // The live file can be missing.
         let copy = folder.path("copy.db");
-        std::fs::copy(&learning, &copy).unwrap();
+        std::fs::copy(&database, &copy).unwrap();
         assert_eq!(lime_learning_restored(Utf8::view(&copy), none), OK);
         assert!(!std::path::Path::new(&missing).exists());
     }
-    assert_eq!(batch.apply(&learning, false), OK);
+    assert_eq!(batch.apply(&database, false), OK);
     ld.close();
 }
 
@@ -393,10 +388,10 @@ fn area_learning() {
         }
         // Without this call, the pair is not learned.
         let single: Vec<String> = separate.iter().map(|one| String::from_utf16(&one.word).unwrap()).collect();
-        learn::apply(&path, &uses, false, |_| Ok(false)).unwrap();
+        learn::apply(&path, &uses, false).unwrap();
         let before: Vec<String> = rows(&open(&path), "SELECT word FROM ngram");
         assert!(single.iter().all(|word| !before.contains(word)), "{id}: {before:?}");
-        learn::apply(&path, &separate, false, |_| Ok(false)).unwrap();
+        learn::apply(&path, &separate, false).unwrap();
         let mut expected: Vec<String> = case.saved().into_iter().filter(|word| word.chars().count() > 1).collect();
         expected.sort();
         expected.dedup();

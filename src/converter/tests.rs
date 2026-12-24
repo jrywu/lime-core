@@ -8,22 +8,23 @@ thread_local! {
     static STOP: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Stop between the two files.
+/// Stop before the end of the transaction.
 pub fn step(_name: &str) {
     if STOP.get() {
         panic!("stop");
     }
 }
 
-/// A LIME database and a learning file.
-fn files(folder: &Fixture) -> (Connection, Connection) {
+/// A LIME database with a small model
+fn files(folder: &Fixture) -> Connection {
     let path = folder.path("lime.db");
     std::fs::File::create_new(&path).unwrap();
     let db = open(&path);
     common::create_tables(&db).unwrap();
     run(&db, "PRAGMA user_version=105").unwrap();
-    let learning = open(&folder.database("learning.db"));
-    (db, learning)
+    common::add_ngram(&db).unwrap();
+    run(&db, "INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
+    db
 }
 
 fn add(db: &Connection, table: &str, list: &[(&str, &str, i32)]) {
@@ -37,7 +38,7 @@ const LEARNED: &str = "SELECT context,word,userscore FROM ngram WHERE userscore>
 #[test]
 fn fixed_cases() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     for name in ["cj", "cj4"] {
         run(&lime, &format!("CREATE TABLE {name}_user AS SELECT * FROM cj")).unwrap();
     }
@@ -55,10 +56,10 @@ fn fixed_cases() {
     run(&lime, "INSERT INTO cj(code,word,score) VALUES('x','文字','many'),('x',NULL,3),(NULL,'無碼',3),('x','a'||char(0)||'b',3)").unwrap();
     run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',3),('你','好',8),('我','們',0),('*','號',4),
         ('說','@',4),('','空',4),('舊',NULL,30),('今天','的天氣很好',2)").unwrap();
-    run(&learning, "INSERT INTO ngram VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
+    run(&lime, "INSERT INTO ngram VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
     let before = rows(&lime, "cj");
 
-    let (counts, added, changed) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     // One row of the model has a larger number already.
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
     assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
@@ -66,64 +67,68 @@ fn fixed_cases() {
         "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
         "今天|的天氣很好|2", "你|好|8",
     ];
-    assert_eq!(rows(&learning, LEARNED), wanted);
+    assert_eq!(rows(&lime, LEARNED), wanted);
     let kept = "SELECT basescore,customorder FROM ngram WHERE context='' AND word='你好'";
-    assert_eq!(rows(&learning, kept), ["-2.5|1"]);
+    assert_eq!(rows(&lime, kept), ["-2.5|1"]);
     assert_eq!(rows(&lime, "cj"), before);
 
     // The same identity stops a second run, also after a new pick and a deletion.
-    run(&learning, "DELETE FROM ngram WHERE word='後天'").unwrap();
+    run(&lime, "DELETE FROM ngram WHERE word='後天'").unwrap();
     add(&lime, "cj", &[("new", "新的", 4)]);
-    assert_eq!(convert(&mut lime, &mut learning), Ok(None));
-    assert!(!rows(&learning, LEARNED).contains(&"|後天|6".to_string()));
+    assert_eq!(convert(&mut lime), Ok(None));
+    assert!(!rows(&lime, LEARNED).contains(&"|後天|6".to_string()));
 }
 
 #[test]
-fn a_stop_between_the_files_repeats_the_work() {
+fn a_stop_leaves_no_part_of_the_work() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     add(&lime, "cj", &[("abc", "明天", 4)]);
     STOP.set(true);
-    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(&mut lime, &mut learning)));
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(&mut lime)));
     STOP.set(false);
     assert!(stopped.is_err());
-    assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
+    // The process ends, and SQLite rolls back.
+    drop(lime);
+    let mut lime = open(&folder.path("lime.db"));
+    assert_eq!(rows(&lime, LEARNED).len(), 0);
     assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
-    assert_eq!(convert(&mut lime, &mut learning).unwrap().unwrap().0.phrases, 1);
-    assert_eq!(rows(&learning, LEARNED), ["|明天|4"]);
-    assert_eq!(convert(&mut lime, &mut learning), Ok(None));
+    assert_eq!(convert(&mut lime).unwrap().unwrap().0.phrases, 1);
+    assert_eq!(rows(&lime, LEARNED), ["|明天|4"]);
+    assert_eq!(convert(&mut lime), Ok(None));
 }
 
 #[test]
 fn a_failed_write_leaves_no_rows_and_no_identity() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     add(&lime, "cj", &[("abc", "明天", 4)]);
-    run(&learning, "CREATE TRIGGER stop BEFORE INSERT ON metadata BEGIN SELECT raise(ABORT,'x'); END").unwrap();
-    assert!(convert(&mut lime, &mut learning).is_err());
-    assert_eq!(rows(&learning, LEARNED).len(), 0);
+    run(&lime, "CREATE TRIGGER stop BEFORE INSERT ON metadata BEGIN SELECT raise(ABORT,'x'); END").unwrap();
+    assert!(convert(&mut lime).is_err());
+    assert_eq!(rows(&lime, LEARNED).len(), 0);
     assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
 }
 
 #[test]
 fn a_restore_in_released_lime_starts_the_converter_again() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     add(&lime, "cj", &[("abc", "明天", 4)]);
-    convert(&mut lime, &mut learning).unwrap().unwrap();
-    let first = identity(&learning).unwrap();
+    convert(&mut lime).unwrap().unwrap();
+    let first = identity(&lime).unwrap();
     assert!(first.starts_with("1-") && first.len() == 34, "{first}");
-    // Released LIME replaces lime.db and does not know learning.db.
+    // Released LIME puts an old file in the place of lime.db. It has no learning.
     let other = Fixture::new();
-    let (mut old, _) = files(&other);
+    let mut old = files(&other);
     add(&old, "cj", &[("abc", "明天", 9), ("abd", "後天", 2)]);
-    assert!(convert(&mut old, &mut learning).unwrap().is_some());
-    assert_eq!(rows(&learning, LEARNED), ["|後天|2", "|明天|9"]);
-    assert_ne!(identity(&learning).unwrap(), first);
-    // The same files again, and then the first file, which has a different identity
-    assert_eq!(convert(&mut old, &mut learning), Ok(None));
-    assert!(convert(&mut lime, &mut learning).unwrap().is_some());
-    assert_eq!(rows(&learning, LEARNED), ["|後天|2", "|明天|9"]);
+    assert!(convert(&mut old).unwrap().is_some());
+    assert_eq!(rows(&old, LEARNED), ["|後天|2", "|明天|9"]);
+    assert_ne!(identity(&old).unwrap(), first);
+    assert_eq!(convert(&mut old), Ok(None));
+    // Only one of the two values is there, for example after a merge of tables by another version.
+    run(&lime, "DELETE FROM lime_core WHERE key='lime_learning'").unwrap();
+    assert!(convert(&mut lime).unwrap().is_some());
+    assert_eq!(rows(&lime, LEARNED), ["|明天|4"]);
 }
 
 #[test]
@@ -136,16 +141,15 @@ fn tables_of_ios_and_old_versions() {
     run(&db, "CREATE TABLE custom(_id INTEGER PRIMARY KEY, word TEXT, score 'type integer', code TEXT)").unwrap();
     run(&db, "CREATE TABLE phonetic(_id INTEGER PRIMARY KEY, word TEXT)").unwrap();
     run(&db, "INSERT INTO custom(code,word,score) VALUES('a','我的詞',3)").unwrap();
-    let mut learning = open(&folder.database("learning.db"));
-    assert_eq!(convert(&mut db, &mut learning).unwrap().unwrap().0.phrases, 1);
-    assert_eq!(rows(&learning, LEARNED), ["|我的詞|3"]);
+    assert_eq!(convert(&mut db).unwrap().unwrap().0.phrases, 1);
+    assert_eq!(rows(&db, LEARNED), ["|我的詞|3"]);
 }
 
 /// Generated learning in several tables. The expected value is the largest score.
 #[test]
 fn generated_learning() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     let word = "SELECT char(20000+n%5000)||char(21000+n%977)||char(22000+n)";
     let numbers = "WITH RECURSIVE c(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM c WHERE n<5999)";
     for (table, score) in [("phonetic", "1+n%500"), ("cj", "1+(n*7)%300"), ("dayi", "n%2")] {
@@ -153,13 +157,13 @@ fn generated_learning() {
     }
     run(&lime, &format!("INSERT INTO related(pword,cword,score) {numbers} SELECT char(20000+n),char(26000+n),n%40 FROM c")).unwrap();
     let start = std::time::Instant::now();
-    let (counts, added, changed) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs);
     let time = start.elapsed();
     assert_eq!((counts.phrases, counts.pairs), (6000, 5850));
     let wrong = format!("{numbers} SELECT count(*) FROM c LEFT JOIN ngram ON context='' AND word=({word})
         WHERE userscore IS NOT max(1+n%500,1+(n*7)%300)");
-    assert_eq!(count(&learning, &wrong), Ok(0));
+    assert_eq!(count(&lime, &wrong), Ok(0));
     assert!(time.as_secs() < 5, "{time:?}");
 }
 
@@ -184,17 +188,17 @@ fn supplied_packages_have_no_learning() {
 #[test]
 fn converted_rows_have_no_keys() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     for table in TABLES {
         add(&lime, table, &[("ab", "明", 3), ("abc", "明日", 4), ("abd", &format!("明{}日", table.len()), 5)]);
     }
     run(&lime, "INSERT INTO related(pword,cword,score) VALUES('明','日',3)").unwrap();
     let keys = "SELECT count(*) FROM ngram WHERE context LIKE '@%' OR context LIKE '%#%' OR context LIKE '%/%'";
-    let before = count(&learning, keys);
-    let (counts, ..) = convert(&mut lime, &mut learning).unwrap().unwrap();
+    let before = count(&lime, keys);
+    let (counts, ..) = convert(&mut lime).unwrap().unwrap();
     assert!(counts.phrases > 1 && counts.pairs == 1 && counts.characters == TABLES.len());
-    assert_eq!(count(&learning, keys), before);
-    assert_eq!(rows(&learning, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
+    assert_eq!(count(&lime, keys), before);
+    assert_eq!(rows(&lime, "SELECT DISTINCT context FROM ngram WHERE userscore>0 ORDER BY 1"), ["", "明"]);
 }
 
 #[test]
@@ -219,18 +223,18 @@ fn the_state_has_the_same_content_after_a_write_and_a_read() {
 #[test]
 fn words_that_come_into_the_tables_later() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     let list = [("a", "同樣", 4), ("b", "增加", 4), ("c", "刪除", 4), ("d", "刪除又用", 4), ("e", "新引擎", 4), ("f", "歸零", 4)];
     add(&lime, "cj", &list);
     run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',3),('我','們',3)").unwrap();
-    convert(&mut lime, &mut learning).unwrap().unwrap();
+    convert(&mut lime).unwrap().unwrap();
     let text = "SELECT value FROM lime_core WHERE key='lime_scores'";
     let first = rows(&lime, text);
-    let call = |lime: &mut Connection, learning: &mut Connection| {
-        let found = update(lime, learning).unwrap();
+    let call = |lime: &mut Connection| {
+        let found = update(lime).unwrap();
         (found.added, found.changed, found.left)
     };
-    assert_eq!(call(&mut lime, &mut learning), (0, 0, 0));
+    assert_eq!(call(&mut lime), (0, 0, 0));
     assert_eq!(rows(&lime, text), first);
 
     for sql in [
@@ -243,7 +247,7 @@ fn words_that_come_into_the_tables_later() {
         // The order of an imported phrase, and a word without a use
         "INSERT INTO ngram VALUES('','匯入',NULL,0,7),('','無用',NULL,0,NULL)",
     ] {
-        run(&learning, sql).unwrap();
+        run(&lime, sql).unwrap();
     }
     for sql in [
         "UPDATE cj SET score=6 WHERE word IN ('增加','刪除又用','新引擎','歸零')",
@@ -257,42 +261,42 @@ fn words_that_come_into_the_tables_later() {
     let before = rows(&lime, "dayi");
     // 新詞, 自加, and 他們 are new. 增加, 你好, and 匯入 change.
     let left = 7; // 刪除, 刪除又用, 我們, 歸零, 封鎖, 取代, 無用
-    assert_eq!(call(&mut lime, &mut learning), (3, 3, left));
+    assert_eq!(call(&mut lime), (3, 3, left));
     let wanted = ["|封鎖|2", "|同樣|4", "|匯入|5", "|新詞|5", "|自加|5", "|增加|6", "|新引擎|9", "他|們|2", "你|好|8"];
-    assert_eq!(rows(&learning, LEARNED), wanted);
+    assert_eq!(rows(&lime, LEARNED), wanted);
     let marks = "SELECT context,word,userscore,customorder FROM ngram WHERE customorder IS NOT NULL ORDER BY word";
-    assert_eq!(rows(&learning, marks).len(), 4);
+    assert_eq!(rows(&lime, marks).len(), 4);
     assert_eq!(rows(&lime, "dayi"), before);
 
     // Again, and after a new removal
-    assert_eq!(call(&mut lime, &mut learning), (0, 0, left));
-    assert_eq!(rows(&learning, LEARNED), wanted);
-    run(&learning, "DELETE FROM ngram WHERE word='新詞'").unwrap();
-    assert_eq!(call(&mut lime, &mut learning), (0, 0, left + 1));
+    assert_eq!(call(&mut lime), (0, 0, left));
+    assert_eq!(rows(&lime, LEARNED), wanted);
+    run(&lime, "DELETE FROM ngram WHERE word='新詞'").unwrap();
+    assert_eq!(call(&mut lime), (0, 0, left + 1));
     // The import of a table with lower scores, and then uses below the largest score that was known
     run(&lime, "UPDATE dayi SET score=1").unwrap();
-    assert_eq!(call(&mut lime, &mut learning).0, 0);
+    assert_eq!(call(&mut lime).0, 0);
     run(&lime, "UPDATE dayi SET score=4").unwrap();
-    assert_eq!((call(&mut lime, &mut learning).0, rows(&learning, LEARNED).contains(&"|自加|5".to_string())), (0, true));
+    assert_eq!((call(&mut lime).0, rows(&lime, LEARNED).contains(&"|自加|5".to_string())), (0, true));
 }
 
 /// A database that lime-core 0.2.0 converted has no scores.
 #[test]
 fn without_a_state_no_missing_word_comes_back() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     add(&lime, "cj", &[("a", "留下", 4), ("b", "刪除", 4)]);
-    convert(&mut lime, &mut learning).unwrap().unwrap();
+    convert(&mut lime).unwrap().unwrap();
     run(&lime, "DELETE FROM lime_core WHERE key='lime_scores'").unwrap();
-    run(&learning, "DELETE FROM ngram WHERE word='刪除'").unwrap();
+    run(&lime, "DELETE FROM ngram WHERE word='刪除'").unwrap();
     run(&lime, "UPDATE cj SET score=5").unwrap();
     add(&lime, "cj", &[("c", "不明", 4)]);
-    let found = update(&mut lime, &mut learning).unwrap();
+    let found = update(&mut lime).unwrap();
     assert_eq!((found.added, found.changed, found.left), (0, 1, 2));
-    assert_eq!(rows(&learning, LEARNED), ["|留下|5"]);
+    assert_eq!(rows(&lime, LEARNED), ["|留下|5"]);
     // From now on, the state is complete.
     add(&lime, "cj", &[("d", "後來", 3)]);
-    let found = update(&mut lime, &mut learning).unwrap();
+    let found = update(&mut lime).unwrap();
     assert_eq!((found.added, found.changed, found.left), (1, 0, 2));
 }
 
@@ -300,12 +304,12 @@ fn without_a_state_no_missing_word_comes_back() {
 #[test]
 fn random_updates_keep_the_rules() {
     let folder = Fixture::new();
-    let (mut lime, mut learning) = files(&folder);
+    let mut lime = files(&folder);
     let words: Vec<_> = (0..40).map(|n| format!("詞{n}")).collect();
     let values: Vec<_> = words.iter().map(|word| format!("('x','{word}',0)")).collect();
     run(&lime, &format!("INSERT INTO cj(code,word,score) VALUES {}", values.join(","))).unwrap();
-    convert(&mut lime, &mut learning).unwrap().unwrap();
-    // The table, the state, and the learning file. `None` is a word without a row.
+    convert(&mut lime).unwrap().unwrap();
+    // The table, the state, and `ngram`. `None` is a word without a row.
     let mut wanted = vec![(0, 0, None::<i32>); words.len()];
     let mut seed = 7_u64;
     let mut random = |limit: u64| {
@@ -322,15 +326,15 @@ fn random_updates_keep_the_rules() {
             }
             3..5 => {
                 row.2 = Some(row.2.unwrap_or(0) + 1);
-                run(&learning, &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{word}',1)
+                run(&lime, &format!("INSERT INTO ngram(context,word,userscore) VALUES('','{word}',1)
                     ON CONFLICT(context,word) DO UPDATE SET userscore=userscore+1")).unwrap();
             }
             5 => {
                 row.2 = None;
-                run(&learning, &format!("DELETE FROM ngram WHERE word='{word}'")).unwrap();
+                run(&lime, &format!("DELETE FROM ngram WHERE word='{word}'")).unwrap();
             }
             _ => {
-                update(&mut lime, &mut learning).unwrap();
+                update(&mut lime).unwrap();
                 for row in &mut wanted {
                     if row.0 > row.1 && (row.2.is_some() || row.1 == 0) {
                         row.2 = row.2.max(Some(row.0));
@@ -339,7 +343,7 @@ fn random_updates_keep_the_rules() {
                 }
             }
         }
-        let now: HashMap<_, _> = rows(&learning, "SELECT word,userscore FROM ngram WHERE word LIKE '詞%'").into_iter()
+        let now: HashMap<_, _> = rows(&lime, "SELECT word,userscore FROM ngram WHERE word LIKE '詞%'").into_iter()
             .map(|text| text.split_once('|').map(|(word, uses)| (word.to_string(), uses.parse::<i32>().unwrap())).unwrap()).collect();
         assert!(words.iter().zip(&wanted).all(|(word, row)| now.get(word).copied() == row.2));
     }

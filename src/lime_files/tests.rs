@@ -115,15 +115,16 @@ impl Fixture {
     }
 
     fn call(&self, seen: &mut Seen, work: impl FnOnce(&dyn Fn(&'static str) -> Utf8, *mut c_void) -> FileResult) -> FileResult {
-        let texts = ["lime.db", "learning.db", "backup.limedb", "temp", "prefs.json", "out.limedb"].map(|n| (n, self.path(n)));
+        let texts = ["lime.db", "backup.limedb", "temp", "prefs.json", "out.limedb"].map(|n| (n, self.path(n)));
         let find = |name: &str| Utf8::view(&texts.iter().find(|t| t.0 == name).unwrap().1);
         let result = work(&find, (seen as *mut Seen).cast());
         // SQLite left no file, and the temporary folder is empty.
-        for name in ["lime.db", "learning.db"] {
-            for side in ["-journal", "-wal", "-shm"] {
-                assert!(!Path::new(&self.path(&format!("{name}{side}"))).exists());
-            }
+        for side in ["-wal", "-shm"] {
+            assert!(!Path::new(&self.path(&format!("lime.db{side}"))).exists());
         }
+        // An old journal without pages can stay after a call that writes nothing.
+        let journal = self.path("lime.db-journal");
+        assert!(!Path::new(&journal).exists() || !old_is_hot(&journal));
         assert_eq!(fs::read_dir(self.path("temp")).unwrap().count(), 0);
         result
     }
@@ -133,7 +134,6 @@ impl Fixture {
     fn leave_journal(&self, name: &str, kind: &str) -> Vec<u8> {
         let (file, journal) = (self.path(name), self.path(&format!("{name}-journal")));
         let clean = fs::read(&file).unwrap();
-        let table = if name == "lime.db" { "ez(code,word,score)" } else { "ngram(context,word,userscore)" };
         // The write is complete in a copy, and the test makes its journal. SQLite does not write the journal of an open
         // transaction at the same time on each system.
         let copy = self.path("written.db");
@@ -141,7 +141,7 @@ impl Fixture {
         let db = self.open("written.db");
         db.once(c"PRAGMA journal_mode=DELETE").unwrap().finish().unwrap();
         sql_run(&db, &format!("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<900)
-            INSERT INTO {table} SELECT 'zz','未完'||i,7 FROM n")).unwrap();
+            INSERT INTO ez(code,word,score) SELECT 'zz','未完'||i,7 FROM n")).unwrap();
         drop(db);
         let mut pages = fs::read(&copy).unwrap();
         fs::remove_file(&copy).unwrap();
@@ -164,7 +164,7 @@ impl Fixture {
     }
 
     fn convert(&self, seen: &mut Seen) -> FileResult {
-        self.call(seen, |p, c| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) })
+        self.call(seen, |p, c| unsafe { lime_convert_files(p("lime.db"), Some(on_progress), Some(on_report), c) })
     }
 
     fn update(&self, seen: &mut Seen, supplied: &str) -> FileResult {
@@ -190,7 +190,7 @@ impl Fixture {
 
     fn merge(&self, seen: &mut Seen) -> FileResult {
         self.call(seen, |p, c| unsafe {
-            lime_merge_files(p("lime.db"), p("learning.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
+            lime_merge_files(p("lime.db"), p("backup.limedb"), p("temp"), Some(on_progress), Some(on_report), c)
         })
     }
 }
@@ -220,35 +220,31 @@ fn rollback_journal(clean: &[u8]) -> Vec<u8> {
 /// Android. Such a file must not look like another user of the database. A hot journal has the old pages of a stopped write.
 #[test]
 fn a_leftover_journal_stops_no_function() {
-    let check = |function: &str| for name in ["lime.db", "learning.db"] {
+    let check = |function: &str| {
+        let name = "lime.db";
         for kind in ["empty", "zeros", "hot"] {
             let f = Fixture::new();
             assert_eq!(f.convert(&mut Seen::default()), OK);
             f.package();
             f.supplied("new.db", &[("新", 9)]);
             f.leave_journal(name, kind);
-            // This function does not use the learning file.
-            if (function, name) == ("related", "learning.db") {
-                continue;
-            }
             let mut seen = Seen::default();
             let result = match function {
                 "convert" => f.convert(&mut seen),
                 "learning" => f.call(&mut seen, |p, c| unsafe {
-                    lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c)
+                    lime_learning_update(p("lime.db"), Some(on_progress), Some(on_report), c)
                 }),
                 "merge" => f.merge(&mut seen),
                 "related" => f.update(&mut seen, "new.db"),
                 _ => f.call(&mut seen, |p, c| unsafe {
                     let none = Utf8 { data: std::ptr::null(), size: 0 };
-                    lime_package_write(p("lime.db"), p("learning.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
+                    lime_package_write(p("lime.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
                 }),
             };
             assert_eq!(result, OK, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM ez WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
-            assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'"), 0);
-            assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word IN('詞語','習')"), 2);
+            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word IN('詞語','習')"), 2);
         }
     };
     std::thread::scope(|scope| {
@@ -264,25 +260,25 @@ fn old_is_hot(journal: &str) -> bool {
 
 /// The live file is complete after the call, with the same bytes as before the stopped write.
 #[test]
-fn settle_the_live_learning_file() {
-    let settle = |f: &Fixture| unsafe { lime_learning_settle(Utf8::view(&f.path("learning.db"))) };
+fn settle_the_live_database() {
+    let settle = |f: &Fixture| unsafe { lime_learning_settle(Utf8::view(&f.path("lime.db"))) };
     let f = Fixture::new();
     // A missing file
-    assert_eq!(settle(&f), FileResult { code: 2, sqlite: 0 });
+    assert_eq!(unsafe { lime_learning_settle(Utf8::view(&f.path("missing.db"))) }, FileResult { code: 2, sqlite: 0 });
     assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 2);
     assert_eq!(unsafe { lime_learning_settle(Utf8 { data: std::ptr::null(), size: 0 }) }.code, 18);
     assert_eq!(f.convert(&mut Seen::default()), OK);
-    let (file, journal) = (f.path("learning.db"), f.path("learning.db-journal"));
+    let (file, journal) = (f.path("lime.db"), f.path("lime.db-journal"));
     let clean = fs::read(&file).unwrap();
     let time = || fs::metadata(&file).unwrap().modified().unwrap();
     let before = time();
     assert_eq!(settle(&f), OK);
     assert!(before == time(), "a call without a journal writes nothing");
     for kind in ["empty", "zeros", "hot", "half"] {
-        assert!(f.leave_journal("learning.db", kind) == clean);
-        // A session only reads, so SQLite cannot repair the file for it. This is LIME_READ_ONLY. On Apple systems, the reader
-        // opens the file also for writing (sqlite.rs), so SQLite repairs it.
-        let refused = !cfg!(target_vendor = "apple") && old_is_hot(&journal);
+        assert!(f.leave_journal("lime.db", kind) == clean);
+        // A session only reads, so SQLite cannot repair the file for it. This is LIME_READ_ONLY. On other systems than
+        // Windows, the reader opens the file also for writing (sqlite.rs), so SQLite repairs it.
+        let refused = cfg!(windows) && old_is_hot(&journal);
         let read = Connection::open(&file, true).unwrap().number(c"SELECT count(*) FROM ngram");
         assert_eq!(read.map(|_| ()).map_err(|error| error & 255), if refused { Err(8) } else { Ok(()) });
         // The repair takes back only the write that did not end. All complete writes stay.
@@ -295,8 +291,8 @@ fn settle_the_live_learning_file() {
     }
     // Another connection uses the file: a read with an old journal, and a write with its own journal.
     for write in [false, true] {
-        f.leave_journal("learning.db", if write { "none" } else { "empty" });
-        let mut db = f.open("learning.db");
+        f.leave_journal("lime.db", if write { "none" } else { "empty" });
+        let mut db = f.open("lime.db");
         let start = if write { c"BEGIN IMMEDIATE" } else { c"BEGIN" };
         db.query(start, &[]).unwrap().finish().unwrap();
         let work = if write { "UPDATE ngram SET userscore=9" } else { "CREATE TEMP TABLE x AS SELECT * FROM main.ngram" };
@@ -313,7 +309,7 @@ fn settle_the_live_learning_file() {
         assert!(!Path::new(&journal).exists() && fs::read(&file).unwrap() == clean);
     }
     // An old empty journal next to a file in the mode WAL
-    f.open("learning.db").query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
+    f.open("lime.db").query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
     fs::write(&journal, b"").unwrap();
     for _ in 0..2 {
         assert_eq!(settle(&f), OK);
@@ -321,11 +317,11 @@ fn settle_the_live_learning_file() {
         assert_eq!(fs::read(&file).unwrap()[18..20], [2, 2]);
     }
     // The mode WAL stays, and the committed rows of the log come into the file.
-    let mut db = f.open("learning.db");
+    let mut db = f.open("lime.db");
     for sql in [c"PRAGMA journal_mode=WAL", c"PRAGMA wal_autocheckpoint=0", c"UPDATE ngram SET userscore=77"] {
         db.query(sql, &[]).unwrap().finish().unwrap();
     }
-    let log = f.path("learning.db-wal");
+    let log = f.path("lime.db-wal");
     let copy = (fs::read(&file).unwrap(), fs::read(&log).unwrap());
     drop(db);
     fs::write(&file, copy.0).unwrap();
@@ -333,7 +329,7 @@ fn settle_the_live_learning_file() {
     assert_eq!(settle(&f), OK);
     assert!(!Path::new(&log).exists());
     assert_eq!(fs::read(&file).unwrap()[18..20], [2, 2]);
-    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE userscore<>77"), 0);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE userscore<>77"), 0);
 }
 
 /// A database of the user can have each content. A view or a trigger in it must not call a function with an effect, and a
@@ -348,22 +344,22 @@ fn a_database_of_the_user_opens_with_the_safe_settings() {
 }
 
 #[test]
-fn convert_makes_the_learning_file_one_time() {
+fn convert_works_one_time() {
     let f = Fixture::new();
     sql_run(&f.open("lime.db"), "PRAGMA journal_mode=WAL").ok();
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
     assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
-    assert_eq!(f.count("learning.db", "SELECT total(userscore) FROM ngram"), 5);
-    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
-    assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [1, 1], "the file is still in the mode WAL");
+    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram"), 5);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
+    assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [2, 2], "the mode of LIME stays");
     // Learning that is only in the tables stays there, and the report has the number.
     sql_run(&f.open("lime.db"), "UPDATE ez SET score=8 WHERE code='ab'").unwrap();
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
     assert_eq!(seen.lines, ["5 2 ngram 0/0/1 converted-before only-in-tables=1"]);
     // The callbacks are not necessary.
-    let result = f.call(&mut seen, |p, _| unsafe { lime_convert_files(p("lime.db"), p("learning.db"), None, None, std::ptr::null_mut()) });
+    let result = f.call(&mut seen, |p, _| unsafe { lime_convert_files(p("lime.db"), None, None, std::ptr::null_mut()) });
     assert_eq!(result, OK);
 }
 
@@ -382,7 +378,7 @@ fn merge_a_backup_of_dime() {
     ];
     assert_eq!(seen.lines, wanted);
     assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
-    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 3);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 3);
     for phase in 0..3 {
         let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
         assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
@@ -396,31 +392,30 @@ fn merge_a_backup_of_dime() {
     assert_eq!(fs::read(f.path("lime.db")).unwrap().len(), before);
 }
 
-/// A session of the 連打 search has the learning file open. After its close, the functions can use the file.
+/// A session of the 連打 search has the database open. After its close, the functions can use the file.
 #[cfg(feature = "continuous")]
 #[test]
-fn a_closed_search_gives_the_learning_file_back() {
+fn a_closed_search_gives_the_database_back() {
     use crate::ld_ffi::tests::Desk;
     let f = Fixture::new();
     f.package();
     assert_eq!(f.convert(&mut Seen::default()), OK);
-    let supplied = crate::fixture::Fixture::new();
-    let model = supplied.database("model.db");
-    let learning = f.path("learning.db");
+    let database = f.path("lime.db");
+    sql_run(&f.open("lime.db"), "INSERT INTO ngram(context,word,basescore) VALUES('','天氣',-2.75),('@wu0','天',-1.0),('~天','氣',-4.0)").unwrap();
     let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "器"), ("fu4", "氣")]);
     let mut before = 0;
     for round in 0..3 {
-        let ld = desk.open(&model, &learning, true);
+        let ld = desk.open(&database, true);
         let found = ld.search("wu0fu4").unwrap();
         assert_eq!((found[0].text.as_str(), found[0].flags), ("天氣", u32::from(round > 0)));
         ld.close();
         // Windows refuses this change while the file is open.
-        fs::rename(&learning, f.path("other.db")).unwrap();
-        fs::rename(f.path("other.db"), &learning).unwrap();
+        fs::rename(&database, f.path("other.db")).unwrap();
+        fs::rename(f.path("other.db"), &database).unwrap();
         assert_eq!(f.merge(&mut Seen::default()), OK);
         f.supplied(&format!("new{round}.db"), &[("天", 5)]);
         assert_eq!(f.update(&mut Seen::default(), &format!("new{round}.db")), OK);
-        let rows = f.count("learning.db", "SELECT count(*) FROM ngram");
+        let rows = f.count("lime.db", "SELECT count(*) FROM ngram");
         assert!(rows >= before && rows > 0);
         before = rows;
     }
@@ -442,31 +437,31 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
             assert_eq!(if call == "merge" { f.merge(&mut seen) } else { f.convert(&mut seen) }, OK);
         }
         assert_eq!(f.count("lime.db", "SELECT score FROM phonetic WHERE word='刪掉'"), 5);
-        assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word='刪掉'"), 0, "{calls:?}");
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='刪掉'"), 0, "{calls:?}");
         // The learning of this phone is in the file in both orders.
-        results.push(crate::fixture::rows(&f.open("learning.db"), "ngram"));
+        results.push(crate::fixture::rows(&f.open("lime.db"), "ngram"));
     }
     assert_eq!(results[0], results[1]);
     assert_eq!(results[0].len(), 3);
 }
 
-/// The words of a DIME backup are in the tables and in the learning file, so they are not new later.
+/// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {
     let update = |f: &Fixture, seen: &mut Seen| f.call(seen, |p, c| unsafe {
-        lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c)
+        lime_learning_update(p("lime.db"), Some(on_progress), Some(on_report), c)
     });
     let f = Fixture::new();
     // The first call converts.
     let mut seen = Seen::default();
     assert_eq!(update(&f, &mut seen), OK);
-    assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram"), 2);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 2);
     let copy = |name: &str| fs::read(f.path(name)).unwrap();
-    let files = (copy("lime.db"), copy("learning.db"));
+    let file = copy("lime.db");
     let mut seen = Seen::default();
     assert_eq!(update(&f, &mut seen), OK);
     assert_eq!(seen.lines, ["5 0 ngram 0/0/0 merged"]);
-    assert!((copy("lime.db"), copy("learning.db")) == files);
+    assert!(copy("lime.db") == file);
 
     // A word of the old search before the merge, and the words of the package
     sql_run(&f.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('q','等待',2)").unwrap();
@@ -478,13 +473,13 @@ fn learned_words_of_the_tables_after_the_conversion() {
     f.write_package("dime.db", "DIME");
     assert_eq!(f.merge(&mut Seen::default()), OK);
     assert_eq!(f.count("lime.db", "SELECT max(score) FROM ez WHERE word='來自備份'"), 9);
-    sql_run(&f.open("learning.db"), "DELETE FROM ngram WHERE word='來自備份'").unwrap();
+    sql_run(&f.open("lime.db"), "DELETE FROM ngram WHERE word='來自備份'").unwrap();
     for (added, status) in [(1, 6), (0, 6)] {
         let mut seen = Seen::default();
         assert_eq!(update(&f, &mut seen), OK);
         assert_eq!(seen.lines, [format!("5 {status} ngram {added}/0/1 partial only-in-tables=1")]);
-        assert_eq!(f.count("learning.db", "SELECT count(*) FROM ngram WHERE word='來自備份'"), 0);
-        assert_eq!(f.count("learning.db", "SELECT userscore FROM ngram WHERE word='等待'"), 2);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='來自備份'"), 0);
+        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE word='等待'"), 2);
     }
     let mut seen = Seen { stop_after: Some(0), ..Default::default() };
     assert_eq!(update(&f, &mut seen).code, Code::Cancelled as i32);
@@ -499,19 +494,19 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let app = crate::fixture::Fixture::new();
     let copy = app.path("app.db");
-    fs::copy(f.path("learning.db"), &copy).unwrap();
-    let path = f.path("learning.db");
+    fs::copy(f.path("lime.db"), &copy).unwrap();
+    let path = f.path("lime.db");
     let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true };
     learn::transfer(&path, &copy).unwrap();
-    learn::apply(&path, &[use_one(), use_one()], true, |_| Ok(false)).unwrap();
+    learn::apply(&path, &[use_one(), use_one()], true).unwrap();
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
-        .map(|sql| crate::fixture::rows(&f.open("learning.db"), sql));
+        .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
-    assert_eq!((before[0].len(), before[1].len()), (4, 2));
+    assert_eq!((before[0].len(), before[1].len()), (6, 2));
     let calls: [&dyn Fn() -> FileResult; 4] = [
         &|| f.convert(&mut Seen::default()),
         &|| f.merge(&mut Seen::default()),
-        &|| f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), p("learning.db"), Some(on_progress), Some(on_report), c) }),
+        &|| f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), Some(on_progress), Some(on_report), c) }),
         &|| unsafe { lime_learning_settle(Utf8::view(&path)) },
     ];
     for (i, call) in calls.into_iter().enumerate() {
@@ -532,11 +527,11 @@ fn a_nested_call_keeps_the_callback_of_the_first_call() {
         let outer = unsafe { &mut *context.cast::<Outer>() };
         outer.1 += 1;
         if outer.1 == 1 {
-            let (lime, learning) = (outer.0.path("lime.db"), outer.0.path("learning.db"));
+            let lime = outer.0.path("lime.db");
             let mut stopped = Seen { stop_after: Some(0), ..Default::default() };
             for (callback, code) in [(None, 0), (Some(on_progress as Callback), 17)] {
                 let context = (&mut stopped as *mut Seen).cast();
-                let result = unsafe { lime_convert_files(Utf8::view(&lime), Utf8::view(&learning), callback, None, context) };
+                let result = unsafe { lime_convert_files(Utf8::view(&lime), callback, None, context) };
                 assert_eq!(result.code, code);
             }
         }
@@ -544,9 +539,9 @@ fn a_nested_call_keeps_the_callback_of_the_first_call() {
     }
     let f = Fixture::new();
     let mut outer = Outer(Fixture::new(), 0);
-    let (lime, learning) = (f.path("lime.db"), f.path("learning.db"));
+    let lime = f.path("lime.db");
     let context = (&mut outer as *mut Outer).cast();
-    let result = unsafe { lime_convert_files(Utf8::view(&lime), Utf8::view(&learning), Some(nested), None, context) };
+    let result = unsafe { lime_convert_files(Utf8::view(&lime), Some(nested), None, context) };
     assert_eq!(result, OK);
     assert!(outer.1 >= 2, "{}", outer.1);
 }
@@ -561,7 +556,6 @@ fn the_host_can_stop_the_work_at_each_place() {
     assert_eq!(f.merge(&mut all), OK);
     for n in 0..all.progress.len() - 1 {
         copy("first.db", "lime.db");
-        let _ = fs::remove_file(f.path("learning.db"));
         let mut seen = Seen { stop_after: Some(n), ..Default::default() };
         let result = f.merge(&mut seen);
         assert_eq!(result.code, Code::Cancelled as i32, "{n}");
@@ -787,7 +781,7 @@ fn an_older_supplied_table_with_a_number_changes_nothing() {
 
     // The package of LIME has the number.
     let none = || Utf8 { data: std::ptr::null(), size: 0 };
-    let write = |p: &dyn Fn(&'static str) -> Utf8, c| unsafe { lime_package_write(p("lime.db"), p("learning.db"), none(), p("out.limedb"), None, None, c) };
+    let write = |p: &dyn Fn(&'static str) -> Utf8, c| unsafe { lime_package_write(p("lime.db"), none(), p("out.limedb"), None, None, c) };
     assert_eq!(f.call(&mut Seen::default(), write), OK);
     let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
     let copy = f.path("copy.db");
@@ -855,11 +849,11 @@ fn an_old_sqlite_stops_each_function() {
     assert_eq!(f.convert(seen), old);
     assert_eq!(f.merge(seen), old);
     assert_eq!(f.update(seen, "new.db"), old);
-    assert_eq!(f.call(seen, |p, c| unsafe { lime_learning_update(p("lime.db"), p("learning.db"), None, None, c) }), old);
+    assert_eq!(f.call(seen, |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) }), old);
     let none = || Utf8 { data: std::ptr::null(), size: 0 };
     unsafe {
         assert_eq!(f.call(seen, |p, c| lime_model_renew(p("lime.db"), Utf8::view(&model), Some(on_progress), Some(on_report), c)), old);
-        assert_eq!(f.call(seen, |p, c| lime_package_write(p("lime.db"), Utf8::view(&phrases), none(), p("out.limedb"), Some(on_progress), Some(on_report), c)), old);
+        assert_eq!(f.call(seen, |p, c| lime_package_write(p("lime.db"), none(), p("out.limedb"), Some(on_progress), Some(on_report), c)), old);
         assert_eq!(lime_phrase_add(file, table, units.as_ptr(), 2, 0, -1, std::ptr::null_mut()), old);
         assert_eq!(lime_phrase_remove(file, table, units.as_ptr(), 2, 0, -1, std::ptr::null_mut()), old);
         assert_eq!(lime_phrase_state(file, table, units.as_ptr(), 2, std::ptr::null_mut()), old);
@@ -868,14 +862,14 @@ fn an_old_sqlite_stops_each_function() {
         assert_eq!(lime_sqlite_version(std::ptr::null_mut()), old);
     }
     let mut desk = Desk::new(&[]);
-    let error = open_session(&desk.options(&model, &phrases, true)).err().unwrap();
+    let error = open_session(&desk.options(&model, true)).err().unwrap();
     assert_eq!((error.code as i32, error.sqlite), (23, 0));
     crate::sqlite::PRETENDED.set(None);
 
     for (name, before) in names.iter().zip(before) {
         assert!(fs::read(f.path(name)).unwrap() == before, "{name}");
     }
-    assert!(!Path::new(&f.path("learning.db")).exists() && !Path::new(&f.path("out.limedb")).exists());
+    assert!(!Path::new(&f.path("out.limedb")).exists());
 }
 
 /// $env:LIME_TEST_LIME = '<lime.db of released LIME>'; $env:LIME_TEST_RELATED = '<database of related.limedb>'
@@ -1433,7 +1427,9 @@ fn a_new_model_for_a_database_with_the_model() {
     // LIME without a model
     assert_eq!(renew(&mut Seen::default(), "dime.db"), OK);
     sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
-    assert_eq!(renew(&mut Seen::default(), "dime.db").code, Code::OtherSchema as i32);
+    assert_eq!(renew(&mut Seen::default(), "dime.db"), OK);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL AND userscore=0"), 2);
+    assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 5);
     fs::copy(f.path("dime.db"), f.path("lime.db")).unwrap();
     for sql in ["UPDATE ngram SET userscore=0,basescore=-3 WHERE word='天氣'", "DELETE FROM ngram WHERE word='供應'",
         "UPDATE metadata SET value='3' WHERE key='ngram_data'"] {
@@ -1459,18 +1455,18 @@ fn write_a_package_that_dime_can_read() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
-        lime_package_write(p("lime.db"), p("learning.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)
+        lime_package_write(p("lime.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)
     });
     let mut seen = Seen::default();
     assert_eq!(write(&mut seen, true), OK);
-    assert_eq!(seen.lines.len(), 3);
+    assert_eq!(seen.lines.len(), 2);
     let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
     let manifest = Manifest::read(&reader).unwrap();
     assert_eq!((manifest.product.as_str(), manifest.schema_version, manifest.model), ("LIME", 105, false));
     assert_eq!(manifest.converter.len(), 34);
     assert_eq!(manifest.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ez", "related"]);
     let roles: Vec<_> = manifest.files.iter().map(|x| x.role.as_str()).collect();
-    assert_eq!(roles, ["database", "learning", "settings"]);
+    assert_eq!(roles, ["database", "settings"]);
     // An existing file stays.
     let before = fs::read(f.path("out.limedb")).unwrap();
     assert_eq!(write(&mut Seen::default(), false).code, Code::Io as i32);
@@ -1492,11 +1488,9 @@ fn errors_have_stable_codes() {
     f.package();
     let bad = [Utf8 { data: b"\xff".as_ptr(), size: 1 }, Utf8 { data: std::ptr::null(), size: 0 }, Utf8::view("a\0b")];
     for path in bad {
-        let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_convert_files(p("lime.db"), path, None, Some(on_report), c) });
+        let result = f.call(&mut Seen::default(), |_, c| unsafe { lime_convert_files(path, None, Some(on_report), c) });
         assert_eq!(result.code, 18);
     }
-    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_convert_files(p("lime.db"), p("lime.db"), None, Some(on_report), c) });
-    assert_eq!(result.code, 18);
     let package = fs::read(f.path("backup.limedb")).unwrap();
     fs::write(f.path("backup.limedb"), b"no package, but some text").unwrap();
     assert_eq!(f.merge(&mut Seen::default()).code, 5);
@@ -1526,14 +1520,14 @@ fn a_backup_keeps_unknown_prefixes() {
     let f = Fixture::new();
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let rows = "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#cj5/a','明',2,NULL),('@#later9/a #later9/b','明日',3,-1)";
-    sql_run(&f.open("learning.db"), rows).unwrap();
+    sql_run(&f.open("lime.db"), rows).unwrap();
     let none = Utf8 { data: std::ptr::null(), size: 0 };
     let result = f.call(&mut Seen::default(), |p, c| unsafe {
-        lime_package_write(p("lime.db"), p("learning.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
+        lime_package_write(p("lime.db"), none, p("out.limedb"), Some(on_progress), Some(on_report), c)
     });
     assert_eq!(result, OK);
     let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
-    let path = Manifest::read(&reader).unwrap().files.into_iter().find(|x| x.role == "learning").unwrap().path;
+    let path = Manifest::read(&reader).unwrap().database;
     let entry = reader.entries.iter().find(|e| e.name == path).unwrap();
     reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";

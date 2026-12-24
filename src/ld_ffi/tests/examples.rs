@@ -59,21 +59,27 @@ unsafe extern "C" fn read_table(context: *mut c_void, column: i32, codes: *const
     0
 }
 
+/// A copy of the model that a test can change
+fn copy() -> (Fixture, String) {
+    let folder = Fixture::new();
+    let path = folder.path("lime.db");
+    std::fs::copy(file("model.db"), &path).unwrap();
+    (folder, path)
+}
+
 impl Lime {
     fn open(path: &str, table: &str) -> Box<Self> {
         let db = Connection::open(path, false).unwrap();
         Box::new(Self { db, table: table.into(), calls: 0, codes: 0, most_codes: 0, rows: 0, most_rows: 0, seconds: 0.0 })
     }
 
-    fn session(&mut self, learning: &str, keyboard: i32, build: bool) -> Handle {
+    fn session(&mut self, database: &str, keyboard: i32, build: bool) -> Handle {
         let longest = |column| {
             let sql = format!("SELECT coalesce(max(length({column})),1) FROM {} WHERE length(word)=1", self.table);
             crate::common::count(&self.db, &sql).unwrap()
         };
-        let model = file("model.db");
         let options = Options {
-            model: Utf8::view(&model),
-            learning: Utf8::view(learning),
+            database: Utf8::view(database),
             phonetic: (self.table == "phonetic").into(),
             keyboard,
             build: build.into(),
@@ -191,7 +197,7 @@ fn cases() {
                 continue;
             }
         };
-        let (_folder, _, learning) = files();
+        let (_folder, database) = copy();
         let temp = Fixture::new();
         let state = &data["data"][case["data"].as_str().unwrap()];
         let table = state["table"].as_str().unwrap();
@@ -214,11 +220,11 @@ fn cases() {
             sql(&lime.db, &format!("INSERT INTO {table}(code,code3r,word,score,basescore) VALUES('{code}','{bare}','{word}',{},{})", row[2], row[3])).unwrap();
             // The converter writes a phrase with uses into the learning file. A phrase has one row there.
             if word.chars().count() > 1 && row[2].as_i64() > Some(0) {
-                sql(&open_file(&learning), &format!("INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('','{word}',{})", row[2])).unwrap();
+                sql(&open_file(&database), &format!("INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('','{word}',{})", row[2])).unwrap();
             }
         }
         let table_file = Connection::open(&path, false).unwrap();
-        let ld = lime.session(&learning, keyboard, case["smart"].as_bool().unwrap());
+        let ld = lime.session(&database, keyboard, case["smart"].as_bool().unwrap());
         let mut field = Field::default();
         let mut failed = false;
         let mut report = |step: usize, keys: &str, bad: Vec<String>| {
@@ -267,7 +273,7 @@ fn cases() {
                     field.phrase.clear();
                 }
             } else {
-                field.end(&learning, &table_file, table, ld);
+                field.end(&database, &table_file, table, ld);
                 field.text.clear();
             }
             inputs += 1;
@@ -283,7 +289,7 @@ fn cases() {
                 report(number, &field.keys, compare(step, &list, &|other| ld.search(other).unwrap()));
             }
             if step["pick"].is_string() && field.keys.is_empty() {
-                field.end(&learning, &table_file, table, ld);
+                field.end(&database, &table_file, table, ld);
             }
         }
         ld.close();
@@ -300,7 +306,7 @@ fn missing() {
     println!("| Table | Keys | The table has the phrase | Phrases | Place 1 | Places 1 to 5 | Places 1 to 10 | In the list | Not in the list |");
     println!("|---|---|---|---|---|---|---|---|---|");
     for name in ["phoneticcomplete.db", "phonetic.db"] {
-        let (_folder, _, learning) = files();
+        let (_folder, database) = copy();
         let mut lime = Lime::open(&file(name), "phonetic");
         let mut known = std::collections::HashSet::new();
         let mut stmt = lime.db.once(c"SELECT word FROM phonetic WHERE length(word)>1").unwrap();
@@ -308,7 +314,7 @@ fn missing() {
             known.insert(String::from_utf16(&stmt.text(0).unwrap()).unwrap());
         }
         drop(stmt);
-        let ld = lime.session(&learning, 0, true);
+        let ld = lime.session(&database, 0, true);
         for (column, form) in [(1, "no tones"), (2, "all tones")] {
             for has in [true, false] {
                 let (mut places, mut examples) = (Vec::new(), Vec::new());
@@ -345,9 +351,9 @@ fn characters() {
     println!("| Table | Group | Inputs | Place 1 | 1 to 4 | 1 to 6 | 1 to 8 | In the list | Average place, 50 at most |");
     println!("|---|---|---|---|---|---|---|---|---|");
     for name in ["phoneticcomplete.db", "phonetic.db"] {
-        let (_folder, _, learning) = files();
+        let (_folder, database) = copy();
         let mut lime = Lime::open(&file(name), "phonetic");
-        let ld = lime.session(&learning, 0, true);
+        let ld = lime.session(&database, 0, true);
         // The place of each input, and how often the texts have it
         let mut groups: std::collections::BTreeMap<&str, Vec<(usize, usize)>> = Default::default();
         for line in text.lines() {
@@ -395,12 +401,12 @@ fn time() {
         ("phoneticcomplete.db", "phonetic", 1, "no tones"), ("phoneticcomplete.db", "phonetic", 2, "all tones"),
         ("phonetic.db", "phonetic", 1, "no tones"), ("cj.db", "cj", 3, "codes"),
     ] {
-        let (_folder, _, learning) = files();
+        let (_folder, database) = copy();
         let mut lime = Lime::open(&file(name), table);
         // Read the table one time, so that its memory is not in the numbers of lime-core.
         let _ = lime.db.number(c"SELECT count(*) FROM sqlite_master");
         let before = process_memory();
-        let ld = lime.session(&learning, 0, true);
+        let ld = lime.session(&database, 0, true);
         let begin = Instant::now();
         ld.search("a").unwrap();
         let first = begin.elapsed().as_secs_f64() * 1e3;
@@ -440,22 +446,21 @@ fn time() {
 fn short() {
     let text = std::fs::read_to_string(file("short_keys.tsv")).unwrap();
     const PLACES: [usize; 7] = [1, 3, 5, 10, 20, 50, 100];
-    // The learning file can have many phrases of the user.
+    // The database can have many phrases of the user.
     let phrases: i32 = std::env::var("LIME_LD_LEARNED").map_or(0, |text| text.parse().unwrap());
     let mut times = Vec::new();
     println!("| Table | Group | Phrases | {} | In the list |", PLACES.map(|n| format!("1 to {n}")).join(" | "));
     println!("|---|---|---{}|---|", "|---".repeat(PLACES.len()));
     for name in ["phonetic.db", "phoneticcomplete.db"] {
-        let (_folder, _, learning) = files();
-        let db = open_file(&learning);
-        sql(&db, &format!("ATTACH '{}' AS model", file("model.db").replace('\'', "''"))).unwrap();
-        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,userscore) SELECT '',word,1 FROM model.ngram WHERE context=''
-            AND length(word) BETWEEN 2 AND 4 ORDER BY basescore DESC LIMIT {phrases}")).unwrap();
+        let (_folder, database) = copy();
+        let db = open_file(&database);
+        sql(&db, &format!("UPDATE ngram SET userscore=1 WHERE context='' AND word IN (SELECT word FROM ngram WHERE context=''
+            AND length(word) BETWEEN 2 AND 4 ORDER BY basescore DESC LIMIT {phrases})")).unwrap();
         drop(db);
         let mut lime = Lime::open(&file(name), "phonetic");
         let _ = lime.db.number(c"SELECT count(*) FROM sqlite_master");
         let memory = process_memory();
-        let ld = lime.session(&learning, 0, true);
+        let ld = lime.session(&database, 0, true);
         let (mut each, mut first) = (Vec::new(), 0.0);
         let mut groups: std::collections::BTreeMap<&str, (usize, [usize; 8])> = Default::default();
         let mut last = (String::new(), std::collections::HashMap::new());
@@ -498,9 +503,9 @@ fn short() {
 #[test]
 #[ignore = "needs the data of scripts/evaluate_lime_ld.py"]
 fn show() {
-    let (_folder, _, learning) = files();
+    let (_folder, database) = copy();
     let mut lime = Lime::open(&file("phoneticcomplete.db"), "phonetic");
-    let ld = lime.session(&learning, 0, true);
+    let ld = lime.session(&database, 0, true);
     for keys in std::env::var("LIME_LD_KEYS").unwrap().split(',') {
         let list = ld.search(keys).unwrap();
         let text = |one: &One| format!("{}{}/{}", one.text, one.keys, one.source);

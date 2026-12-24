@@ -58,9 +58,9 @@ fn code(result: Outcome<impl Sized>) -> i32 {
 
 #[test]
 fn the_list_and_the_pick_belong_to_the_same_keys() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     assert_eq!(ld.results().unwrap().0, []);
     ld.key("su3").unwrap();
     let new = ld.key("cl3").unwrap();
@@ -93,10 +93,10 @@ fn the_list_and_the_pick_belong_to_the_same_keys() {
 /// The last tone of a syllable counts. A pick takes all of its typed keys, and Backspace removes one typed key.
 #[test]
 fn several_tones_in_the_session() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
     desk.rows.extend([("cl6", "豪"), ("cl", "蒿")].map(|(code, word)| (code.into(), "cl".into(), word.into(), 0)));
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     let texts = || ld.results().unwrap().0.into_iter().map(|one| one.text).collect::<Vec<_>>();
     // One key at a time, and at once
     ld.key("cl6").unwrap();
@@ -134,9 +134,9 @@ fn several_tones_in_the_session() {
 /// LIME writes the score of a character during the input, and then it calls lime_ld_table_changed.
 #[test]
 fn a_change_of_the_table_keeps_the_keys_and_the_phrase() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     ld.key("su3wu0").unwrap();
     ld.choose("你");
     let (_, revision) = ld.results().unwrap();
@@ -150,9 +150,9 @@ fn a_change_of_the_table_keeps_the_keys_and_the_phrase() {
 /// The keyboard gets a key while another thread searches. The key does not wait, and the old list does not appear.
 #[test]
 fn a_key_does_not_wait_for_a_search() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     ld.key("su3").unwrap();
     let (started, wait) = mpsc::channel();
     let (go, stop) = mpsc::channel::<()>();
@@ -183,9 +183,9 @@ fn a_key_does_not_wait_for_a_search() {
 /// In the callback, the end of the input is an error without an effect. The next key is possible there.
 #[test]
 fn the_callback_and_the_typing_session() {
-    let (_folder, model, learning) = files();
+    let (_folder, database) = files();
     let mut desk = Desk::new(ROWS);
-    let ld = desk.open(&model, &learning, true);
+    let ld = desk.open(&database, true);
     ld.key("su3").unwrap();
     desk.hook = Some(Box::new(move |_| {
         assert_eq!(unsafe { lime_ld_end_input(ld.0) }.code, Code::Argument as i32);
@@ -212,8 +212,8 @@ fn area_session() {
             continue;
         };
         let folder = Fixture::new();
-        let model = folder.database("model.db");
-        let db = open_file(&model);
+        let database = folder.database("lime.db");
+        let db = open_file(&database);
         let mut desk = Desk::new(&[]);
         let phonetic = case.table() == "phonetic";
         for (code, word, _, base) in case.rows() {
@@ -222,7 +222,7 @@ fn area_session() {
             let score = (base.max(1) as f64 / 10_000_000.0).log10();
             sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
         }
-        let mut options = desk.options(&model, "", phonetic);
+        let mut options = desk.options(&database, phonetic);
         options.keyboard = if keyboard == Keyboard::Eten { 1 } else { 0 };
         let ld = open_session(&options).unwrap();
         // The expected results do not count the end of an input.

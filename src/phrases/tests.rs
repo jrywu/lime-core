@@ -280,7 +280,9 @@ fn a_prefix_belongs_to_one_table() {
     }
     prefixes.sort();
     prefixes.dedup();
-    assert_eq!(prefixes.len(), TABLES.len() + 1);
+    // The table array40 of the desktop is not in the list of LIME.
+    assert_eq!(Table::named("array40").map(Table::prefix).as_deref(), Some("#array40/"));
+    assert_eq!(prefixes.len(), TABLES.len() + 2);
     for name in ["", "cj6", "CJ5", "cj5 ", "#cj5/", "imtable1", "imtable11", "related", "keyboard", "other"] {
         assert_eq!(Table::named(name), None, "{name}");
     }

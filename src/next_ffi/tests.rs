@@ -35,9 +35,9 @@ unsafe extern "C" fn visit(context: *mut c_void, words: *const View, count: usiz
     *output = Some(words.iter().map(|one| (one.text.text("").unwrap().to_string(), one.before, one.kind)).collect());
 }
 
-fn open_next(model: &str, learning: &str) -> std::result::Result<Open, FileResult> {
+fn open_next(database: &str) -> std::result::Result<Open, FileResult> {
     let mut handle = null_mut();
-    let result = unsafe { lime_next_open(Utf8::view(model), Utf8::view(learning), &mut handle) };
+    let result = unsafe { lime_next_open(Utf8::view(database), &mut handle) };
     assert_eq!(result == OK, !handle.is_null());
     if handle.is_null() { Err(result) } else { Ok(Open(handle)) }
 }
@@ -57,30 +57,29 @@ impl Open {
     }
 }
 
-fn files() -> (Fixture, String, String) {
+fn files() -> (Fixture, String) {
     let folder = Fixture::new();
-    let model = folder.database("model.db");
-    let db = open(&model);
+    let database = folder.database("lime.db");
+    let db = open(&database);
     for (context, word, base) in [
         ("", "天", -3.0), ("", "天空", -3.5), ("", "天天", -4.5), ("天", "的", -0.3), ("天", "空", -2.0), ("", "天生", -3.7),
         ("今天", "天氣", -1.0), ("", "今天", -3.0),
     ] {
         sql(&db, &format!("INSERT INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
-    let learning = folder.database("learning.db");
-    let db = open(&learning);
-    sql(&db, "DELETE FROM ngram").unwrap();
     sql(&db, "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL").unwrap();
-    (folder, model, learning)
+    (folder, database)
 }
 
 #[test]
-fn the_list_comes_from_both_files_and_from_the_pairs_of_the_host() {
-    let (_folder, model, learning) = files();
-    let only_model = open_next(&model, "").unwrap();
-    assert_eq!(only_model.texts("天", 1), ["氣", "的", "空", "生", "天"]);
-    sql(&open(&learning), "INSERT INTO ngram VALUES('','天生',NULL,2,NULL),('天','下',NULL,7,NULL),('天','上',NULL,0,NULL)").unwrap();
-    let next = open_next(&model, &learning).unwrap();
+fn the_list_comes_from_the_model_the_learning_and_from_the_pairs_of_the_host() {
+    let (_folder, database) = files();
+    let next = open_next(&database).unwrap();
+    assert_eq!(next.texts("天", 1), ["氣", "的", "空", "生", "天"]);
+    let model = next.words("今天", 2, &[], 2).unwrap();
+    assert_eq!(model, [("天氣".to_string(), 2, FOLLOWING), ("的".to_string(), 1, FOLLOWING)]);
+    sql(&open(&database), "INSERT INTO ngram(context,word,userscore) VALUES('','天生',2),('天','下',7),('天','上',0)
+        ON CONFLICT DO UPDATE SET userscore=excluded.userscore").unwrap();
     let wanted = [
         ("下", LEARNED | FOLLOWING), ("空", LEARNED | COMPLETION | FOLLOWING), ("生", LEARNED | COMPLETION), ("使", OWN | FOLLOWING),
         ("氣", COMPLETION), ("的", FOLLOWING), ("天", COMPLETION),
@@ -91,29 +90,28 @@ fn the_list_comes_from_both_files_and_from_the_pairs_of_the_host() {
     assert_eq!(next.words("天", 1, &pairs, 3).unwrap(), wanted[..3]);
     // 天氣 is a word after 今天, and 的 is a word after 天. The completions of 天 come last, because 今天 is a selected word.
     assert_eq!(next.words("今天", 2, &[], 1).unwrap(), [("下".to_string(), 1, LEARNED | FOLLOWING)]);
-    assert_eq!(only_model.words("今天", 2, &[], 2).unwrap(), [("天氣".to_string(), 2, FOLLOWING), ("的".to_string(), 1, FOLLOWING)]);
 }
 
 #[test]
 fn the_next_call_sees_a_change_of_the_phrases() {
-    let (_folder, model, learning) = files();
-    let next = open_next(&model, &learning).unwrap();
+    let (_folder, database) = files();
+    let next = open_next(&database).unwrap();
     assert_eq!(next.texts("天", 1), ["氣", "的", "空", "生", "天"]);
-    change(lime_phrase_block, &learning, [("wu0", "天"), ("fu4", "氣")]);
+    change(lime_phrase_block, &database, [("wu0", "天"), ("fu4", "氣")]);
     assert_eq!(next.texts("天", 1), ["的", "空", "生", "天"]);
     // 天氣 is also no next word after 今天, and no pair of the host brings 氣 back.
     assert_eq!(next.texts("今天", 2), ["的", "空", "生", "天"]);
     assert!(next.words("今天", 2, &[("氣", 1, 90), ("天氣", 2, 90)], 100).unwrap().iter().all(|one| !one.0.contains('氣')));
-    change(lime_phrase_add, &learning, [("wu0", "天"), ("fu4", "氣")]);
-    change(lime_phrase_add, &learning, [("wu0", "天"), ("x", "龍")]);
+    change(lime_phrase_add, &database, [("wu0", "天"), ("fu4", "氣")]);
+    change(lime_phrase_add, &database, [("wu0", "天"), ("x", "龍")]);
     let own = next.words("天", 1, &[], 2).unwrap();
     assert_eq!(own, [("氣".to_string(), 1, OWN | COMPLETION), ("龍".to_string(), 1, OWN | COMPLETION)]);
 }
 
 #[test]
 fn wrong_arguments_are_errors_and_the_callback_does_not_run() {
-    let (folder, model, learning) = files();
-    let next = open_next(&model, &learning).unwrap();
+    let (folder, database) = files();
+    let next = open_next(&database).unwrap();
     let text = Utf8::view("天");
     let one = PairView { word: Utf8::view("空"), before: 1, uses: 1 };
     unsafe extern "C" fn never(_: *mut c_void, _: *const View, _: usize) {
@@ -149,24 +147,21 @@ fn wrong_arguments_are_errors_and_the_callback_does_not_run() {
     std::fs::File::create_new(&other).unwrap();
     sql(&open(&other), "CREATE TABLE a(b)").unwrap();
     let missing = folder.path("missing.db");
-    let code = |model: &str, learning: &str| open_next(model, learning).err().unwrap();
-    assert_eq!(code("", ""), WRONG);
-    assert_eq!(code(&other, "").code, Code::OtherSchema as i32);
-    assert_eq!(code(&model, &other).code, Code::OtherSchema as i32);
-    for (model, learning) in [(&missing, &learning), (&model, &missing)] {
-        assert_eq!(code(model, learning), FileResult { code: Code::Sqlite as i32, sqlite: 14 });
-    }
+    let code = |path: &str| open_next(path).err().unwrap();
+    assert_eq!(code(""), WRONG);
+    assert_eq!(code(&other).code, Code::OtherSchema as i32);
+    assert_eq!(code(&missing), FileResult { code: Code::Sqlite as i32, sqlite: 14 });
     assert!(!std::path::Path::new(&missing).exists());
-    assert_eq!(unsafe { lime_next_open(Utf8::view(&model), Utf8::view(""), null_mut()) }, WRONG);
+    assert_eq!(unsafe { lime_next_open(Utf8::view(&database), null_mut()) }, WRONG);
     unsafe { lime_next_close(null_mut()) };
 }
 
 #[test]
 fn a_lock_gives_an_error_and_no_wrong_list() {
-    let (_folder, model, learning) = files();
-    let next = open_next(&model, &learning).unwrap();
+    let (_folder, database) = files();
+    let next = open_next(&database).unwrap();
     let wanted = next.texts("天", 1);
-    let other = open(&learning);
+    let other = open(&database);
     other.execute(c"BEGIN EXCLUSIVE", &[]).unwrap();
     assert_eq!(next.words("天", 1, &[], 10).unwrap_err().code, Code::DatabaseBusy as i32);
     other.execute(c"COMMIT", &[]).unwrap();
@@ -178,10 +173,10 @@ fn a_lock_gives_an_error_and_no_wrong_list() {
 
 #[test]
 fn all_threads_can_use_one_handle_and_no_file_changes() {
-    let (_folder, model, learning) = files();
-    let content = || [&model, &learning].map(|path| std::fs::read(path).unwrap());
+    let (_folder, database) = files();
+    let content = || std::fs::read(&database).unwrap();
     let before = content();
-    let next = open_next(&model, &learning).unwrap();
+    let next = open_next(&database).unwrap();
     let wanted = next.texts("今天", 2);
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -197,7 +192,7 @@ fn all_threads_can_use_one_handle_and_no_file_changes() {
     assert_eq!(unsafe { lime_next_words(next.0, Utf8::view("天"), 0, null(), 0, 5, Some(again), context) }, OK);
     drop(next);
     assert_eq!(content(), before);
-    assert_eq!(rows(&open(&learning), "SELECT count(*) FROM ngram"), ["0"]);
+    assert_eq!(rows(&open(&database), "SELECT count(*) FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL"), ["0"]);
 }
 
 /// The numbers of the header are the numbers of the library.
@@ -215,10 +210,10 @@ fn the_header_has_the_same_numbers() {
 /// iOS ends a process that has a lock on a file in the shared folder when it stops the process.
 #[test]
 fn no_lock_stays_after_a_call() {
-    let (_folder, model, learning) = files();
-    let next = open_next(&model, &learning).unwrap();
+    let (_folder, database) = files();
+    let next = open_next(&database).unwrap();
     let free = || {
-        let db = open(&learning);
+        let db = open(&database);
         sql(&db, "BEGIN EXCLUSIVE").unwrap();
         sql(&db, "ROLLBACK").unwrap();
     };
@@ -228,7 +223,7 @@ fn no_lock_stays_after_a_call() {
     assert_eq!(next.words("天", 1, &[], 0), Err(WRONG));
     free();
     // A call that cannot read the file leaves no lock too.
-    let db = open(&learning);
+    let db = open(&database);
     sql(&db, "BEGIN EXCLUSIVE").unwrap();
     assert_eq!(next.words("天", 1, &[], 10).err().map(|error| error.code), Some(Code::DatabaseBusy as i32));
     sql(&db, "ROLLBACK").unwrap();
