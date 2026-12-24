@@ -9,6 +9,7 @@
 #include "../include/lime_core.h"
 // A bridging header of LIME can include all of them.
 #include "../include/lime_emoji.h"
+#include "../include/lime_next.h"
 #include "../include/lime_phrases.h"
 #include "../include/lime_text.h"
 

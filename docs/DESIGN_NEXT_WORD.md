@@ -1,0 +1,188 @@
+﻿# Next words
+
+This document describes the list of texts that can follow a committed text: 相關字詞 in LIME and 提示聯想字詞 in DIME. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library. The headers [lime_next.h](../include/lime_next.h) and [model.h](../include/model.h) have the exact rules for a host.
+
+## 1. Purpose and state
+
+The user commits 中華, and the list offers 民國. Today, LIME has a table for this purpose, `related` in `lime.db`. The language model has better data for the same purpose. It has the words with their probability, and it has pairs of words. So the model can replace the supplied rows of the table.
+
+| Part | State |
+|---|---|
+| The list for LIME (`lime_next.h`) | Built, for a version after 0.6.1 |
+| The list for DIME (`lime_model_next` in `model.h`) | The same |
+| Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
+| Removal of the supplied rows of `related` from LIME | Open decision of the owner |
+
+## 2. Two kinds of results
+
+| Kind | Meaning | Example after 中華 |
+|---|---|---|
+| Completion | The committed text is the start of a longer word. The result is the rest of this word. | 民國, from the word 中華民國 |
+| Next word | The committed text is a complete word. The result is the word that often follows. | 電信, from the pair 中華 and 電信 |
+
+The difference is important in three places:
+
+- **The order.** The two kinds have different scores. A completion has the score of a word, and a next word has the score of a pair. Section 4 brings them to one scale.
+- **The learning.** A pick of a completion makes one word. A pick of a next word makes a pair. Section 6 has the rules.
+- **The end of the word.** After one character, the user is often inside a word. After a word of two or more characters, the word is often complete.
+
+A result can be of both kinds, for example 民國 after 中華. The list then shows it one time, with both marks.
+
+## 3. Who does what
+
+```mermaid
+flowchart LR
+    subgraph host["Host"]
+        text["text before<br/>the cursor"]
+        own["own pairs<br/>of the user"]
+        ui["list, pick,<br/>learning of pairs"]
+    end
+    subgraph core["lime-core"]
+        find["for each end<br/>of the text"]
+        order["order, one time each,<br/>no removed phrase"]
+    end
+    model["language model"] --> find
+    learning["learned words,<br/>added and removed phrases"] --> find
+    text --> find
+    own --> order
+    find --> order
+    order --> ui
+```
+
+| lime-core | Host |
+|---|---|
+| Reads the model and the learned words | Reads the text before the cursor, only in a field that permits it |
+| Decides the order and the limit | Decides when the list opens and closes |
+| Leaves out duplicates and removed phrases | Gives its own pairs, if it has some |
+| Writes nothing and keeps no text | Learns the pick |
+
+lime-core never opens the live `lime.db` of LIME, because another SQLite library has it open. So LIME gives the pairs that it learned itself.
+
+## 4. The order
+
+**The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, the list is empty, and also the own pairs have no effect. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
+
+**Three groups.** The groups come in this order:
+
+| Group | Content | Order in the group |
+|---|---|---|
+| 1. Learned | Words and pairs with a use of the user. Own pairs of the host with a use. | The longer end of the text, then the number of uses, then the model |
+| 2. Of the user | Own pairs of the host without a use. The phrases of `Phrase.cin` in DIME. Phrases that the user added. | The longer end of the text, then the own pairs in the order of the host, then the order of `Phrase.cin`, then the added phrases |
+| 3. Of the model | Completions and next words | The longer end of the text, then the rule below |
+
+**The rule for group 3.** The model has the logarithm of a probability for each word and for each pair. For one end of the text, for example 電:
+
+- `all` is the sum of the probabilities of 電 and of all words that start with 電.
+- A completion has the value: probability of the word / `all`.
+- `complete` is the probability of 電 as a word / `all`. It says how often 電 is a complete word.
+- A next word has the value: `complete` × probability of the pair.
+
+The larger value comes first. So the list after 電 starts with completions, because 電 is seldom a complete word. The list after 的 starts with next words. The rule has no constant that somebody must tune.
+
+**After a word.** If the last commit has two or more characters, the user has selected a word. For the end of the text that is equal to this commit, the next words then come before the completions. The other ends of the text use the rule above. A host that does not know the last commit gives 0, and the rule above counts for all ends.
+
+**Equal values.** The order is then: the better score, and then the text. So the same input always gives the same list.
+
+**How we found the rule.** A script compared nine orders with three private test texts: news, a localization of software, and sentences. It counted how often the next text of the author was in the first 1, 5, and 10 results. The texts are not public, so this document has only the result:
+
+| Case | Best order |
+|---|---|
+| The user commits single characters | The rule above, in all three texts. Next words first was the worst order, and completions first was in the middle. |
+| The user commits a word of two or more characters | Next words first. The rule above was in the second place. |
+| Text before the cursor, or only the last commit | The text was better in all three texts. After single characters, the difference was large. |
+| Shorter ends of the text after the longest one | They helped a little, and they did no damage. |
+
+A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better than the rule.
+
+## 5. Removed phrases, duplicates, and limits
+
+- **Removed phrases.** The user can remove a phrase ([DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases)). A result stays out if it is a removed phrase itself. It also stays out if it makes a removed phrase together with an end of the text. For example, the user removed 天氣. After 今天, the list does not show 氣. This counts for all groups, also for the own pairs. An end of the text here has at most eight characters.
+- A phrase that only starts with a removed phrase stays. It is another phrase.
+- A single character is no phrase, so the mark never hides it alone.
+- **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
+- **Content.** A learned or supplied result has only Chinese characters. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
+- **Limits.** The host asks for 1 to 1,000 results. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
+- **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
+
+## 6. Interface
+
+**LIME.** `lime_next_open` opens the model with `immutable=1` and the learning file for reading. One handle is enough for all tables, because the list does not depend on the table. It does not need a session of `lime_ld.h`, so 許氏 and 倚天 26 can use it too.
+
+```c
+LimeResult lime_next_open(LimeUtf8 model, LimeUtf8 learning, LimeNext **next);
+LimeResult lime_next_words(LimeNext *next, LimeUtf8 text, int32_t last, const LimeNextPair *pairs, size_t count,
+                           int32_t limit, LimeNextVisit visit, void *context);
+void lime_next_close(LimeNext *next);
+```
+
+**DIME.** `lime_model_next` uses the open model. One database has the model and the learning, so there is no other handle. DIME has no own pairs: `lime_model_sync` already wrote `Phrase.cin` into the database.
+
+```cpp
+int lime_model_next(Model*, Text text, int last, int limit, NextVisit, void* context);
+```
+
+Each result has:
+
+| Field | Content |
+|---|---|
+| `text` | The text to commit |
+| `before` | The number of committed characters that this result continues, 1 to 8 |
+| `kind` | Bits: learned, of the user, completion, next word |
+
+**After a pick**, `before` and `kind` tell the host what to learn. In this example, the text before the cursor is 我在中華:
+
+| Pick | `before` | `kind` | The host learns |
+|---|---|---|---|
+| 民國 | 2 | Completion | One word: 中華民國 |
+| 電信 | 2 | Next word | A pair: 中華 and 電信 |
+
+DIME writes this with `lime_model_learn`. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
+
+**Steps for LIME**
+
+1. Open the handle in the worker of the search. Close it before a restore or before another model.
+2. After a commit, read the own pairs: the rows of `related` whose `pword` is the committed text or its last character. Take only the rows with a use, or the rows that the user added. The supplied rows are not necessary.
+3. Call `lime_next_words` with the text before the cursor.
+4. Show the list. The first page and the complete list can be two calls with a different limit. The second list starts with the first one.
+
+If the model does not exist, LIME can keep its present search in `related`.
+
+## 7. Time and memory
+
+- The function reads the rows for at most eight ends of the text, with the primary key of `ngram`. It keeps no rows after the call.
+- The handle has two connections. The cache of SQLite is the largest part of the memory.
+
+One PC gave these values with the model of DIME and 9,022 calls for 15 results (x64, release build). No learning file was open. No phone was measured.
+
+| | Value |
+|---|---|
+| Open | 1.4 ms, with the file in the memory of the system. The first open needed 2 to 18 ms. |
+| One call, middle | 0.11 ms |
+| One call, 95 % | 0.45 ms |
+| Longest call | 1.83 ms |
+| Memory of the open handle | 3.9 MB |
+
+## 8. Comparison with the table of LIME
+
+[scripts/evaluate_next_words.py](../scripts/evaluate_next_words.py) calls the C functions and the statement of LIME for `related`, without learned pairs. It used the three private texts of section 4. The places were others, but the texts are the same that decided the rule. So the differences can be a little smaller for other texts.
+
+| Case | Result |
+|---|---|
+| The user commits single characters, and LIME gives only the last commit | lime-core was better in all three texts, for the first result, the first 5, and the first 10 |
+| The same, and LIME gives the text before the cursor | lime-core was much better. In each text, its first 5 results had the correct text at least 1.4 times as often. |
+| The user commits a word of two or more characters | The table of LIME knows only single characters, so it nearly never had the next text. lime-core had it much more often in all three texts. |
+| No result | Seldom with both, and more seldom with lime-core |
+
+So the supplied rows of `related` are not necessary with this function. The learned pairs and the added pairs of the user stay in `related`.
+
+## 9. Reasons
+
+| Choice | Reason | Rejected |
+|---|---|---|
+| Sum of the probabilities | It has no constant, and it was the best order after single characters | Fixed weights. All completions first. |
+| Next words first after a word | The host knows that the user selected a word | The same rule for all commits |
+| The text before the cursor | Single commits often make a word together: 中 and 華 | Only the last commit, as in LIME today |
+| An own handle for LIME | The list works without 連打 and in each table | A function of the session in `lime_ld.h` |
+| The host gives its own pairs | lime-core must not open the live `lime.db` | A copy of the pairs in the learning file |
+| No new table and no new column | Files of all versions work | An index for completions. The primary key is fast enough. |
+| The function writes nothing | The user can close the list without an effect | Learning in the same call |
