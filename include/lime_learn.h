@@ -24,6 +24,8 @@ typedef struct LimeLearnBatch LimeLearnBatch; /* The phrases of some inputs. It 
 /* Take the phrases that ended in the typing session: two or more picks of one input, or one pick for all keys. Only a text of
  * 2 to 4 Chinese characters counts. The function never waits for a search, so the thread of the keyboard can call it. Call
  * it after each input, and before lime_ld_close.
+ * One pick for all keys that is the first result of the list teaches nothing if the table, the model, or the learning has the
+ * phrase. The user only confirmed the order. An unknown phrase that lime-core built counts, also as the first result.
  * - `known_only` 1 is for the setting 自動學習新詞 = off: a phrase counts only if the table, the model, or the learning
  *   has it.
  * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
@@ -42,7 +44,9 @@ LimeResult lime_learn_batch(LimeUtf8 database, int32_t known_only, LimeLearnBatc
 /* Add one use of a phrase from separate inputs. LIME calls it when the score of its related pair is more than 20, also if
  * LIME itself cannot save the phrase, because a code is missing. The learning needs no code. Do not call it for the
  * phrases of one input, because the session counts them. LIME_ARGUMENT: the text is not 2 to 4 Chinese characters, or the
- * batch is in the file already. */
+ * batch is in the file already.
+ * A host with its own list (lime_learn_batch) calls it only for a phrase that was not the first result, or that no source
+ * has. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
 /* Write the batch in one transaction. A phrase that the user removed stays removed.

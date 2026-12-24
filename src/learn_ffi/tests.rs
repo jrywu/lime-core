@@ -54,19 +54,19 @@ fn the_phrases_of_an_input_are_learned_and_found() {
     let ld = desk.open(&database, true);
     assert_ne!(ld.texts("sucl")[0], "妳號");
     input(ld, "sucl", &["妳", "號"]);
-    // One pick for all keys is a use of a known phrase. One character is no phrase.
+    // The first result for all keys only confirms a known phrase. One character is no phrase.
     input(ld, "su3cl3", &["你好"]);
     input(ld, "wu0", &["天"]);
     let (batch, dropped) = finish(ld, false);
-    assert_eq!((dropped, batch.apply(&database, false), learned(&database)), (0, OK, vec!["你好|1".into(), "妳號|1".into()]));
+    assert_eq!((dropped, batch.apply(&database, false), learned(&database)), (0, OK, vec!["妳號|1".into()]));
     // The second call has no effect, and the batch accepts no other phrase.
     assert_eq!((batch.apply(&database, false), batch.phrase("天氣")), (OK, Code::Argument as i32));
-    assert_eq!(learned(&database), ["你好|1", "妳號|1"]);
+    assert_eq!(learned(&database), ["妳號|1"]);
     // Two sources know the text now, and the open session finds it.
     let list = ld.search("sucl").unwrap();
     assert_eq!(list.iter().find(|one| one.text == "妳號").unwrap().source, 4);
     // Nothing is left for the next batch.
-    assert_eq!((finish(ld, false).0.apply(&database, false), learned(&database).len()), (OK, 2));
+    assert_eq!((finish(ld, false).0.apply(&database, false), learned(&database).len()), (OK, 1));
     ld.close();
 }
 

@@ -22,6 +22,8 @@ pub struct Part {
     pub cuts: Vec<usize>,
     pub source: u32,
     pub flags: u32,
+    /// It was the first result of the list.
+    pub first: bool,
 }
 
 /// The picks of one input
@@ -51,6 +53,12 @@ pub struct Ended {
 impl Ended {
     pub fn text(&self) -> Word {
         self.phrase.0.iter().flat_map(|part| part.text.iter().copied()).collect()
+    }
+
+    /// The input teaches the phrase. The first result for all keys only confirms the order, but an unknown phrase that
+    /// lime-core built becomes known. docs/ONE_LEARNING_RULE.md, section 2, has the rule.
+    pub fn teaches(&self) -> bool {
+        !self.known || !matches!(&self.phrase.0[..], [Part { first: true, .. }])
     }
 }
 
@@ -181,7 +189,7 @@ impl Typing {
         let spare = usize::from(self.phonetic && rest.starts_with(' '));
         let edit = Edit { action: self.revision, keys: one.keys + spare, rest: rest.len() - spare };
         let (text, keys, cuts) = (one.text.clone(), used.to_string(), one.cuts.clone());
-        self.waiting = Some((edit, Part { text, keys, cuts, source: one.source, flags: one.flags }));
+        self.waiting = Some((edit, Part { text, keys, cuts, source: one.source, flags: one.flags, first: index == 0 }));
         Ok(edit)
     }
 

@@ -33,7 +33,7 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, known_only: i32, output: *mut
             (ended, lost, typing.generation())
         };
         let known_only = known_only != 0;
-        let uses = ended.iter().map(|one| Use { word: one.text(), generation: one.generation, known: one.known || !known_only });
+        let uses = ended.iter().filter(|one| one.teaches()).map(|one| Use { word: one.text(), generation: one.generation, known: one.known || !known_only });
         let uses = uses.filter(|one| learn::learnable(&one.word)).collect();
         let batch = Batch { uses, known_only, generation, done: false };
         unsafe { output.write(Box::into_raw(Box::new(batch))) };
