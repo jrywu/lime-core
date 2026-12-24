@@ -162,7 +162,7 @@ fn an_idle_tone_key_belongs_to_the_character_before_it() {
     // A second tone, also between two syllables and more than one time.
     for (keys, idle, at) in [
         ("wu0fu4", "wu0fu4 ", 6), ("wu0fu4", "wu0fu43", 6), ("su3cl3", "su3cl3 ", 6), ("su3cl3", "su3cl37", 6),
-        ("su3cl3", "su3 cl3", 3), ("su3cl3", "su34cl3", 3), ("su3cl3", "su3cl3  6", 6), ("vu 0 ", "vu 0  ", 5),
+        ("su3cl3", "su3 cl3", 3), ("su3cl3", "su37cl3", 3), ("su3cl3", "su3cl3  6", 6), ("vu 0 ", "vu 0  ", 5),
     ] {
         same(keys, idle, at);
     }
@@ -175,6 +175,98 @@ fn an_idle_tone_key_belongs_to_the_character_before_it() {
     assert_eq!(find(&list("su6"), "你").kind, Kind::Contrary);
     assert_eq!(find(&list("sucl4"), "你號").kind, Kind::Joined);
     assert_eq!(find(&list("sucl4"), "妳好").kind, Kind::Contrary);
+}
+
+/// The rule of the owner: the last tone of a syllable counts. The list is the one of this tone, and the pick takes all keys.
+#[test]
+fn the_last_of_several_tones_counts() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("cl6", "豪")].map(|(code, word)| (wide(code), wide(word))));
+    let mut run = |keys: &str| completed(&mut model(), &mut table, keys);
+    // The typed keys, the same input with one tone, and the number of keys of the syllable in both
+    for (typed, one, at, keys) in [
+        ("cl63", "cl3", 3, 4), ("cl36", "cl6", 3, 4), ("cl643", "cl3", 3, 5), ("cl3333", "cl3", 3, 6), ("cl3463", "cl3", 3, 6),
+        ("cl73", "cl3", 3, 4), ("cl63wu0fu4", "cl3wu0fu4", 3, 4), ("cl63su", "cl3su", 3, 4),
+        // Space is the first tone of a syllable without a tone. Between two tones and after them, it is no tone.
+        ("cl 3", "cl3", 3, 4), ("cl  3", "cl3", 3, 5), ("cl 63", "cl3", 3, 5), ("cl6 3", "cl3", 3, 5), ("cl63 ", "cl3 ", 3, 4),
+        ("cl6 3 ", "cl3 ", 3, 5),
+    ] {
+        let (found, expected) = (run(typed), run(one));
+        assert_eq!(texts(&found), texts(&expected), "{typed}");
+        assert_eq!(plain(&character(&found[0].text)), if typed == "cl36" { "豪" } else { "好" });
+        for (a, b) in expected.iter().zip(&found) {
+            let more = keys - at;
+            assert_eq!((a.kind, a.keys + more, a.cuts.len()), (b.kind, b.keys, b.cuts.len()), "{typed}");
+            assert_eq!((a.cuts[0] + more, &a.cuts[1..]), (b.cuts[0], &b.cuts[1..]), "{typed}");
+        }
+    }
+    // Each syllable is decided alone, also after syllables without a tone.
+    let found = run("su63cl63");
+    assert_eq!((texts(&found)[0].as_str(), &found[0].cuts[..]), ("妳好", &[4, 4][..]));
+    assert_eq!(texts(&found), texts(&run("su3cl3")));
+    assert_eq!((find(&found, "你").keys, find(&run("su3cl63"), "你").keys), (4, 3));
+    assert_eq!((texts(&run("sucl63")), texts(&run("sucl 3"))), (texts(&run("sucl3")), texts(&run("sucl3"))));
+    // No character has the last tone, so all keys stay as typed.
+    for (typed, one) in [("su37", "su3"), ("cl37", "cl3"), ("cl67", "cl6"), ("cl637", "cl6"), ("cl3 ", "cl3"), ("cl 7", "cl "), ("su3cl37", "su3cl3")] {
+        let (found, expected) = (run(typed), run(one));
+        assert_eq!(texts(&found), texts(&expected), "{typed}");
+        assert_eq!(found[0].keys, expected[0].keys + typed.len() - one.len(), "{typed}");
+    }
+    // Tones before the first syllable have no effect.
+    assert_eq!(texts(&run("63cl3")), texts(&run("cl3")));
+    // The keys before the last syllable are no complete syllables. The tone then has no effect, as before.
+    assert_eq!(texts(&run("ccl63")), texts(&run("ccl6")));
+    // Other tables have no tones.
+    let mut other = Plain(Fixed::new(&[("a6", "甲"), ("a3", "乙"), ("3", "丙")]));
+    assert_eq!(texts(&search(&mut model(), &mut other, "a63").candidates())[0], "甲丙");
+}
+
+/// Each syllable with each two and three tone keys against the list of the last tone. The keys come one by one, with a
+/// Backspace after each one, and at once.
+#[test]
+fn all_combinations_of_tone_keys() {
+    let mut table = phonetic();
+    table.0.0.extend([("cl", "蒿"), ("cl6", "豪")].map(|(code, word)| (wide(code), wide(word))));
+    let rows = table.0.0.clone();
+    let bodies: std::collections::BTreeSet<String> =
+        rows.iter().filter(|(_, word)| count(word) == 1 && *word != wide("ㄋ")).map(|(code, _)| plain(&bare(code))).collect();
+    let tones = ["3", "4", "6", "7", " "];
+    let has = |body: &str, tone: &str| rows.iter().any(|(code, word)| count(word) == 1 && plain(code) == format!("{body}{}", tone.trim()));
+    let (mut replaced, mut kept) = (0, 0);
+    let mut steps = Search::new(0.75);
+    for body in &bodies {
+        for number in 0..150 {
+            let mut typed: Vec<&str> = vec![tones[number % 5], tones[number / 5 % 5]];
+            typed.extend((number >= 25).then(|| tones[number / 25 - 1]));
+            for (before, after) in [("su3", ""), ("", "su")] {
+                let keys = format!("{before}{body}{}{after}", typed.concat());
+                let found = completed(&mut model(), &mut table, &keys);
+                for end in 1..=keys.len() {
+                    for end in [end, end - 1, end] {
+                        steps.update(&mut model(), &mut table, &[], &wide(&keys[..end])).unwrap();
+                    }
+                }
+                steps.complete(&mut model(), &mut table).unwrap();
+                assert_eq!(steps.candidates(), found, "{keys}");
+                // The table decides if the last tone counts. The Spaces after it stay.
+                let last = typed.iter().rposition(|tone| *tone != " ").unwrap_or(0);
+                if last > 0 && has(body, typed[last]) {
+                    let one = format!("{before}{body}{}{after}", typed[last..].concat());
+                    let expected = completed(&mut model(), &mut table, &one);
+                    assert_eq!(texts(&found), texts(&expected), "{keys}");
+                    let from = before.len() + body.len();
+                    for (a, b) in expected.iter().zip(&found) {
+                        assert_eq!((a.kind, a.keys + if a.keys > from { last } else { 0 }), (b.kind, b.keys), "{keys}: {}", plain(&a.text));
+                        assert!(b.cuts.is_empty() || b.cuts.iter().sum::<usize>() == b.keys);
+                    }
+                    replaced += 1;
+                } else {
+                    kept += 1;
+                }
+            }
+        }
+    }
+    assert!(replaced > 900 && kept > 900, "{replaced} {kept}");
 }
 
 /// The rule of LIME for Space without a tone before it.
@@ -797,7 +889,7 @@ mod reference {
     /// One more tone key or Space, for each input of the reference cases.
     #[test]
     fn one_extra_tone_key_keeps_the_correct_results() {
-        let (mut idle, mut typed) = (0, 0);
+        let (mut idle, mut typed, mut replaced) = (0, 0, 0);
         for case in area(&["split", "query", "runtime", "settings", "session", "learning"]) {
             if case.keyboard().is_none() {
                 continue;
@@ -846,6 +938,16 @@ mod reference {
                                 || (key == '7' && matches!(c.kind, Kind::Row | Kind::Phrase) && c.cuts.len() > 1)
                         };
                         let right: Vec<_> = base.iter().filter(fits).collect();
+                        // A second tone replaces the first one if the table has a character with it.
+                        let body = standard[..at].trim_end_matches(is_tone);
+                        let last = |row: &&CaseRow| key != ' ' && row.0.ends_with(key) && row.1.chars().count() == 1 && body.ends_with(&row.0[..row.0.len() - 1]);
+                        if second && rows.iter().find(last).is_some() {
+                            let tone = body.len();
+                            let one = format!("{}{raw}{}", &input[..tone], &input[at..]);
+                            assert_eq!(texts(&found), texts(&run(&case, rows.clone(), &one)), "{name}");
+                            replaced += 1;
+                            continue;
+                        }
                         if right.is_empty() {
                             assert_eq!(texts(&found), texts(&base), "{name}");
                             for (a, b) in base.iter().zip(&found) {
@@ -865,7 +967,7 @@ mod reference {
                 }
             }
         }
-        println!("idle {idle}, typed {typed}");
-        assert!(idle > 100 && typed > 10, "idle {idle}, typed {typed}");
+        println!("idle {idle}, typed {typed}, replaced {replaced}");
+        assert!(idle > 100 && typed > 10 && replaced > 10, "idle {idle}, typed {typed}, replaced {replaced}");
     }
 }

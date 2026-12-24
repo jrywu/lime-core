@@ -186,11 +186,16 @@ pub(crate) fn ideograph(ch: char) -> bool {
 
 /// A key and one Chinese character for each unit. `code` gives the key without its prefix.
 fn valid(units: &[(String, String)], code: impl Fn(&str) -> &str) -> bool {
+    units.iter().all(|(key, _)| !code(key).is_empty()) && fits(units)
+}
+
+/// As `valid`, but a key can be empty
+fn fits(units: &[(String, String)]) -> bool {
     LENGTH.contains(&units.len())
         && units.iter().all(|(key, character)| {
             let mut chars = character.chars();
             let single = chars.next().is_some_and(ideograph) && chars.next().is_none();
-            single && !code(key).is_empty() && !key.chars().any(|c| c.is_whitespace() || c.is_control())
+            single && !key.chars().any(|c| c.is_whitespace() || c.is_control())
         })
 }
 
@@ -230,6 +235,14 @@ impl Phrase {
     pub fn new_in(table: Table, units: &[(String, String)]) -> Option<Self> {
         let bare = table.bare(units)?;
         valid(&bare, |key| key).then(|| Self { contexts: vec![table.context(&bare)], word: text(units) })
+    }
+
+    /// As `new_in`, for a phrase that the user removes. A key can be empty, because a row of the table can have a code that
+    /// does not show the keys of each character. The mark blocks the text, and nothing reads its keys.
+    #[cfg(feature = "backup")]
+    pub fn removed_in(table: Table, units: &[(String, String)]) -> Option<Self> {
+        let bare = table.bare(units)?;
+        fits(&bare).then(|| Self { contexts: vec![table.context(&bare)], word: text(units) })
     }
 
     /// A phrase that can be in the file. It accepts each phrase of the list, also a phrase of an earlier version

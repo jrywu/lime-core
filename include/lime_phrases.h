@@ -64,7 +64,9 @@ LimeResult lime_phrase_add(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *un
                            int32_t options, int32_t generation, int32_t *before);
 
 /* Remove a phrase for the user: the search and the smart selection do not give it, and the automatic learning does not
- * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add. The state is
+ * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add, but a key can be
+ * empty here. LIME needs this for a result with cut_count 0 in lime_ld.h, for example the row `sc` for 你好: LIME does not know
+ * the keys of its characters. The mark blocks the text for all keys. The state is
  * then LIME_PHRASE_RESERVED. On iOS, use this function for each removal, because a phrase that is only missing in one
  * file comes back from the other file. LIME_PHRASE_COUNT_USE gives LIME_ARGUMENT. */
 LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *units, size_t count,

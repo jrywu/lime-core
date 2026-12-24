@@ -503,7 +503,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("learning.db"), sql));
     let before = state();
-    assert_eq!((before[0].len(), before[1].len()), (3, 2));
+    assert_eq!((before[0].len(), before[1].len()), (4, 2));
     let calls: [&dyn Fn() -> FileResult; 4] = [
         &|| f.convert(&mut Seen::default()),
         &|| f.merge(&mut Seen::default()),

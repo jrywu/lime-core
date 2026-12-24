@@ -314,7 +314,8 @@ unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Vis
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         let keys = if keys.is_empty() { "" } else { keys.text("keys")? };
         // A stop that comes while this call waits for another search is also valid.
-        let (.., found) = search(ld, ld.stop.now(), keys)?;
+        let (_, generation, found) = search(ld, ld.stop.now(), keys)?;
+        lock(&ld.typing).saw(generation);
         unsafe { give(&found, visit, context) };
         Ok(())
     })
@@ -436,7 +437,14 @@ unsafe extern "C" fn lime_ld_end_input(ld: *const Ld) -> FileResult {
         ld.outside()?;
         // The keys end at once. The memory of a search waits for its end.
         lock(&ld.typing).end();
-        Use::new(ld)?.inner().0.end_input();
+        let mut busy = Use::new(ld)?;
+        let session = &mut busy.inner().0;
+        session.end_input();
+        // A host can use the session only for the learning. Without this number, its batches stay old after a reset. An
+        // error has no effect here, because the next search reads the number too.
+        if let Ok(generation) = session.generation() {
+            lock(&ld.typing).saw(generation);
+        }
         Ok(())
     })
 }

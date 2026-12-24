@@ -26,18 +26,33 @@ typedef struct LimeLearnBatch LimeLearnBatch; /* The phrases of some inputs. It 
  * - `known_only` 1 is for the setting 自動學習新詞 = off: a phrase counts only if the table, the model, or the learning file
  *   has it.
  * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
- * - Free each batch with lime_learn_free. `batch` is null after an error. */
+ * - Free each batch with lime_learn_free. `batch` is null after an error.
+ * - The session has the phrases of complete picks only. A key or a Backspace between lime_ld_pick and lime_ld_confirm gives
+ *   LIME_ARGUMENT, and the session does not have it. LIME keeps this key and gives it again after lime_ld_confirm. */
 LimeResult lime_ld_finish(LimeLd *session, int32_t known_only, LimeLearnBatch **batch, size_t *dropped);
 
-/* Add one use of a phrase from separate inputs. LIME calls it when the score of its related pair is more than 20, where it
- * saves a phrase today. LIME_ARGUMENT: the text is not 2 to 4 Chinese characters, or the batch is in the file already. */
+/* Make an empty batch without a session, for 許氏, 倚天 26, and the tables without 連打. Then use lime_learn_phrase,
+ * lime_learn_apply, and lime_learn_free as for another batch. It only reads the generation of `learning`, the live file.
+ * - `model` is the path of the model. It is for `known_only` 1 only, and its size can be 0. Then only the phrases in the
+ *   learning file are known.
+ * - Make the batch when the input ends, and write it soon. Do not keep one for later inputs: a restore or a reset makes it
+ *   old. */
+LimeResult lime_learn_batch(LimeUtf8 learning, LimeUtf8 model, int32_t known_only, LimeLearnBatch **batch);
+
+/* Add one use of a phrase from separate inputs. LIME calls it when the score of its related pair is more than 20, also if
+ * LIME itself cannot save the phrase, because a code is missing. The learning file needs no code. Do not call it for the
+ * phrases of one input, because the session counts them. LIME_ARGUMENT: the text is not 2 to 4 Chinese characters, or the
+ * batch is in the file already. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
 /* Write the batch in one transaction. A phrase that the user removed stays removed.
  * - `waiting` 1 is for the keyboard of iOS: each use also waits for the file of the app. Android and the app use 0.
  * - After an error, nothing of the batch is in the file. The batch stays valid for another try, except after LIME_OUTDATED.
  * - A second call after LIME_OK has no effect, so no use counts two times.
- * - LIME_OUTDATED: a restore or a reset came after these inputs. The batch has no effect. Free it. */
+ * - LIME_OUTDATED: a restore or a reset came after these inputs. The batch has no effect. Free it, and do not try it again.
+ *   The next batch is valid without another step if it is from lime_learn_batch, or if the session made a search
+ *   (lime_ld_search or lime_ld_results) or got lime_ld_end_input after the restore. Each of them reads the new generation.
+ *   So a host that uses a session without a search calls lime_ld_end_input after each input. */
 LimeResult lime_learn_apply(LimeUtf8 learning, LimeLearnBatch *batch, int32_t waiting);
 
 /* Null has no effect. */
@@ -49,7 +64,11 @@ void lime_learn_free(LimeLearnBatch *batch);
  * - LIME holds its lock for the two files (keyboard.flush.lock) during the call, because the app can replace its file.
  * - Each change counts one time, also after a stop and after a restore of the phone.
  * - The first calls for an unknown app bring all learned phrases, 500 in each call.
- * - After a restore or a reset of the app, the older changes of the keyboard are dropped. Call lime_learn_take then.
+ * - After a restore or a reset of the app, the older changes of the keyboard are dropped. Call lime_learn_take then. Until it
+ *   is complete, this function sends nothing, `more` is 0, and the new changes wait. Otherwise the removed phrases would
+ *   come back.
+ * - If the app has a new file, because the old one was damaged, the keyboard keeps its phrases and sends all of them. An older
+ *   file of the app, for example on a restored phone, also gets all of them again. No use counts two times.
  * - The paths must be different. */
 LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
 
@@ -60,6 +79,8 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
  * - A phrase that the user learns or changes between two calls stays.
  * - A phrase that the copy does not have stays. Only a removal by the user removes a phrase. But after a restore or a reset
  *   of the app, the keyboard gets exactly the phrases of the app and its own new changes.
+ * - A copy from before a restore or a reset, or from a file that the app lost, changes nothing. If the app has a new file
+ *   after an earlier restore or reset, the keyboard takes its copies only after a lime_learn_transfer.
  * - The function calculates a hash of the copy in each call. If the keyboard has this copy already, it changes nothing. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 

@@ -154,12 +154,13 @@ Each rule can be tested. "Fixed in LIME first" means that lime-core copies the r
 | 32 | A phrase never pushes the characters of the first syllable out of the list. | Decided (rules of LIME, 2026-12-23) |
 | 33 | A pick uses exactly the typed keys of its characters, with the tones. | Decided (rules of LIME, 2026-12-23) |
 | 34 | A neutral tone (`7`) after the first syllable of a phrase fits each tone. For example, `a8a87` gives 媽媽. | Decided (rules of LIME, 2026-12-23) |
-| 35 | An idle tone key belongs to the character before it and changes no result, also when more keys follow. A tone key or Space is idle if no result can end with it: a second tone, or a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. | Proposal, from the review of 2026-12-23 |
+| 35 | An idle tone key belongs to the character before it and changes no result, also when more keys follow. A tone key or Space is idle if no result can end with it: a tone that no character with these keys has. For example, `wu0fu4` and Space keeps 天氣, and a pick uses all seven keys. Rule 41 has the case of several tones. | Proposal, from the review of 2026-12-23 |
 | 36 | The first entry of the list is the highlighted result. A Space that changes nothing in the list also keeps the highlight. | Decided (rule of LIME, 2026-12-23) |
 | 37 | Session of LIME: the first Space at the end never picks. A second Space commits the highlighted result. | Decided for LIME (2026-12-23). Open for DIME: open question 14. |
 | 38 | If the first five characters come from another division of the keys, five characters of each other complete front syllable that ends with a typed tone follow directly. For example, `5j 56` keeps 豬 near the start. | Decided (2026-12-24) |
 | 39 | Phonetic: the list has at most five known phrases whose last syllable is unfinished, for example 體育會 for `wu3m4cj`. Without a typed tone, they follow the characters of rules 31 and 38. If a known phrase takes exactly all keys, they follow the other phrases. With a typed tone, the first group of rule 31 can have some of them, and the group still has at most three phrases. (1) If there is a complete phrase, it stays first. They follow it and the known phrases with the same number of keys. (2) If only characters are complete, a phrase from the table or from the learning of the user comes before the characters. A phrase that only the model has follows the first character. If the last key is a typed tone, the last syllable is complete, and none of these phrases are in the list. A Space without an effect keeps them. | Decided for LIME (2026-12-24). DIME does not ask for them yet. |
 | 40 | With a typed tone, the first character of the table stays first in its syllable. The characters that start the first group of phrases follow it, in the order of the phrases. For example, `56j4` gives 直, 植, 職. After a use of 職務, it gives 直, 職, 植. Phrases from parts do not count, and also phrases whose first character takes another number of keys. The other characters keep the order of the table. Without a typed tone, or if the full input is one code, nothing changes. | LIME agrees (2026-12-24). [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) has the measurement. The decision of the owner is open. |
+| 41 | Phonetic, several tones in a row after one syllable: only the last one counts, if the table has a character of the syllable with this tone. `cl63` gives the list of `cl3`, and `cl36` gives the one of `cl6`. A Space directly after the syllable is its first tone and one of these tones, so `cl 3` gives the list of `cl3`. A Space after a tone is no tone. If no character has the last tone, all keys stay as typed, and rule 35 decides: `su37` gives the list of `su3`, and `cl637` gives the one of `cl6`. Each syllable is decided alone. A pick takes all typed keys, and Backspace removes one typed key. The search drops the keys without an effect before it starts, so the list is equal for keys that come one by one and at once. | Decided by the owner (2026-12-24) |
 
 ## 4. How each input method saves keys
 
@@ -1084,7 +1085,7 @@ The review of commit 0632239 had three medium and six low findings.
 | 8 | 〇 and three forms of 龜 cannot be in a phrase | Corrected. A row with two or more keys is a syllable. |
 | 9 | Numbers of the patch, the option `--before`, and a negative count | Corrected. The lower limit for learned phrases is a proposal (section 13.11). |
 
-**One more tone key.** A test adds each of the keys `3`, `4`, `6`, `7`, and Space to each input of the reference cases, at the end and after each tone. In 335 inputs, the key is idle and the list is the same. In 30 inputs, a character has the typed tone, and each phrase with this tone stays. Some inputs occur in several cases.
+**One more tone key.** This paragraph and the table show the state before rule 41. A test adds each of the keys `3`, `4`, `6`, `7`, and Space to each input of the reference cases, at the end and after each tone. In 335 inputs, the key is idle and the list is the same. In 30 inputs, a character has the typed tone, and each phrase with this tone stays. Some inputs occur in several cases.
 
 With the complete model and one quarter of the phonetic inputs of section 13.3, the result is:
 
@@ -1134,7 +1135,7 @@ LIME answered the open questions 13 and 14 on 2026-12-23. The engine follows the
 - For a phrase from parts, one character with the first tone in the last syllable is enough.
 - A boundary is no tone. The syllable before it can have any tone.
 - The part for phonetic decides about the Space from the keys up to the Space. The common search drops the idle key for all later keys and finds the boundaries.
-- The keys `3`, `4`, `6`, and `7` follow the same rule if they are idle. A later tone key then goes to the same syllable.
+- The keys `3`, `4`, `6`, and `7` follow the same rule if they are idle. A later tone key then goes to the same syllable. If a character has the later tone, rule 41 decides.
 - LIME compared its frozen code with commit c94aea0 on 2026-12-23. The rule for the end was the same. The rule before more keys was different, and the engine now follows LIME there.
 
 **First place with one more Space.** The test used one quarter of the inputs. Each cell gives first / first 5 / first 10.
@@ -1337,7 +1338,7 @@ Section 7 has the first proposal. This section replaces it for LIME. All three p
 |---|---|
 | Two or more picks in one input, two to four characters | The phrase: uses + 1 |
 | One pick of a phrase that takes all keys | The phrase: uses + 1 |
-| Two separate inputs, and the score of the related pair in LIME is more than 20 | The joined text as a phrase: uses + 1. LIME calls `lime_learn_phrase` where it saves a phrase today. |
+| Two separate inputs, and the score of the related pair in LIME is more than 20 | The joined text as a phrase: uses + 1. LIME calls `lime_learn_phrase`, also if it cannot save the phrase itself because a code is missing. |
 
 - LIME makes the first call at the score of 21. Each later commit of the pair makes one more call, as today.
 - LIME calls `lime_learn_phrase` only for separate inputs. The session already counts the phrases of one input. The header says this.
@@ -1356,6 +1357,8 @@ Section 7 has the first proposal. This section replaces it for LIME. All three p
 /* Take the ended phrases of the session. It never waits, and it can run in the thread of the keyboard.
  * `known_only` 1: drop new texts. `dropped`: the number of phrases that the session lost, because more than 64 waited. */
 LimeResult lime_ld_finish(LimeLd *session, int32_t known_only, LimeLearnBatch **batch, size_t *dropped);
+/* Make an empty batch without a session: 許氏, 倚天 26, and the tables without 連打. */
+LimeResult lime_learn_batch(LimeUtf8 learning, LimeUtf8 model, int32_t known_only, LimeLearnBatch **batch);
 /* Add a phrase from separate inputs. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 text);
 /* Write the batch in one transaction. Call it in a worker. `waiting` 1: also keep the entries for the other file.
@@ -1378,6 +1381,7 @@ LimeResult lime_phrase_block(LimeUtf8 learning, LimeUtf8 table, const LimeUnit *
 
 - `lime_ld_close` returns the number of phrases that nobody took. LIME calls `lime_ld_finish` before it.
 - After an error, nothing of the batch is in the file. A batch that is in the file has no effect in a second call.
+- A batch has the generation of its file. `lime_ld_results`, `lime_ld_search`, and `lime_ld_end_input` read it for the session, and `lime_learn_batch` reads it for its batch. So the next batch after `LIME_OUTDATED` is valid.
 
 **When a batch is old.** Only a restore and a reset change the generation. Then the batch and the waiting entries from before are dropped. The import of a table, `lime_convert_files`, and `lime_learning_update` keep the generation, the waiting entries, the name, and the counter. `lime_learning_reset` and `lime_learning_restored` make the new generation. It is larger than the generation of both files.
 
@@ -1389,13 +1393,16 @@ The keyboard writes to its own `learning.db`. The app has another one. The keybo
 
 | Place | Content |
 |---|---|
-| `lime_core`, key `learning_name` | The random name of this file. A new file, and a copy of another file, get a new name. |
+| `lime_core`, key `learning_name` | The random name of this file. A new file, a restored copy, and a file after a reset get a new name. |
 | `lime_core`, key `learning_counter` | The number of the last entry. It grows in the same transaction as the entry, so it does not start again if all entries are gone. |
 | `lime_core`, key `learning_revision` | App only: the last revision |
 | `lime_core`, key `learning_sent` | Keyboard only, during a transfer: the last number that it sends |
 | `lime_core`, key `learning_joined` | Keyboard only: the number of entries after the last join |
 | `lime_core`, keys `learning_taking*`, `learning_taken` | Keyboard only: the place in the present merge, and the hash of the last complete copy |
 | `lime_core`, key `learning_app` | Keyboard only: the generation and the revision of the app that the keyboard saw last |
+| `lime_core`, keys `learning_app_name`, `learning_app_lost` | Keyboard only: the name of the file of the app with this revision, and the name of the last file that the app lost |
+| `lime_core`, key `learning_done` | Keyboard only: the run and the number of the last entry that the app confirmed |
+| `learn_decided` | Keyboard only: each phrase that the user added or removed in the keyboard and that the app has already, with the revision of the app after it. A complete take of a newer copy removes the row. |
 | `learn_waiting` | Keyboard only: number, run, kind, phrase, uses, and the generation and the revision of the app |
 | `learn_taken` | App only: for each run, the last number that the app has, and the order of the runs |
 | `learn_changed` | App only: each phrase that the user added or removed in the app, with its revision. The revision is a counter that grows with each such change. |
@@ -1403,7 +1410,7 @@ The keyboard writes to its own `learning.db`. The app has another one. The keybo
 
 These are new tables. An older version of lime-core and `DIME.dll` ignore them. They are made only in the files of LIME on iOS, at the first use. So the files and the behavior of DIME do not change.
 
-**A run.** Each process of the keyboard makes a random number at its start. Each entry has this number, and the app stores the last number for each run. This replaces the rule that compares the counter with the number of the app (question 4a of LIME). That rule has a gap. Example: the app knows 120, and a phone is restored to 100. The keyboard then learns 25 new phrases before the first transfer. Its counter is 125, so the comparison sees no problem, and the app skips the new entries 101 to 120. With runs, the new entries are from another run, and the app takes all of them. The old entries up to 100 are from a known run, and the app skips the ones that it has.
+**A run.** Each process of the keyboard makes a random number at its start. The run is this number together with the name of the file. A new file starts its numbers at 1 again, so it needs another run, also in the same process. Each entry has its run, and the app stores the last number for each run. This replaces the rule that compares the counter with the number of the app (question 4a of LIME). That rule has a gap. Example: the app knows 120, and a phone is restored to 100. The keyboard then learns 25 new phrases before the first transfer. Its counter is 125, so the comparison sees no problem, and the app skips the new entries 101 to 120. With runs, the new entries are from another run, and the app takes all of them. The old entries up to 100 are from a known run, and the app skips the ones that it has.
 
 **The limit of the runs.** The app keeps the 2,000 runs that sent entries last. If it does not know the run of an entry, it counts the entry. So an entry that waited for a long time is never lost. The cost is a double count in one rare case: the app has an entry, the keyboard still has it too, and 2,000 other runs sent entries between. This needs an old copy of the file of the keyboard, for example a restored phone. In normal use, the keyboard removes its entries in the same call.
 
@@ -1435,6 +1442,14 @@ A second rare case is also a restored phone. The restored file has more than 10,
 
 If the generation of the app is not the one in the entry, a restore or a reset came later. The app adds nothing, and the keyboard drops the entry.
 
+**The generation.** A restore and a reset make a generation that is larger than the one of both files and not smaller than the number of seconds since 2020. A new file has the generation 0. So a smaller generation always shows a new file, and a reset of a new file never gives the number of an earlier reset.
+
+**A transfer during a take.** After a restore or a reset, a take has several parts, and the keyboard still has old rows between them. A transfer would send these rows, and the removed words would come back. So a transfer sends nothing before this take is complete. The new entries wait. The keyboard can finish the take with the same copy or with a newer one.
+
+**A new file of the app.** LIME makes a new file if the old one is damaged. The new file has a smaller generation, or the same generation and another name. The keyboard then keeps its learning, sends all rows, and gives its waiting uses to the new file. The rows have the last state of each phrase, so the waiting additions and removals go. A later change in the lost file can have replaced them already. The revisions of the lost file have no meaning for the new file, so a change in the new file is newer. The last copy of the lost file can still be there. The keyboard ignores it, also with a larger generation. One limit stays: a keyboard that can never transfer, because it has no Full Access, does not take the copies of a new file with a smaller generation. For such a keyboard, they look like old copies.
+
+**An older file of the app.** The two files of a restored phone can be from different moments. If the app does not have the entry in `learning_done`, it lost entries. It then forgets the keyboard, and all rows come again. The larger number of uses counts. The keyboard also takes the smaller revision of the app.
+
 **The first transfer to an unknown file.** If the app does not know the name of the keyboard, the function sends all learned rows, 500 in each transaction, in the order of the text. The app saves the last text, so a stop does not start the work again. The app takes the larger number of its uses and of the uses of the row. The row is sent without the uses that still wait, and these entries come later as usual. So no use counts two times.
 
 **Take: app to keyboard**
@@ -1442,8 +1457,9 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 - The app writes a complete copy of its learning file under a new name, and then it renames the copy. The keyboard opens it with `immutable=1`. The keyboard can read this folder without Full Access.
 - For each phrase, the keyboard takes the larger one of two numbers: its own uses, and the uses of the snapshot plus the waiting entries that the snapshot does not have. `learn_taken` in the snapshot shows which ones these are.
 - A phrase that the user learns during the merge stays. The merge changes the file of the keyboard only in short transactions of 500 rows, and it calculates each row from the present state.
-- A missing phrase is no removal. Only a mark removes. A mark of the app is not used if the keyboard has a waiting "add" or "remove" for this phrase that the app will accept.
-- If the snapshot has another generation, a restore or a reset came first. The keyboard then removes its learned rows and all waiting entries of the old generation, and takes the snapshot. A stop between two transactions starts this work again, because the new generation is saved in the last transaction. An entry that the user learns during this work has the new generation and stays.
+- A missing phrase is no removal. Only a mark removes. A mark of the app is not used if the keyboard has a waiting "add" or "remove" for this phrase that the app will accept. It is also not used if `learn_decided` has a larger revision for this phrase than the copy, because the copy is then older than the change. The marks of other phrases in this copy still count.
+- The keyboard saves the revision of the copy already in the first part. A change of the user between two parts is then later than the copy.
+- If the snapshot has another generation, a restore or a reset came first. The keyboard then removes its learned rows and all waiting entries of the old generation, and takes the snapshot. The first transaction saves the new generation, the place, and the mode `reset`. After a stop, the next call continues at this place. A newer copy starts again at its first row and keeps the mode. An entry that the user learns during this work has the new generation and stays.
 - Both functions work beside an open session. The next search sees the change.
 
 **10,000 waiting entries.** Without Full Access, the entries wait. If there are more than 10,000, `lime_learn_apply` joins the uses of each phrase in one transaction. With many different phrases, the list stays long. The next join then comes only when the list is two times as long as after the last join.
@@ -1465,7 +1481,9 @@ If the generation of the app is not the one in the entry, a restore or a reset c
 - A removal in the keyboard or in the app, with an older and a newer use
 - A removal in the keyboard, and a later add in the app
 - A restored phone: the app has 120, and the keyboard is at 100. Also with 25 new entries before the first transfer.
-- A joined list of 10,000 entries, also after a transfer without step 4
+- A joined list of 10,000 entries, also after a transfer without step 4. One phrase with 10,000 entries needs less than one second.
+- Each finding of the review of 2026-12-24
+- Random work with the two files, compared with a simple model (`src/learn/tests/random.rs`). It has uses, additions, removals, transfers, copies, takes, stops, resets, restores, new files, and restored phones. The normal test has 12 sequences with fixed start values. The environment variables `LIME_LEARN_SEQUENCES` and `LIME_LEARN_START` give a long run.
 - An old version that opens the new file and writes to it
 - A busy file: the result comes soon, and the second try counts one time
 - The memory with 10,000 rows
@@ -1542,6 +1560,6 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 
 | No. | Question | Owner |
 |---|---|---|
-| 1 | Several tone keys in a row: does the last one count? LIME plans it. | Owner |
+| 1 | Closed: several tone keys in a row. The last one counts (rule 41). | Owner, 2026-12-24 |
 | 2 | Can the keyboard of iOS read the model in the bundle of the app? One copy of the file is then enough. | LIME, with a test |
 | 3 | Rule 40: which version? | Owner |

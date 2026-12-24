@@ -403,7 +403,9 @@ impl Session {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
         let list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
-        match quick::Code::new(keys, |place| self.search.idle(place)) {
+        // A tone that counts is no key of a short code.
+        let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
+        match code {
             Some(code) if self.files.index.is_some() => self.with_quick(list, keys, &code),
             _ => list.into_iter().map(|one| self.found(one, keys)).collect(),
         }

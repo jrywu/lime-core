@@ -155,6 +155,11 @@ typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t c
  * last search and does only the work for the new keys, so Backspace and a new key need no other function. The keys after
  * the first 200 have no effect. A phrase that the user removed (mark -2 in the learning file) is not in the list.
  *
+ * Several tones after one syllable of the phonetic table: only the last one counts, if the table has a character of the
+ * syllable with this tone. `cl63` gives the list of `cl3`, and 好 takes all four keys. Otherwise all keys stay as typed, and
+ * the list is the same as without this rule. A Space directly after a syllable is its first tone, so `cl 3` also gives the
+ * list of `cl3`. A Space after a tone is no tone.
+ *
  * After an error, `visit` does not run, and there is no partial result:
  *   LIME_BUSY           The callback returned LIME_LD_READ_BUSY. Use another search, or try again later.
  *   LIME_HOST           The callback returned an error. Its number is in `sqlite` of the result.
@@ -181,10 +186,12 @@ LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, voi
  * `revision` can be null, but not for lime_ld_results. */
 
 /* Add one or more typed keys. They are printable ASCII, before the map of the keyboard. LIME_ARGUMENT: another character, or
- * a pick waits for lime_ld_confirm. */
+ * a pick waits for lime_ld_confirm. The session does not have the key then. So LIME keeps each key that comes between
+ * lime_ld_pick and lime_ld_confirm, and gives it again after lime_ld_confirm. */
 LimeResult lime_ld_key(LimeLd *session, LimeUtf8 keys, uint64_t *revision);
 
-/* Remove the last key. Without a key, it has no effect on the keys. LIME_ARGUMENT: a pick waits for lime_ld_confirm. */
+/* Remove the last key. Without a key, it has no effect on the keys. LIME_ARGUMENT: a pick waits for lime_ld_confirm. LIME then
+ * keeps the Backspace, as a key. */
 LimeResult lime_ld_backspace(LimeLd *session, uint64_t *revision);
 
 /* Search for the keys that have no pick yet. The list, the callback, and the errors are the same as for lime_ld_search.

@@ -46,6 +46,21 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, known_only: i32, output: *mut
     })
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learn_batch(learning: Utf8, model: Utf8, known_only: i32, output: *mut *mut Batch) -> FileResult {
+    run(|| {
+        if output.is_null() {
+            return fail(Code::Argument, "batch");
+        }
+        unsafe { output.write(std::ptr::null_mut()) };
+        let model = if model.is_empty() { String::new() } else { text(&file_named(model, "model")?)?.to_string() };
+        let generation = crate::common::generation(&mut Connection::open(text(&file(learning)?)?, true)?)?;
+        let batch = Batch { uses: Vec::new(), known_only: known_only != 0, generation, model, done: false };
+        unsafe { output.write(Box::into_raw(Box::new(batch))) };
+        Ok(())
+    })
+}
+
 unsafe fn open_batch<'a>(batch: *mut Batch) -> Result<&'a mut Batch> {
     unsafe { batch.as_mut() }.map_or_else(|| fail(Code::Argument, "batch"), Ok)
 }
@@ -65,8 +80,12 @@ unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8) -> FileR
 
 /// A live file. SQLite gives only a general error for a missing one.
 fn file(path: Utf8) -> Result<PathBuf> {
+    file_named(path, "learning")
+}
+
+fn file_named(path: Utf8, name: &'static str) -> Result<PathBuf> {
     let path = path.path()?;
-    if path.is_file() { Ok(path) } else { fail(Code::NoDatabase, "learning") }
+    if path.is_file() { Ok(path) } else { fail(Code::NoDatabase, name) }
 }
 
 #[unsafe(no_mangle)]
@@ -79,6 +98,10 @@ unsafe extern "C" fn lime_learn_apply(learning: Utf8, batch: *mut Batch, waiting
         }
         let mut model = None;
         let known = |word: &[u16]| {
+            // A batch without a session can have no model.
+            if batch.model.is_empty() {
+                return Ok(false);
+            }
             if model.is_none() {
                 model = Some(Connection::open_immutable(&batch.model)?);
             }
