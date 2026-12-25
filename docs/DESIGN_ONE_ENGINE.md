@@ -130,7 +130,7 @@ The document `ONE_LEARNING_RULE.md` on the branch `jrywu/learn-corrections` has 
 | 4 | One object for the open database. LIME uses the same one as DIME | No | `jrywu/one-database` | Done, see section 6.4 |
 | 5 | One learning function | Yes, as the rule says, see section 3 | 4, and the measurements of the rule | Done in lime-core. The programs of LIME must send each selection to `lime_learn.h` and no longer write the column `score` |
 | 6 | One reader for all input tables, see section 7 | Yes for LIME, as M1 to M7 say | 4 | DIME: done for `cj` and `dayi`, see section 7. LIME: open |
-| 7 | One search, see section 8 | Yes, A to E and the rules of a sentence | 5 and 6 | Open |
+| 7 | One search, see section 8 | Only the named differences of section 8.4 | 5 and 6 | Design done. The code is on `jrywu/one-search` |
 | 8 | One interface in plain C with UTF-8. DIME gets a thin layer for UTF-16 | No | 7 | Open |
 | 9 | One session on the desktop for DIME and LIME macOS. [DESIGN_MACOS_DESKTOP.md](DESIGN_MACOS_DESKTOP.md), section 4, has its form | No, after a comparison | 8 | Open |
 | 10 | The C++ engine of DIME (`SmartSelection.h`, `SmartBuffer.h`) goes away | No | Rust is the only build of DIME | Open. The owner decides the release. |
@@ -251,14 +251,30 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 
 ## 8. One search
 
-**The common form.** The input is a row of positions. Between two positions there are pieces, and each piece has characters with a grade. A word covers one or more pieces.
+**In short.** The two searches get one code for the ways through the text, for the words after a word, and for the pieces of the input. Two things stay a choice of the caller: which ways the search keeps, and which rules it uses. The steps 7a to 7d change no result. Each later step has one named difference, one switch, and one measurement.
+
+### 8.1 The common form
+
+The input is a row of positions. Between two positions there are pieces, and each piece has characters with a grade. A word covers one or more pieces.
 
 - 智慧選字: each unit is one piece, and its ends are fixed. A selected character is a piece with one choice.
 - 二碼模式: the same, with more choices and with the order of the scores.
 - 連打: a piece starts and ends at each key where a code is possible.
-- The text before the input is a row of fixed pieces. So it can count in 連打 too.
+- The text before the input is a row of fixed pieces.
 
-**What the search keeps for each position:** the best different texts, as `continuous` does today. `selection` keeps each word that ends there and only the best way to it. The first form contains the second one, but the numbers can differ. A measurement of the time and of the memory comes first.
+| Part | Content | Today |
+|---|---|---|
+| Piece | The characters between two positions, with the grade, the place in the table, and the share of the reading | `Unit` and `Layer::choices`; `Piece` |
+| Phrase in work | A phrase whose first characters fit the pieces | `selection::Partial`; `continuous::Partial` |
+| Following | The words after one word with their score, and the rest | `Layer::prepare`; `Search::follow` |
+| Way | The last word, its start, the way before it, and the score | `selection::Path`; `continuous::Path` |
+
+**What the search keeps for each position**
+
+- 智慧選字 keeps each last word with the best way to it. This gives the exact best text, and the menu needs each word.
+- 連打 keeps the 30 best different texts, because the list shows several results.
+
+Both are one rule with two numbers: how many ways for each last word, and how many ways together. The search has this as a parameter, so no result changes.
 
 **The views**
 
@@ -268,14 +284,61 @@ This step brings three requests together: the list M1 to M7 of LIME, the needs o
 | Menu | The words that contain one place, and the choices of this place |
 | List | The results from the front, for 連打, with the rules of [DESIGN_LD_QP.md](DESIGN_LD_QP.md#33-the-order-of-the-list) and of M2 |
 
-**What each product gets.** 連打 gets the rows with keys, the share of a reading, and the rules of a sentence. DIME can offer 連打 and 快拼 as a mode. The owner decides if DIME shows it.
+### 8.2 The measurement before the work
 
-**The order of the work in this step**
+We typed 118 inputs key by key into 連打, with the present limit of 30 texts and with 300 texts. The real model and the tables `phonetic` and `cj` gave 3,921 lists.
 
-1. `Codes` and the units of DIME give the same type for a piece.
-2. One type for a way through the positions. `selection` uses it first and must give the same text and the same menu.
-3. The rows with keys and the shares of a reading become a part of the common ranking. 連打 gets them behind a switch in the tests. A measurement decides about each of them.
-4. The two old loops go away.
+| Question | Result |
+|---|---|
+| Another first result with 300 texts | 7 of 3,921 lists. None of them is the list of a complete input |
+| Another list | 76 of 3,921 lists |
+| Time for one key, `phonetic` without tones, median and slowest | 2.4 ms and 10.2 ms |
+| The same for inputs of up to 137 keys | 2.8 ms and 9.6 ms |
+| The same with 300 texts, up to 137 keys | 3.1 ms and 16.1 ms |
+
+So the limit of 30 stays. The computer had other work at the same time, so the slowest times are not exact. An old phone needs its own measurement.
+
+### 8.3 The steps
+
+| Step | Work | Changes a result? |
+|---|---|---|
+| 7a | One `Following`: the rows after a word, their score, and the rest. Both searches read it from the same code | No. Difference E goes away, and it has no effect with the present model |
+| 7b | One way and one function that joins a word to the ways before it. The number of ways that stay is a parameter | No |
+| 7c | One type for a piece. The units of 智慧選字 and the codes of 連打 both give it. One code finds the phrases that fit the pieces | No |
+| 7d | One loop over the positions. The two old loops go away | No |
+| 7e | The differences of section 8.4, each one behind a switch in the tests | Only after a decision, one commit for each |
+
+Each of the steps 7a to 7d can go into a release alone. If a step makes a search slower by more than 10 % at the median, we first find the reason.
+
+### 8.4 The named differences for the user
+
+DIME keeps its texts and its menus in all steps, except for number 6 if the owner wants it.
+
+| | Difference | Who sees it | What the user sees | Decision |
+|---:|---|---|---|---|
+| 1 | 連打 reads the rows with keys (`@keys`) | LIME, 注音 with complete syllables | A word with the typed reading can come before another word with the same characters in another reading. The present model has 147,270 of these rows | Measurement, then LIME |
+| 2 | 連打 uses the share of a reading | LIME, 注音 | A character with a rare reading comes later, and a phrase with it too | Measurement, together with 1 |
+| 3 | The start and the end of a sentence count in 連打 | LIME | Another first result at the start of a sentence or before a mark. No effect with the present model, because it has no rows for this | Measurement with a model that has these rows |
+| 4 | The text before the input counts in 連打 | LIME | The first result fits the text before it. The program must give the text to the library, so the interface gets a new call | Measurement, then LIME |
+| 5 | A pair that the user taught has the same strength in both searches (difference A) | LIME | After one selection, the pair is nearly always the first result. Today, it is only stronger than before | The rule for learning, then the owner |
+| 6 | The order at equal scores (difference D) | DIME or LIME | Two results with equal scores change their places | We count the cases first. Without a clear gain, both keep their order |
+
+DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if DIME shows it.
+
+### 8.5 The comparison
+
+Each step compares the libraries before and after it, with the real model:
+
+| What | Tool | Passed if |
+|---|---|---|
+| 智慧選字: text after each unit, and menus, for 注音, 二碼, 行列, and 倉頡. No data, used phrases, added phrases, and corrected characters. Two seeds | `scripts/compare_selection.py` | 0 differences in 7a to 7d |
+| 連打 and 快拼: complete lists with and without tones, and `cj`. Two seeds | `scripts/compare_searches.py` | 0 differences in 7a to 7d |
+| The lists of one code | `scripts/compare_tables.py` | 0 differences |
+| Time for one key: median, 95 %, and slowest. Also for an input of up to 200 keys | A new script in `scripts/` | At most 10 % slower at the median |
+| Memory for an input of 200 keys | The same script | At most 10 % more |
+| All tests, with all features and without features, on each system | `cargo test` and GitHub | All pass |
+
+A difference of section 8.4 also needs a measurement of the quality: `scripts/evaluate_ld_core.py` with texts that were not used for the model, first result and first five results, before and after the switch. A switch with a loss in one kind of input does not go in without a decision of LIME.
 
 ## 9. Risks
 
