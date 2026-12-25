@@ -558,6 +558,8 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 
 Step 7g is ready: `Position` in `src/ways.rs` has the ways, the unfinished phrases, and the pieces. Each search adds its own values in `more`. There is no common code to select the ways. 智慧選字 keeps the best way to each word and has nothing to sort, because its units already limit the words. Only 連打 sorts the ways and keeps the 30 best texts.
 
+Step 7h is ready: the last words of the text before the input are ways at the first position of 連打, so the first word of the input joins like each other word. The type and the function for their scores went away. A word that ends in 一 or 不 can still take its second score from each of these ways, because all of them have the same text. So no list changes.
+
 **The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary. This is an open point: one order for both would be simpler, and we can decide it later with examples.
 
 **A place that needs attention.** In step 7h, a word that ends in 一 or 不 takes its second score from the best way before it. Today it takes the best one of all ways. If a list changes, we show the examples before the step goes on.

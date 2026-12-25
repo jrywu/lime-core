@@ -147,21 +147,22 @@ pub struct Search {
     completed: Vec<Completed>,
     /// The Chinese characters directly before the input. They only change scores, and the list never shows them.
     before: Word,
-    /// The words that can end `before`: the score of the best way to each one, and the words that follow it
-    origins: Option<Rc<[Origin]>>,
 }
-
-/// The best origin has the score 0.
-type Origin = (f64, Rc<Next>);
 
 fn cuts(keys: &Cuts) -> Vec<usize> {
     keys.iter().filter(|&&n| n > 0).map(|&n| usize::from(n)).collect()
 }
 
-/// The best score of a word after one of these words, see `Next::join`
-fn join(origins: &[Origin], word: &[u16], base: f64, reading: f64) -> f64 {
-    let scores = origins.iter().map(|(score, next)| next.join(*score, word, base, next.pair(word), reading).score);
-    scores.fold(f64::MIN, f64::max)
+/// The best way from these ways to a word, and its score. All of them have the same text. Without a way, the word is the first one.
+fn best_way(paths: &[Path], next: &[Rc<Next>], edge: &Edge, base: f64, reading: f64) -> (f64, usize) {
+    let mut best = (base, 0);
+    for (i, (path, next)) in paths.iter().zip(next).enumerate() {
+        let score = next.join(path.before(&edge.word, edge.first), &edge.word, base, next.pair(&edge.word), reading).score;
+        if i == 0 || score > best.0 {
+            best = (score, i);
+        }
+    }
+    best
 }
 
 fn count(word: &[u16]) -> usize {
@@ -196,10 +197,10 @@ impl Completed {
 }
 
 impl Position {
-    /// The same results with one more key, which belongs to the last character of each result.
+    /// The same results with one more key, which belongs to the last character of each result. The text before the input takes no key.
     fn with_idle_key(&self) -> Self {
         Self {
-            paths: self.paths.iter().map(with_longer_end).collect(),
+            paths: self.paths.iter().filter(|path| !path.more.text.is_empty()).map(with_longer_end).collect(),
             longer: self.longer.iter().map(with_longer_cuts).collect(),
             pieces: self.pieces.clone(),
             more: Typed {
@@ -288,7 +289,6 @@ impl Search {
             pieces: HashMap::new(),
             completed: Vec::new(),
             before: Word::new(),
-            origins: None,
         }
     }
 
@@ -303,25 +303,21 @@ impl Search {
             return;
         }
         self.before = text.to_vec();
-        self.origins = None;
         self.keys.clear();
-        self.positions.truncate(1);
+        self.positions = vec![Position::new(Typed::default())];
         self.completed.clear();
     }
 
-    /// Divide the text before the input into words in each way, and keep the last words.
-    fn origins(&mut self, db: &mut impl Dictionary) -> Result<Rc<[Origin]>> {
-        if let Some(origins) = &self.origins {
-            return Ok(origins.clone());
-        }
+    /// The ways through the text before the input. The input starts after them, so the last ones are at the first position. The best one
+    /// has the score 0. A phrase cannot start in this text and end in the input.
+    fn open(&mut self, db: &mut impl Dictionary) -> Result<()> {
         let text = self.before.clone();
         let mut ends = vec![0];
         while let Some(&last) = ends.last().filter(|&&last| last < text.len()) {
             ends.push(last + character(&text[last..]).len());
         }
-        let mut ways: Vec<Vec<Origin>> = vec![Vec::new()];
         for end in 1..ends.len() {
-            let mut here = Vec::new();
+            let mut here = Position::new(Typed::default());
             for start in 0..end {
                 let word: Rc<[u16]> = text[ends[start]..ends[end]].into();
                 let entry = db.lookup(&word)?;
@@ -329,17 +325,19 @@ impl Search {
                 if end - start > 1 && (!known || db.blocked(&word)) {
                     continue;
                 }
-                let score = if start == 0 { base(entry) } else { join(&ways[start], &word, base(entry), 0.0) };
-                here.push((score, self.follow(db, &word)?));
+                let next = self.following(db, start)?;
+                let edge = Edge { start, word, cuts: Cuts::default(), base: base(entry), reading: 0.0, first: Tones::default(), spoken: None };
+                let (score, prior) = best_way(&self.positions[start].paths, &next, &edge, edge.base, edge.reading);
+                let more = Listed { front: 0.0, cuts: edge.cuts, text: Rc::default(), blocked: false };
+                here.paths.push(Path { word: edge.word, score, start, prior, spoken: None, more });
             }
-            ways.push(here);
+            self.positions.push(here);
         }
-        let mut last = ways.pop().unwrap_or_default();
-        let best = last.iter().map(|one| one.0).fold(f64::MIN, f64::max);
-        last.iter_mut().for_each(|one| one.0 -= best);
-        let origins: Rc<[Origin]> = last.into();
-        self.origins = Some(origins.clone());
-        Ok(origins)
+        let mut last = self.positions.split_off(ends.len() - 1);
+        let best = last[0].paths.iter().map(|path| path.score).fold(f64::MIN, f64::max);
+        last[0].paths.iter_mut().for_each(|path| path.score -= best);
+        self.positions = last;
+        Ok(())
     }
 
     /// Search for these standard keys. The search uses the results for the keys that are the same as
@@ -407,6 +405,9 @@ impl Search {
     }
 
     fn add_keys(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes, keys: &[u16]) -> Result<()> {
+        if !self.before.is_empty() && self.positions[0].paths.is_empty() && !keys.is_empty() {
+            self.open(db)?;
+        }
         for &key in keys {
             self.keys.push(key);
             let position = self.extend(db, codes)?;
@@ -591,17 +592,7 @@ impl Search {
         }
         let mut words = KeyWords { search: self, db, end, edges: Vec::new(), heads: Vec::new(), partials: Vec::new() };
         ways::extend(&mut words, &out.pieces)?;
-        let KeyWords { mut edges, heads, partials, .. } = words;
-        if !self.before.is_empty() {
-            let origins = self.origins(db)?;
-            for edge in edges.iter_mut().filter(|edge| edge.start == 0) {
-                edge.base = join(&origins, &edge.word, edge.base, edge.reading);
-                if let Some((last, base, reading)) = &mut edge.spoken {
-                    *last = last.after(if edge.word.len() == 1 { &self.before } else { &[] });
-                    *base = join(&origins, &edge.word, *base, *reading);
-                }
-            }
-        }
+        let KeyWords { edges, heads, partials, .. } = words;
         (out.more.heads, out.longer) = (heads, partials);
         let keys = self.active(0..end, &out.more.boundaries);
         out.more.rows = codes.direct(&keys)?;
@@ -609,12 +600,7 @@ impl Search {
         // Two divisions of the keys can give the same phrase.
         let mut seen = HashSet::new();
         out.longer.retain(|p| seen.insert((p.start(), p.word.clone(), p.count())));
-        out.more.words = edges
-            .iter()
-            .filter(|edge| edge.start == 0 && edge.cuts[1] > 0)
-            .map(|edge| (edge.word.clone(), edge.cuts, edge.base))
-            .collect();
-        out.paths = self.rank(db, edges)?;
+        self.rank(db, edges, &mut out)?;
         // A key that cannot start a code, for example a tone, is idle if it gives no result here: a
         // second tone, or a tone that no character has. It must not remove the earlier results.
         let result = !out.paths.is_empty() || out.more.rows.iter().any(|(_, grade)| *grade == Match::Exact);
@@ -638,8 +624,14 @@ impl Search {
         Ok(found)
     }
 
+    /// The words after each way at this position
+    fn following(&mut self, db: &mut impl Dictionary, position: usize) -> Result<Vec<Rc<Next>>> {
+        let last: Vec<_> = self.positions[position].paths.iter().map(|path| path.word.clone()).collect();
+        last.iter().map(|word| self.follow(db, word)).collect()
+    }
+
     /// Join the words to the paths of their start position, and keep the best different texts.
-    fn rank(&mut self, db: &mut impl Dictionary, edges: Vec<Edge>) -> Result<Vec<Path>> {
+    fn rank(&mut self, db: &mut impl Dictionary, edges: Vec<Edge>, out: &mut Position) -> Result<()> {
         struct Joined {
             score: f64,
             front: f64,
@@ -649,15 +641,17 @@ impl Search {
         let mut found = Vec::new();
         let mut follow: HashMap<usize, Vec<Rc<Next>>> = HashMap::new();
         for (i, edge) in edges.iter().enumerate() {
+            if !follow.contains_key(&edge.start) {
+                follow.insert(edge.start, self.following(db, edge.start)?);
+            }
             if edge.start == 0 {
                 let front = base(self.single(db, character(&edge.word))?);
-                found.push(Joined { score: edge.base, front, edge: i, prior: 0 });
+                let (score, prior) = best_way(&self.positions[0].paths, &follow[&0], edge, edge.base, edge.reading);
+                if edge.cuts[1] > 0 {
+                    out.more.words.push((edge.word.clone(), edge.cuts, score));
+                }
+                found.push(Joined { score, front, edge: i, prior });
                 continue;
-            }
-            if !follow.contains_key(&edge.start) {
-                let last: Vec<_> = self.positions[edge.start].paths.iter().map(|p| p.word.clone()).collect();
-                let rows = last.iter().map(|word| self.follow(db, word)).collect::<Result<_>>()?;
-                follow.insert(edge.start, rows);
             }
             let paths = &self.positions[edge.start].paths;
             for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
@@ -667,7 +661,7 @@ impl Search {
         }
         let text = |joined: &Joined| -> Word {
             let edge = &edges[joined.edge];
-            let before = self.positions[edge.start].paths.get(joined.prior).filter(|_| edge.start > 0);
+            let before = self.positions[edge.start].paths.get(joined.prior);
             [before.map_or(&[][..], |path| &path.more.text), &edge.word].concat()
         };
         let order = |a: &Joined, b: &Joined| -> Ordering {
@@ -690,16 +684,13 @@ impl Search {
                     let edge = &edges[joined.edge];
                     // The same way without the deduction for the last character
                     let spoken = edge.spoken.map(|(mut last, base, reading)| {
-                        if edge.start == 0 {
-                            return (last, base - joined.score);
-                        }
-                        let path = &self.positions[edge.start].paths[joined.prior];
-                        if edge.word.len() == 1 {
+                        let (paths, next) = (&self.positions[edge.start].paths, &follow[&edge.start]);
+                        if let Some(path) = paths.get(joined.prior).filter(|_| edge.word.len() == 1) {
                             last = last.after(&path.word);
                         }
-                        let next = &follow[&edge.start][joined.prior];
-                        let front = path.before(&edge.word, edge.first);
-                        (last, next.join(front, &edge.word, base, next.pair(&edge.word), reading).score - joined.score)
+                        // The ways of the text before the input have the same text, so each of them can be the best one here.
+                        let same = if edge.start == 0 { 0..paths.len() } else { joined.prior..joined.prior + 1 };
+                        (last, best_way(&paths[same.clone()], &next[same], edge, base, reading).0 - joined.score)
                     });
                     paths.push(Path {
                         spoken,
@@ -713,7 +704,8 @@ impl Search {
             }
             done += size;
         }
-        Ok(paths)
+        out.paths = paths;
+        Ok(())
     }
 
     /// The number of keys of each character of a phrase, if its characters fit the typed keys.
@@ -758,7 +750,7 @@ impl Search {
     /// The words of a phrase from parts that takes all keys. It is empty for another text.
     pub fn parts(&self, text: &[u16]) -> Vec<Word> {
         let end = self.results().0;
-        let Some(path) = self.positions[end].paths.iter().find(|path| *path.more.text == *text) else { return Vec::new() };
+        let Some(path) = self.positions[end].paths.iter().find(|path| end > 0 && *path.more.text == *text) else { return Vec::new() };
         let ways = back(end, path, 0, |position| &self.positions[position].paths);
         let mut parts: Vec<_> = ways.map(|(_, path)| path.word.to_vec()).collect();
         parts.reverse();
@@ -770,7 +762,9 @@ impl Search {
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
         let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
         let end = end.unwrap_or(0);
-        (end, self.positions[end].paths.iter().map(|path| (&path.more.text[..], path.score)))
+        // The first position has only the text before the input.
+        let paths = if end == 0 { &[][..] } else { &self.positions[end].paths };
+        (end, paths.iter().map(|path| (&path.more.text[..], path.score)))
     }
 
     /// The list for the user. Each text appears one time.
