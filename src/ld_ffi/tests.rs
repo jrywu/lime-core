@@ -7,6 +7,7 @@ use std::sync::mpsc;
 #[cfg(windows)]
 mod examples;
 pub(crate) mod session;
+mod many_pairs;
 mod table;
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
