@@ -78,7 +78,7 @@ fn the_pairs_with_the_fewest_uses_leave_first() {
     let other = ["INSERT INTO ngram VALUES('天','天',NULL,3,NULL),('天','空',NULL,1,NULL),('天','使',NULL,2,NULL),('地','方',NULL,1,NULL)",
         // No other kind of row counts for the limit.
         "INSERT INTO ngram VALUES('','新詞',NULL,1,NULL),('@#cj/a','日',NULL,1,NULL),('@a b','甲乙',NULL,1,NULL),('+a b','甲乙',NULL,1,NULL),
-            ('^^','我',NULL,1,NULL),('天','下',NULL,1,5)",
+            ('^^','我',NULL,1,NULL),('$$','了',NULL,1,NULL),('~a','甲乙',NULL,1,NULL),('!#e/ab','甲乙',NULL,1,NULL),('天','下',NULL,1,5)",
         "UPDATE ngram SET userscore=1 WHERE context='天' AND word='氣'"];
     other.iter().for_each(|sql| run(&db, sql).unwrap());
     let before = rows(&db, "ngram").len();
@@ -88,6 +88,15 @@ fn the_pairs_with_the_fewest_uses_leave_first() {
     assert_eq!(rows(&db, "ngram").len(), before - 2);
     let left = "SELECT context,word,userscore FROM ngram WHERE context>='一' AND userscore>0 ORDER BY context,word";
     assert_eq!(rows(&db, left), ["天|下|1", "天|使|2", "天|天|3", "天|氣|1"]);
+}
+
+#[test]
+fn a_pair_after_letters_counts_for_the_limit() {
+    let folder = Fixture::new();
+    let mut db = database(&folder);
+    run(&db, "INSERT INTO ngram VALUES('LINE','群組',NULL,3,NULL),('3C','產品',NULL,1,NULL),('天','空',NULL,2,NULL),('^^','我',NULL,1,NULL)").unwrap();
+    limit(&mut db, 2).unwrap();
+    assert_eq!(rows(&db, LEARNED), ["LINE|群組|3", "^^|我|1", "天|空|2"]);
 }
 
 /// Normal typing: the list of LIME with the counts of the rows. The user takes the first result many times, then another one by

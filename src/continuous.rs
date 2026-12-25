@@ -663,6 +663,16 @@ impl Search {
         parts.into_iter().rev().flatten().collect()
     }
 
+    /// The words of a phrase from parts that takes all keys. It is empty for another text.
+    pub fn parts(&self, text: &[u16]) -> Vec<Word> {
+        let end = self.results().0;
+        let Some(path) = self.positions[end].paths.iter().find(|path| *path.more.text == *text) else { return Vec::new() };
+        let ways = back(end, path, 0, |position| &self.positions[position].paths);
+        let mut parts: Vec<_> = ways.map(|(_, path)| path.word.to_vec()).collect();
+        parts.reverse();
+        parts
+    }
+
     /// The results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
@@ -680,7 +690,8 @@ impl Search {
     /// characters of a shorter or longer front syllable with a typed tone, and the phrases of `complete`.
     /// A phrase with more keys is before a phrase with fewer
     /// keys. With equal keys, the rows of the table are first, then the known phrases, and then the
-    /// phrases from parts. If the full input is one code, its characters are before the phrases.
+    /// phrases from parts. If a known phrase takes all keys, the phrases from parts are behind the first characters.
+    /// If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST, FULL_RESULTS)
     }
@@ -688,6 +699,54 @@ impl Search {
     /// The same list without phrases from parts
     pub fn known_candidates(&self) -> Vec<Candidate> {
         self.list(PHRASES_FIRST, CHARACTERS_FIRST, 0)
+    }
+
+    /// The list for a table without tones. `rest` is a list of this search, and `near` has the codes and the words of the
+    /// longer and shorter codes, in the order of the host. The order is the one of LIME:
+    ///
+    /// - The rows of the full code are first, all of them in the order of the table, because its author decided it. The best
+    ///   known phrase for all keys is the second result.
+    /// - Without such a row, up to three phrases for all keys are first: the known ones, or the ones from parts if no known
+    ///   phrase takes all keys. If a longer code starts with the keys, only one
+    ///   known phrase can be there, because the user has probably only begun this code.
+    /// - Then `near` and the other results follow.
+    pub fn table_candidates(&self, rest: Vec<Candidate>, near: impl Iterator<Item = (Word, Word)>) -> Vec<Candidate> {
+        let last = self.positions.len() - 1;
+        let row = |word: Word, keys: usize| {
+            let one = count(&word) == 1;
+            let cuts = if one { Some(vec![keys]) } else { self.align(&word, keys, &mut HashSet::new()) };
+            Candidate { text: word, kind: if one { Kind::Character } else { Kind::Row }, keys, cuts: cuts.unwrap_or_default() }
+        };
+        let rows: Vec<_> = self.positions[last].rows.iter().map(|(word, _)| row(word.clone(), last)).collect();
+        let mut begun = false;
+        let mut others = Vec::new();
+        for (code, word) in near {
+            if code.len() <= last {
+                others.push(row(word, code.len()));
+            } else {
+                begun = true;
+                let cuts = if count(&word) == 1 { vec![last] } else { Vec::new() };
+                others.push(Candidate { text: word, kind: Kind::Completed, keys: last, cuts });
+            }
+        }
+        let full = |kind: Kind| rest.iter().filter(move |c| c.kind == kind && c.keys == last).cloned();
+        let mut list = Vec::with_capacity(rows.len() + others.len() + rest.len());
+        let mut rows = rows.into_iter();
+        if let Some(first) = rows.next() {
+            list.push(first);
+            list.extend(full(Kind::Phrase).take(1));
+        } else {
+            list.extend(full(Kind::Phrase).take(if begun { 1 } else { PHRASES_FIRST }));
+            if list.is_empty() && !begun {
+                list.extend(full(Kind::Joined).take(PHRASES_FIRST));
+            }
+        }
+        list.extend(rows);
+        list.extend(others);
+        list.extend(rest);
+        let mut seen = HashSet::new();
+        list.retain(|c| seen.insert(c.text.clone()));
+        list
     }
 
     /// The same list with other limits
@@ -809,7 +868,13 @@ impl Search {
         if full {
             std::mem::swap(&mut early, &mut late);
         }
-        let more = phrases.split_off(phrases.len().min(phrases_first));
+        // If a known phrase takes all keys, no phrase from parts is before the characters.
+        let mut joined = Vec::new();
+        if !whole && phrases.iter().any(|c| c.keys >= end && matches!(c.kind, Kind::Row | Kind::Phrase)) {
+            (joined, phrases) = phrases.into_iter().partition(|c| c.kind == Kind::Joined);
+        }
+        joined.extend(phrases.split_off(phrases.len().min(phrases_first)));
+        let more = joined;
         if !whole && typed_tone && !near.is_empty() {
             // The user often picks the characters that start the first phrases. The first character of the table stays
             // first, because it is the most frequent one. LIME_LD_RESULTS.md has the measurement.

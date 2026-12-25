@@ -1,6 +1,7 @@
 ﻿use super::*;
-use crate::codes::{Column, Phonetic, Plain, Row, Table};
+use crate::codes::{Column, Dual, Phonetic, Plain, Row, Table};
 use crate::entry::{Entry, Rows};
+use crate::keys::Keyboard;
 use std::collections::BTreeMap;
 
 pub(crate) fn wide(text: &str) -> Word {
@@ -91,8 +92,10 @@ fn find<'a>(list: &'a [Candidate], text: &str) -> &'a Candidate {
 fn typed_tones_select_the_characters_of_a_phrase() {
     // `5j` is also the code of 住, and 殖 is not in the table.
     let found = list("56j4");
-    assert_eq!(texts(&found)[..5], ["植物", "職務", "植務", "直", "植"]);
+    assert_eq!(texts(&found)[..5], ["植物", "職務", "直", "植", "職"]);
     assert_eq!(find(&found, "植物").kind, Kind::Row);
+    // Two known phrases take all keys, so the phrase from parts is behind the characters.
+    assert!(place(&found, "植務") > place(&found, "職"));
     assert_eq!(find(&found, "殖吾").kind, Kind::Contrary);
     assert!(place(&found, "殖吾") > place(&found, "植"));
 }
@@ -396,8 +399,10 @@ fn a_known_phrase_is_before_a_phrase_from_parts() {
     assert_eq!(plain(run("ej/d9n94").results().1.next().unwrap().0), "工開賽");
     for keys in ["ej/d9n9", "ej/d9n9 ", "ej/d9n94", "ej/d9n94 ", "ej/ d9 n94"] {
         let found = run(keys).candidates();
-        assert_eq!(texts(&found)[..2], ["公開賽", "工開賽"], "{keys}");
-        assert_eq!((found[0].kind, found[1].kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
+        // The first characters are between them.
+        assert_eq!(texts(&found)[..3], ["公開賽", "工", "公"], "{keys}");
+        let parts = find(&found, "工開賽");
+        assert_eq!((found[0].kind, parts.kind, found[0].keys), (Kind::Phrase, Kind::Joined, keys.len()));
     }
 }
 
@@ -680,6 +685,16 @@ fn the_first_phrases_decide_the_first_characters() {
         let found = search.known_candidates();
         assert_eq!(texts(&found)[..expected.len()], *expected, "{keys}: {:?}", texts(&found));
     }
+    // The same with phrases from parts. 直物 is one, and it is behind the first characters.
+    for (keys, expected) in [("56j4", ["植物", "職務", "直", "植", "職"]), ("56j", ["植物", "職務", "職位", "直", "植"])] {
+        let found = completed(&mut db, &mut codes, keys);
+        assert_eq!(texts(&found)[..5], expected, "{keys}");
+    }
+    let found = completed(&mut db, &mut codes, "56j4");
+    let from_parts = found.iter().position(|c| c.kind == Kind::Joined).unwrap();
+    assert!(from_parts >= 2 + CHARACTERS_FIRST, "{:?}", texts(&found));
+    // Without a known phrase for all keys, the best one from parts stays first.
+    assert_eq!(completed(&mut db, &mut codes, "56m4")[0].kind, Kind::Joined);
     // A phrase from parts does not decide the characters, but a use of a phrase does.
     let joined = completed(&mut db, &mut codes, "56wu3");
     assert_eq!((joined[0].kind, texts(&joined)[PHRASES_FIRST].as_str()), (Kind::Joined, "直"));
@@ -687,7 +702,7 @@ fn the_first_phrases_decide_the_first_characters() {
     let found = completed(&mut db, &mut codes, "56j4");
     assert_eq!(texts(&found)[..2], ["職務", "植物"]);
     // The first character of the table stays first.
-    assert_eq!(texts(&found)[PHRASES_FIRST..PHRASES_FIRST + 3], ["直", "職", "植"]);
+    assert_eq!(texts(&found)[2..5], ["直", "職", "植"]);
     // A phrase from parts takes all keys. The unfinished phrase is directly behind it.
     let found = completed(&mut db, &mut codes, "wu3m4cj");
     assert_eq!((texts(&found)[..2].concat(), found[0].kind), ("體育呼體育會".into(), Kind::Joined));
@@ -993,4 +1008,61 @@ mod reference {
         println!("idle {idle}, typed {typed}, replaced {replaced}");
         assert!(idle > 100 && typed > 10 && replaced > 10, "idle {idle}, typed {typed}, replaced {replaced}");
     }
+}
+
+fn dual(keyboard: Keyboard) -> Dual<Fixed> {
+    Dual { table: phonetic().0, keyboard }
+}
+
+/// 許氏 and 倚天 26 keys: the syllable tells which meaning of a key is right, also if the key can be a tone.
+#[test]
+fn a_key_with_two_meanings_gives_the_right_syllable() {
+    // 你 su3, 好 cl3, 天 wu0 and a Space, 氣 fu4
+    for (keyboard, hello, weather) in [(Keyboard::Hsu, "nefhwf", "tem vej"), (Keyboard::Eten26, "nejhzj", "tem vek")] {
+        let run = |keys: &str| texts(&search(&mut model(), &mut dual(keyboard), keys).candidates());
+        let same = |typed: &str, standard: &str| {
+            assert_eq!(run(typed)[..2], texts(&search(&mut model(), &mut phonetic(), standard).candidates())[..2], "{keyboard:?} {standard}");
+        };
+        same(hello, "su3cl3");
+        assert_eq!(run(weather)[0], "天氣", "{keyboard:?}");
+        assert_eq!(run(&hello[..3])[..2], ["你", "妳"], "{keyboard:?}: the tone");
+        // Without a tone, the characters of each tone are there.
+        assert!(run(&hello[..2]).contains(&"呢".into()), "{keyboard:?}");
+        let toneless: String = [&hello[..2], &hello[3..5]].concat();
+        same(&toneless, "sucl");
+        // A single key: the first meaning is first, also if it is a symbol.
+        assert_eq!(run("n")[0], "ㄋ", "{keyboard:?}");
+        assert!(run("m").contains(&"安".into()), "{keyboard:?}: the second meaning");
+    }
+}
+
+/// The host learns with the reading and not with the typed keys.
+#[test]
+fn a_result_has_its_reading() {
+    let mut codes = dual(Keyboard::Hsu);
+    let mut known = Default::default();
+    let mut read = |word: &str, keys: &str, cuts: &[usize]| {
+        codes.code(&mut known, &wide(word), &wide(keys), cuts).unwrap().map(|code| plain(&code))
+    };
+    assert_eq!(read("你好", "nefhwf", &[3, 3]).as_deref(), Some("su3cl3"));
+    assert_eq!(read("你好", "nehw", &[2, 2]).as_deref(), Some("sucl"));
+    assert_eq!(read("天氣", "tem vej", &[4, 3]).as_deref(), Some("wu0 fu4"));
+    assert_eq!(read("安", "m", &[1]).as_deref(), Some("0"));
+    assert_eq!(read("ㄋ", "n", &[]).as_deref(), Some("s"));
+    assert_eq!(read("妳好", "nehw", &[]).as_deref(), Some("sucl"), "a phrase of the table");
+    assert_eq!(read("你好", "jen", &[3]), None);
+}
+
+/// Space is the first tone or without an effect, as with the standard keyboard.
+#[test]
+fn a_space_after_a_key_with_two_meanings() {
+    let run = |keys: &str| texts(&search(&mut model(), &mut dual(Keyboard::Hsu), keys).candidates());
+    assert_eq!(run("tem ")[0], "天");
+    let other = search(&mut model(), &mut dual(Keyboard::Hsu), "tem ").candidates().into_iter().find(|one| plain(&one.text) == "田");
+    assert_eq!(other.map(|one| one.kind), Some(Kind::Contrary), "the tone is known now");
+    assert_eq!(run("nef "), run("nef"));
+    assert_eq!(run("nehw "), run("nehw"), "no tone before it, so Space only picks");
+    // A long input and unknown keys end without a result, and never with an error.
+    run(&"jxl".repeat(60));
+    run("nef,1!");
 }

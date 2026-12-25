@@ -412,6 +412,8 @@ fn a_closed_search_gives_the_database_back() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let database = f.path("lime.db");
     sql_run(&f.open("lime.db"), "INSERT INTO ngram(context,word,basescore) VALUES('','天氣',-2.75),('@wu0','天',-1.0),('~天','氣',-4.0)").unwrap();
+    // The session shows the rows of a model only if the model is complete.
+    sql_run(&f.open("lime.db"), "INSERT OR REPLACE INTO metadata(key,value) VALUES('ngram_data','1')").unwrap();
     let mut desk = Desk::new(&[("wu0", "天"), ("fu4", "器"), ("fu4", "氣")]);
     let mut before = 0;
     for round in 0..3 {
@@ -1490,6 +1492,26 @@ fn a_new_model_without_the_supplied_pairs() {
     assert_eq!(result, OK);
     assert!(lines.iter().any(|line| line.contains(" related 2/")), "{lines:?}");
     assert_eq!((pairs().len(), f.count("lime.db", "SELECT score FROM related WHERE cword='習'")), (3, 2));
+}
+
+/// A later version wrote the list of the supplied pairs. Only a call that changes `related` needs this list.
+#[test]
+fn a_new_model_comes_also_with_a_newer_list_of_pairs() {
+    let f = Fixture::new();
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
+    let list: String = crate::merge::pairs::seal(2, b"The content is not known.").iter().map(|byte| format!("{byte:02x}")).collect();
+    sql_run(&f.open("lime.db"), "CREATE TABLE lime_related_base(part INTEGER PRIMARY KEY, data BLOB NOT NULL)").unwrap();
+    sql_run(&f.open("lime.db"), &format!("INSERT INTO lime_related_base VALUES(0,x'{list}')")).unwrap();
+    let renew = |options: u32| {
+        let supplied = f.path("dime.db");
+        f.call(&mut Seen::default(), |p, c| unsafe {
+            lime_model_renew_with(p("lime.db"), Utf8::view(&supplied), options, Some(on_progress), Some(on_report), c)
+        })
+    };
+    let model = || f.count("lime.db", "SELECT count(*) FROM metadata WHERE key='ngram_data' AND value='2'");
+    assert_eq!((renew(0).code, model()), (Code::Newer as i32, 0));
+    assert_eq!((renew(1), model()), (OK, 1));
 }
 
 /// Both sides have decisions about pairs.

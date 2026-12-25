@@ -9,12 +9,17 @@
 #include "../include/lime_core.h"
 // A bridging header of LIME can include all of them.
 #include "../include/lime_emoji.h"
+#include "../include/lime_ld.h"
 #include "../include/lime_next.h"
 #include "../include/lime_pairs.h"
 #include "../include/lime_phrases.h"
 #include "../include/lime_text.h"
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Line %d failed: %s\n", __LINE__, #expr); return 1; } } while (0)
+
+// src/ld_ffi/tests.rs has the same numbers for Rust. It tells what to do if they change.
+static_assert(sizeof(void*) != 8 || (sizeof(LimeLdOptions) == 64 && sizeof(LimeLdTable) == 56 && sizeof(LimeLdResult) == 64
+    && sizeof(LimeLdRow) == 48));
 
 template<class T>
 T resolve(HMODULE library, const char* name)
@@ -47,6 +52,8 @@ int main()
     for (int cycle = 0; cycle < 32; ++cycle) {
         HMODULE library = LoadLibraryW(L"lime_core.dll");
         CHECK(library);
+        auto version = resolve<decltype(&lime_core_version)>(library, "lime_core_version");
+        CHECK(version && version() == LIME_CORE_VERSION);
         auto create = resolve<decltype(&lime_text_create)>(library, "lime_text_create");
         auto append = resolve<decltype(&lime_text_append)>(library, "lime_text_append");
         auto copy = resolve<decltype(&lime_text_copy)>(library, "lime_text_copy");

@@ -3,8 +3,10 @@
 Purpose: a step of docs/DESIGN_ONE_ENGINE.md must not change a result. The script makes a copy of the model in %TEMP%,
 adds random data of a user (uses, pairs, and the marks of added, replaced, and removed phrases), and sends the same calls to
 both libraries. It prints each kind of call with the number of the lists that are different. It removes the copy.
-It works on Windows only. Build both libraries with the features `backup` and `continuous`, from versions with the same
-functions in include/lime_ld.h.
+It works on Windows only. Build both libraries with the features `backup` and `continuous`. The script reads the version of each
+library. A library without `lime_core_version` has the structures of version 0.7.0. The commits from 18c0ba9 to 021b699 have
+newer structures and no version, so do not use them here. If both libraries have version 0.8.0 or later, the script also
+compares the code of each result, and the lists of `cj` with longer and shorter codes.
 
 Use:
   python -I scripts/compare_searches.py OLD.dll NEW.dll MODEL.db PHONETIC.db CJ.db [NUMBER] [SEED]
@@ -39,9 +41,14 @@ class Row(c.Structure):
     _fields_ = [('asked', c.c_size_t), ('code', Text), ('word', Text), ('used', c.c_int32)]
 
 
-class Found(c.Structure):
+class Found7(c.Structure):
+    """A result up to version 0.7.0"""
     _fields_ = [('text', Text), ('cuts', c.POINTER(c.c_int32)), ('cut_count', c.c_size_t), ('keys', c.c_int32),
                 ('source', c.c_uint32), ('flags', c.c_uint32)]
+
+
+class Found(c.Structure):
+    _fields_ = [*Found7._fields_, ('code', Text)]
 
 
 class Word(c.Structure):
@@ -49,14 +56,26 @@ class Word(c.Structure):
 
 
 READ = c.CFUNCTYPE(c.c_int32, c.c_void_p, c.c_int32, c.POINTER(Text), c.c_size_t, c.c_void_p)
-VISIT = c.CFUNCTYPE(None, c.c_void_p, c.POINTER(Found), c.c_size_t)
+VISIT = c.CFUNCTYPE(None, c.c_void_p, c.c_void_p, c.c_size_t)
 WORDS = c.CFUNCTYPE(None, c.c_void_p, c.POINTER(Word), c.c_size_t)
 
 
 class Options(c.Structure):
     _fields_ = [('database', Text), ('phonetic', c.c_int32), ('keyboard', c.c_int32), ('build', c.c_int32),
                 ('longest_code', c.c_int32), ('longest_code3r', c.c_int32), ('read', READ), ('context', c.c_void_p),
-                ('quick', c.c_int32)]
+                ('quick', c.c_int32), ('near_codes', c.c_int32)]
+
+
+class Table(c.Structure):
+    """The options of lime_ld_open_table. The other scripts use it."""
+    _fields_ = [('database', Text), ('table', Text), ('keyboard', c.c_int32), ('build', c.c_int32), ('quick', c.c_int32),
+                ('sort', c.c_int32), ('near_codes', c.c_int32)]
+
+
+def version_of(library):
+    """The number of lime_version.h, or 700 for a library without the function"""
+    function = getattr(library, 'lime_core_version', None)
+    return function() if function else 700
 
 
 class Library:
@@ -71,6 +90,8 @@ class Library:
         self.library.lime_next_open.argtypes = [Text, c.POINTER(c.c_void_p)]
         self.library.lime_next_words.argtypes = [c.c_void_p, Text, c.c_int32, c.c_void_p, c.c_size_t, c.c_int32, WORDS, c.c_void_p]
         self.library.lime_next_close.argtypes = [c.c_void_p]
+        self.version = version_of(self.library)
+        self.codes = False  # Also compare the code of each result.
         self.model, self.table, self.sessions, self.calls = str(model), table, {}, []
         self.next = c.c_void_p()
         self.check(self.library.lime_next_open(Text.of(self.model), c.byref(self.next)))
@@ -80,14 +101,19 @@ class Library:
         if result:
             raise SystemExit(f'lime-core gives the error {result}.')
 
-    def session(self, name, quick):
-        if (name, quick) in self.sessions:
-            return self.sessions[name, quick]
+    def session(self, name, quick, near):
+        if (name, quick, near) in self.sessions:
+            return self.sessions[name, quick, near]
         rows, longest = self.table[name]
 
         def read(_, column, codes, count, answer):
             for asked in range(count):
-                for code, word in rows[column].get(codes[asked].read(), ()):
+                keys = codes[asked].read()
+                found = rows[column].get(keys, ())
+                if column == 2:
+                    shorter = [row for size in range(min(len(keys) - 1, 5), 0, -1) for row in rows[0].get(keys[:size], ())]
+                    found = [*found, *shorter][:210]
+                for code, word in found:
                     texts = Text.of(code), Text.of(word)
                     row = Row(asked, *texts, 0)
                     self.check(self.library.lime_ld_rows(answer, c.byref(row), 1))
@@ -95,22 +121,24 @@ class Library:
 
         call, session = READ(read), c.c_void_p()
         path = Text.of(self.model)
-        options = Options(path, int(name == 'phonetic'), 0, 1, *longest, call, None, quick)
+        options = Options(path, int(name == 'phonetic'), 0, 1, *longest, call, None, quick, near)
         self.check(self.library.lime_ld_open(c.byref(options), c.byref(session)))
         if quick:
             state = c.c_int32()
             self.check(self.library.lime_ld_quick(session, c.byref(state)))
             assert state.value == 1, 'The model has no index for 快拼.'
         self.calls.append(call)
-        self.sessions[name, quick] = session
+        self.sessions[name, quick, near] = session
         return session
 
-    def search(self, name, quick, keys):
+    def search(self, name, quick, keys, near=0):
         """The lists after each key"""
-        session, lists = self.session(name, quick), []
+        session, lists = self.session(name, quick, near), []
 
         def visit(_, found, count):
-            lists.append([(r.text.read(), r.keys, r.cuts[:r.cut_count], r.source, r.flags) for r in found[:count]])
+            found = c.cast(found, c.POINTER(Found if self.version >= 800 else Found7))
+            lists.append([(r.text.read(), r.keys, r.cuts[:r.cut_count], r.source, r.flags, r.code.read() if self.codes else '')
+                          for r in found[:count]])
 
         for end in range(1, len(keys) + 1):
             self.check(self.library.lime_ld_search(session, Text.of(keys[:end]), VISIT(visit), None))
@@ -130,9 +158,9 @@ class Library:
 
 
 def rows_of(path, name):
-    """The rows by code and by code without a tone, and the longest codes of one character"""
+    """The rows by code, by code without a tone, and by the start of a longer code. And the longest codes of one character"""
     database = sqlite3.connect(path)
-    columns = [{}, {}]
+    columns = [{}, {}, {}]
     longest = [1, 1]
     rows = database.execute(f"SELECT coalesce(code,''),coalesce(code3r,''),word FROM {name} WHERE word<>'' "
                             'ORDER BY score DESC,basescore DESC,_id')
@@ -141,6 +169,8 @@ def rows_of(path, name):
             columns[column].setdefault(key, []).append((code, word))
             if len(word) == 1:
                 longest[column] = max(longest[column], len(key))
+        for size in range(1, len(code)):
+            columns[2].setdefault(code[:size], []).append((code, word))
     database.close()
     return columns, longest
 
@@ -185,6 +215,10 @@ def main():
                     if len(word) == 1:
                         codes[name].setdefault(word, code)
         both = [Library(path, copy, table) for path in (old, new)]
+        same_form = all(one.version >= 800 for one in both)
+        for one in both:
+            one.codes = same_form
+        print('Versions:', *(one.version for one in both))
         results = {}
 
         def compare(kind, call, text):
@@ -209,6 +243,8 @@ def main():
                         short = ''.join(part[:1] for part in bare)[:8]
                         compare('快拼', lambda one: one.search(name, 1, short), short)
                     compare(name, lambda one: one.search(name, 0, keys), keys)
+                    if name != 'phonetic' and same_form:
+                        compare(f'{name} with other codes', lambda one: one.search(name, 0, keys, 1), keys)
             last = chance.randint(1, 2)
             compare('next words', lambda one: one.words(text, last), text)
         for kind, (lists, rows, different) in results.items():

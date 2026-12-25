@@ -13,7 +13,7 @@ use crate::sqlite;
 use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -52,6 +52,7 @@ pub struct Options {
     read: Option<Read>,
     context: *mut c_void,
     quick: i32,
+    near: i32,
 }
 
 /// The options of a session that reads the table itself
@@ -63,6 +64,7 @@ pub struct TableOptions {
     build: i32,
     quick: i32,
     sort: i32,
+    near: i32,
 }
 
 #[repr(C)]
@@ -73,6 +75,7 @@ pub struct View {
     keys: i32,
     source: u32,
     flags: u32,
+    code: Utf8,
 }
 
 type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
@@ -80,15 +83,25 @@ type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
 struct Caller {
     read: Read,
     context: *mut c_void,
+    /// The host knows the request for longer and shorter codes. An older callback would give an error for it.
+    near: bool,
     /// The error number of the host
     error: i32,
 }
 
 impl Host for Caller {
     fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        if column == Column::Near && !self.near {
+            return Ok(Vec::new());
+        }
         let codes: Vec<String> = codes.iter().map(|code| String::from_utf16_lossy(code)).collect();
         let views: Vec<Utf8> = codes.iter().map(|code| Utf8::view(code)).collect();
-        let column = if column == Column::Code { 0 } else { 1 };
+        let column = match column {
+            Column::Code => 0,
+            Column::Code3r => 1,
+            Column::Near => 2,
+            Column::Readings => 3,
+        };
         let mut answer = Answer { count: codes.len(), rows: Vec::new(), bad: false };
         self.error = unsafe { (self.read)(self.context, column, views.as_ptr(), views.len(), &mut answer) };
         // A row with an error makes the answer incomplete, also if the host does not look at the result.
@@ -126,13 +139,6 @@ impl Host for Origin {
             Self::Table(table) => table.refresh(told, longest),
         }
     }
-
-    fn longer(&mut self, keys: &[u16], limit: usize) -> crate::entry::Result<Vec<HostRow>> {
-        match self {
-            Self::Caller(caller) => caller.longer(keys, limit),
-            Self::Table(table) => table.longer(keys, limit),
-        }
-    }
 }
 
 /// A session and the parts that other threads can change
@@ -145,6 +151,8 @@ pub struct Ld {
     /// lime-core reads the table, so the host does not tell the longest code.
     own: bool,
     quick: i32,
+    /// The most results of a list. 0 is no limit.
+    most: AtomicI32,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
@@ -232,13 +240,13 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         };
         unsafe { output.write(std::ptr::null_mut()) };
         let Some(read) = options.read else { return fail(Code::Argument, "read") };
-        let keyboard = keyboard(options.keyboard)?;
+        let keyboard = keyboard(options.keyboard, options.phonetic != 0)?;
         let phonetic = options.phonetic != 0;
         let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
         sqlite::version()?;
         let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
-        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, error: 0 }))?;
+        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near != 0, error: 0 }))?;
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
         Ok(())
     })
@@ -251,12 +259,12 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
             return fail(Code::Argument, "options");
         };
         unsafe { output.write(std::ptr::null_mut()) };
-        let keyboard = keyboard(options.keyboard)?;
         let name = options.table.text("table")?;
+        let keyboard = keyboard(options.keyboard, name == "phonetic")?;
         sqlite::version()?;
         let database = options.database.path()?;
         let database = text(&database)?;
-        let Some(table) = Tables::open(database, name, options.sort != 0)? else { return fail(Code::Argument, "table") };
+        let Some(table) = Tables::open(database, name, options.sort != 0, options.near != 0)? else { return fail(Code::Argument, "table") };
         let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0 };
         let ld = start(database, settings, table.longest() as u64, Origin::Table(table))?;
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
@@ -264,16 +272,20 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
     })
 }
 
-fn keyboard(number: i32) -> Result<Keyboard> {
+fn keyboard(number: i32, phonetic: bool) -> Result<Keyboard> {
     Ok(match number {
         0 => Keyboard::Standard,
         1 => Keyboard::Eten,
         2 => Keyboard::Symbols,
+        3 => Keyboard::Plain,
+        4 if phonetic => Keyboard::Hsu,
+        5 if phonetic => Keyboard::Eten26,
         _ => return fail(Code::Argument, "keyboard"),
     })
 }
 
 fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Result<Ld> {
+    let settings = Settings { quick: settings.quick && !settings.keyboard.dual(), ..settings };
     let session = Session::open(database, settings, longest as usize);
     // SQLite has the general error 1 for a file without the table.
     let mut session = session.or_else(|error| if error == 1 { fail(Code::OtherSchema, "ngram") } else { Err(error.into()) })?;
@@ -289,6 +301,7 @@ fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Re
         phonetic: settings.phonetic,
         own: matches!(origin, Origin::Table(_)),
         quick,
+        most: AtomicI32::new(0),
         stop: Stop::default(),
         typing: Mutex::new(Typing::new(settings.phonetic, generation)),
         inner: Mutex::new((session, origin)),
@@ -309,6 +322,19 @@ pub(crate) unsafe extern "C" fn lime_ld_quick(ld: *const Ld, state: *mut i32) ->
             return fail(Code::Argument, "state");
         }
         unsafe { state.write(ld.quick) };
+        Ok(())
+    })
+}
+
+/// It never waits, and it counts from the next search.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_ld_limit(ld: *const Ld, most: i32) -> FileResult {
+    run(|| {
+        let ld = unsafe { session(ld) }?;
+        if most < 0 {
+            return fail(Code::Argument, "most");
+        }
+        ld.most.store(most, Ordering::Release);
         Ok(())
     })
 }
@@ -347,6 +373,10 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
     // Read the number before the rows. A change during the search thus starts the next search again.
     let table = ld.table.load(Ordering::Acquire);
     let (session, caller) = busy.inner();
+    session.most = match ld.most.load(Ordering::Acquire) {
+        0 => usize::MAX,
+        most => most as usize,
+    };
     let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
         match error {
             HOST => Err(Failure { code: Code::Host, sqlite: caller.error(), detail: "callback".into() }),
@@ -363,17 +393,19 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
 /// Give the list to the host. No lock is active, so the host can call each function here.
 unsafe fn give(found: &[Found], visit: Visit, context: *mut c_void) {
     let texts: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.text)).collect();
+    let codes: Vec<String> = found.iter().map(|one| String::from_utf16_lossy(&one.code)).collect();
     let cuts: Vec<Vec<i32>> = found.iter().map(|one| one.cuts.iter().map(|&n| n as i32).collect()).collect();
     let list: Vec<View> = found
         .iter()
-        .zip(texts.iter().zip(&cuts))
-        .map(|(one, (text, cuts))| View {
+        .zip(texts.iter().zip(&codes).zip(&cuts))
+        .map(|(one, ((text, code), cuts))| View {
             text: Utf8::view(text),
             cuts: cuts.as_ptr(),
             cut_count: cuts.len(),
             keys: one.keys as i32,
             source: one.source,
             flags: one.flags,
+            code: Utf8::view(code),
         })
         .collect();
     unsafe { visit(context, list.as_ptr(), list.len()) };

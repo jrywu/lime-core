@@ -1,7 +1,7 @@
 ﻿//! The one learning function: each program counts a use of the user here, in `ngram.userscore`. docs/ONE_LEARNING_RULE.md has
 //! the rules. The context of the row shows the kind of the use:
 //! - An empty context is a phrase.
-//! - Chinese characters are the first word of a pair.
+//! - Chinese characters are the first word of a pair. It can also be another text that the user committed, for example 3C.
 //! - `@#table/code` is the place in the list of a code in one table, with the full name of the table. It is for normal typing.
 //!
 //! The caller knows if the user made a decision. The first result of a list confirms the usual text and teaches nothing, so the
@@ -13,7 +13,7 @@ use crate::phrases::{blocked, ideograph};
 use crate::sqlite::{Connection, Result};
 
 /// The start of the context for the place in a list. The name of the table and the code follow. A pair never has such a
-/// context, because its first word has only Chinese characters.
+/// context, because `ngram::reserved` refuses it.
 pub const ORDER: &str = "@#";
 /// The largest number of pairs that only the user has. If there are more, the pairs with the fewest uses leave first.
 #[cfg(feature = "backup")]
@@ -121,10 +121,11 @@ fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
 #[cfg(feature = "backup")]
 pub fn limit(db: &mut Connection, pairs: i32) -> Result<()> {
     let pairs: Vec<_> = pairs.to_string().encode_utf16().collect();
-    // Each other kind of row has a sign at the start of its context.
+    // The first word of a pair can also be LINE or 3C. Each other kind of row has one of these signs, see `pairs::is_context`.
     db.execute(
         c"DELETE FROM main.ngram WHERE (context,word) IN (SELECT context,word FROM main.ngram
-            WHERE context<>'' AND unicode(context)>=0x3400 AND basescore IS NULL AND customorder IS NULL AND userscore>0
+            WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-') AND context NOT GLOB '!#e/*'
+            AND context NOT IN ('^^','$$') AND context NOT GLOB '^#*' AND basescore IS NULL AND customorder IS NULL AND userscore>0
             ORDER BY userscore DESC,context,word LIMIT -1 OFFSET CAST(? AS INTEGER))",
         &[&pairs],
     )

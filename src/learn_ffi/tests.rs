@@ -47,6 +47,14 @@ pub(crate) fn learn_pair(database: &str, first: &str, second: &str, waiting: boo
     assert_eq!(batch.apply(database, waiting), OK);
 }
 
+/// The user took a result that was not the first one.
+pub(crate) fn learn_place(database: &str, table: &str, code: &str, text: &str) {
+    let mut batch = null_mut();
+    assert_eq!(unsafe { lime_learn_batch(Utf8::view(database), 0, &mut batch) }, OK);
+    let batch = Held(batch);
+    assert_eq!((batch.place(table, code, text), batch.apply(database, false)), (0, OK));
+}
+
 pub(crate) fn transfer(keyboard: &str, app: &str) {
     let mut more = 1;
     while more != 0 {
@@ -381,7 +389,7 @@ fn area_learning() {
 
     fn pick(typing: &mut Typing, text: &str, keys: usize, source: u32) {
         let revision = typing.revision();
-        let one = Found { text: text.encode_utf16().collect(), keys, cuts: vec![], source, flags: 0 };
+        let one = Found { text: text.encode_utf16().collect(), keys, cuts: vec![], source, flags: 0, code: Vec::new() };
         typing.show(revision, 1, 0, vec![one]).unwrap();
         let edit = typing.pick(revision, 1, 0).unwrap();
         typing.confirm(edit.action, true).unwrap();

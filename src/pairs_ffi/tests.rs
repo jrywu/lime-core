@@ -94,11 +94,24 @@ fn an_added_pair_needs_no_use() {
     assert_eq!(list(&database), ["你|OK|0|2", "你|天|1|0"]);
 }
 
+/// The complete way of a pair after a commit without a Chinese character
+#[test]
+fn a_pair_after_another_commit_is_learned_shown_and_deleted() {
+    let (_folder, database) = model();
+    learn_pair(&database, "3C", "產品", true);
+    assert_eq!(allow(&database, "3C", "賣場", ADDED), OK);
+    assert_eq!(list(&database), ["3C|產品|1|0", "3C|賣場|0|1"]);
+    let next = |last| crate::next_ffi::tests::next_words_after(&database, "買3C", last);
+    assert_eq!((next(2), next(0)), (vec!["產品".to_string(), "賣場".into()], vec![]));
+    assert_eq!(remove(&database, "3C", "產品", 0), OK);
+    assert_eq!(next(2), ["賣場"]);
+}
+
 #[test]
 fn wrong_input_has_stable_codes() {
     let (_folder, database) = model();
     let argument = FileResult { code: Code::Argument as i32, sqlite: 0 };
-    for (first, second) in [("", "好"), ("A", "好"), ("你", ""), ("你", "@x")] {
+    for (first, second) in [("", "好"), ("@A", "好"), ("你", ""), ("你", "@x")] {
         assert_eq!(remove(&database, first, second, 0), argument);
         assert_eq!(allow(&database, first, second, ADDED), argument);
     }
@@ -152,6 +165,103 @@ fn the_keyboard_and_the_app_have_the_same_pairs() {
     transfer(&keyboard, &app);
     assert_eq!(list(&app), ["天|天|0|2"]);
     TIME.set(None);
+}
+
+fn clear(database: &str, options: i32) -> FileResult {
+    unsafe { lime_pair_clear(Utf8::view(database), options, ANY) }
+}
+
+/// The user empties the list. This is no deletion, so LIME learns the pairs again, and the model keeps its pairs.
+#[test]
+fn an_empty_list_blocks_nothing() {
+    let (_folder, database) = model();
+    let db = open(&database);
+    for text in ["INSERT INTO ngram VALUES('','你們',NULL,3,NULL)", "INSERT INTO ngram VALUES('@su3 a','你們',NULL,2,-1)",
+        // The order of a list, and the start and the end of a sentence
+        "INSERT INTO ngram VALUES('@#cj/ab','明',NULL,2,NULL),('^^','我',NULL,1,NULL),('$$','了',NULL,1,NULL)"] {
+        crate::common::run(&db, text).unwrap();
+    }
+    let next = next_words(&database, "你");
+    learn_pair(&database, "你", "天", false);
+    learn_pair(&database, "你", "們", false);
+    learn_pair(&database, "3C", "產品", false);
+    assert_eq!(allow(&database, "天", "空", ADDED), OK);
+    assert_eq!(remove(&database, "你好", "天", 0), OK);
+    let others = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context='' OR context LIKE '@%' OR context IN ('^^','$$') ORDER BY context,word";
+    let before = rows(&db, others);
+    assert_eq!(list(&database).len(), 5);
+    // The user can type the sign for the start of a sentence, but it is no first text of a pair.
+    assert_eq!(allow(&database, "^^", "我", ADDED).code, Code::Argument as i32);
+    assert_eq!(clear(&database, 0), OK);
+    assert_eq!(list(&database), ["你好|天|0|2"], "only the deleted pair stays away");
+    assert_eq!((next_words(&database, "你"), rows(&db, others)), (next, before));
+    learn_pair(&database, "你", "們", false);
+    assert_eq!(list(&database), ["你|們|1|0", "你好|天|0|2"]);
+    for options in [ADDED, KEYBOARD, APP | KEYBOARD, 8] {
+        assert_eq!(clear(&database, options).code, Code::Argument as i32);
+    }
+    assert_eq!(unsafe { lime_pair_clear(Utf8::view(&database), 0, 77) }.code, Code::Outdated as i32);
+    assert_eq!(clear(&format!("{database}.none"), 0).code, Code::NoDatabase as i32);
+}
+
+/// The app empties the list, and the keyboard still has uses and added pairs from before it.
+#[test]
+fn the_keyboard_follows_an_empty_list() {
+    // The keyboard sends its uses first, or it takes the copy first.
+    for send_first in [true, false] {
+        let (folder, app) = model();
+        let keyboard = folder.path("keyboard.db");
+        std::fs::copy(&app, &keyboard).unwrap();
+        TIME.set(Some(1000));
+        learn_pair(&keyboard, "你", "天", true);
+        assert_eq!(allow(&keyboard, "天", "空", ADDED | KEYBOARD), OK);
+        assert_eq!(remove(&keyboard, "你", "好", KEYBOARD), OK);
+        transfer(&keyboard, &app);
+        take(&folder, &app, &keyboard);
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        // These two wait while the user empties the list.
+        learn_pair(&keyboard, "你", "天", true);
+        assert_eq!(allow(&keyboard, "天", "下", ADDED | KEYBOARD), OK);
+        TIME.set(Some(2000));
+        assert_eq!(clear(&app, APP), OK);
+        assert_eq!(list(&app), ["你|好|0|2"]);
+        for turn in 0..3 {
+            if send_first || turn > 0 {
+                transfer(&keyboard, &app);
+            }
+            take(&folder, &app, &keyboard);
+            assert_eq!([list(&app), list(&keyboard)], [["你|好|0|2"], ["你|好|0|2"]], "{send_first} {turn}");
+        }
+        // A copy from before it brings nothing back.
+        take(&folder, &old, &keyboard);
+        assert_eq!(list(&keyboard), ["你|好|0|2"]);
+        // Each pair can come again.
+        TIME.set(Some(3000));
+        learn_pair(&keyboard, "你", "天", true);
+        assert_eq!(allow(&keyboard, "天", "空", ADDED | KEYBOARD), OK);
+        take(&folder, &app, &keyboard);
+        transfer(&keyboard, &app);
+        take(&folder, &app, &keyboard);
+        let wanted = ["你|天|1|0", "你|好|0|2", "天|空|0|1"];
+        assert_eq!([list(&app), list(&keyboard)], [wanted, wanted], "{send_first}");
+        TIME.set(None);
+    }
+}
+
+/// The app does not know this keyboard yet, so the keyboard sends all of its rows.
+#[test]
+fn a_new_keyboard_does_not_bring_old_pairs_back() {
+    let (folder, app) = model();
+    let keyboard = folder.path("keyboard.db");
+    std::fs::copy(&app, &keyboard).unwrap();
+    learn_pair(&keyboard, "你", "天", true);
+    transfer(&keyboard, &app);
+    assert_eq!(clear(&app, APP), OK);
+    crate::common::run(&open(&app), "DELETE FROM learn_files").unwrap();
+    transfer(&keyboard, &app);
+    take(&folder, &app, &keyboard);
+    assert_eq!([list(&app), list(&keyboard)], [[""; 0], [""; 0]]);
 }
 
 /// The numbers of the header are the numbers of the library.

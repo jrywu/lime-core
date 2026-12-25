@@ -2,7 +2,7 @@
 //!
 //! A row of `ngram` has the score of the model in `basescore`, and the data of the user in `userscore` and `customorder`.
 //! The session only reads. All connections of the process to this file must be from the same copy of SQLite.
-use crate::codes::{self, Column, Phonetic, Plain, Row, Table, Word};
+use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word};
 use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
@@ -11,7 +11,7 @@ use crate::model::{Model, Phrases};
 use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
-use crate::selection::Dictionary;
+use crate::selection::{Dictionary, character};
 use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -51,11 +51,55 @@ impl Stop {
     }
 }
 
+/// What a session can use of `ngram`. LIME searches at once after an update from LIME 6, before the model is there.
+#[derive(Clone, Copy, PartialEq)]
+enum Content {
+    /// The model and the learning
+    Complete,
+    /// lime_model_renew did not write the first model completely yet. Some phrases could be there and better ones not, so the
+    /// session sees only the rows of the user.
+    Learned,
+    /// The table is not there. The session has only the table of the input method.
+    Nothing,
+}
+
+impl Content {
+    fn read(db: &Connection) -> Result<Self> {
+        Ok(if !common::exists(db, "main", "ngram")? {
+            Self::Nothing
+        } else if common::ngram_schema(db)? != 0 && common::ngram_data(db)? == 0 {
+            Self::Learned
+        } else {
+            Self::Complete
+        })
+    }
+
+    /// A temporary view hides the table from this connection. No transaction may be open, because its end would remove the view.
+    fn show(self, db: &Connection) -> Result<()> {
+        // See Connection::open: a connection that only reads cannot make a temporary view.
+        let only_reads = db.number(c"PRAGMA query_only")?;
+        db.execute(c"PRAGMA query_only=OFF", &[])?;
+        let made = db.execute(c"DROP VIEW IF EXISTS temp.ngram", &[]).and_then(|()| match self {
+            Self::Complete => Ok(()),
+            Self::Learned => db.execute(c"CREATE TEMP VIEW ngram AS SELECT context,word,NULL AS basescore,userscore,customorder
+                FROM main.ngram WHERE userscore<>0 OR customorder IS NOT NULL", &[]),
+            Self::Nothing => db.execute(c"CREATE TEMP VIEW ngram AS SELECT '' AS context,'' AS word,NULL AS basescore,0 AS userscore,
+                NULL AS customorder WHERE 0", &[]),
+        });
+        if only_reads != 0 {
+            db.execute(c"PRAGMA query_only=ON", &[])?;
+        }
+        made
+    }
+}
+
 /// The model of `lime.db` for one session of LIME, with a stop and the index of 快拼. The marks of the user apply to the
 /// text, in each input method.
 pub(crate) struct Files {
     stop: Stop,
     model: Model,
+    /// What the connection shows of `ngram`. It is none after an error in `show`, so the next search does it again.
+    content: Option<Content>,
     /// The state of the model that the index belongs to
     version: [i32; 2],
     /// The host wants 快拼.
@@ -71,24 +115,44 @@ impl Files {
     pub(crate) fn open(database: &str, quick: bool) -> Result<Self> {
         let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
+        let content = Content::read(&db)?;
+        content.show(&db)?;
+        // An error here shows a table of another form.
         let mut model = Model::with(db, true, PathBuf::new())?;
         (model.placed, model.keep) = (false, false);
-        let index = if quick { quick::Index::open(&mut model.db)? } else { None };
+        let index = if quick && content == Content::Complete { quick::Index::open(&mut model.db)? } else { None };
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
-        Ok(Self { stop, model, version, quick, index, learned: Vec::new(), learned_version })
+        Ok(Self { stop, model, content: Some(content), version, quick, index, learned: Vec::new(), learned_version })
     }
 
     /// Start to read one state of the database.
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.model.begin()?;
-        // `blocked` can come before the first row.
-        self.model.read_blocked()?;
-        if self.model.state() != self.version {
-            // A renewal of the model can have changed or removed the index.
-            self.index = if self.quick { quick::Index::open(&mut self.model.db)? } else { None };
-            self.version = self.model.state();
+        let mut tries = 3;
+        loop {
+            self.model.begin()?;
+            if self.model.state() == self.version {
+                break;
+            }
+            // The first model can be complete now, or a restore took it away.
+            let content = Content::read(&self.model.db)?;
+            if self.content == Some(content) {
+                // A renewal of the model can have changed or removed the index.
+                let quick = self.quick && content == Content::Complete;
+                self.index = if quick { quick::Index::open(&mut self.model.db)? } else { None };
+                self.version = self.model.state();
+                break;
+            }
+            self.model.end()?;
+            tries -= 1;
+            if tries == 0 {
+                return Err(5); // SQLITE_BUSY. The next search asks again.
+            }
+            self.content = None;
+            content.show(&self.model.db)?;
+            self.content = Some(content);
         }
-        Ok(())
+        // `blocked` can come before the first row.
+        self.model.read_blocked()
     }
 
     fn read_generation(&mut self) -> Result<i32> {
@@ -160,19 +224,13 @@ pub struct HostRow {
 /// The source of the table rows
 pub trait Host {
     /// Read all rows for these codes. The rows of one code are in the order of the host.
+    /// `Column::Near` has one code, and its rows are one list.
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>>;
 
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
         Ok((told, longest))
-    }
-
-    /// The rows with a longer code that starts with these keys, in the order of the table. Each word is there one time.
-    /// The callback cannot search for the start of a code, so it has no such rows.
-    #[allow(dead_code)] // The list of the unfinished codes will use it.
-    fn longer(&mut self, _keys: &[u16], _limit: usize) -> Result<Vec<HostRow>> {
-        Ok(Vec::new())
     }
 }
 
@@ -181,13 +239,48 @@ pub trait Host {
 struct Cache {
     longest: usize,
     rows: HashMap<Word, Vec<(Row, bool)>>,
+    /// The rows of `Column::Near`
+    near: HashMap<Word, Vec<(Row, bool)>>,
+    /// The rows of `Column::Readings` for a list of codes
+    readings: HashMap<Vec<Word>, Vec<Row>>,
+    /// For a keyboard whose keys have two meanings: the readings, and the typed keys whose rows are here
+    known: codes::Known,
+    loaded: Word,
 }
 
 impl Cache {
     fn limit(&mut self) {
-        if self.rows.len() > CODES {
-            self.rows = HashMap::new();
+        if self.near.len() > CODES / 16 {
+            self.near = HashMap::new();
         }
+        if self.rows.len() > CODES {
+            *self = Self { longest: self.longest, near: std::mem::take(&mut self.near), ..Self::default() };
+        }
+    }
+
+    /// The rows of these codes as one list. Each code also gets its own rows.
+    fn load_readings(&mut self, host: &mut impl Host, codes: &[Word]) -> Result<()> {
+        if self.readings.contains_key(codes) {
+            return Ok(());
+        }
+        let mut own: Vec<Vec<_>> = codes.iter().map(|_| Vec::new()).collect();
+        let mut list = Vec::new();
+        for HostRow { asked, row, used } in host.read(Column::Readings, codes)?.into_iter().filter(|one| !one.row.word.is_empty()) {
+            own.get_mut(asked).ok_or(HOST)?.push((row.clone(), used));
+            list.push(row);
+        }
+        self.rows.extend(codes.iter().cloned().zip(own));
+        self.readings.insert(codes.to_vec(), list);
+        Ok(())
+    }
+
+    fn load_near(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<()> {
+        if !keys.is_empty() && !self.near.contains_key(keys) {
+            let rows = host.read(Column::Near, &[keys.to_vec()])?;
+            let rows = rows.into_iter().filter(|one| !one.row.word.is_empty() && !one.row.code.is_empty());
+            self.near.insert(keys.to_vec(), rows.map(|one| (one.row, one.used)).collect());
+        }
+        Ok(())
     }
 
     /// Ask the host one time for all codes that are not here. After an error, no code of the request is here.
@@ -222,6 +315,14 @@ impl<H: Host> Table for Source<'_, H> {
         self.cache.load(self.host, column, vec![code.to_vec()])?;
         Ok(self.cache.rows[code].iter().map(|(row, _)| row.clone()).collect())
     }
+
+    fn readings(&mut self, codes: &[Word]) -> Result<Vec<Row>> {
+        if let [code] = codes {
+            return self.rows(Column::Code3r, code);
+        }
+        self.cache.load_readings(self.host, codes)?;
+        Ok(self.cache.readings[codes].clone())
+    }
 }
 
 /// The sources of a result. The values are bits and a part of the C interface.
@@ -234,6 +335,7 @@ pub const USED: u32 = 1;
 pub const OTHER_TONE: u32 = 2;
 pub const UNFINISHED: u32 = 4;
 pub const QUICK: u32 = 8;
+pub const LOOSE: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -242,6 +344,8 @@ pub struct Found {
     pub cuts: Vec<usize>,
     pub source: u32,
     pub flags: u32,
+    /// The code of the row for an unfinished code, else the keys of the result, both as keys of the table
+    pub code: Word,
 }
 
 /// The settings of a session
@@ -262,6 +366,8 @@ pub struct Session {
     options: Options,
     /// The number of the last change of the table
     table: i32,
+    /// The most results of a list
+    pub most: usize,
 }
 
 impl Session {
@@ -272,6 +378,7 @@ impl Session {
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
+            most: usize::MAX,
         })
     }
 
@@ -299,7 +406,8 @@ impl Session {
             self.cache = Cache { longest, ..Cache::default() };
             self.table = table;
         }
-        let keys = remap(self.options.keyboard, keys);
+        let keyboard = self.options.keyboard;
+        let keys = remap(keyboard, keys);
         let used = &keys[..keys.len().min(crate::continuous::LONGEST_INPUT)];
         let (column, longest) = if self.options.phonetic { (Column::Code3r, longest + 1) } else { (Column::Code, longest) };
         if !self.search.continues(used) {
@@ -308,7 +416,23 @@ impl Session {
             self.cache.limit();
         }
         // Ask the host before the read of `ngram` starts, so that a slow host does not stop a write there.
-        self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
+        if self.dual() {
+            let same = self.cache.loaded.iter().zip(used).take_while(|(a, b)| a == b).count();
+            self.cache.loaded.clear(); // An error leaves nothing here.
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard };
+            for end in same + 1..=used.len() {
+                for start in end.saturating_sub(codes.longest())..end {
+                    codes.piece(&used[start..end])?;
+                }
+                codes.direct(&used[..end])?;
+            }
+            self.cache.loaded = used.to_vec();
+        } else {
+            self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
+        }
+        if !self.options.phonetic && used.len() == keys.len() {
+            self.cache.load_near(host, used)?;
+        }
         let result = self.files.begin().and_then(|()| self.find(host, column, &keys));
         self.files.end();
         result
@@ -316,25 +440,81 @@ impl Session {
 
     fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
         let version = [self.files.version[0], self.files.version[1], self.table];
+        let dual = self.dual();
         let source = Source { cache: &mut self.cache, host };
-        if column == Column::Code3r {
+        if dual {
+            self.search.update(&mut self.files, &mut Dual { table: source, keyboard: self.options.keyboard }, &version, keys)?;
+        } else if column == Column::Code3r {
             let mut codes = Phonetic(source);
             self.search.update(&mut self.files, &mut codes, &version, keys)?;
             self.search.complete(&mut self.files, &mut codes)?;
         } else {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
-        let list = if self.options.build { self.search.candidates() } else { self.search.known_candidates() };
+        // Without the model, no score tells which words fit together, and a pick would teach the phrase.
+        let build = self.options.build && self.files.content == Some(Content::Complete);
+        let mut list = if build { self.search.candidates() } else { self.search.known_candidates() };
+        if !self.options.phonetic {
+            let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
+            let near = near.filter(|(row, _)| !self.files.model.blocked(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
+            list = self.search.table_candidates(list, near);
+        }
         // A tone that counts is no key of a short code.
         let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
         match code {
-            Some(code) if self.files.index.is_some() => self.with_quick(list, keys, &code),
-            _ => list.into_iter().map(|one| self.found(one, keys)).collect(),
+            Some(code) if self.files.index.is_some() => self.with_quick(host, list, keys, &code),
+            // Each result reads `ngram`, so the limit comes before that.
+            _ => list.into_iter().take(self.most).map(|one| self.found(host, one, keys)).collect(),
         }
     }
 
+    /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
+    /// words can be a pair, or the two characters at this place can be a pair or a word. A sign, such as a comma, can follow each word.
+    fn loose(&mut self, text: &[u16]) -> Result<bool> {
+        let known = |entry: Entry| entry.base > -100.0 || entry.uses > 0 || entry.order != 0;
+        for two in self.search.parts(text).windows(2) {
+            let start = two[0].len() - if matches!(two[0].last(), Some(0xdc00..=0xdfff)) { 2 } else { 1 };
+            let (last, first) = (&two[0][start..], character(&two[1]));
+            if !codes::ideographs(last) || !codes::ideographs(first) {
+                continue;
+            }
+            let texts = [&b"~".map(u16::from)[..], last].concat();
+            let mut found = false;
+            for (context, word) in [(&two[0][..], &two[1][..]), (last, first), (&texts, first), (&[], &[last, first].concat())] {
+                self.files.stop.check()?;
+                found = known(self.files.model.lookup(context, word)?);
+                if found {
+                    break;
+                }
+            }
+            if !found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The keys are the typed ones, and not the keys of the table.
+    fn dual(&self) -> bool {
+        self.options.phonetic && self.options.keyboard.dual()
+    }
+
+    /// The keys of the table for a result
+    fn code(&mut self, host: &mut impl Host, one: &Candidate, part: &[u16]) -> Result<Word> {
+        let found = if self.dual() {
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard: self.options.keyboard };
+            let mut known = std::mem::take(&mut codes.table.cache.known);
+            let found = codes.code(&mut known, &one.text, part, &one.cuts);
+            codes.table.cache.known = known;
+            found?
+        } else {
+            None
+        };
+        Ok(found.unwrap_or_else(|| part.to_vec()))
+    }
+
     /// Add the phrases of 快拼 to the list of 連打.
-    fn with_quick(&mut self, list: Vec<Candidate>, keys: &[u16], code: &quick::Code) -> Result<Vec<Found>> {
+    fn with_quick(&mut self, host: &mut impl Host, list: Vec<Candidate>, keys: &[u16], code: &quick::Code) -> Result<Vec<Found>> {
         self.files.stop.check()?;
         let learned = self.files.learned(code.keys())?;
         let index = self.files.index.as_ref().unwrap();
@@ -350,10 +530,10 @@ impl Session {
         let used = |word: &[u16]| table.get(word) == Some(&true);
         let files = &mut self.files;
         let list = quick::compose(list, self.search.results().0 == keys.len(), code, &phrases, learned, used, &mut |word| files.lookup(word))?;
-        let mut found = Vec::with_capacity(list.len());
-        for one in list {
+        let mut found = Vec::with_capacity(list.len().min(self.most));
+        for one in list.into_iter().take(self.most) {
             if one.kind != Kind::Quick {
-                found.push(self.found(one, keys)?);
+                found.push(self.found(host, one, keys)?);
                 continue;
             }
             // The index and the list of the learned phrases answer everything, so a long list needs no other query.
@@ -363,18 +543,25 @@ impl Session {
                 source |= if has { bit } else { 0 };
             }
             let flags = QUICK | if used(&one.text) || learned.is_some_and(|entry| entry.uses > 0) { USED } else { 0 };
-            found.push(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags });
+            let code = keys[..one.keys].to_vec();
+            found.push(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code });
         }
         Ok(found)
     }
 
-    fn found(&mut self, one: Candidate, keys: &[u16]) -> Result<Found> {
+    fn found(&mut self, host: &mut impl Host, one: Candidate, keys: &[u16]) -> Result<Found> {
         let row = self.files.row(&one.text)?;
         let (model, learned) = (row.base > -100.0, row.uses != 0 || row.order != 0);
-        let part = &keys[..one.keys];
-        let code = if self.options.phonetic { codes::bare(part) } else { part.to_vec() };
+        let part = self.code(host, &one, &keys[..one.keys])?;
+        let code = if self.options.phonetic { codes::bare(&part) } else { part.clone() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
-        let mut same = rows.iter().filter(|(row, _)| row.word == one.text).peekable();
+        // Without tones, only the table gives an unfinished code.
+        let begun = one.kind == Kind::Completed && !self.options.phonetic;
+        let near = if begun { self.cache.near.get(keys) } else { None };
+        let longer = near.into_iter().flatten().find(|(row, _)| row.word == one.text && row.code.len() > keys.len());
+        let full = longer.map_or_else(|| part.clone(), |(row, _)| row.code.clone());
+        let rows = rows.iter().chain(near.into_iter().flatten());
+        let mut same = rows.filter(|(row, _)| row.word == one.text).peekable();
         let table = !matches!(one.kind, Kind::Phrase | Kind::Joined | Kind::Completed)
             || same.peek().is_some()
             || (one.kind == Kind::Completed && self.search.completed_in_table(&one.text));
@@ -386,10 +573,11 @@ impl Session {
         let kind = match one.kind {
             Kind::Contrary => OTHER_TONE,
             Kind::Completed => UNFINISHED,
+            Kind::Joined if !self.options.phonetic && self.loose(&one.text)? => LOOSE,
             _ => 0,
         };
         let flags = if used { USED } else { 0 } | kind;
-        Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags })
+        Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code: full })
     }
 
     #[cfg(test)]

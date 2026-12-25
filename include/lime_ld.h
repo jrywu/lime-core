@@ -42,14 +42,24 @@ LimeResult lime_sqlite_version(int32_t *version);
 typedef struct LimeLd LimeLd;             /* One session, for one table */
 typedef struct LimeLdAnswer LimeLdAnswer; /* The rows of one request */
 
-/* The column of a request. Only the table "phonetic" uses code3r, the code without the tone keys 3, 4, 6, 7, and space. */
-enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1 };
+/* The column of a request. Only the table "phonetic" uses code3r, the code without the tone keys 3, 4, 6, 7, and space.
+ * LIME_LD_CODES_NEAR is a request for a table without tones. `codes` then has one code, the complete typed keys, and `asked` of
+ * each row is 0. The rows are those whose code starts with the keys and is longer, and those whose code is a start of the keys
+ * and is shorter (LIME uses at most the first 5 keys). Their order is the order for the user, as LIME has it: first the longer
+ * codes, then "score DESC, basescore DESC, length(code) DESC, _id". Give at most the number of rows that the list can show, for
+ * example 210. No row is correct too, for example if the setting for unfinished codes is off.
+ * LIME_LD_CODES_READINGS is a request of the keyboards HSU and ETEN26. The rows are the same as for LIME_LD_CODE3R, but all of them are one
+ * list in the order of the table, for example "score DESC, basescore DESC, _id", and not one list for each code.
+ * lime-core sends the last two numbers only if the host asks for them: LIME_LD_CODES_NEAR with `near_codes` of LimeLdOptions, and
+ * LIME_LD_CODES_READINGS with these two keyboards. A later number will also need such a choice. So a callback can return LIME_LD_READ_ERROR for
+ * each number that it does not know, and this always shows a real fault. */
+enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1, LIME_LD_CODES_NEAR = 2, LIME_LD_CODES_READINGS = 3 };
 
 /* The answer of the callback. LIME_LD_READ_OK is also correct if there is no row. */
 enum { LIME_LD_READ_OK = 0, LIME_LD_READ_BUSY = 1, LIME_LD_READ_ERROR = 2 };
 
 /* The callback: give all rows whose `column` is exactly equal to one of the `count` codes, for example with
- * "WHERE code3r IN (?, ?, ?)". Give each row to lime_ld_rows.
+ * "WHERE code3r IN (?, ?, ?)". LIME_LD_CODES_NEAR has another rule, see above. Give each row to lime_ld_rows.
  * - It runs only in the thread that calls lime_ld_search, before that function returns.
  * - It must not call lime_ld_search, lime_ld_end_input, or lime_ld_close for the same session. The result of the first
  *   two is LIME_ARGUMENT, and a close there also closes nothing. The other functions of this header are permitted.
@@ -84,11 +94,20 @@ typedef struct { size_t asked; LimeUtf8 code, word; int32_t used; } LimeLdRow;
 LimeResult lime_ld_rows(LimeLdAnswer *answer, const LimeLdRow *rows, size_t count);
 
 /* The keyboard gives the table key for a typed key. SYMBOLS is for a table without digits, for example "array". A shifted
- * digit then stays the same. The keyboards Hsu and ETEN26 have no 連打, because one key has two meanings there. */
-enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2 };
+ * digit then stays the same. PLAIN has no map, only the letters become small. It is for each table whose keyboard has no shifted
+ * keys for the keys of the table, for example 倉頡 and 自建, and for an external keyboard.
+ * HSU (許氏) and ETEN26 (倚天 26 keys) are only for the table "phonetic". One key has two or three meanings there. The syllable tells which one is
+ * right, so the list has the characters of each possible syllable, and a phrase shows which one the user wants. `code` of a result has the
+ * reading. These keyboards have no 快拼 and no unfinished phrase. */
+enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 2, LIME_LD_KEYS_PLAIN = 3,
+       LIME_LD_KEYS_HSU = 4, LIME_LD_KEYS_ETEN26 = 5 };
 
 /* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
- * version as the library. Version 0.8.0 has the field `database` in place of `model` and `learning`. */
+ * version as the library, and compare the two numbers of lime_version.h when it starts. Set all fields that you do not use to 0,
+ * for example with `LimeLdOptions options = {0};`. Changes in version 0.8.0:
+ * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
+ * - LimeLdResult has the new field `code`, so each result is longer.
+ * - lime_ld_open_table and LimeLdTable are new. */
 typedef struct {
     LimeUtf8 database;       /* The path of lime.db */
     int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
@@ -99,11 +118,14 @@ typedef struct {
     LimeLdRead read;
     void *context;           /* For the callback. It can select the table and the connection of LIME. */
     int32_t quick;           /* 1: also 快拼, see lime_ld_quick. Only for the table "phonetic". 0: the list has only 連打. */
+    int32_t near_codes;      /* 1: the callback knows LIME_LD_CODES_NEAR, and the list has these rows. 0: lime-core never sends it. */
 } LimeLdOptions;
 
 /* Open a session. Another table, another keyboard, or another file needs a new session. `session` is null after an
- * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: it has no table `ngram`. Call
- * lime_model_renew for a file of LIME 6 first. A session works also while lime_model_renew adds the model. */
+ * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: its table `ngram` has
+ * another form. A session works at once with a file of LIME 6, also without `ngram`, and while lime_model_renew adds the model.
+ * Until the first model is complete, the list has the rows of the table and the learning, no phrase of the model, and no
+ * joined phrase (LIME_LD_BUILT). */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 
 /* The options of lime_ld_open_table. The fields with the same names as in LimeLdOptions have the same meaning. */
@@ -115,6 +137,7 @@ typedef struct {
     int32_t build;           /* 1: also join words to new phrases */
     int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
     int32_t sort;            /* 1: the order "score DESC, basescore DESC, _id", the setting 選字排序. 0: only "_id" */
+    int32_t near_codes;      /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */
 } LimeLdTable;
 
 /* Open a session that reads the input table itself, so it needs no callback. All other functions of this header stay the same.
@@ -169,21 +192,43 @@ LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
 enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 
+/* The most results of a list, for lime_ld_search and lime_ld_results. 0 is no limit, and a new session has none. The list then
+ * has the first results of the complete list, in the same order. A complete list can have more than 1,000 results, and each
+ * result costs a read of `ngram`, so ask for a short list for each key, for example 50. If the user opens the complete list, set
+ * a larger number and search for the same keys again: only the reads for the results are new work. The function never waits.
+ * LIME_ARGUMENT: the number is negative. */
+LimeResult lime_ld_limit(LimeLd *session, int32_t most);
+
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.
  * OTHER_TONE: the user typed another tone. These results are at the end of the list.
- * UNFINISHED: a known phrase, and the keys have only the first part of its last syllable, for example 體育會 for
- * `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
+ * UNFINISHED: in a table without tones, a row whose code is longer than the keys. `keys` is the number of typed keys, and a
+ * pick takes all of them. For the phonetic table, a known phrase, and the keys have only the first part of its last syllable,
+ * for example 體育會 for `wu3m4cj`. The list has five of them at most, and only for the phonetic table. One of them can be the first result
  * only if no complete phrase is there, the user typed a tone, and LIME_LD_TABLE or LIME_LD_LEARNED is set. For example,
  * `su3c` can start with 你好. LIME_LD_TABLE shows here that the table has the complete phrase.
  * SHORT_CODE: a phrase of 快拼. `cuts` has one key for each character. A Space or a tone without an effect belongs to the
- * character before it. */
-enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8 };
+ * character before it.
+ * LOOSE: only for a result with LIME_LD_BUILT in a table without tones. Between two of its words, neither the model nor the user
+ * knows the step, for example 七 and 山 in 七山十戶 for 12345. The user has probably typed a number or an English word, so LIME can
+ * give the typed keys as the first choice. The place of the result in the list does not change. A sign, such as a comma, has no
+ * effect on the flag. */
+enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8, LIME_LD_LOOSE = 16 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
  * character. It is empty (cut_count 0) for a phrase of the table whose code is no joined code of its characters.
- * Each text is in the list one time. The first result is the one that the user gets without a choice. */
+ * Each text is in the list one time. The first result is the one that the user gets without a choice.
+ * `code` has the keys of the table for this result. It is the code of the row for an unfinished code of a table without tones, and
+ * else the first `keys` keys after the map of the keyboard, with the tones. Learn a phrase with it, not with the typed keys.
+ *
+ * The order for a table without tones:
+ *   1. The rows whose code is exactly the keys, in the order of the table, also a word before a character. The best known phrase
+ *      for all keys is the second result.
+ *   2. The rows of LIME_LD_CODES_NEAR, in the order of the host.
+ *   3. The other results.
+ * If no row has exactly the keys, phrases for all keys come first: at most one known phrase if a longer code starts with the
+ * keys, and else at most three, the known ones first. */
 typedef struct {
     LimeUtf8 text;
     const int32_t *cuts;
@@ -191,9 +236,10 @@ typedef struct {
     int32_t keys;
     uint32_t source;
     uint32_t flags;
+    LimeUtf8 code;
 } LimeLdResult;
 
-/* The complete list. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and
+/* The complete list, or its start after lime_ld_limit. It is valid until the callback returns. The callback runs one time, in the thread of the caller, and
  * only after a search without an error. The search is complete then, so the callback can call each function here. */
 typedef void (*LimeLdVisit)(void *context, const LimeLdResult *results, size_t count);
 

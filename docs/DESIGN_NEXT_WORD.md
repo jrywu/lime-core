@@ -65,7 +65,7 @@ lime-core never opens the live `lime.db` of LIME, because another SQLite library
 
 ## 4. The order
 
-**The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, the list is empty, and also the own pairs have no effect. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
+**The text.** The host gives the text before the cursor and the number of characters in the last commit. lime-core takes the Chinese characters at the end of the text, at most eight. If the text does not end with a Chinese character, exactly the last commit is the first text, for example 3C or LINE. The list then has only the pairs of the user, because the model has no word after it. Without the length of the last commit, the list is empty. The search uses each end of this text: 中華民國, 華民國, 民國, and 國. The longest one comes first, because it knows most.
 
 **Three groups.** The groups come in this order. After a selected word, some completions come after all groups (see "After a word").
 
@@ -123,7 +123,7 @@ A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better t
 - A phrase that only starts with a removed phrase stays. It is another phrase.
 - A single character is no phrase, so the mark never hides it alone.
 - **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
-- **Content.** A learned or supplied result has only Chinese characters. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
+- **Content.** A supplied result and a learned completion have only Chinese characters. A learned pair can have another text, for example 🌞 or OK after 今天, but not only punctuation. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
 - **Limits.** The host asks for 1 to 1,000 results. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
 - **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
 
@@ -229,7 +229,7 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 
 | Column | Content |
 |---|---|
-| `first` | The committed text before the pick: 1 to 8 Chinese characters |
+| `first` | The committed text before the pick: 1 to 8 Chinese characters, or a commit of 1 to 64 characters without a Chinese character at the end |
 | `second` | The text of the result: 1 to 64 characters |
 | `removed` | 1: the user deleted the pair. 0: the user allowed it again, or added it. |
 | `time` | The time of this decision, in seconds since 1 January 2020 (UTC), as in `phrase_time` |
@@ -237,7 +237,7 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 - A pair has one row with its last decision. The row with 0 is necessary: without it, an old backup would delete the pair again.
 - The first decision makes the table. A file without a decision does not change.
 - The table is in `lime.db`, next to `phrase_time`, in all products.
-- If the last decision has a time in the future, the next decision gets the next second after it. `phrase_time` has the same rule.
+- If the last decision has the same second or a time in the future, the next decision gets the next second after it. `phrase_time` has the same rule.
 - The table has texts of the user. A reset of the learning deletes its rows.
 
 A mark in `ngram` was the other choice. The versions up to `v0.7.0` read the pairs of `ngram` for the conversion, and they do not show a row with an unknown mark. Then a deleted pair would lose its score in 連打 and 智慧選字.
@@ -271,6 +271,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 |---|---|
 | `lime_pair_remove(database, first, second, options, generation)` | Writes `removed` 1 with the present time |
 | `lime_pair_allow(database, first, second, options, generation)` | Writes `removed` 0. Without `LIME_PAIR_ADDED`, it changes only a deleted pair. With this option, it always writes the row. |
+| `lime_pair_clear(database, options, generation)` | Empties the list: removes the uses of all pairs and the added pairs. A deleted pair stays away, and nothing else is blocked. |
 | `lime_pair_list(database, visit, context)` | Lists all pairs that the user used, added, or deleted |
 | `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. The use of a deleted pair has no effect. |
 

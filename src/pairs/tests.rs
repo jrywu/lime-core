@@ -47,6 +47,27 @@ fn a_decision_has_its_time_and_an_allowed_pair_needs_a_row() {
     TIME.set(None);
 }
 
+/// The user deletes a pair and adds it again in one second. The other file has the deletion already, and it takes the addition.
+#[test]
+fn two_decisions_in_one_second_reach_the_other_file() {
+    let folder = Fixture::new();
+    let mut app = open(&folder.database("app.db"));
+    let mut listed = open(&folder.database("list.db"));
+    let mut merged = open(&folder.database("merge.db"));
+    common::attach(&merged, "pack", &folder.path("app.db")).unwrap();
+    for (removed, time) in [(true, 100), (false, 101), (true, 102)] {
+        TIME.set(Some(100));
+        assert!(decide_now(&mut app, "咖", "啡館", removed, true));
+        TIME.set(None);
+        let list = all(&mut app).unwrap();
+        listed.write(|db| take(db, &list).map(|changes| assert_eq!(changes, 1))).unwrap();
+        merged.write(|db| merge(db, "pack").map(drop)).unwrap();
+        for db in [&app, &listed, &merged] {
+            assert_eq!(rows(db, ALL), [format!("咖|啡館|{}|{time}", i32::from(removed))]);
+        }
+    }
+}
+
 #[test]
 fn the_later_decision_wins_in_a_merge() {
     let folder = Fixture::new();
@@ -88,13 +109,18 @@ fn the_later_decision_wins_in_a_merge() {
 }
 
 #[test]
-fn a_pair_has_chinese_characters_and_a_text() {
+fn a_pair_has_chinese_characters_or_another_commit_and_a_text() {
     for (first, second, good) in [
         ("中華", "電信", true),
         ("一二三四五六七八", "OK", true),
         ("一二三四五六七八九", "好", false),
         ("", "好", false),
-        ("A", "好", false),
+        ("A", "好", true),
+        ("3C", "產品", true),
+        ("買3C", "產品", true),
+        ("3C店", "好", false),
+        ("@A", "好", false),
+        ("A\n", "好", false),
         ("中", "", false),
         ("中", "@好", false),
         ("中", "a\nb", false),
@@ -102,5 +128,6 @@ fn a_pair_has_chinese_characters_and_a_text() {
         assert_eq!(valid(&wide(first), &wide(second)), good, "{first} {second}");
     }
     assert!(valid(&wide("中"), &wide(&"字".repeat(64))) && !valid(&wide("中"), &wide(&"字".repeat(65))));
+    assert!(valid(&wide(&"A".repeat(64)), &wide("好")) && !valid(&wide(&"A".repeat(65)), &wide("好")));
     assert!(!valid(&[0xd800], &wide("好")));
 }

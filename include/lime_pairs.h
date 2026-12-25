@@ -15,7 +15,8 @@
  *   pair, and it stays away as after lime_pair_remove. This is done only if the list of the file is certain: all rows come from one
  *   released list, and each missing pair left a gap in `_id`. After an update of `related` in LIME 6, nothing counts as deleted.
  * - The paths have the rules of lime_learn.h. Call these functions in a worker.
- * - `first` has 1 to 8 Chinese characters. `second` has 1 to 64 characters and no control character. A `second` that starts with a
+ * - `first` has 1 to 8 Chinese characters, or it is a commit of 1 to 64 characters that does not end with a Chinese character, for
+ *   example 3C or LINE, with the rules of `second`. `second` has 1 to 64 characters and no control character. A `second` that starts with a
  *   sign that `ngram` uses for other data gives LIME_ARGUMENT, as each other wrong text.
  * - `generation` is the number from lime_phrase_generation, or -1 for each generation. After a restore, an older number gives
  *   LIME_OUTDATED. */
@@ -36,6 +37,14 @@ LimeResult lime_pair_remove(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, 
 /* Take back the deletion of a pair. Without LIME_PAIR_ADDED, a pair that is not deleted does not change.
  * With LIME_PAIR_ADDED, the user adds the pair: lime_next_words gives it also without a use, after the pairs with uses. */
 LimeResult lime_pair_allow(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, int32_t options, int32_t generation);
+
+/* Empty the list: forget the uses of all pairs, and the pairs that the user added. This is no deletion. LIME can learn each pair
+ * again, and the pairs of the model stay in the next words. A pair that the user deleted with lime_pair_remove stays away. The
+ * phrases, their uses, and the tables of LIME do not change.
+ * `options` is 0 for one file, or LIME_PAIR_APP for the file of the app on iOS. The keyboard then follows with lime_learn_take, and
+ * its waiting uses from before have no effect. A use between this call and the next exchange can be lost. Another option gives
+ * LIME_ARGUMENT. A merge of a backup can bring its pairs back. */
+LimeResult lime_pair_clear(LimeUtf8 database, int32_t options, int32_t generation);
 
 /* The states of a pair in the list. */
 enum { LIME_PAIR_LEARNED = 0, LIME_PAIR_OF_USER = 1, LIME_PAIR_REMOVED = 2 };

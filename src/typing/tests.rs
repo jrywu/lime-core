@@ -1,7 +1,7 @@
 ﻿use super::*;
 
 fn found(text: &str, keys: usize) -> Found {
-    Found { text: text.encode_utf16().collect(), keys, cuts: vec![keys], source: 1, flags: 0 }
+    Found { text: text.encode_utf16().collect(), keys, cuts: vec![keys], source: 1, flags: 0, code: vec![] }
 }
 
 /// Pick a text that takes these keys, and confirm it.

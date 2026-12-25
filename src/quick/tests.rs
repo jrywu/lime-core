@@ -389,13 +389,14 @@ fn the_condition_for_the_first_places() {
 }
 
 /// The best phrases take the places of the rows of the table, so a character with one key does not become the first result.
+/// 男王 is known for all keys, so the phrases from parts are behind the characters.
 #[test]
 fn the_rows_of_two_complete_keys_keep_their_places() {
     let (_folder, database) = files();
     index(&database, &[("uj", "你我 你王 內外 難忘 男王")]);
     let mut desk = Desk::new(&[("u", "一"), ("u4", "義"), ("j3", "五"), ("uj", "男王"), ("uj", "內物"), ("c", "喝")]);
     let ld = start(&mut desk, &database);
-    assert_eq!(ld.texts("uj"), ["你我", "你王", "一五", "一", "義", "義五", "內外", "難忘", "男王", "內物"]);
+    assert_eq!(ld.texts("uj"), ["你我", "你王", "一", "義", "一五", "義五", "內外", "難忘", "男王", "內物"]);
     ld.close();
     // The other key is no code. The character follows three phrases.
     sql(&open(&database), "INSERT INTO quick VALUES('uw','你我 你王 內外 難忘 男王')").unwrap();

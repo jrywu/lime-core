@@ -7,7 +7,7 @@ use crate::failure::{Code, fail};
 use crate::ld::Files;
 use crate::ld_ffi::{lock, run};
 use crate::lime_files::{FileResult, Utf8};
-use crate::next::{self, CONTEXT, Pair};
+use crate::next::{self, CONTEXT, LONGEST, Pair};
 use crate::sqlite;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -32,7 +32,6 @@ type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
 
 pub(crate) const LIMIT: i32 = 1000;
 const PAIRS: usize = 10_000;
-const LONGEST: usize = 64;
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_next_open(database: Utf8, output: *mut *mut Handle) -> FileResult {
@@ -80,8 +79,9 @@ unsafe extern "C" fn lime_next_words(
             }
             own.push(Pair { word: word.encode_utf16().collect(), before: view.before as usize, uses: view.uses });
         }
-        // The search uses only the last characters. The text before the cursor can be a complete document.
-        let start = text.char_indices().rev().nth(CONTEXT - 1).map_or(0, |(i, _)| i);
+        // The search uses only the last characters, or the last commit. The text before the cursor can be a complete document.
+        let most = CONTEXT.max((last as usize).min(LONGEST));
+        let start = text.char_indices().rev().nth(most - 1).map_or(0, |(i, _)| i);
         let units: Vec<u16> = text[start..].encode_utf16().collect();
         let found = {
             let mut files = lock(&handle.0);
