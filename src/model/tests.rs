@@ -349,6 +349,34 @@ fn the_next_words_come_from_the_file_and_from_the_host() {
     assert_eq!(list(&mut model, &[], 10), ["的", "使", "😀", "下"]);
 }
 
+/// The build of the supplied model can leave out a pair. The program has no list and no rule for it, so the user teaches it as each
+/// other pair.
+#[test]
+fn a_pair_that_the_supplied_model_left_out_is_learned_from_the_user() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let list = |model: &mut Model| -> Vec<String> {
+        model.next(&wide("今天"), 1, &[], 1000).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    let typed = |model: &mut Model, word: &str, times: usize| {
+        for _ in 0..times {
+            assert_eq!(model.typed_next(&wide("今天"), &wide(word), ANY_GENERATION), Ok(true));
+        }
+    };
+    assert_eq!(list(&mut model), ["的", "氣", "使", "下"]);
+    // The score decides the place, and nothing else. 使 is in the model. 晴 and 籟 are not.
+    // One use can be an accident, so it has the last place.
+    typed(&mut model, "晴", 1);
+    assert_eq!(list(&mut model), ["的", "氣", "使", "下", "晴"]);
+    typed(&mut model, "籟", 3);
+    let found = list(&mut model);
+    let place = |word: &str| found.iter().position(|one| one == word).unwrap();
+    assert!(place("籟") < place("晴") && place("的") < place("籟"), "{found:?}");
+    typed(&mut model, "晴", 200);
+    assert_eq!(list(&mut model)[0], "晴");
+}
+
 /// 智慧選字 reads each row with the keys and the texts of the units. The typed pairs have their own context.
 #[test]
 fn typed_pairs_do_not_change_the_rows_of_smart_selection() {
