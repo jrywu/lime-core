@@ -59,9 +59,17 @@ struct Buffer {
     count: usize,
     before: Text,
     cursor: usize,
+    /// 1 is 注音 and 0 is another method. The value 4 more means that a menu has a fixed order. The value 2 is free for
+    /// the start of a sentence.
     phonetic: i32,
 }
 impl Buffer {
+    fn phonetic(&self) -> bool {
+        self.phonetic & 1 != 0
+    }
+    fn fixed_order(&self) -> bool {
+        self.phonetic & 4 != 0
+    }
     fn units(&self) -> Vec<Unit<'_>> {
         unsafe { slice(self.data, self.count) }
             .iter()
@@ -180,7 +188,7 @@ unsafe extern "C" fn lime_graph_build(
     boundary(0, || {
         g.skipped = state.skipped;
         let ok = g
-            .build(&mut db, b.before.units(), &b.units(), b.phonetic != 0)
+            .build(&mut db, b.before.units(), &b.units(), b.phonetic())
             .is_ok();
         state.update(g);
         i32::from(ok)
@@ -220,7 +228,7 @@ unsafe extern "C" fn lime_session_recalculate(
                     &mut source,
                     buffer.before.units(),
                     &buffer.units(),
-                    buffer.phonetic != 0,
+                    buffer.phonetic(),
                 )
                 .is_ok()
         });
@@ -266,7 +274,8 @@ unsafe extern "C" fn lime_graph_menu(
             &mut b.units(),
             b.cursor,
             b.before.units(),
-            b.phonetic != 0,
+            b.phonetic(),
+            b.fixed_order(),
         ) else {
             return 0;
         };
@@ -301,7 +310,7 @@ unsafe extern "C" fn lime_graph_current_menu(
 ) -> i32 {
     boundary(0, || {
         let graph = unsafe { g.as_ref() };
-        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor)) {
+        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor, b.fixed_order())) {
             Some(menu) => report(menu, ctx, visit),
             None => 0,
         }
@@ -318,7 +327,7 @@ unsafe extern "C" fn lime_graph_learning(
 ) -> i32 {
     boundary(0, || {
         let units = b.units();
-        let phonetic = b.phonetic != 0;
+        let phonetic = b.phonetic();
         if pairs != 0 {
             // 2 is one selection of the two-key mode, at the cursor, with the graph before the selection.
             // 3 is text without a selection.

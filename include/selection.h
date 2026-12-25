@@ -18,6 +18,8 @@ struct Input
     unsigned selected;
     int locked, punctuation, kind;
 };
+// `phonetic` is 1 for 注音 and 0 for another method. Add 4 for menus with a fixed order: the phrases have the order of the
+// supplied model, the characters have the order of their table, and learning moves no entry. Without 4, learning moves them.
 struct Buffer { const Input* data; size_t count; Text before; size_t cursor; int phonetic; };
 using Visitor = int (*)(void*, Text, Entry);
 struct Source
