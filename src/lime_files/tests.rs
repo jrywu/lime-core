@@ -488,7 +488,7 @@ fn only_the_score_of_a_package_brings_an_old_count_back() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let set = |code: &str, word: &str, count| {
         let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap()
+        crate::learn::change_count(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap()
     };
     let of = |code: &str| f.count("lime.db", &format!("SELECT total(userscore) FROM ngram WHERE context='@#ez/{code}'"));
     assert_eq!((of("a"), of("ab")), (5, 3));
@@ -513,7 +513,7 @@ fn a_package_from_after_the_change_has_the_new_count() {
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
     for (code, word, count) in [("a", "字", 2), ("ab", "詞語", 0)] {
-        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+        crate::learn::change_count(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
     }
     let none = Utf8 { data: std::ptr::null(), size: 0 };
     let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), none, p("out.limedb"), None, None, c) });
@@ -543,7 +543,7 @@ fn a_package_has_the_order_of_the_places() {
     sql_run(&f.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('a','零',0),('a','別',4),('a','多',8),('a','無',0),('b','遠',6)").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-    let set = |code: &str, word: &str, count| crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+    let set = |code: &str, word: &str, count| crate::learn::change_count(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
     // The user selected 別 five times and 遠 one time. The table does not know it.
     sql_run(&f.open("lime.db"), "UPDATE ngram SET userscore=userscore+CASE word WHEN '別' THEN 5 ELSE 1 END WHERE context GLOB '@#ez/*' AND word IN ('別','遠')").unwrap();
     assert_eq!([set("a", "字", 12), set("a", "零", 5), set("ab", "詞語", 40)], [5, 0, 3]);

@@ -182,7 +182,7 @@ fn a_deletion_during_a_transfer() {
 
 /// The user sets the count of a place whose code is `a`.
 fn put(path: &str, word: &str, count: i32) -> i32 {
-    set_place(path, "array", &wide("a"), &wide(word), count, common::ANY_GENERATION).unwrap()
+    change_count(path, "array", &wide("a"), &wide(word), count, common::ANY_GENERATION).unwrap()
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn the_user_sets_the_count_of_one_place() {
         assert_eq!(number(&path, "SELECT coalesce((SELECT userscore FROM ngram WHERE context='@#array/a' AND word='日'),0)"), count);
         assert_eq!(other(&path), kept);
     }
-    assert_eq!(set_place(&path, "array", &wide("/x"), &wide("左"), 0, -1), Ok(2));
+    assert_eq!(change_count(&path, "array", &wide("/x"), &wide("左"), 0, -1), Ok(2));
     assert_eq!(places(&path), ["@#array/a|日|5", "@#array/ab|明日|7"]);
     // A new place, and the undo with the old count
     assert_eq!((put(&path, "月", 3), put(&path, "月", 0)), (0, 3));
@@ -214,7 +214,7 @@ fn the_user_sets_the_count_of_one_place() {
     // LIME read its list before a reset.
     let old = common::generation(&mut open_file(&path)).unwrap();
     reset(&path).unwrap();
-    assert_eq!(set_place(&path, "array", &wide("a"), &wide("日"), 1, old), Err(common::OUTDATED));
+    assert_eq!(change_count(&path, "array", &wide("a"), &wide("日"), 1, old), Err(common::OUTDATED));
     assert_eq!(places(&path), ["@#array/a|日|5", "@#array/a|月|1", "@#array/ab|明日|7"]);
 }
 
@@ -336,7 +336,7 @@ fn a_count_during_a_transfer() {
     let result = hooked(
         move |step| {
             if step == "marked" && !std::mem::replace(&mut done, true) {
-                set_place(&app, "array", &wide("a"), &wide("日"), 1, -1)?;
+                change_count(&app, "array", &wide("a"), &wide("日"), 1, -1)?;
             }
             Ok(())
         },

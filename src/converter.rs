@@ -439,18 +439,23 @@ pub fn forget(db: &mut Connection) -> Result<()> {
 /// pair without a use has the base 0. The phrases do not change, and a file from before the conversion still needs it. The caller
 /// owns the transaction.
 pub fn forget_pairs(db: &mut Connection) -> Result<()> {
+    forget_rows(db, |key| !key.0.is_empty())
+}
+
+/// The same for some phrases or pairs. The caller owns the transaction.
+pub fn forget_rows(db: &mut Connection, wanted: impl Fn(&Key) -> bool) -> Result<()> {
     let rows = Learning::read_all(db)?;
-    let pairs = rows.rows.iter().filter(|(key, _)| !key.0.is_empty()).map(|(key, score)| (hash(key), *score));
-    let pairs: Vec<_> = pairs.chain(rows.own.iter().map(|key| (hash(key), 0))).collect();
-    if pairs.is_empty() {
+    let found = rows.rows.iter().filter(|(key, _)| wanted(key)).map(|(key, score)| (hash(key), *score));
+    let found: Vec<_> = found.chain(rows.own.iter().filter(|key| wanted(key)).map(|key| (hash(key), 0))).collect();
+    if found.is_empty() {
         return Ok(());
     }
     let mut base = State::read_key(db, BASE)?.unwrap_or_default();
-    base.add(pairs.iter().copied());
+    base.add(found.iter().copied());
     base.write_key(db, BASE)?;
     // The state has the scores after the subtraction of the base.
     let Some(mut state) = State::read(db)? else { return Ok(()) };
-    state.0.extend(pairs.into_iter().map(|(hash, _)| (hash, 0)));
+    state.0.extend(found.into_iter().map(|(hash, _)| (hash, 0)));
     state.write(db)
 }
 

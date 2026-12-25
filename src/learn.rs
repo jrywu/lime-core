@@ -1238,6 +1238,7 @@ pub fn reset(path: &str) -> Result<()> {
             }
         }
         restart(db, 0)?;
+        forget::drop_phrases(db)?;
         converter::forget(db)?;
         step("reset")
     })
@@ -1257,19 +1258,104 @@ pub fn forget_table(path: &str, table: &str) -> Result<()> {
     })
 }
 
-/// Set the count of one place, see src/forget.rs. Return the count from before.
-pub fn set_place(path: &str, table: &str, code: &[u16], word: &[u16], count: i32, generation: i32) -> Result<i32> {
+/// The user corrected a record of a table or a pair. The two texts are the code and the word, or the texts of the pair.
+pub struct Correction<'a> {
+    /// The table, or `None` for a pair
+    pub table: Option<&'a str>,
+    pub old: [&'a [u16]; 2],
+    pub new: [&'a [u16]; 2],
+    pub generation: i32,
+}
+
+impl Correction<'_> {
+    /// Move the uses of the old texts to the new ones, see src/forget.rs.
+    pub fn write(&self, path: &str) -> Result<()> {
+        let mut db = open(path)?;
+        db.write(|db| {
+            // As in `forget_table`
+            if !exists(db, "main", "ngram")? {
+                return Err(1);
+            }
+            common::current(db, self.generation)?;
+            if self.old == self.new {
+                return Ok(());
+            }
+            prepare(db, &[CORE])?;
+            match self.table {
+                Some(table) => self.record(db, table)?,
+                None => self.pair(db)?,
+            }
+            step("move")
+        })
+    }
+
+    fn record(&self, db: &mut Connection, table: &str) -> Result<()> {
+        let [old, new] = [self.old, self.new].map(|[code, word]| (uses::order(table, code), word.to_vec()));
+        forget::transfer(db, &old, &new)?;
+        step("place moved")?;
+        // Without this, 連打 still offers the wrong word. A word that a source has is a word of its own.
+        if old.1 != new.1 && !has_source(db, &old.1)? {
+            forget::transfer(db, &(Vec::new(), old.1), &(Vec::new(), new.1))?;
+        }
+        Ok(())
+    }
+
+    /// The decisions about the two pairs reach the other file as each decision does, and there the larger count wins.
+    fn pair(&self, db: &mut Connection) -> Result<()> {
+        let ([first, second], [new_first, new_second]) = (self.old, self.new);
+        let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &self.old)?;
+        let uses = if stmt.next()? { stmt.int(0) } else { 0 };
+        drop(stmt);
+        if uses > 0 {
+            uses::add(db, new_first, new_second, uses)?;
+            db.execute(c"UPDATE main.ngram SET userscore=0 WHERE context=? AND word=?", &self.old)?;
+            let empty = c"DELETE FROM main.ngram WHERE context=? AND word=? AND userscore=0 AND customorder IS NULL AND basescore IS NULL";
+            db.execute(empty, &self.old)?;
+        }
+        step("pair moved")?;
+        if converter::converted(db)? {
+            // The host can keep the old score in the corrected row of `related`.
+            converter::forget_rows(db, |(context, word)| [&context[..], &word[..]] == self.new)?;
+        }
+        pairs::decide(db, first, second, true, true)?;
+        pairs::decide(db, new_first, new_second, false, true)?;
+        Ok(())
+    }
+}
+
+/// The model or an input table has this word.
+fn has_source(db: &mut Connection, word: &[u16]) -> Result<bool> {
+    if db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()? {
+        return Ok(true);
+    }
+    for table in common::TABLES.into_iter().chain([common::ARRAY40]).chain(common::PLACED) {
+        if exists(db, "main", table)? {
+            let sql = CString::new(format!("SELECT 1 FROM main.[{table}] WHERE word=? LIMIT 1")).map_err(|_| 1)?;
+            if db.query(&sql, &[word])?.next()? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Change the count of one place, as the exchange between the two files does it. Return the count from before. The tests of the
+/// exchange use other numbers than a correction gives.
+#[cfg(test)]
+pub fn change_count(path: &str, table: &str, code: &[u16], word: &[u16], count: i32, generation: i32) -> Result<i32> {
     let mut db = open(path)?;
+    let place = (uses::order(table, code), word.to_vec());
     let mut before = 0;
     db.write(|db| {
-        // As in `forget_table`
         if !exists(db, "main", "ngram")? {
             return Err(1);
         }
         common::current(db, generation)?;
         prepare(db, &[CORE])?;
-        before = forget::set_place(db, table, code, word, count)?;
-        step("set place")
+        let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[&place.0, &place.1])?;
+        before = if stmt.next()? { stmt.int(0) } else { 0 };
+        drop(stmt);
+        forget::change(db, &place, count)
     })?;
     Ok(before)
 }

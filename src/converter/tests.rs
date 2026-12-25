@@ -556,7 +556,7 @@ fn an_empty_list_and_a_count_stay_with_each_later_function() {
         }
         drop(lime);
         crate::learn::clear_pairs(&path, crate::learn::Side::One, -1).unwrap();
-        crate::learn::set_place(&path, "cj", &['a' as u16], &"舊詞".encode_utf16().collect::<Vec<_>>(), 2, -1).unwrap();
+        crate::learn::change_count(&path, "cj", &['a' as u16], &"舊詞".encode_utf16().collect::<Vec<_>>(), 2, -1).unwrap();
         lime = open(&path);
         assert_eq!(convert(&mut lime).unwrap().is_none(), converted_before);
         let check = |lime: &mut Connection, wanted: &[&str]| {
@@ -585,7 +585,7 @@ fn a_file_without_the_learning_table_refuses_each_change() {
     drop(lime);
     let word: Vec<u16> = "日".encode_utf16().collect();
     assert_eq!(crate::learn::clear_pairs(&path, crate::learn::Side::App, -1), Err(1));
-    assert_eq!(crate::learn::set_place(&path, "cj", &['a' as u16], &word, 1, -1), Err(1));
+    assert_eq!(crate::learn::change_count(&path, "cj", &['a' as u16], &word, 1, -1), Err(1));
     assert_eq!(crate::learn::forget_table(&path, "cj"), Err(1));
     let lime = open(&path);
     assert!(!common::exists(&lime, "main", "lime_core").unwrap());

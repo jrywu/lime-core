@@ -15,6 +15,7 @@ thread_local! {
     static LIMITS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
 }
 
+mod corrections;
 mod places;
 mod random;
 

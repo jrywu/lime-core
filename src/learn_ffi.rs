@@ -234,19 +234,18 @@ unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learning_set_place(
-    database: Utf8, table: Utf8, code: Utf8, word: Utf8, count: i32, generation: i32, before: *mut i32,
+unsafe extern "C" fn lime_learning_move(
+    database: Utf8, table: Utf8, old_first: Utf8, old_second: Utf8, new_first: Utf8, new_second: Utf8, generation: i32,
 ) -> FileResult {
     run(|| {
-        let (table, code, word) = place(table, code, word)?;
-        if !(0..=1_000_000).contains(&count) {
-            return fail(Code::Argument, "count");
-        }
-        let last = learn::set_place(text(&file(database)?)?, &table, &code, &word, count, generation)?;
-        if !before.is_null() {
-            unsafe { before.write(last) };
-        }
-        Ok(())
+        let table = if table.is_empty() { None } else { Some(table.text("table")?) };
+        let read = |first: Utf8, second: Utf8| match table {
+            Some(name) => place(Utf8::view(name), first, second).map(|(_, code, word)| (code, word)),
+            None => pair(first, second),
+        };
+        let (old, new) = (read(old_first, old_second)?, read(new_first, new_second)?);
+        let change = learn::Correction { table, old: [&old.0, &old.1], new: [&new.0, &new.1], generation };
+        Ok(change.write(text(&file(database)?)?)?)
     })
 }
 

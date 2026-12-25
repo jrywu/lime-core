@@ -165,20 +165,22 @@ A reset of the learning keeps the rows `@#table/code`, because they are also the
 - DIME does not call this function. Each upgrade in DIME copies the old column `score` of `cj` into `@#cj/code` again, if it is larger. So the function is not sufficient for DIME as it is.
 - `include/lime_learn.h` has the statements for a deletion in the transaction of an import.
 
-**11. The user sets a number.** LIME lets the user edit the score of a record. The number is the count of one place: table, code and text. `lime_learning_set_place` writes it, from 0 to 1,000,000. This is a decision of the user, so it is not a use. The format stays: `ngram_schema` is 3, and a marker is a row of `lime_core`, as for the deletion of one table. The rule of section 4 stays too: only a marker lowers a count in the exchange between the two files, and in a merge the larger count wins.
+**11. The user corrects a record.** LIME lets the user change the code or the word of a record, or the texts of a pair. `lime_learning_move` moves the uses from the old texts to the new ones. This is a decision of the user, so it is not a use. No function sets a count to a number that the user gives. The format stays: `ngram_schema` is 3, and a marker is a row of `lime_core`, as for the deletion of one table. The rule of section 4 stays too: only a marker lowers a count in the exchange between the two files, and in a merge the larger count wins.
 
 | Case | Result |
 |---|---|
-| The other data | The row of the table, the count of the phrase, its rows with keys and the pairs do not change. So 0 takes no word away. The text only goes back to its supplied place |
-| The old `score` in the table | It becomes the base of this place. `lime_learning_update` then counts only a larger score. The call does not change `score`, because LIME saves a learned word only if its `score` is more than 0 |
-| Uses that wait in the keyboard | The marker has the time and the number. The keyboard follows with the next transfer or copy: it takes the number and deletes its waiting uses of this place. Uses after that count on top. A use in the keyboard between the edit and this moment is lost, as after a deletion. So call `lime_learn_transfer` before the list opens |
-| The second file on iOS | The later marker wins in both directions. An older copy says nothing about this place. An older file of the app gets the number again from the keyboard |
-| Undo | lime-core has no `lime_undo`. The call gives the count from before, and the undo is the same call with this count |
+| A place in the list of a code | The new place gets the uses of both places, and the old place has none |
+| The word changed, and no source has the old word | The uses of the phrase move too, so 連打 does not offer the wrong word any more. A source is the model or an input table |
+| A pair | The new pair gets the uses of both pairs and is an added pair. The old pair is a removed pair, also if the model has it |
+| The old `score` in the corrected row | It becomes the base of the new row. `lime_learning_update` then counts only a larger score |
+| Uses that wait in the keyboard | The marker has the time and the number. The keyboard follows with the next transfer or copy: it takes the number and deletes its waiting uses of these rows. Uses after that count on top. A use in the keyboard between the change and this moment is lost, as after a deletion. So call `lime_learn_transfer` before LIME shows the record. A pair has no marker: its two decisions reach the keyboard with the next copy, and the larger count wins |
+| The second file on iOS | The later marker wins in both directions. An older copy says nothing about these rows. An older file of the app gets the numbers again from the keyboard |
+| Undo | The same call with the old and the new texts exchanged. The uses that the new row had before go with the others |
 | Deletion of the table after it, or before it | The later one wins |
-| Merge with an older backup | The larger count wins, also here. The backup can bring back the number that it has, because the user starts the merge. The old `score` in the own table of the user does not come back |
+| Merge with an older backup | The larger count wins, also here. The backup can bring back the old row, because the user starts the merge |
 | Restore of an older backup in LIME | All numbers are the ones of the backup |
-| Package from after the edit | `lime_package_write` writes the number into `score` of the package, larger or smaller, and 1 for the number 0. The other rows of the same code get their present count, so their order stays the same. So DIME 2.0 shows the new number and keeps the word. Another LIME takes the base too, so the old number does not come back there |
-| Reset of the learning | The places stay, as in section 10, and so do the markers |
+| Package from after the change | `lime_package_write` writes the count of a moved place into `score` of the package, at least 1. The other rows of the same code get their present count, so their order stays the same. So DIME 2.0 shows the same order and keeps the word |
+| Reset of the learning | The places stay, as in section 10, and so do their markers. The phrases lose their uses and their markers |
 
 **12. Many pairs.** A test version kept only 20,000 pairs that are not in the model. The number was a choice without a measurement. The owner decided that there is no limit if the speed is good.
 

@@ -428,7 +428,7 @@ fn wrong_inputs_have_stable_codes() {
             lime_learn_take(none, path, &mut more), lime_learn_take(path, none, &mut more),
             lime_learning_reset(none), lime_learning_restored(none, path), lime_learning_adopt(none),
             lime_learning_forget_table(none, Utf8::view("cj")),
-            lime_learning_set_place(none, Utf8::view("cj"), Utf8::view("a"), Utf8::view("日"), 1, -1, null_mut()),
+            lime_learning_move(none, Utf8::view("cj"), Utf8::view("a"), Utf8::view("日"), Utf8::view("b"), Utf8::view("日"), -1),
         ] {
             assert_eq!(result.code, wanted);
         }
@@ -443,27 +443,31 @@ fn wrong_inputs_have_stable_codes() {
     ld.close();
 }
 
+fn correct(database: &str, table: &str, old: [&str; 2], new: [&str; 2]) -> FileResult {
+    let [old, new] = [old, new].map(|texts| texts.map(Utf8::view));
+    unsafe { lime_learning_move(Utf8::view(database), Utf8::view(table), old[0], old[1], new[0], new[1], -1) }
+}
+
 #[test]
-fn the_count_of_a_record() {
+fn a_correction_of_a_record_and_of_a_pair() {
     let (_folder, database) = files();
-    let set = |table: &str, code: &str, word: &str, count, generation, before: *mut i32| unsafe {
-        lime_learning_set_place(Utf8::view(&database), Utf8::view(table), Utf8::view(code), Utf8::view(word), count, generation, before)
-    };
     let argument = Code::Argument as i32;
-    for (table, code, word, count) in [("", "a", "日", 1), ("CJ", "a", "日", 1), ("cj", "", "日", 1), ("cj", "a", "", 1), ("cj", "a\tb", "日", 1), ("cj", "a", "日\n", 1), ("cj", "a", "日", -1), ("cj", "a", "日", 1_000_001)] {
-        assert_eq!(set(table, code, word, count, -1, null_mut()).code, argument, "{table} {code} {word} {count}");
+    for (table, code, word) in [("CJ", "a", "日"), ("cj", "", "日"), ("cj", "a", ""), ("cj", "a\tb", "日"), ("cj", "a", "日\n"), ("", "", "日"), ("", "明", ""), ("", "明", "@a")] {
+        let good = if table.is_empty() { ["明", "日"] } else { ["b", "日"] };
+        assert_eq!(correct(&database, table, [code, word], good).code, argument, "{table} {code} {word}");
+        assert_eq!(correct(&database, table, good, [code, word]).code, argument, "{table} {code} {word}");
     }
-    assert_eq!(unsafe { lime_learning_forget_table(Utf8::view(&database), Utf8::view("cj/")) }.code, argument);
     learn_place(&database, "cj", "a", "日");
-    let mut before = -1;
-    assert_eq!((set("cj", "a", "日", 7, -1, &mut before), before), (OK, 1));
-    assert_eq!((set("cj", "a", "日", 0, -1, &mut before), before), (OK, 7));
-    assert_eq!(rows(&open(&database), "SELECT * FROM ngram WHERE context='@#cj/a'"), [""; 0]);
-    // The next use counts from the new number.
-    assert_eq!(set("cj", "a", "日", 3, -1, null_mut()), OK);
-    learn_place(&database, "cj", "a", "日");
-    assert_eq!((set("cj", "a", "日", 4, 12345, &mut before).code, before), (Code::Outdated as i32, 7));
-    assert_eq!(rows(&open(&database), "SELECT userscore FROM ngram WHERE context='@#cj/a'"), ["4"]);
+    learn_place(&database, "cj", "b", "日");
+    assert_eq!(correct(&database, "cj", ["a", "日"], ["b", "日"]), OK);
+    learn_pair(&database, "明", "日", false);
+    // The first text is the Chinese end of the committed text, as for lime_learn_pair.
+    assert_eq!(correct(&database, "", ["3C明", "日"], ["明", "月"]), OK);
+    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context";
+    assert_eq!(rows(&open(&database), learned), ["@#cj/b|日|2", "明|月|1"]);
+    let old = unsafe { lime_learning_move(Utf8::view(&database), Utf8::view("cj"), Utf8::view("b"), Utf8::view("日"), Utf8::view("a"), Utf8::view("日"), 12345) };
+    assert_eq!(old.code, Code::Outdated as i32);
+    assert_eq!(rows(&open(&database), learned), ["@#cj/b|日|2", "明|月|1"]);
 }
 
 /// The learning cases of LIME. LIME saves a phrase with a code from its table. The learning file needs no code, so it also
@@ -699,12 +703,13 @@ fn a_wrong_name_is_no_table() {
         let mut batch = null_mut();
         assert_eq!(unsafe { lime_learn_batch(Utf8::view(&path), 0, &mut batch) }, OK);
         assert_eq!(Held(batch).place(table, "a", "日"), argument, "{table}");
-        let set = unsafe { lime_learning_set_place(Utf8::view(&path), Utf8::view(table), Utf8::view("a"), Utf8::view("日"), 1, -1, null_mut()) };
-        assert_eq!(set.code, argument, "{table}");
+        // An empty name is a pair.
+        if !table.is_empty() {
+            assert_eq!(correct(&path, table, ["a", "日"], ["b", "日"]).code, argument, "{table}");
+        }
     }
     // The keys of a phrase are no code.
-    let set = unsafe { lime_learning_set_place(Utf8::view(&path), Utf8::view("cj5"), Utf8::view("ab #cj5/cd"), Utf8::view("測詞"), 1, -1, null_mut()) };
-    assert_eq!(set.code, argument);
+    assert_eq!(correct(&path, "cj5", ["ab #cj5/cd", "測詞"], ["ab", "測詞"]).code, argument);
     for table in tables() {
         assert_eq!(forget(&path, table), OK, "{table}");
     }
