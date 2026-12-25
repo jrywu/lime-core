@@ -42,8 +42,11 @@ LimeResult lime_pair_allow(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, i
  * again, and the pairs of the model stay in the next words. A pair that the user deleted with lime_pair_remove stays away. The
  * phrases, their uses, and the tables of LIME do not change.
  * `options` is 0 for one file, or LIME_PAIR_APP for the file of the app on iOS. The keyboard then follows with lime_learn_take, and
- * its waiting uses from before have no effect. A use between this call and the next exchange can be lost. Another option gives
- * LIME_ARGUMENT. A merge of a backup can bring its pairs back. */
+ * its waiting uses from before have no effect. A use in the keyboard can be lost until lime_learn_take reads a copy from after this
+ * call. lime_learn_transfer alone does not end this time. Another option gives LIME_ARGUMENT.
+ * The old scores in the table `related` do not bring the pairs back: lime_convert_files and lime_learning_update count only a larger
+ * score. A merge of a backup can bring its pairs back. A file of LIME 6 without `ngram` gives LIME_SQLITE with the code 1. Call
+ * lime_convert_files first. */
 LimeResult lime_pair_clear(LimeUtf8 database, int32_t options, int32_t generation);
 
 /* The states of a pair in the list. */

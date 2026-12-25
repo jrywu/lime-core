@@ -128,6 +128,7 @@ impl Learning {
     pub fn read(db: &Connection) -> Result<Self> {
         let mut result = Self::read_all(db)?;
         if let Some(base) = State::read_key(db, BASE)? {
+            result.own.retain(|key| base.score(key).is_none());
             result.rows.retain(|key, score| {
                 *score -= base.score(key).unwrap_or(0);
                 *score > 0
@@ -425,6 +426,25 @@ pub fn forget(db: &mut Connection) -> Result<()> {
     let keys = rows.rows.keys().chain(&rows.own);
     State(keys.map(|key| (hash(key), 0)).collect()).write(db)?;
     if converted(db)? { Ok(()) } else { write_identity(db) }
+}
+
+/// The user emptied the list of the pairs. The rows of `related` stay, so their present scores become the base, as in `forget`. A
+/// pair without a use has the base 0. The phrases do not change, and a file from before the conversion still needs it. The caller
+/// owns the transaction.
+pub fn forget_pairs(db: &mut Connection) -> Result<()> {
+    let rows = Learning::read_all(db)?;
+    let pairs = rows.rows.iter().filter(|(key, _)| !key.0.is_empty()).map(|(key, score)| (hash(key), *score));
+    let pairs: Vec<_> = pairs.chain(rows.own.iter().map(|key| (hash(key), 0))).collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
+    base.add(pairs.iter().copied());
+    base.write_key(db, BASE)?;
+    // The state has the scores after the subtraction of the base.
+    let Some(mut state) = State::read(db)? else { return Ok(()) };
+    state.0.extend(pairs.into_iter().map(|(hash, _)| (hash, 0)));
+    state.write(db)
 }
 
 /// The key of the scores of a table at the last deletion of its places, in the form of `State`

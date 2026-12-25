@@ -122,10 +122,12 @@ fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
 pub fn limit(db: &mut Connection, pairs: i32) -> Result<()> {
     let pairs: Vec<_> = pairs.to_string().encode_utf16().collect();
     // The first word of a pair can also be LINE or 3C. Each other kind of row has one of these signs, see `pairs::is_context`.
+    // A word with such a sign has keys, for example a correction after a word (`@#e/k2:`). It is no pair.
     db.execute(
         c"DELETE FROM main.ngram WHERE (context,word) IN (SELECT context,word FROM main.ngram
             WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-') AND context NOT GLOB '!#e/*'
-            AND context NOT IN ('^^','$$') AND context NOT GLOB '^#*' AND basescore IS NULL AND customorder IS NULL AND userscore>0
+            AND context NOT IN ('^^','$$') AND context NOT GLOB '^#*'
+            AND substr(word,1,1) NOT IN ('@','~','*','+','-') AND word NOT GLOB '!#e/*' AND basescore IS NULL AND customorder IS NULL AND userscore>0
             ORDER BY userscore DESC,context,word LIMIT -1 OFFSET CAST(? AS INTEGER))",
         &[&pairs],
     )

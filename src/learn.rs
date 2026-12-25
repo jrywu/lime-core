@@ -456,6 +456,7 @@ impl Cleared {
     /// The keyboard follows the app. Only the uses after it stay, and they still wait. The caller owns the transaction.
     fn follow(&self, db: &mut Connection) -> Result<()> {
         pairs::clear(db, self.time)?;
+        converter::forget_pairs(db)?;
         let mut stmt = db.query(c"SELECT number,context,word,uses,revision FROM main.learn_waiting WHERE kind=1 AND context<>''", &[])?;
         let mut waiting = Vec::new();
         while stmt.next()? {
@@ -477,8 +478,13 @@ impl Cleared {
 pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
+        // As in `forget_table`
+        if !exists(db, "main", "ngram")? {
+            return Err(1);
+        }
         common::current(db, generation)?;
         pairs::clear(db, common::LAST_TIME)?;
+        converter::forget_pairs(db)?;
         if side == Side::App {
             prepare(db, &APP_TABLES)?;
             let (name, revision) = (name(db)?, get_number(db, REVISION)? + 1);
@@ -705,6 +711,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let generation = common::generation(&mut app)?;
     let there = app_name(&mut app)?;
     let last = if exists(&app, "main", "lime_core")? { get_number(&mut app, REVISION)? } else { 0 };
+    let cleared = Cleared::read(&mut app)?;
     let theirs = forget::markers(&app, "main")?;
     let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
@@ -724,6 +731,11 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             // The same file, but an older state of it, for example on a restored phone
             set(db, APP, &wide(format!("{generation} {last}")))?;
             db.execute(c"UPDATE main.learn_waiting SET revision=min(revision,CAST(? AS INTEGER))", &[&wide(last)])?;
+            // This state does not know a later empty list of the pairs. Its pairs count again, and it gets the pairs of the keyboard.
+            match &cleared {
+                Some(cleared) => cleared.write(db)?,
+                None => unset(db, CLEARED)?,
+            }
         }
         name = self::name(db)?;
         // The keyboard follows a restore or a reset, and it still has rows from before. `take` must finish first.
@@ -1043,9 +1055,10 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             forget::follow(db, &theirs)?;
         }
         let own = forget::markers(db, "main")?;
-        // The copy is from before the user emptied the list of the pairs, and the keyboard followed that already.
+        // The copy is from before the user emptied the list of the pairs, and the keyboard followed that already. A file of the app
+        // has no name before its first exchange or change. The empty list gives it one, so a copy without a name is older.
         let followed = Cleared::read(db)?;
-        let old_pairs = !other && followed.as_ref().is_some_and(|last| there.as_ref() == Some(&last.name) && revision < last.revision);
+        let old_pairs = !other && followed.as_ref().is_some_and(|last| there.as_ref().is_none_or(|name| *name == last.name) && revision < last.revision);
         if let Some(cleared) = cleared.as_ref().filter(|last| !old_pairs && Some(*last) != followed.as_ref()) {
             cleared.follow(db)?;
         }
