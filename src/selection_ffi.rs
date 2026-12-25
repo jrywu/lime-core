@@ -59,17 +59,21 @@ struct Buffer {
     count: usize,
     before: Text,
     cursor: usize,
-    /// 1 is 注音 and 0 is another method. The value 2 more means that a sentence starts at the first unit, see `sentence`.
+    /// 1 is 注音 and 0 is another method. The value 2 more means that a sentence starts at the first unit, see `sentence`. The
+    /// value 4 more means that a menu has a fixed order.
     phonetic: i32,
 }
 impl Buffer {
-    /// Each other value is 注音, as before the value 2 had a meaning.
+    /// Each other value is 注音, as before the values 2 and 4 had a meaning.
     fn phonetic(&self) -> bool {
-        !matches!(self.phonetic, 0 | 2)
+        !matches!(self.phonetic, 0 | 2 | 4 | 6)
     }
     /// A caller of an older version never gives 2 or 3. For it, an empty `before` stays unknown.
     fn sentence(&self) -> bool {
-        matches!(self.phonetic, 2 | 3)
+        matches!(self.phonetic, 2 | 3 | 6 | 7)
+    }
+    fn fixed_order(&self) -> bool {
+        matches!(self.phonetic, 4..=7)
     }
     fn units(&self) -> Vec<Unit<'_>> {
         unsafe { slice(self.data, self.count) }
@@ -288,6 +292,7 @@ unsafe extern "C" fn lime_graph_menu(
             b.before.units(),
             b.phonetic(),
             b.sentence(),
+            b.fixed_order(),
         ) else {
             return 0;
         };
@@ -322,7 +327,7 @@ unsafe extern "C" fn lime_graph_current_menu(
 ) -> i32 {
     boundary(0, || {
         let graph = unsafe { g.as_ref() };
-        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor)) {
+        match graph.and_then(|g| g.current_menu(&b.units(), b.cursor, b.fixed_order())) {
             Some(menu) => report(menu, ctx, visit),
             None => 0,
         }

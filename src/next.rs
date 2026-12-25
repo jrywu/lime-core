@@ -122,6 +122,16 @@ fn ends(text: &[u16]) -> Vec<&[u16]> {
     found
 }
 
+/// The last characters of a text. Empty if the text is shorter or no correct UTF-16.
+pub fn end(text: &[u16], characters: usize) -> &[u16] {
+    let mut start = text.len();
+    for ch in char::decode_utf16(text.iter().copied()).collect::<Vec<_>>().into_iter().rev().take(characters) {
+        let Ok(ch) = ch else { return &[] };
+        start -= ch.len_utf16();
+    }
+    if char::decode_utf16(text[start..].iter().copied()).count() == characters { &text[start..] } else { &[] }
+}
+
 /// The last commit, if it can be the first text of a pair without a Chinese character at its end, for example 3C. `last` is its
 /// number of characters. The model has no word after it, so only the user knows such a pair.
 fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
@@ -168,7 +178,12 @@ fn probability(entry: &Entry) -> f64 {
     if entry.base > -100.0 { 10f64.powf(entry.base) } else { 0.0 }
 }
 
+pub mod weighed;
+
+/// The order of LIME. DIME uses `weighed::find`.
+///
 /// Find at most `limit` texts after `text`. `last` is the number of characters in the last commit, or 0.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair], limit: usize) -> Result<Vec<Next>> {
     let mut ends = ends(text);
     // Without a Chinese character at the end, exactly the last commit counts, and only for the pairs of the user.

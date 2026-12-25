@@ -182,6 +182,12 @@ const READING_BONUS: f64 = 0.75;
 /// The same for a model with `Limits`. The start and the end of a sentence do a part of the work of the bonus.
 const LIMITS_READING_BONUS: f64 = 0.4;
 
+/// The share of a character that is only in the list. The text gets it if the user selected it for this code. 注音 does not
+/// use this value, because the host calculates its shares.
+const LISTED_ONLY: f64 = f64::NEG_INFINITY;
+/// The supplied score of a word that is not in the model
+const NOT_SUPPLIED: f64 = -100.0;
+
 /// Uses without keys can come from another reading of the word. If the word has a supplied score, they do
 /// not count for a rare reading. The row with the keys of the selection stays.
 fn ignore_other_readings(e: &mut Entry) {
@@ -244,6 +250,10 @@ struct Known {
     personal: bool,
     /// The user imported, learned, or selected this word. The end of a sentence does not lower its score.
     chosen: bool,
+    /// The score of the supplied model for the fixed order of a menu. Learning does not change it.
+    supplied: f64,
+    /// The supplied model has this phrase, or the user added it. A phrase without this mark is only learned.
+    known: bool,
 }
 #[derive(Default)]
 pub struct Layer {
@@ -276,6 +286,20 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// Give the last path its supplied score and the mark of an added phrase. `Graph::add` leaves out a word that
+    /// crosses a boundary.
+    fn supply(&mut self, start: usize, word: &[u16], row: Entry, extra: f64) {
+        if let Some(path) = self.paths.last_mut()
+            && path.start == start
+            && *path.word == *word
+        {
+            if row.base > NOT_SUPPLIED {
+                path.more.supplied = row.base + extra;
+            }
+            path.more.known = row.base > NOT_SUPPLIED || row.order != 0;
+        }
+    }
+
     /// The choice of a character that a way has here. A mark is one choice, also if it has several characters or none.
     fn choice(&self, ch: &[u16]) -> &ways::Choice {
         let found = if self.mark { self.piece.list().first() } else { self.piece.get(ch) };
@@ -366,6 +390,11 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
     fn characters(&mut self, start: usize, piece: &Piece) -> Result<()> {
         for one in piece.list() {
             let (word, mut share) = (&one.word, one.share);
+            if !self.graph.phonetic && share == LISTED_ONLY {
+                let cost = Cost { share, pair: share, before: share, ..Cost::default() };
+                self.graph.add(self.db, &mut self.out, start, word, Entry::default(), cost)?;
+                continue;
+            }
             let mut e = self.db.lookup(word)?;
             if share < RARE_READING {
                 ignore_other_readings(&mut e);
@@ -412,18 +441,21 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
         if let Some(uses) = self.replaced.get(&(start, word.to_vec())) {
             e.uses = (e.uses - uses).max(0);
         }
-        let original = e;
-        if e.order != 0 {
+        let (original, deductions) = (e, reading);
+        let listed_only = !self.graph.phonetic && reading == LISTED_ONLY;
+        if e.order != 0 && !listed_only {
             reading = 0.0;
         } else if rare {
             ignore_other_readings(&mut e);
         }
-        if e.uses != 0 {
+        if e.uses != 0 && !listed_only {
             reading = 0.0;
         } else if original.uses != 0 {
             self.ignored.insert((start, word.to_vec()), original);
         }
-        self.graph.add(self.db, &mut self.out, start, &word, e, Cost { share: reading, pair: reading, chosen: false, first, last, before })
+        self.graph.add(self.db, &mut self.out, start, &word, e, Cost { share: reading, pair: reading, chosen: false, first, last, before })?;
+        self.out.supply(start, &word, original, deductions);
+        Ok(())
     }
 
     fn keep(&mut self, phrase: Partial) {
@@ -471,7 +503,14 @@ impl Graph {
         }
         #[cfg(test)]
         let e = limited(word, e);
-        let base = if unknown(e) { UNKNOWN } else { score(e) + cost.share };
+        let listed_only = !self.phonetic && cost.pair == LISTED_ONLY;
+        let base = if listed_only {
+            LISTED_ONLY
+        } else if unknown(e) {
+            UNKNOWN
+        } else {
+            score(e) + cost.share
+        };
         let mut path = Path {
             word: word.into(),
             score: base,
@@ -483,6 +522,8 @@ impl Graph {
                 spoken_linked: false,
                 personal: e.personal(),
                 chosen: cost.chosen || e.personal(),
+                supplied: NOT_SUPPLIED,
+                known: false,
             },
         };
         // 一 or 不 at the end can have its spoken tone. Then `spoken` is the score of the same way without the deduction for it.
@@ -495,7 +536,7 @@ impl Graph {
             path.prior = prev.prior;
             path.score += prev.fallback;
             spoken += prev.fallback;
-            let mut hit = prev.transitions.get(word).copied();
+            let mut hit = if listed_only { None } else { prev.transitions.get(word).copied() };
             if !out.key.is_empty() {
                 let mut query = vec![b'@' as u16];
                 for layer in &self.layers[start..] {
@@ -578,6 +619,9 @@ impl Graph {
             }
         }
         path.spoken = last.filter(|_| spoken > path.score).map(|last| (last, spoken - path.score));
+        if listed_only && path.score == LISTED_ONLY {
+            return Ok(());
+        }
         out.evidence |= start < self.layers.len() || e.uses != 0;
         if out.paths.is_empty() || path.score > out.paths[out.best].score {
             out.best = out.paths.len();
@@ -655,7 +699,7 @@ impl Graph {
                 if let Some(&original) = ignored.get(&(start, word.clone())) {
                     self.add(db, &mut out, start, &word, original, Cost::default())?;
                 }
-                let chosen = e.uses != 0 || e.order != 0;
+                let (row, chosen) = (e, e.uses != 0 || e.order != 0);
                 if e.uses != 0 {
                     let full = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
                     e.base = if weak && n == 1 {
@@ -673,6 +717,7 @@ impl Graph {
                 // This score already has the choice of the user.
                 e.order = 0;
                 self.add(db, &mut out, start, &word, e, Cost { chosen, ..Cost::default() })?;
+                out.supply(start, &word, row, self.reading_bonus());
             }
             if !unit.two_key {
                 continue;
@@ -705,6 +750,10 @@ impl Graph {
                 e.order = 0;
                 self.add(db, &mut out, start, &word, e, Cost { chosen: true, ..Cost::default() })?;
             }
+        }
+        // Without a selection of the user, a code that has only such characters and marks ends the phrase.
+        if out.paths.is_empty() {
+            return Ok(false);
         }
         self.layers.push(out);
         Ok(true)
@@ -784,7 +833,7 @@ impl Graph {
                     start: self.layers.len(),
                     prior,
                     spoken: None,
-                    more: Known { linked: false, spoken_linked: false, personal: false, chosen: false },
+                    more: Known { linked: false, spoken_linked: false, personal: false, chosen: false, supplied: NOT_SUPPLIED, known: false },
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
@@ -869,6 +918,7 @@ impl Graph {
         before: &[u16],
         phonetic: bool,
         sentence: bool,
+        fixed_order: bool,
     ) -> Result<Vec<MenuItem>> {
         let mut graph = Graph { sentence, ..Graph::default() };
         if let Some(db) = db
@@ -880,12 +930,12 @@ impl Graph {
             }
             graph.build(db, before, &units[..end], phonetic)?;
         }
-        Ok(graph.items(units, cursor))
+        Ok(graph.items(units, cursor, fixed_order))
     }
 
     /// The menu from the graph of the same two-key units, without a new calculation.
     /// None if the graph does not show all choices. Then `menu` must make a new graph.
-    pub fn current_menu(&self, units: &[Unit], cursor: usize) -> Option<Vec<MenuItem>> {
+    pub fn current_menu(&self, units: &[Unit], cursor: usize, fixed_order: bool) -> Option<Vec<MenuItem>> {
         let current = units.get(cursor)?;
         if !current.two_key
             || self.skipped != 0
@@ -894,19 +944,32 @@ impl Graph {
         {
             return None;
         }
-        Some(self.items(units, cursor))
+        Some(self.items(units, cursor, fixed_order))
     }
 
-    fn items(&self, units: &[Unit], cursor: usize) -> Vec<MenuItem> {
+    /// `fixed_order`: the phrases have the order of the supplied model, and the characters have the order of the table.
+    /// A phrase that the user added comes after the supplied phrases with its length. A phrase that is only learned comes at the
+    /// end of the menu, after the characters. So learning does not move an entry, and each selection key stays.
+    /// The model does not keep the time of learning. The learned phrases have a fixed order: the longer one first, then the
+    /// place of the characters in the table. So a phrase that is learned later can come before another learned phrase, and
+    /// only there.
+    fn items(&self, units: &[Unit], cursor: usize, fixed_order: bool) -> Vec<MenuItem> {
         let graph = self;
         if units.get(cursor).is_none_or(|u| u.punctuation) {
             return vec![];
         }
         let mut items: Vec<MenuItem> = Vec::new();
+        let mut known = HashSet::new();
         let mut seen = HashSet::new();
         // The words in the list of readings have a bonus. A word of the user gets the same bonus in the menu,
         // so it keeps its place.
-        let list_score = |path: &Path| path.score + if graph.phonetic && path.more.personal { graph.reading_bonus() } else { 0.0 };
+        let list_score = |path: &Path| {
+            if fixed_order {
+                path.more.supplied
+            } else {
+                path.score + if graph.phonetic && path.more.personal { graph.reading_bonus() } else { 0.0 }
+            }
+        };
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
@@ -914,10 +977,13 @@ impl Graph {
                     if path.start < graph.fixed || path.start > pos || path.start == end {
                         continue;
                     }
+                    if path.more.known {
+                        known.insert(&*path.word);
+                    }
                     if !seen.insert(&path.word) {
                         // A learned row of the two-key mode or a reading row gives the same phrase a higher score.
                         let start = graph.skipped + path.start - graph.fixed;
-                        if (units[cursor].two_key || graph.phonetic)
+                        if (units[cursor].two_key || graph.phonetic || fixed_order)
                             && let Some(item) = items.iter_mut().find(|i| *i.word == *path.word && i.start == start)
                         {
                             item.score = item.score.max(list_score(path));
@@ -941,12 +1007,20 @@ impl Graph {
             }
         }
         items.sort_by(|a, b| {
-            b.indices.len().cmp(&a.indices.len()).then_with(|| {
+            let order = b.indices.len().cmp(&a.indices.len()).then_with(|| {
                 b.score
                     .partial_cmp(&a.score)
                     .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            });
+            // The order of equal phrases does not depend on the row that gave them.
+            if fixed_order { order.then_with(|| a.word.cmp(&b.word)) } else { order }
         });
+        let mut learned = Vec::new();
+        if fixed_order {
+            (items, learned) = items.into_iter().partition(|item| known.contains(&item.word[..]));
+            learned.retain(|item| !units[cursor].words.contains(&&item.word[..]));
+            learned.sort_by(|a, b| b.indices.len().cmp(&a.indices.len()).then_with(|| a.indices.cmp(&b.indices)).then(a.start.cmp(&b.start)));
+        }
         let mut singles: Vec<_> = units[cursor]
             .words
             .iter()
@@ -959,6 +1033,7 @@ impl Graph {
             })
             .collect();
         if units[cursor].two_key
+            && !fixed_order
             && cursor >= graph.skipped
             && let Some(layer) = graph.layers.get(graph.fixed + cursor - graph.skipped)
         {
@@ -980,6 +1055,7 @@ impl Graph {
             singles.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
         items.extend(singles);
+        items.extend(learned);
         items
     }
 }

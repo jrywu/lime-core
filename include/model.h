@@ -69,21 +69,29 @@ int lime_model_phrase_list(Model*, PhraseVisit, void* context);
 // The first wordCount pairs are words without a context. A pair with the context "^#c/" and a code of the table cj is
 // a selection from a list. It adds 1 to the selections of this row, in the same transaction.
 int lime_model_learn(Model*, const Pair*, size_t count, size_t wordCount, int generation);
-int lime_model_sync(Model*, Text head, const Text*, size_t count);
-// The texts that can follow a committed text, for 提示聯想字詞. docs/DESIGN_NEXT_WORD.md describes the order: words and pairs with a use
-// of the user, the phrases of Phrase.cin and the added phrases, then the results of the model. The function writes nothing.
-// `text` is the text before the cursor, or only the last commit. The function uses the Chinese characters at its end, at most 8.
-// Give the original text, before a 繁簡 conversion for the application.
-// `last` is the number of characters of the last commit, or 0. A surrogate pair is one character. After a word of two or more
-// characters, the words that follow it come before the completions. The completions of only a part of this word come last, also if
-// the user used them before. `limit` is 1 to 1,000.
-// `before` is the number of committed characters that a result continues. After a pick, give lime_model_learn the word of these
-// characters and the result for a Completion, and the pair for a Following.
-// The visitor gets the complete list in one call, also an empty one. It must not throw or use the model. Returns 0 after a failure.
-enum NextKind : int { NextLearned = 1, NextOwn = 2, NextCompletion = 4, NextFollowing = 8 }; // Bits of `kind`
+// The next words (聯想字): the texts that can follow the text before the cursor. lime_next.h of LIME has the same rules.
+// The kinds are bits. Learned: the user used it before. Own: a pair of the host, or a pair that the user added in LIME.
+// Completion: the end of the text and this text are one word. Following: this text is a word after the end of the text.
+enum NextKind : int { NextLearned = 1, NextOwn = 2, NextCompletion = 4, NextFollowing = 8 };
+// A pair of the host, for example of Phrase.cin. before is the number of characters of its first text, and uses can be 0.
+struct NextPair { Text word; int before, uses; };
+// before is the number of characters of the text that the result continues.
 struct NextWord { Text text; int before, kind; };
-typedef void (*NextVisit)(void* context, const NextWord* words, size_t count);
-int lime_model_next(Model*, Text text, int last, int limit, NextVisit, void* context);
+// The complete list, the best result first. The callback runs one time if the call succeeds, also with the count 0. The texts
+// are valid until it returns. It must not throw.
+typedef void (*NextVisit)(void* context, const NextWord*, size_t count);
+// text is the text before the cursor, in 繁體. The search uses at most 8 Chinese characters at its end. last is the number of
+// characters of the last commit, or 0. limit is 1 to 1,000. Returns 0 after a failure. Then use another list, and try again later.
+int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
+// The learning of the next words. The library has the rules, and a call that they do not count succeeds too. The host checks
+// first if the field permits learning. Do not write these rows with lime_model_learn.
+// Typed: the user committed the word directly after the text before. The word gets one use after the last character, and one use
+// after the last two characters. Only a word of a list with a Chinese character counts, for example 3C店. 智慧選字 does not use it.
+int lime_model_next_typed(Model*, Text before, Text word, int generation);
+// Picked: the user picked a result from the list. Do not call it for the first result. characters and kind are the values before
+// and kind of the result.
+int lime_model_next_picked(Model*, Text before, int characters, Text word, int kind, int generation);
+int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // Start a session for the functions of lime_emoji.h with the rows of the table emoji_data. The result is a LimeEmoji*. It does not
 // need the model later, so the database can be closed. Close it with lime_emoji_close. The result is null if the table has no
 // rows, and after an error. The function reads all rows, so do not call it in the thread of the user interface.

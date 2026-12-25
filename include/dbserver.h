@@ -85,6 +85,7 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //     removed, kept-for-user: supplied rows that a new model does not have. Only lime_model_renew uses these words.
 //     larger-score: the target keeps its larger score. The package has a lower score for the same row.
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
+//     long: rows of phrases with more than eight characters. They stay out of "ngram". Tell the user if the number is not 0.
 //     own-pairs: pairs without a use that the user made in `related`. They are in `pair_decision` now.
 //     deleted-pairs: supplied pairs that the user deleted in LIME 6. The next words do not give them.
 // A LIME package can have the rollback journal of a change that LIME did not complete. The line of this file says:

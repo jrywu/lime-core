@@ -74,7 +74,6 @@ fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bo
 }
 
 /// The user deleted this pair, so nothing counts a use of it.
-#[cfg(feature = "backup")]
 pub fn is_removed(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bool> {
     Ok(find(db, first, second)?.is_some_and(|last| last.0))
 }

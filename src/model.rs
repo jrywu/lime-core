@@ -187,7 +187,7 @@ fn upper(head: &[u16]) -> Vec<u16> {
 }
 
 /// The words of the model together with the phrases that the user added. The mark of such a phrase is in the row with its
-/// keys, and here it applies to the text. The next words and 連打 use this dictionary. 智慧選字 reads the rows with keys.
+/// keys, and here it applies to the text. 連打 uses this dictionary. 智慧選字 reads the rows with keys.
 pub(crate) struct Phrases<'a>(pub &'a mut Model);
 
 impl Dictionary for Phrases<'_> {
@@ -206,6 +206,28 @@ impl Dictionary for Phrases<'_> {
         }
         ngram::include(&mut rows, self.0.added()?, head);
         Ok(rows)
+    }
+
+    fn blocked(&self, phrase: &[u16]) -> bool {
+        self.0.blocked(phrase)
+    }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        crate::pairs::after(&mut self.0.db, first)
+    }
+}
+
+/// The model as the source of the next words of DIME. An added phrase is a row with keys, so it is not here. DIME gives its own
+/// phrases with the call.
+struct NextSource<'a>(&'a mut Model);
+
+impl Dictionary for NextSource<'_> {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        self.0.lookup(&[], word)
+    }
+
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        self.0.scan(context, head)
     }
 
     fn blocked(&self, phrase: &[u16]) -> bool {
@@ -363,20 +385,6 @@ impl Model {
         Ok(rows)
     }
 
-    /// The texts that can follow `text`, in the order of docs/DESIGN_NEXT_WORD.md
-    pub fn next(&mut self, text: &[u16], last: usize, limit: usize) -> Result<Vec<Next>> {
-        // Without a transaction of the host, one call still sees one state of the data.
-        let start = !self.reading;
-        if start {
-            self.begin()?;
-        }
-        let found = next::find(&mut Phrases(self), text, last, &[], limit);
-        if start {
-            self.end()?;
-        }
-        found
-    }
-
     /// `expected` is the generation that the user saw, or `ANY_GENERATION`.
     pub fn add(&mut self, reading: &[u16], word: &[u16], expected: i32) -> Result<()> {
         if self.read_only {
@@ -460,6 +468,38 @@ impl Model {
             }
             Ok(())
         })
+    }
+
+    /// The texts that can follow `text`, see `next::weighed`
+    pub fn next(&mut self, text: &[u16], last: usize, own: &[next::Pair], limit: usize) -> Result<Vec<Next>> {
+        self.read(|model| next::weighed::find(&mut NextSource(model), text, last, own, limit))
+    }
+
+    /// Count a use for the next words, see `uses`. `expected` is the generation that the user saw, or `ANY_GENERATION`. Return
+    /// false if the rules do not count it.
+    pub fn count_next(&mut self, expected: i32, count: impl FnOnce(&mut Connection) -> Result<bool>) -> Result<bool> {
+        if self.read_only {
+            return Err(8);
+        }
+        self.db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        self.cache.clear();
+        let mut counted = false;
+        self.db.write(|db| {
+            current(db, expected)?;
+            counted = count(db)?;
+            Ok(())
+        })?;
+        Ok(counted)
+    }
+
+    /// The user typed `word` directly after `before`.
+    pub fn typed_next(&mut self, before: &[u16], word: &[u16], expected: i32) -> Result<bool> {
+        self.count_next(expected, |db| uses::typed(db, before, word))
+    }
+
+    /// The user picked `word` from the list after `before`. `characters` and `kind` are the values of the result.
+    pub fn picked_next(&mut self, before: &[u16], characters: usize, word: &[u16], kind: i32, expected: i32) -> Result<bool> {
+        self.count_next(expected, |db| uses::picked(db, next::end(before, characters), word, kind))
     }
 
     pub fn sync(&mut self, head: &[u16], suffixes: &[&[u16]]) -> Result<()> {

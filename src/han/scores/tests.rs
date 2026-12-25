@@ -107,13 +107,13 @@ fn the_script_for_lime_6_gives_the_same_scores() {
 #[test]
 fn the_order_of_a_wildcard_search() {
     let folder = Fixture::new();
-    // 嘩 and 髒 have the same score 20, and 髒 is more common. 𠮷 has two units of UTF-16.
+    // 嘩 and 髒 have the same score 20, so they keep their order. 𠮷 has two units of UTF-16.
     let words = [("的", -1.0), ("發", -2.0), ("嘩", -9.0), ("髒", -8.0), ("𠮷", -3.0), ("臟", -2.5)];
     let scores = Opened::new(&model(&folder, "model.db", &words));
     assert_eq!((scores.get("嘩"), scores.get("髒")), (20, 20));
     // 发 and 哗 have only a partner in the model. A phrase is between them and the unknown characters. Equal texts keep their order.
     let texts = ["一", "台灣", "哗", "嘩", "", "髒", "发", "乙", "臟", "𠮷", "發", "的", "大學"];
-    assert_eq!(scores.sorted(&texts), ["的", "發", "臟", "𠮷", "髒", "嘩", "发", "哗", "台灣", "大學", "一", "", "乙"]);
+    assert_eq!(scores.sorted(&texts), ["的", "發", "臟", "𠮷", "嘩", "髒", "发", "哗", "台灣", "大學", "一", "", "乙"]);
     assert!(scores.sorted(&[]).is_empty());
     // Repeated texts keep their order too.
     let texts = [Utf8::view("一"), Utf8::view("的"), Utf8 { data: b"\xff".as_ptr(), size: 1 }, Utf8 { data: null(), size: 3 }, Utf8::view("的")];

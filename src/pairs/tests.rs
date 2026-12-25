@@ -19,6 +19,20 @@ fn decide_now(db: &mut Connection, first: &str, second: &str, removed: bool, alw
 const ALL: &str = "SELECT first,second,removed,time FROM pair_decision ORDER BY first,second";
 
 #[test]
+fn a_file_without_the_table_has_no_decisions() {
+    let folder = Fixture::new();
+    let mut db = open(&folder.database("lime.db"));
+    assert_eq!(after(&mut db, &wide("中華")), Ok(vec![]));
+    assert_eq!(is_removed(&mut db, &wide("中華"), &wide("電信")), Ok(false));
+    create(&db).unwrap();
+    run(&db, "INSERT INTO pair_decision VALUES('中華','電信',1,5),('中華','隊',0,5),('中華','後來',7,5)").unwrap();
+    let mut found = after(&mut db, &wide("中華")).unwrap();
+    found.sort();
+    assert_eq!(found, [(wide("隊"), false), (wide("電信"), true)]);
+    assert_eq!(["電信", "隊", "後來", "民國"].map(|word| is_removed(&mut db, &wide("中華"), &wide(word)).unwrap()), [true, false, false, false]);
+}
+
+#[test]
 fn a_decision_has_its_time_and_an_allowed_pair_needs_a_row() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));

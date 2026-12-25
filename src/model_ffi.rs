@@ -9,7 +9,7 @@ use crate::dayi2::{self, Action, Key, Table};
 use crate::emoji;
 use crate::han::scores::{Scores, WORDS};
 use crate::model::{Entry, Model, Rows};
-use crate::next::Next;
+use crate::next;
 use crate::phrases::{self, Change, Method, Phrase};
 use crate::reader::{self, Order, Source};
 use crate::sqlite::Result;
@@ -254,6 +254,70 @@ unsafe extern "C" fn lime_model_learn(
     })
 }
 
+#[repr(C)]
+struct NextPair {
+    word: Text,
+    before: i32,
+    uses: i32,
+}
+
+#[repr(C)]
+struct NextWord {
+    text: Text,
+    before: i32,
+    kind: i32,
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_next(
+    ptr: *mut Model,
+    text: Text,
+    last: i32,
+    own: *const NextPair,
+    count: usize,
+    limit: i32,
+    visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const NextWord, usize)>,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    let Some(visit) = visit.filter(|_| last >= 0 && (1..=1000).contains(&limit) && (count == 0 || !own.is_null())) else { return 0 };
+    let mut found = Vec::new();
+    let done = call(ptr, false, |m| {
+        let own = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(own, count) } };
+        // A pair with a wrong number belongs to no end of the text.
+        let own: Vec<_> =
+            own.iter().map(|one| next::Pair { word: one.word.units().to_vec(), before: one.before.max(0) as usize, uses: one.uses }).collect();
+        // The text before the cursor can be a complete document. The search uses only its end.
+        let most = next::CONTEXT.max((last as usize).min(next::LONGEST));
+        let units = text.units();
+        let start = units.len().saturating_sub(2 * most);
+        found = m.next(&units[start..], last as usize, &own, limit as usize)?;
+        Ok(())
+    });
+    if done != 0 {
+        let list: Vec<_> =
+            found.iter().map(|one| NextWord { text: Text::view(&one.text), before: one.before as i32, kind: one.kind }).collect();
+        unsafe { visit(context, list.as_ptr(), list.len()) };
+    }
+    done
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_next_typed(ptr: *mut Model, before: Text, word: Text, generation: i32) -> i32 {
+    call(ptr, false, |m| m.typed_next(before.units(), word.units(), generation).map(drop))
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_next_picked(
+    ptr: *mut Model,
+    before: Text,
+    characters: i32,
+    word: Text,
+    kind: i32,
+    generation: i32,
+) -> i32 {
+    call(ptr, false, |m| m.picked_next(before.units(), characters.max(0) as usize, word.units(), kind, generation).map(drop))
+}
+
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_sync(
     ptr: *mut Model,
@@ -355,36 +419,6 @@ unsafe extern "C" fn lime_model_phrase_list(
                 texts.iter().map(|(key, ch)| Pair { context: Text::view(key), word: Text::view(ch) }).collect();
             unsafe { visit(context, phrase.method as i32, phrases::State::Added as i32, units.as_ptr(), units.len()) };
         }
-        Ok(())
-    })
-}
-
-#[repr(C)]
-pub(crate) struct NextWord {
-    pub text: Text,
-    pub before: i32,
-    pub kind: i32,
-}
-
-type NextVisit = unsafe extern "C" fn(*mut std::ffi::c_void, *const NextWord, usize);
-
-#[cfg_attr(windows, unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn lime_model_next(
-    ptr: *mut Model,
-    text: Text,
-    last: i32,
-    limit: i32,
-    visit: NextVisit,
-    context: *mut std::ffi::c_void,
-) -> i32 {
-    call(ptr, false, |m| {
-        if last < 0 || !(1..=1000).contains(&limit) {
-            return Err(phrases::MISUSE);
-        }
-        let found = m.next(text.units(), last as usize, limit as usize)?;
-        let view = |one: &Next| NextWord { text: Text::view(&one.text), before: one.before as i32, kind: one.kind };
-        let list: Vec<_> = found.iter().map(view).collect();
-        unsafe { visit(context, list.as_ptr(), list.len()) };
         Ok(())
     })
 }

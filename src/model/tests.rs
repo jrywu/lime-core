@@ -352,26 +352,14 @@ fn learning_in_one_table_does_not_change_another_table() {
     }
 }
 
-unsafe extern "C" fn on_next(context: *mut std::ffi::c_void, words: *const crate::model_ffi::NextWord, count: usize) {
-    let found = unsafe { &mut *context.cast::<Vec<String>>() };
-    let words = unsafe { std::slice::from_raw_parts(words, count) };
-    found.extend(words.iter().map(|one| format!("{}{}{}", String::from_utf16_lossy(one.text.units()), one.before, one.kind)));
-}
-
-/// The next words for DIME, from one database with the model, the learning, and Phrase.cin
+/// The next words from one database with the model, the learning, and Phrase.cin
 #[test]
 fn the_next_words_of_one_database() {
-    use crate::model_ffi::{Text, lime_model_next};
     let folder = Fixture::new();
-    let path = folder.database("dime.db");
-    let mut model = Model::open(&path, "", false, false).unwrap();
-    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-    let next = |model: &mut Model, text: &str, last: i32, limit: i32| {
-        let mut found = Vec::<String>::new();
-        let text = wide(text);
-        let code = unsafe { lime_model_next(model, Text::view(&text), last, limit, on_next, (&raw mut found).cast()) };
-        assert!(code == 1 || found.is_empty());
-        (code == 1).then_some(found)
+    let mut model = Model::open(&folder.database("dime.db"), "", false, false).unwrap();
+    let next = |model: &mut Model, text: &str, last: usize, limit: usize| -> Vec<String> {
+        let found = model.next(&wide(text), last, &[], limit).unwrap();
+        found.iter().map(|one| format!("{}{}{}", String::from_utf16_lossy(&one.text), one.before, one.kind)).collect()
     };
     for sql in [
         c"INSERT INTO ngram VALUES('','天',-3,0,NULL),('','天空',-4,0,NULL),('','天使',NULL,0,NULL),('天','的',-0.5,0,NULL)",
@@ -380,28 +368,21 @@ fn the_next_words_of_one_database() {
         model.db.execute(sql, &[]).unwrap();
     }
     // The digits are `before` and `kind`.
-    assert_eq!(next(&mut model, "今天", 2, 10).unwrap(), ["的28", "天氣28", "氣14", "空14"]);
-    assert_eq!(next(&mut model, "天", 1, 2).unwrap(), ["氣14", "的18"]);
-    // Phrase.cin comes in its order, and a use comes first.
+    assert_eq!(next(&mut model, "今天", 2, 10), ["的28", "天氣28", "氣14", "空14"]);
+    // Phrase.cin has the value of the last text of a short list, and one use moves a text only a little.
     model.sync(&wide("天"), &[&wide("馬行空"), &wide("空")]).unwrap();
     model.learn(&[(&wide("天"), &wide("的"))], 0, -1).unwrap();
-    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "空16", "氣14"]);
-    // An added phrase, and a phrase that LIME removed. The mark is in the row with the keys.
-    model.add(&wide("@wu0 c8"), &wide("天哈"), -1).unwrap();
-    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "空16", "哈16", "氣14"]);
+    assert_eq!(next(&mut model, "天", 1, 10), ["氣14", "的19", "馬行空16", "空16"]);
+    // LIME removed a phrase. The mark is in the row with the keys.
     model.db.execute(c"INSERT INTO ngram VALUES('@wu0fu4','天氣',NULL,0,-2),('@','天空',NULL,0,-2)", &[]).unwrap();
     model.cache.clear();
-    assert_eq!(next(&mut model, "天", 1, 10).unwrap(), ["的19", "馬行空16", "哈16"]);
+    assert_eq!(next(&mut model, "天", 1, 10), ["的19", "馬行空16"]);
     // The host can have a transaction open. Then the function does not end it.
     model.begin().unwrap();
-    assert_eq!(next(&mut model, "今天", 2, 10).unwrap(), ["的19", "馬行空16", "哈16"]);
+    assert_eq!(next(&mut model, "天", 1, 1), ["的19"]);
     assert!(model.reading);
     model.end().unwrap();
-    for (last, limit) in [(-1, 10), (0, 0), (0, 1001)] {
-        assert_eq!(next(&mut model, "天", last, limit), None);
-    }
     assert!(model.valid && !model.reading);
-    assert_eq!(next(&mut model, "", 0, 10).unwrap(), [""; 0]);
 }
 
 #[test]
@@ -421,4 +402,91 @@ fn the_first_copy_never_replaces_a_file() {
     let mut names: Vec<_> = fs::read_dir(&folder.0).unwrap().map(|file| file.unwrap().file_name()).collect();
     names.sort();
     assert_eq!(names, ["live", "other", "seed"]);
+}
+
+/// The rows of the usual test, one next word, a phrase that the user removed, and the decisions of LIME
+fn next_file(folder: &Fixture) -> String {
+    let path = folder.database("lime.db");
+    let db = Connection::open(&path, false).unwrap();
+    db.execute(
+        c"INSERT INTO ngram VALUES('','天',-2,0,NULL),('','天空',-3,0,NULL),('','天下',-3.5,0,NULL),('天','的',-0.5,0,NULL),('天','使',-1,0,NULL),
+        ('@ab','天空',NULL,0,-2)",
+        &[],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn the_next_words_come_from_the_file_and_from_the_host() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", true, false).unwrap();
+    let list = |model: &mut Model, own: &[next::Pair], limit| -> Vec<String> {
+        model.next(&wide("今天"), 1, own, limit).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    // The user removed 天空.
+    assert_eq!(list(&mut model, &[], 10), ["的", "氣", "使", "下"]);
+    assert_eq!(list(&mut model, &[], 2), ["的", "氣"]);
+    let own = [next::Pair { word: wide("晴"), before: 1, uses: 0 }];
+    // The model does not know 晴. It has the value of the last text here, because the list is short.
+    assert_eq!(list(&mut model, &own, 10), ["的", "氣", "使", "晴", "下"]);
+    // Another program deletes and adds a pair. The next call sees it, also in a file that this program cannot write.
+    let other = Connection::open(&path, false).unwrap();
+    other.execute(c"CREATE TABLE pair_decision(first TEXT, second TEXT, removed INTEGER, time INTEGER, PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
+    other.execute(c"INSERT INTO pair_decision VALUES('天','氣',1,5),('天','😀',0,5)", &[]).unwrap();
+    assert_eq!(list(&mut model, &[], 10), ["的", "使", "😀", "下"]);
+}
+
+/// The build of the supplied model can leave out a pair. The program has no list and no rule for it, so the user teaches it as each
+/// other pair.
+#[test]
+fn a_pair_that_the_supplied_model_left_out_is_learned_from_the_user() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let list = |model: &mut Model| -> Vec<String> {
+        model.next(&wide("今天"), 1, &[], 1000).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    let typed = |model: &mut Model, word: &str, times: usize| {
+        for _ in 0..times {
+            assert_eq!(model.typed_next(&wide("今天"), &wide(word), ANY_GENERATION), Ok(true));
+        }
+    };
+    assert_eq!(list(&mut model), ["的", "氣", "使", "下"]);
+    // The score decides the place, and nothing else. 使 is in the model. 晴 and 籟 are not.
+    // One use can be an accident, so it has the last place.
+    typed(&mut model, "晴", 1);
+    assert_eq!(list(&mut model), ["的", "氣", "使", "下", "晴"]);
+    typed(&mut model, "籟", 3);
+    let found = list(&mut model);
+    let place = |word: &str| found.iter().position(|one| one == word).unwrap();
+    assert!(place("籟") < place("晴") && place("的") < place("籟"), "{found:?}");
+    typed(&mut model, "晴", 200);
+    assert_eq!(list(&mut model)[0], "晴");
+}
+
+/// 智慧選字 reads each row with the keys and the texts of the units. The typed pairs have their own context.
+#[test]
+fn typed_pairs_do_not_change_the_rows_of_smart_selection() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let read = |model: &mut Model| {
+        let contexts = ["", "天", "今天", "@wu0", "@ab", "@", "~天", "*wu0", "+wu0", "^", "@>"];
+        let heads = ["", "天", "今"];
+        let rows: Vec<_> = contexts.iter().flat_map(|c| heads.map(|h| (c, h))).map(|(c, h)| model.scan(&wide(c), &wide(h)).unwrap()).collect();
+        let words: Vec<_> = contexts.iter().flat_map(|c| ["氣", "天", "天氣", "使"].map(|w| (c, w))).map(|(c, w)| model.lookup(&wide(c), &wide(w)).unwrap()).collect();
+        (rows, words)
+    };
+    let before = read(&mut model);
+    for _ in 0..50 {
+        for word in ["氣", "使", "天", "天氣"] {
+            assert_eq!(model.typed_next(&wide("今天"), &wide(word), ANY_GENERATION), Ok(true));
+        }
+    }
+    assert_eq!(read(&mut model), before);
+    // A pick is a decision of the user, so 智慧選字 sees it.
+    assert_eq!(model.picked_next(&wide("今天"), 1, &wide("使"), next::FOLLOWING, ANY_GENERATION), Ok(true));
+    assert_ne!(read(&mut model), before);
 }

@@ -79,7 +79,7 @@ impl Text {
         self.units().iter().map(|u| String::from_utf16(u.value).unwrap()).collect()
     }
     fn menu(&self, db: &mut Words, cursor: usize) -> Vec<String> {
-        let menu = Graph::menu(Some(db), &mut self.units(), cursor, &[], false, false).unwrap();
+        let menu = Graph::menu(Some(db), &mut self.units(), cursor, &[], false, false, false).unwrap();
         menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
     }
 }
@@ -179,14 +179,14 @@ fn the_graph_of_the_text_gives_the_same_menu() {
             let list = |menu: Vec<MenuItem>| -> Vec<_> {
                 menu.into_iter().map(|i| (i.word, i.start, i.indices)).collect()
             };
-            let wanted = Graph::menu(Some(&mut db), &mut text.units(), cursor, &before, false, false).unwrap();
-            assert_eq!(list(graph.current_menu(&text.units(), cursor).unwrap()), list(wanted));
+            let wanted = Graph::menu(Some(&mut db), &mut text.units(), cursor, &before, false, false, false).unwrap();
+            assert_eq!(list(graph.current_menu(&text.units(), cursor, false).unwrap()), list(wanted));
         }
         // A fixed choice hides the other choices in the graph.
         let mut units = text.units();
         units[0].locked = true;
-        assert!(graph.current_menu(&units, 0).is_none());
-        assert!(graph.current_menu(&text.units()[..5], 0).is_none());
+        assert!(graph.current_menu(&units, 0, false).is_none());
+        assert!(graph.current_menu(&text.units()[..5], 0, false).is_none());
     }
 }
 
@@ -793,6 +793,9 @@ impl Readings {
         self.read(keys, true, None, "").0
     }
     fn menu(&mut self, keys: &str) -> Vec<String> {
+        self.menu_in(keys, false)
+    }
+    fn menu_in(&mut self, keys: &str, fixed_order: bool) -> Vec<String> {
         let rows: Vec<_> = keys.split(' ').map(|key| Self::TABLE.iter().find(|row| row.0 == key).unwrap()).collect();
         let keys: Vec<_> = rows.iter().map(|row| wide(row.0)).collect();
         let words: Vec<Vec<Word>> = rows.iter().map(|row| row.1.chars().map(|c| wide(&c.to_string())).collect()).collect();
@@ -800,7 +803,7 @@ impl Readings {
             .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), scores: rows[i].2, key: &keys[i], value: &words[i][0], ..Default::default() })
             .collect();
         self.model.begin().unwrap();
-        let menu = Graph::menu(Some(&mut self.model), &mut units, 0, &[], true, false).unwrap();
+        let menu = Graph::menu(Some(&mut self.model), &mut units, 0, &[], true, false, fixed_order).unwrap();
         self.model.end().unwrap();
         menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
     }
@@ -1132,4 +1135,228 @@ fn the_artificial_model_selects_a_sentence() {
     found.sort_by_key(|c| c.position);
     let text: Vec<_> = found.iter().map(|c| String::from_utf16(&choices[c.position][c.selected as usize]).unwrap()).collect();
     assert_eq!(text.concat(), "今天天氣很好");
+}
+
+/// DIME asks for the fixed order. LIME does not, so a selection can move an entry there. A phrase that is only learned
+/// comes at the end, so the menu before the learning is the start of each later menu.
+#[test]
+fn learning_moves_no_entry_of_a_menu_with_a_fixed_order() {
+    // The keys, the characters of the table, and if the method is 注音 or the two-key mode
+    for (phonetic, two_key) in [(false, false), (true, false), (false, true)] {
+        let mut db = Learning::new();
+        let prefix = if two_key { "#e/" } else { "" };
+        // 庚 and 丙 are not in the model. 甲丙 is a more frequent phrase than 乙丙.
+        let choices = ["庚乙甲", "丙丁"];
+        let words: Vec<Vec<Word>> = choices.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let keys = ["k1", "k2"].map(|k| wide(&format!("{prefix}{k}")));
+        let shares = [vec![0.0, -0.9, -0.1], vec![0.0, -0.2]];
+        let make = |selected: [usize; 2], locked: bool, span: usize| -> Vec<Unit<'_>> {
+            (0..2)
+                .map(|i| Unit {
+                    words: words[i].iter().map(|w| &w[..]).collect(), scores: if phonetic { &shares[i] } else { &[] }, key: &keys[i],
+                    value: &words[i][selected[i]], selected: selected[i] as u32, locked, two_key, end: i == 1,
+                    span: if span == 2 && i == 1 { 0 } else { span }, ..Default::default()
+                })
+                .collect()
+        };
+        let menus = |db: &mut Learning, fixed: bool| -> Vec<Vec<String>> {
+            db.model.begin().unwrap();
+            let mut graph = Graph::default();
+            graph.build(&mut db.model, &[], &make([0, 0], false, 0), phonetic).unwrap();
+            let mut all: Vec<Vec<MenuItem>> = (0..2)
+                .map(|cursor| Graph::menu(Some(&mut db.model), &mut make([0, 0], false, 0), cursor, &[], phonetic, false, fixed).unwrap())
+                .collect();
+            all.extend((0..2).filter_map(|cursor| graph.current_menu(&make([0, 0], false, 0), cursor, fixed)));
+            db.model.end().unwrap();
+            all.iter().map(|menu| menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()).collect()
+        };
+        let (fixed, moving) = (menus(&mut db, true), menus(&mut db, false));
+        assert_eq!(fixed.len(), if two_key { 4 } else { 2 });
+        for (i, menu) in fixed.iter().enumerate() {
+            let table: Vec<_> = choices[i % 2].chars().map(|c| c.to_string()).collect();
+            assert_eq!(menu[..2], ["甲丙", "乙丙"]);
+            assert_eq!(menu[2..], table);
+        }
+        for (selected, span) in [([1, 0], 2), ([2, 1], 1), ([1, 1], 1), ([1, 0], 2)] {
+            for _ in 0..20 {
+                let units = make(selected, true, span);
+                let mut pairs = context_choices(&units, phonetic, None);
+                if two_key {
+                    pairs.extend(selection_choices(&units, 0, None));
+                    pairs.extend(accepted_choices(&units));
+                }
+                let found = corrections(&units, phonetic);
+                let rows: Vec<_> = found.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
+                db.model.learn(&rows, found.len(), crate::model::ANY_GENERATION).unwrap();
+                let now = menus(&mut db, true);
+                for (menu, before) in now.iter().zip(&fixed) {
+                    assert_eq!(menu[..before.len()], before[..]);
+                    assert!(menu[before.len()..].iter().all(|word| word.chars().count() == 2));
+                }
+            }
+        }
+        // The default is the order of LIME.
+        assert_ne!(menus(&mut db, false), moving);
+        assert_eq!(menus(&mut db, false)[0][0], "乙丙");
+    }
+}
+
+/// The user makes one phrase and then two more. The order of the learned phrases is the order of the table, and a second
+/// use changes nothing. An added phrase with uses stays with the phrases.
+#[test]
+fn learned_phrases_come_after_the_characters_of_a_menu_with_a_fixed_order() {
+    for (phonetic, two_key) in [(false, false), (true, false), (false, true)] {
+        let mut db = Learning::new();
+        let choices = ["戊庚乙甲", "己丙丁"];
+        let words: Vec<Vec<Word>> = choices.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let keys = ["k1", "k2"].map(|k| wide(&format!("{}{k}", if two_key { "#e/" } else { "" })));
+        let menu = |db: &mut Learning, cursor: usize| -> Vec<String> {
+            let mut units: Vec<_> = (0..2)
+                .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), key: &keys[i], value: &words[i][0], two_key, ..Default::default() })
+                .collect();
+            db.model.begin().unwrap();
+            let menu = Graph::menu(Some(&mut db.model), &mut units, cursor, &[], phonetic, false, true).unwrap();
+            db.model.end().unwrap();
+            menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
+        };
+        for cursor in 0..2 {
+            let before = menu(&mut db, cursor);
+            assert_eq!(before[..2], ["甲丙", "乙丙"]);
+            let mut learned = Vec::new();
+            for (word, order) in [("庚丁", vec!["庚丁"]), ("庚丁", vec!["庚丁"]), ("庚己", vec!["庚己", "庚丁"]), ("戊丁", vec!["戊丁", "庚己", "庚丁"])] {
+                db.model.learn(&[(&[], &wide(word))], 1, crate::model::ANY_GENERATION).unwrap();
+                learned = [before.clone(), order.iter().map(|w| w.to_string()).collect()].concat();
+                assert_eq!(menu(&mut db, cursor), learned);
+            }
+            // A phrase of the model with uses stays in its place.
+            db.model.learn(&[(&[], &wide("乙丙"))], 1, crate::model::ANY_GENERATION).unwrap();
+            assert_eq!(menu(&mut db, cursor), learned);
+            // The user adds a phrase that is learned. It then has the place of an added phrase.
+            db.model.db.query(c"UPDATE ngram SET customorder=1 WHERE context='' AND word='庚丁'", &[]).unwrap().finish().unwrap();
+            db.model.cache.clear();
+            let mut added = [&before[..2], &["庚丁".to_string()], &before[2..]].concat();
+            added.extend(["戊丁", "庚己"].map(String::from));
+            assert_eq!(menu(&mut db, cursor), added);
+            db.model.db.query(c"DELETE FROM ngram WHERE basescore IS NULL", &[]).unwrap().finish().unwrap();
+            db.model.db.query(c"UPDATE ngram SET userscore=0", &[]).unwrap().finish().unwrap();
+            db.model.cache.clear();
+            assert_eq!(menu(&mut db, cursor), before);
+        }
+    }
+}
+
+/// An imported phrase and a phrase of the list of readings
+#[test]
+fn a_fixed_order_puts_a_phrase_of_the_user_after_the_supplied_phrases() {
+    let menu = |db: &mut Readings| db.menu_in("tj/6 fu/4", true);
+    let mut db = Readings::new();
+    db.insert("", "蟲慶", "-5.2", 0, "NULL");
+    let before = menu(&mut db);
+    assert_eq!(before[..2], ["重慶", "蟲慶"]);
+    for (uses, order) in [(1, "NULL"), (20, "NULL"), (0, "2"), (3, "-1")] {
+        db.insert("", "蟲慶", "-5.2", uses, order);
+        db.insert("@tj/6 fu/4", "蟲慶", "NULL", uses, order);
+        assert_eq!(menu(&mut db), before);
+    }
+}
+
+/// Characters that are only in the list. The first code is as `xi` of 倉頡: it has the mark 、 before 丶 and 广.
+/// `hidden` leaves them out, as the versions before did.
+struct Listed {
+    db: Learning,
+    units: Vec<(Word, Vec<Word>, Vec<f64>)>,
+}
+impl Listed {
+    fn new(units: &[(&str, &str, &str)]) -> Self {
+        let mut db = Learning::new();
+        // The model likes these characters more than all others.
+        for (context, word) in [("", "丶"), ("", "甲丶"), ("", "丶丙"), ("甲", "丶"), ("甲", "丁")] {
+            db.model.db.query(c"INSERT INTO ngram VALUES(?,?,-0.1,0,NULL)", &[&wide(context), &wide(word)]).unwrap().finish().unwrap();
+        }
+        let word = |c: char| wide(&c.to_string());
+        let units = units.iter().map(|(key, usual, listed)| {
+            let words: Vec<_> = usual.chars().chain(listed.chars()).map(word).collect();
+            let shares = (0..words.len()).map(|i| if i < usual.chars().count() { 0.0 } else { LISTED_ONLY }).collect();
+            (wide(&format!("#c/{key}")), words, shares)
+        });
+        Self { units: units.collect(), db }
+    }
+    /// `selected` has the choices of the user, and the other units have the first character.
+    fn make(&self, selected: &[(usize, usize)], hidden: bool) -> Vec<Unit<'_>> {
+        Self::units(&self.units, selected, hidden)
+    }
+    fn units<'a>(units: &'a [(Word, Vec<Word>, Vec<f64>)], selected: &[(usize, usize)], hidden: bool) -> Vec<Unit<'a>> {
+        let mut result = Vec::new();
+        for (i, (key, words, shares)) in units.iter().enumerate() {
+            let choice = selected.iter().find(|s| s.0 == i).map(|s| s.1);
+            let count = if hidden { shares.iter().filter(|&&s| s == 0.0).count() } else { words.len() };
+            let index = choice.unwrap_or(0);
+            result.push(Unit {
+                words: words[..count].iter().map(|w| &w[..]).collect(), scores: if hidden { &[] } else { shares }, key,
+                value: &words[index], selected: index as u32, locked: choice.is_some(), span: usize::from(choice.is_some()),
+                ..Default::default()
+            });
+        }
+        result
+    }
+    fn text(&mut self, selected: &[(usize, usize)], hidden: bool) -> String {
+        let mut graph = Graph::default();
+        let mut result: Vec<_> = (0..self.units.len()).map(|i| selected.iter().find(|s| s.0 == i).map_or(0, |s| s.1)).collect();
+        self.db.model.begin().unwrap();
+        let units = Self::units(&self.units, selected, hidden);
+        graph.build(&mut self.db.model, &[], &units, false).unwrap();
+        self.db.model.end().unwrap();
+        for choice in graph.choices().iter().filter(|c| !units[c.position].locked) {
+            result[choice.position] = choice.selected as usize;
+        }
+        result.iter().zip(&self.units).map(|(&i, unit)| String::from_utf16(&unit.1[i]).unwrap()).collect()
+    }
+    fn send(&mut self, selected: &[(usize, usize)]) {
+        let units = self.make(selected, false);
+        let (words, pairs) = (corrections(&units, false), context_choices(&units, false, None));
+        let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
+        self.db.model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+    }
+}
+
+#[test]
+fn a_character_that_is_only_in_the_list_needs_a_selection() {
+    let xi = ("xi", "、", "丶广");
+    let (left, right) = (("k1", "甲乙", ""), ("k2", "丁丙", ""));
+    for (codes, place) in [(vec![xi], 0), (vec![left, xi], 1), (vec![xi, right], 0), (vec![left, xi, right], 1), (vec![left, xi, xi, right], 1)] {
+        let new = || Listed::new(&codes);
+        let mut text = new();
+        let before = text.text(&[], true);
+        assert_eq!(before.chars().nth(place), Some('、'));
+        assert_eq!(text.text(&[], false), before);
+        // Selections of 丶 and 广 for other codes do not change this code.
+        for (context, word) in [("", "丶"), ("", "广"), ("", "甲丶"), ("甲", "丶"), ("甲", "广"), ("@#c/i", "丶"), ("甲", "@#c/i:丶")] {
+            text.db.model.learn(&[(&wide(context), &wide(word))], usize::from(context.is_empty()), crate::model::ANY_GENERATION).unwrap();
+        }
+        assert_eq!(text.text(&[], false), text.text(&[], true));
+        assert_eq!(text.text(&[], false).chars().nth(place), Some('、'));
+        // The list has all characters.
+        let units = text.make(&[], false);
+        assert_eq!(units[place].words, [wide("、"), wide("丶"), wide("广")]);
+        for (choice, word) in [(1, '丶'), (2, '广')] {
+            let mut text = new();
+            let menu = Graph::menu(Some(&mut Learning::new().model), &mut text.make(&[], false), place, &[], false, false, true).unwrap();
+            let singles: Vec<_> = menu.iter().filter(|item| item.indices.len() == 1).map(|item| String::from_utf16(&item.word).unwrap()).collect();
+            assert_eq!(singles, ["、", "丶", "广"]);
+            // The selection stays, and DIME learns it for this code.
+            assert_eq!(text.text(&[(place, choice)], false).chars().nth(place), Some(word));
+            text.send(&[(place, choice)]);
+            assert_eq!(text.text(&[], false).chars().nth(place), Some(word));
+        }
+    }
+}
+
+#[test]
+fn the_other_characters_of_the_code_give_the_same_text() {
+    // As `kdd`, where the code has usual characters too
+    for codes in [vec![("k1", "丙甲", "丶"), ("k2", "丁丙", "")], vec![("k1", "甲乙", ""), ("k2", "丁丙", "丶广")], vec![("k2", "庚", "丶"), ("k1", "丁丙", "丶")]] {
+        let mut text = Listed::new(&codes);
+        assert_eq!(text.text(&[], false), text.text(&[], true));
+        assert!(!text.text(&[], false).contains('丶'));
+    }
 }

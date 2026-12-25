@@ -13,6 +13,7 @@ use crate::common::{self, TABLES};
 use crate::merge;
 use crate::ngram::{boundary, reserved};
 use crate::pairs;
+use crate::phrases::LENGTH;
 use crate::sqlite::{Connection, Result};
 use crate::uses;
 use sha2::{Digest, Sha256};
@@ -22,8 +23,8 @@ use std::hash::{BuildHasher, Hasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version of the rules. The identity contains it as information. A new version does not start the
-/// converter again, because a second run brings back deleted phrases.
-const RULES: i32 = 1;
+/// converter again, because a second run brings back deleted phrases. Version 1 left out phrases of five and more characters.
+const RULES: i32 = 2;
 /// The model uses the same limit for its own learning.
 pub const LIMIT: i32 = 1_000_000;
 /// The only supplied phrases with a score in the packages of LIME: code, word, and score. They are in
@@ -37,7 +38,7 @@ pub struct Counts {
     pub pairs: usize,
     /// Rows with one character
     pub characters: usize,
-    /// Rows with five or more characters.
+    /// Rows with more characters than `phrases::LENGTH`. DIME cannot use them.
     pub long: usize,
     /// Rows that start with a reserved sign.
     pub signs: usize,
@@ -106,9 +107,9 @@ impl Learning {
         match characters(word) {
             None | Some(0) => {}
             Some(1) => self.skipped.characters += 1,
-            Some(2..=4) if reserved(word) => self.skipped.signs += 1,
-            Some(2..=4) => self.raise(&[], word, score),
-            Some(_) => self.skipped.long += 1,
+            Some(count) if !LENGTH.contains(&count) => self.skipped.long += 1,
+            Some(_) if reserved(word) => self.skipped.signs += 1,
+            Some(_) => self.raise(&[], word, score),
         }
     }
 

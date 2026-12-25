@@ -8,6 +8,8 @@ struct State { size_t count, fixed, skipped; };
 // The two low bits of kind: 1 short code, 2 symbol. Bit 4 is a phrase boundary after the unit.
 // Bit 8 is a two-key code of Dayi. The scores order its characters. Bit 16 is the end of a phrase of the result:
 // `end` of the last lime_graph_apply. Only the kind 3 of lime_graph_learning reads it.
+// `scores` is empty or has one value for each word. In 注音, it is the share of the reading as a logarithm. In the other
+// methods, it is 0, or -infinity for a word that is only in the list: the text gets it if the user selected it for this code.
 struct Input
 {
     const Text* words;
@@ -21,6 +23,9 @@ struct Input
 };
 // `phonetic` is 1 for 注音 and 0 for another method. Add 2 if the caller knows that a sentence starts at the first unit:
 // no text or a mark is directly before it. Without 2, an empty `before` means that the text before the units is unknown.
+// Add 4 for menus with a fixed order: the phrases have the order of the supplied model, the characters have the order of their
+// table, and learning moves no entry. A phrase that is only learned comes at the end, after the characters. Without 4, learning
+// moves the entries.
 struct Buffer { const Input* data; size_t count; Text before; size_t cursor; int phonetic; };
 using Visitor = int (*)(void*, Text, Entry);
 struct Source
