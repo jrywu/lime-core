@@ -1,5 +1,6 @@
-﻿//! The common parts of the two searches: the ways through a text and the words after a word.
-//! docs/DESIGN_ONE_ENGINE.md, section 8, has the plan. This module does not depend on a platform or on an input method.
+﻿//! The search through a text: the positions, the ways to each one, the words that end there, and the words after a way.
+//! 智慧選字 (selection.rs) and 連打 (continuous.rs) use it. Each one gives its input, its rules, and a view of the result.
+//! docs/DESIGN_ONE_ENGINE.md, section 8, has the design. This module does not depend on a platform or on an input method.
 use crate::entry::{Entry, Result, Rows};
 use crate::rank::{RARE_READING, deduction, highest, rest};
 use crate::selection::{Dictionary, character};

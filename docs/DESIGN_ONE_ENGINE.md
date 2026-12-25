@@ -308,14 +308,14 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 | 7d | One loop that finds the words of a position. The two old loops go away | No |
 | 7e | The differences of section 8.4, each one behind a switch in the tests | Only after a decision, one commit for each |
 
-**State, 2026-12-25.** The steps 7a to 7d are done on `jrywu/one-search`. `src/ways.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, `back`, and the loop `extend`. Against the version before step 7:
+**State, 2026-12-25.** The steps 7a to 7d are done on `jrywu/one-search`. `src/search.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, `back`, and the loop `extend`. Against the version before step 7:
 
 - 智慧選字 with 注音, `cj`, and 二碼 with `cj`, with each kind of data of a user: 0 differences. Each step had 40 texts for each kind and its own seed. 行列 has 0 differences after 7c with two seeds, and after 7d with one seed.
 - 連打, 快拼, and the next words: 0 differences in about 2,600 lists for each step.
 - Time for one key at the median after 7d: 1.42 ms and 1.40 ms in 連打, and 0.53 ms and 0.52 ms in 智慧選字 (new and old). This is the same within the error of the measurement.
 - The tests of the search parts pass on Windows. The complete suites and the other systems are open.
 
-**The loop of step 7d.** `ways::extend` finds all words for a new position from the pieces that end there: first the characters of a piece, then the phrases that the piece completes or continues. Each search gives it the four functions of the trait `Rules`. `UnitWords` in `selection.rs` is for 智慧選字, and `KeyWords` in `continuous.rs` is for 連打.
+**The loop of step 7d.** `search::extend` finds all words for a new position from the pieces that end there: first the characters of a piece, then the phrases that the piece completes or continues. Each search gives it the four functions of the trait `Rules`. `UnitWords` in `selection.rs` is for 智慧選字, and `KeyWords` in `continuous.rs` is for 連打.
 
 These parts still have their own code in each search, because the rules are different: the join of a word with the ways before it, and the choice of the ways that stay. 智慧選字 looks for the best pair of all ways at the same time, also for the rows with keys. 連打 joins each way alone. The first plan had one function for both parts. It is open until the decisions of step 7e, because numbers 1, 2, 3, and 5 of section 8.4 change these rules in 連打.
 
@@ -538,7 +538,7 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 | Part | One code for both | What each side gives |
 |---|---|---|
 | Input | The pieces between two positions | 智慧選字: one piece for each unit. 連打: a piece for each possible code of the keys |
-| Words | The loop `ways::extend` and `Partial`, as today | The scores and the uses of the user (`Rules`). Decision 4 of section 8.4 keeps the strength of LIME |
+| Words | The loop `search::extend` and `Partial`, as today | The scores and the uses of the user (`Rules`). Decision 4 of section 8.4 keeps the strength of LIME |
 | Join | One table for the words after a way, and one function for the score of a word after it | 智慧選字 also has the rows with keys, and the start and the end of a sentence |
 | Keep | One rule for the ways that stay at a position | 智慧選字: the best way to each word. 連打: the 30 best different texts |
 | Text before the input | Fixed positions in front of the input | 智慧選字 permits a phrase over the border, 連打 does not |
@@ -554,13 +554,17 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 | 7i | One search that owns the positions: a new position, the work for the earlier keys that stays, a new start after a change of the data, and the state after an error | The loops of `Graph::build` and `Search::update` |
 | 7j | The files get their final form: `search.rs` has the search, `selection.rs` has the rules and the views of 智慧選字, and `continuous.rs` has the ones of 連打 | The rest of the double code |
 
-**The state.** Step 7f is ready: `Next` in `src/ways.rs`. It has two forms of storage, because the measurements are different. The pairs of one way come from the database nearly in their order, so 連打 uses a sorted list. A hash table made the first key after a text 20 % slower. 智慧選字 puts the pairs of all ways together, so it uses a hash table. A sorted list made it 19 % slower there.
+**The state.** Step 7f is ready: `Next` in `src/search.rs`. It has two forms of storage, because the measurements are different. The pairs of one way come from the database nearly in their order, so 連打 uses a sorted list. A hash table made the first key after a text 20 % slower. 智慧選字 puts the pairs of all ways together, so it uses a hash table. A sorted list made it 19 % slower there.
 
-Step 7g is ready: `Position` in `src/ways.rs` has the ways, the unfinished phrases, and the pieces. Each search adds its own values in `more`. There is no common code to select the ways. 智慧選字 keeps the best way to each word and has nothing to sort, because its units already limit the words. Only 連打 sorts the ways and keeps the 30 best texts.
+Step 7g is ready: `Position` in `src/search.rs` has the ways, the unfinished phrases, and the pieces. Each search adds its own values in `more`. There is no common code to select the ways. 智慧選字 keeps the best way to each word and has nothing to sort, because its units already limit the words. Only 連打 sorts the ways and keeps the 30 best texts.
 
 Step 7h is ready: the last words of the text before the input are ways at the first position of 連打, so the first word of the input joins like each other word. The type and the function for their scores went away. A word that ends in 一 or 不 can still take its second score from each of these ways, because all of them have the same text. So no list changes.
 
-Step 7i is ready: `Positions` in `src/ways.rs` owns the positions of both searches. It has the new start, the part that stays, and the way back. The first position is before the text, also in 智慧選字. So a sentence that starts there is a mark at this position. Two loops stay, one in `Graph::build` and one in `Search::update`. Each has a few lines, because a unit and a key need different work: 智慧選字 skips a unit without a choice, and 連打 compares the keys with the last ones. The two sides also keep their own answer to an error. After one, 連打 removes everything. 智慧選字 keeps the complete positions, and the host stops the use of the model.
+Step 7i is ready: `Positions` in `src/search.rs` owns the positions of both searches. It has the new start, the part that stays, and the way back. The first position is before the text, also in 智慧選字. So a sentence that starts there is a mark at this position. Two loops stay, one in `Graph::build` and one in `Search::update`. Each has a few lines, because a unit and a key need different work: 智慧選字 skips a unit without a choice, and 連打 compares the keys with the last ones. The two sides also keep their own answer to an error. After one, 連打 removes everything. 智慧選字 keeps the complete positions, and the host stops the use of the model.
+
+Step 7j is ready: `src/ways.rs` has the name `src/search.rs` now. `src/selection.rs` has the input, the rules, and the views of 智慧選字, and `src/continuous.rs` has the ones of 連打. `Graph` and `Search` keep their names, because the interface of DIME and the session of LIME use them. The type `Dictionary` stays in `src/selection.rs`, because other branches use it there.
+
+**The choice of the order in the list ↓.** DIME 2.0 has a list that never moves an entry through learning: the value 4 of `phonetic` in `LimeStore::Buffer`, commit 2c39601 on `jrywu/fixed-menu-order`. The common line needs the same choice before DIME moves to it. The value 2 is not free, because this line uses it for the start of a sentence.
 
 **The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary. This is an open point: one order for both would be simpler, and we can decide it later with examples.
 

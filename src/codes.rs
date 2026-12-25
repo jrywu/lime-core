@@ -2,9 +2,9 @@
 //! the keys, and the rows of the table for the full keys. Everything else is in continuous.rs.
 use crate::entry::Result;
 use crate::keys::Keyboard;
+use crate::search::{Choice, Match};
 use crate::selection::single;
 use crate::spoken::Tones;
-use crate::ways::{Choice, Match};
 
 pub type Word = Vec<u16>;
 

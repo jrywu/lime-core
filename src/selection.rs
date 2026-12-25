@@ -31,11 +31,12 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
-//! Incremental Smart IM segmentation. The order of paths resolves equal scores.
+//! Incremental Smart IM segmentation: the input, the rules, and the views of 智慧選字. search.rs has the search. The order of paths
+//! resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, RARE_READING, UNKNOWN, deduction, score, unknown};
 use crate::spoken::{Last, Tones};
-use crate::ways::{self, Following, Match, Next, Pair, Partial, Piece, Rules, Positions, Way};
+use crate::search::{self, Following, Match, Next, Pair, Partial, Piece, Positions, Rules, Way};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -247,7 +248,7 @@ pub struct Known {
 }
 
 /// The position after one unit. The first one is before all units.
-pub type Layer = ways::Position<Known, State>;
+pub type Layer = search::Position<Known, State>;
 
 /// What only 智慧選字 needs at a position
 #[derive(Default)]
@@ -280,7 +281,7 @@ impl Layer {
     }
 
     /// The choice of a character that a way has here. A mark is one choice, also if it has several characters or none.
-    fn choice(&self, ch: &[u16]) -> &ways::Choice {
+    fn choice(&self, ch: &[u16]) -> &search::Choice {
         let found = if self.more.mark { self.piece().list().first() } else { self.piece().get(ch) };
         found.expect("each character of a way is a choice")
     }
@@ -577,7 +578,7 @@ impl Graph {
                 continue;
             }
             let share = if unit.locked { 0.0 } else { unit.scores.get(i).copied().unwrap_or(0.0) };
-            choices.push(ways::Choice { word: word.into(), grade: Match::Exact, place: i as u32, share, tones });
+            choices.push(search::Choice { word: word.into(), grade: Match::Exact, place: i as u32, share, tones });
         }
         if choices.is_empty() {
             return Ok(false);
@@ -589,7 +590,7 @@ impl Graph {
         let weak = self.phonetic || unit.two_key;
         let replaced = if unit.two_key { self.replaced(db, unit.key)? } else { HashMap::new() };
         let mut words = UnitWords { graph: self, db, out, weak, replaced, ignored: HashMap::new() };
-        ways::extend(&mut words, &pieces)?;
+        search::extend(&mut words, &pieces)?;
         let UnitWords { mut out, replaced, ignored, .. } = words;
         let mut query = Vec::new();
         for n in 1..=8.min(end + 1) {
@@ -738,7 +739,7 @@ impl Graph {
         {
             if phonetic && unit.punctuation || unit.mark() {
                 let prior = self.last_word(db)?;
-                let choice = ways::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0, tones: Tones::default() };
+                let choice = search::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0, tones: Tones::default() };
                 let mut boundary = Layer::new(State { evidence: true, mark: true, ..State::default() });
                 boundary.pieces.push((self.layers.end(), Rc::new(Piece::new(vec![choice]))));
                 boundary.paths.push(Path {

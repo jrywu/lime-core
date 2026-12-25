@@ -124,6 +124,9 @@ mod selection;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The C functions of DIME. The other systems have only their tests.
 mod selection_ffi;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]
+#[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
+mod search;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The C functions of DIME. The other systems have only their tests.
 mod session;
@@ -134,9 +137,6 @@ mod sqlite;
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod table;
 mod version;
-#[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]
-#[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
-mod ways;
 #[cfg(all(test, feature = "continuous-cases"))]
 mod cases;
 

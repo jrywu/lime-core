@@ -1,4 +1,4 @@
-﻿//! The 連打 search. The user types the codes of several characters without an end key.
+﻿//! The input, the rules, and the lists of 連打. search.rs has the search. The user types the codes of several characters without an end key.
 //! The search considers each way to divide the keys, and the language model ranks the results.
 //! docs/LIME_CORE_LD_QP.md defines the behavior.
 //!
@@ -10,7 +10,7 @@ use crate::entry::{Entry, Result};
 use crate::rank::{UNKNOWN, base, deduction, score};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
-use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Positions, Rules, Way};
+use crate::search::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Positions, Rules, Way};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -67,7 +67,7 @@ struct Head {
     characters: Vec<Choice>,
 }
 
-type Position = ways::Position<Listed, Typed>;
+type Position = search::Position<Listed, Typed>;
 
 /// What the keys before one position give, only for 連打
 #[derive(Default)]
@@ -591,7 +591,7 @@ impl Search {
             }
         }
         let mut words = KeyWords { search: self, db, end, edges: Vec::new(), heads: Vec::new(), partials: Vec::new() };
-        ways::extend(&mut words, &out.pieces)?;
+        search::extend(&mut words, &out.pieces)?;
         let KeyWords { edges, heads, partials, .. } = words;
         (out.more.heads, out.longer) = (heads, partials);
         let keys = self.active(0..end, &out.more.boundaries);
