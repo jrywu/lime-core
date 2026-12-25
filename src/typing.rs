@@ -48,7 +48,8 @@ pub struct Ended {
     pub generation: i32,
     /// A list of this input had the complete text from the table, the model, or the learning file.
     pub known: bool,
-    /// The first result for the same keys, if the user wanted another text
+    /// The first result for the same keys, if the user wanted another text. With a text before the input, it is the first result
+    /// without this text, because the text must not make another phrase weaker.
     pub rejected: Option<Word>,
 }
 
@@ -91,6 +92,16 @@ struct List {
     results: Vec<Found>,
 }
 
+/// The state at the first pick of a phrase
+struct Usual {
+    /// The first result for all keys
+    first: Word,
+    /// The same without the text before the input. It is none if nobody knows it. Then no phrase loses uses.
+    plain: Option<Word>,
+    /// The number of all keys
+    keys: usize,
+}
+
 pub struct Typing {
     phonetic: bool,
     /// The keys without a pick, as ASCII
@@ -105,8 +116,9 @@ pub struct Typing {
     lost: usize,
     /// The known phrases in the lists of this input
     seen: HashSet<Word>,
-    /// At the first pick of a phrase: the first result for all keys, and the number of these keys
-    usual: Option<(Word, usize)>,
+    usual: Option<Usual>,
+    /// The first result for all keys without the text before the input, for this revision
+    plain: Option<(u64, Word)>,
     /// The number of keys that left the input with the picks of the open phrase
     used: usize,
     generation: i32,
@@ -117,7 +129,7 @@ pub struct Typing {
 impl Typing {
     pub fn new(phonetic: bool, generation: i32) -> Self {
         let (keys, open, ended) = (String::new(), Phrase::default(), VecDeque::new());
-        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), usual: None, used: 0, generation, before: Word::new() }
+        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), usual: None, plain: None, used: 0, generation, before: Word::new() }
     }
 
     pub fn keys(&self) -> &str {
@@ -200,6 +212,21 @@ impl Typing {
         Ok(())
     }
 
+    /// The learning needs the first result without the text before the input, see `without_text`.
+    pub fn needs_plain(&self, revision: u64) -> bool {
+        revision == self.revision && !self.before.is_empty() && self.open.0.is_empty()
+    }
+
+    /// The first result for all keys without the text before the input. It can come after the pick, but not after `confirm`.
+    pub fn without_text(&mut self, revision: u64, first: Word) {
+        if self.needs_plain(revision) {
+            if let Some(usual) = &mut self.usual {
+                usual.plain = Some(first.clone());
+            }
+            self.plain = Some((revision, first));
+        }
+    }
+
     /// Select a result. The keys stay until `confirm`.
     pub fn pick(&mut self, revision: u64, table: u64, index: usize) -> Result<Edit, Refusal> {
         self.free()?;
@@ -212,8 +239,13 @@ impl Typing {
         let (text, keys, cuts) = (one.text.clone(), used.to_string(), one.cuts.clone());
         if self.open.0.is_empty() {
             let all = self.keys.len();
-            let usual = self.list.iter().flat_map(|list| &list.results).find(|one| one.keys == all);
-            self.usual = usual.map(|one| (one.text.clone(), all));
+            let first = self.list.iter().flat_map(|list| &list.results).find(|one| one.keys == all).map(|one| one.text.clone());
+            let plain = if self.before.is_empty() {
+                first.clone()
+            } else {
+                self.plain.as_ref().filter(|(of, _)| *of == revision).map(|(_, first)| first.clone())
+            };
+            self.usual = first.map(|first| Usual { first, plain, keys: all });
         }
         self.waiting = Some((edit, Part { text, keys, cuts, source: one.source, flags: one.flags, first: index == 0 }));
         Ok(edit)
@@ -255,7 +287,9 @@ impl Typing {
             let mut one = Ended { phrase, generation: self.generation, known: false, rejected: None };
             let text = one.text();
             one.known = self.seen.contains(&text);
-            one.rejected = usual.filter(|(usual, keys)| *keys == used && *usual != text).map(|(usual, _)| usual);
+            // The pick of the first result confirms the list. Otherwise the first result without the text loses uses.
+            let usual = usual.filter(|usual| usual.keys == used && usual.first != text);
+            one.rejected = usual.and_then(|usual| usual.plain).filter(|plain| *plain != text);
             self.ended.push_back(one);
         }
         if self.keys.is_empty() {

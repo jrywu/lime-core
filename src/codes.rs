@@ -158,17 +158,26 @@ pub trait Codes {
 
 /// Keep each word one time, at the first place of its best match. A row with another tone can come before the row with the typed
 /// tone, and its place says nothing about the typed one.
-/// The last value is the share of the reading. The readings of one word with the best match add their shares.
-fn best(rows: impl Iterator<Item = (Word, Match, f64)>) -> Vec<(Word, Match, f64)> {
+/// The last values are the share of the reading and its code. The readings of one word with the best match add their shares. An equal
+/// row, for example after an import, is the same reading, so it counts one time.
+fn best(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<(Word, Match, f64)> {
     let mut found: Vec<(Word, Match, f64)> = Vec::new();
     let mut best: std::collections::HashMap<Word, usize> = std::collections::HashMap::new();
-    for (word, grade, share) in rows {
+    // For each place in `found`, the code of its first row. `others` has the codes of the other rows.
+    let mut first: Vec<Word> = Vec::new();
+    let mut others = std::collections::HashSet::new();
+    for (word, grade, share, code) in rows {
         match best.get(&word) {
             Some(&old) if found[old].1 < grade => {}
-            Some(&old) if found[old].1 == grade => found[old].2 += share,
+            Some(&old) if found[old].1 == grade => {
+                if first[old] != code && others.insert((old, code)) {
+                    found[old].2 += share;
+                }
+            }
             _ => {
                 best.insert(word.clone(), found.len());
                 found.push((word, grade, share));
+                first.push(code);
             }
         }
     }
@@ -181,14 +190,14 @@ fn best(rows: impl Iterator<Item = (Word, Match, f64)>) -> Vec<(Word, Match, f64
 }
 
 /// The same for rows with one character
-fn choices(rows: impl Iterator<Item = (Word, Match, f64)>) -> Vec<Choice> {
+fn choices(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<Choice> {
     let choice = |(place, (word, grade, share)): (u32, (Word, Match, f64))| Choice { word: word[..].into(), grade, place, share: share.min(1.0).log10() };
     (0..).zip(best(rows)).map(choice).collect()
 }
 
 /// The same without shares
 fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
-    best(rows.map(|(word, grade)| (word, grade, 1.0))).into_iter().map(|(word, grade, _)| (word, grade)).collect()
+    best(rows.map(|(word, grade)| (word, grade, 1.0, Word::new()))).into_iter().map(|(word, grade, _)| (word, grade)).collect()
 }
 
 fn exact(piece: &[Choice]) -> bool {
@@ -209,7 +218,7 @@ impl<T: Table> Codes for Plain<T> {
 
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
         let rows = self.0.rows(Column::Code, keys)?.into_iter().filter(|row| one_character(&row.word));
-        Ok(choices(rows.map(|row| (row.word, Match::Exact, 1.0))))
+        Ok(choices(rows.map(|row| (row.word, Match::Exact, 1.0, Word::new()))))
     }
 
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
@@ -344,7 +353,7 @@ impl<T: Table> Codes for Phonetic<T> {
         let characters = rows.filter(|row| single(&row.word) || (body.len() > 1 && one_character(&row.word)));
         Ok(choices(characters.map(|row| {
             let (grade, share) = (grade(&row, body, end), self.0.share(&row));
-            (row.word, grade, share)
+            (row.word, grade, share, row.code)
         })))
     }
 
@@ -538,7 +547,7 @@ impl<T: Table> Codes for Dual<T> {
         let characters = rows.filter(|(row, _)| single(&row.word) || (bare(&row.code).len() > 1 && one_character(&row.word)));
         Ok(choices(characters.map(|(row, grade)| {
             let share = self.table.share(&row);
-            (row.word, grade, share)
+            (row.word, grade, share, row.code)
         })))
     }
 

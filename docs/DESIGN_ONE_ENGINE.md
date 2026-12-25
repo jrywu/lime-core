@@ -367,9 +367,12 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 - Without tones, a character has the sum of all readings with these keys.
 - `src/ld/shares.rs` calculates the shares from the order of the table `phonetic`: 1 / place in the list of the reading, divided by the sum for all readings of the character. The order is the one of `_id`. The scores in `basescore` have no effect.
 - The session reads the table itself from the database, also if the host gives the rows. So the interface has no new call. The shares stay in memory for the next session of the process.
-- **The content of the table decides if it gives shares.** `FACTS` in `src/ld/shares.rs` has 17 pairs, for example 地 before 的 in ㄉㄧˋ. In all texts, the second character of each pair is the more frequent one, but this reading of it is rare. The table must have 9 or more of the pairs, and each of them must be in this order. If not, 連打 works as before.
+- **The content of the table decides if it gives shares.** `FACTS` in `src/ld/shares.rs` has 17 pairs, for example 地 before 的 in ㄉㄧˋ. In all texts, the second character of each pair is the more frequent one, but this reading of it is rare. The table must have 9 or more pairs in this order, and at most one of eight pairs can be in the other order. So one edit of the user does not stop the shares. A table in the order of Unicode has 10 wrong pairs. If the order is not right, 連打 works as before.
 - The row `version` in `im` has no effect. A user can change it, and an imported table can bring any text.
-- A share only changes an order. It never removes a result. If the table is damaged, the search works without shares.
+- An open session sees each change of the table. After a change of the file, it compares the number of the characters and a hash of the characters, the codes, and their order. It calculates the shares again only if the content is new.
+- An equal row, for example after an import, counts one time.
+- For the rows of the table, the characters, and the known phrases, a share only changes the order. All of them stay in the list. A phrase that lime-core joins from words can leave the list, because the list has at most ten of them. For example, 著急地 can leave. The user can still select 著急 and then 地.
+- If the table is damaged, the search works without shares.
 
 The measurement used 1,800 inputs in 注音 for each line: words, parts of two and three words, and complete parts between two marks. The final texts are news and stories of citizens, and no decision used them before. The table is the new one with 97,925 rows. The model is the present one.
 
@@ -407,9 +410,9 @@ The tests with other tables used the final texts, 1,000 inputs for each line, an
 | A table in the order of Unicode with the version of the supplier | The lists are equal | The lists are equal | 0 |
 | The old table of LIME 6 with the version of the supplier | The lists are equal | The lists are equal | 0 |
 
-The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The first session of a process needs 20 ms more on this PC to check and read the table. Each later one needs about 1 ms more for the check. The shares need about 1 MB. The memory for an input of 200 keys goes from 48.0 MB to 44.5 MB, because the characters in the lists have no memory of their own now. 智慧選字 is as fast as before (0.64 ms and 0.68 ms).
+The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The first session of a process needs 20 ms more on this PC to check and read the table. Each later one, and the first key after a write to the file, needs about 10 ms for the check of the content. The shares need about 1 MB. The memory for an input of 200 keys goes from 48.0 MB to 44.5 MB, because the characters in the lists have no memory of their own now. 智慧選字 is as fast as before (0.64 ms and 0.68 ms).
 
-**A fault that this step found.** A mark with two characters, such as …… or ——, stopped the calculation of 智慧選字 with an internal error. The text then had no choices. The fault is older than step 7. No table of DIME has such a mark, but a table of the user can have one. The new type for a character corrects it, and a test covers it.
+**A fault that this step found.** A mark with two characters, such as …… or ——, stopped the calculation of 智慧選字 with an internal error. The text then had no choices. The fault is older than step 7. No table of DIME has such a mark, but a table of the user can have one. The new type for a character corrects it, and a test covers it. A mark is one choice, and it starts no phrase. A mark without a text is also possible.
 
 **Number 1: the rows with keys.** With number 2 in place, number 1 gives 1284 and 1284 right first results of 1,600 in the final texts, and 16 inputs are worse where number 2 alone has 9. Without tones, it has no effect.
 
@@ -434,7 +437,7 @@ Worse, with the present model: 像過去 after 也不能再 becomes 向過去. �
 
 With 倉頡, 2,000 inputs gave 1 better and 0 worse first results. The time for one key stays the same: the median is 3.06 ms with a text and 3.03 ms without it. The first key of an input needs 0.8 ms at the median and at most 9.3 ms, because it also reads the words before the input.
 
-One effect on the learning: the learning never gets the text, but the text can bring another result to the first place. A pick of the first result only confirms the order, so it teaches nothing. This is the rule for each list, see [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md).
+One effect on the learning: the learning never gets the text, but the text can bring another result to the first place. A pick of the first result only confirms the order, so it teaches nothing. This is the rule for each list. If the user selects another result, the result that the text brought to the first place keeps its count. Only the first result without the text can lose uses. [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md), section 5, has the three cases. `lime_ld_results` calculates the first result without the text after the list, so the list does not come later. The complete call needs 1.09 ms at the median with a text, and 0.65 ms without this calculation.
 
 **Number 7: a consonant alone.** It is in the code of `jrywu/one-search`.
 

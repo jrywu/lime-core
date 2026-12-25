@@ -34,6 +34,7 @@ typedef struct LimeLearnBatch LimeLearnBatch; /* The uses of some inputs. It nee
  * One pick for all keys that is the first result of the list teaches nothing if the table, the model, or the learning has the
  * phrase. The user only confirmed the order. An unknown phrase that lime-core built counts, also as the first result.
  * If the user did not take the first result for the same keys, the batch also halves the count of this first result.
+ * With a text of lime_ld_before, it is the first result without this text, see lime_ld_before in lime_ld.h.
  * - `options` has the switches of the user.
  * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
  * - Free each batch with lime_learn_free. `batch` is null after an error.

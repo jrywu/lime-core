@@ -489,10 +489,18 @@ unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, contex
             let typing = lock(&ld.typing);
             (typing.revision(), typing.keys().to_string(), typing.before().to_vec())
         };
-        let (table, generation, found) = search(ld, stop, &keys, before)?;
+        let (table, generation, found) = search(ld, stop.clone(), &keys, before)?;
         lock(&ld.typing).show(now, table, generation, found.clone())?;
         unsafe { revision.write(now) };
         unsafe { give(&found, visit, context) };
+        // The user has the list now, so this work delays nothing. A new key stops it. Without a result, no phrase loses uses.
+        if lock(&ld.typing).needs_plain(now) {
+            let mut busy = Use::new(ld)?;
+            let (session, caller) = busy.inner();
+            if let Ok(Some(first)) = session.first_without_text(caller, stop, &keys) {
+                lock(&ld.typing).without_text(now, first);
+            }
+        }
         Ok(())
     })
 }

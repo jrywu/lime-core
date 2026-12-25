@@ -223,9 +223,10 @@ fn only_the_order_of_the_table_gives_the_shares() {
     let db = open_file(&database);
     let ld = open(&database, "phonetic", SETUP).unwrap();
     let versions = ["lime-core-phonetic-8def8e1914d63d71", "lime-core-phonetic-3-8def8e1914d63d71-lime", "2015", ""];
-    // An own table with a mark of the supplier: 的 comes before 地, as in the order of the frequency.
+    // An own table with a mark of the supplier: 的 comes before 地 and 說 before 月, as in the order of the frequency.
     add_order(&db);
     sql(&db, "UPDATE phonetic SET _id=-1 WHERE code='2u4' AND word='的'").unwrap();
+    sql(&db, "UPDATE phonetic SET _id=-2 WHERE code='m,4' AND word='說'").unwrap();
     let all = known(ld);
     assert!(all.iter().all(|list| !list.is_empty()));
     for version in versions {
@@ -234,7 +235,9 @@ fn only_the_order_of_the_table_gives_the_shares() {
         assert_eq!(known(ld), all, "{version}");
     }
     // The table of the update of LIME 6 has the order of DIME in `_id`, and the scores of the model in `basescore`.
-    sql(&db, "UPDATE phonetic SET _id=(SELECT max(_id)+1 FROM phonetic) WHERE _id=-1").unwrap();
+    for number in [-1, -2] {
+        sql(&db, &format!("UPDATE phonetic SET _id=(SELECT max(_id)+1 FROM phonetic) WHERE _id={number}")).unwrap();
+    }
     for version in versions {
         set_version(&db, version);
         for score in ["(SELECT 1000+100*basescore FROM ngram WHERE context='' AND ngram.word=phonetic.word)", "NULL", "''", "'x'", "0", "-7", "1e300"] {
@@ -254,6 +257,76 @@ fn only_the_order_of_the_table_gives_the_shares() {
     assert_eq!(host.texts(VALLEY)[0], "跌倒谷底");
     host.close();
     ld.close();
+}
+
+/// An open session and a new one see each change of the table that has an effect on a share. Some of these changes keep the number of
+/// the rows and the last `_id`, and no program calls lime_ld_table_changed.
+#[test]
+fn a_session_sees_each_change_of_the_readings() {
+    let changes = [
+        // 倒 loses its other reading, so it has no deduction.
+        ("DELETE FROM phonetic WHERE code='2l3'", "跌倒谷底"),
+        ("UPDATE phonetic SET word='島' WHERE code='2l3'", "跌倒谷底"),
+        ("UPDATE phonetic SET code='2l6' WHERE code='2l3'", "跌到谷底"),
+        ("UPDATE phonetic SET word=CASE word WHEN '到' THEN '倒' WHEN '倒' THEN '到' ELSE word END WHERE code='2l4'", "跌倒谷底"),
+        // The row gets the first number.
+        ("UPDATE phonetic SET _id=-5 WHERE code='2l4' AND word='倒'", "跌倒谷底"),
+    ];
+    for (change, valley) in changes {
+        let (_folder, database) = readings_file();
+        let db = open_file(&database);
+        add_order(&db);
+        let ld = open(&database, "phonetic", SETUP).unwrap();
+        assert_eq!(first(ld).0, "跌到谷底");
+        sql(&db, change).unwrap();
+        assert_eq!(first(ld).0, valley, "{change}");
+        let new = open(&database, "phonetic", SETUP).unwrap();
+        assert_eq!(new.search(VALLEY), ld.search(VALLEY), "{change}");
+        new.close();
+        ld.close();
+    }
+}
+
+/// The learning is in the same file. It does not change the shares, so a session keeps them.
+#[test]
+fn one_edit_of_the_user_keeps_the_shares() {
+    let (_folder, database) = readings_file();
+    let db = open_file(&database);
+    add_order(&db);
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    let right = both("跌到谷底", "之後又來到");
+    assert_eq!(first(ld), right);
+    // The user deletes 地 and adds it again, so it is after 的. This is one wrong pair of the ten in this table.
+    let again = |code: &str, word: &str| {
+        sql(&db, &format!("DELETE FROM phonetic WHERE code='{code}' AND word='{word}'")).unwrap();
+        add(&db, "phonetic", code, word, 0, 1);
+    };
+    again("2u4", "地");
+    assert_eq!(first(ld), right);
+    // With a second wrong pair, the order can have another meaning.
+    again("m,4", "月");
+    assert_eq!(first(ld), both("跌倒谷底", "之後有來到"));
+    ld.close();
+}
+
+#[test]
+fn an_equal_row_counts_one_time() {
+    let (_folder, database) = readings_file();
+    let db = open_file(&database);
+    add_order(&db);
+    let inputs = [VALLEY, AGAIN, "2u,2lej2u", "2u,62l4", "2u,2l", "5c.u.", "2l4", "2l", "u.4"];
+    for keyboard in [0, 4] {
+        let ld = open(&database, "phonetic", Setup { keyboard, ..SETUP }).unwrap();
+        let lists: Vec<_> = inputs.iter().map(|keys| ld.search(keys).unwrap()).collect();
+        ld.close();
+        sql(&db, "INSERT INTO phonetic(code,code3r,word,score,basescore) SELECT code,code3r,word,score,basescore FROM phonetic ORDER BY _id").unwrap();
+        let ld = open(&database, "phonetic", Setup { keyboard, ..SETUP }).unwrap();
+        for (keys, list) in inputs.iter().zip(&lists) {
+            assert_eq!(ld.search(keys).unwrap(), *list, "{keyboard} {keys}");
+        }
+        ld.close();
+        sql(&db, "DELETE FROM phonetic WHERE _id>(SELECT max(_id)/2 FROM phonetic)").unwrap();
+    }
 }
 
 #[test]

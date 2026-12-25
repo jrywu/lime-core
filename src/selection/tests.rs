@@ -111,6 +111,24 @@ fn a_mark_can_have_two_characters() {
     }
 }
 
+/// A mark can also be a word, because the first row of a two-key code can be one. It starts no phrase.
+#[test]
+fn a_phrase_does_not_start_in_a_mark() {
+    let mut db = words();
+    for mark in ["甲乙", "甲，", ""] {
+        let mut text = Text::new(&["甲乙丙", "，", "丁戊", "丁戊"]);
+        text.words[1] = vec![wide(mark)];
+        assert_eq!(text.best(&mut db), format!("乙{mark}戊戊"), "{mark}");
+        assert_eq!(text.menu(&mut db, 2), ["戊", "丁"], "{mark}");
+        assert_eq!(text.menu(&mut db, 0), ["乙", "丙", "甲"], "{mark}");
+    }
+    // The first character of the mark is not the word before the next one.
+    let mut db = Words::new(&[("甲", -5.0), ("乙", -3.0), ("丁", -3.5), ("戊", -3.2), ("甲丁", -3.0)]);
+    let mut text = Text::new(&["乙", "，", "丁戊"]);
+    text.words[1] = vec![wide("甲乙")];
+    assert_eq!(text.best(&mut db), "乙甲乙戊");
+}
+
 #[test]
 fn a_phrase_does_not_cross_a_boundary() {
     let mut db = words();

@@ -475,6 +475,16 @@ impl Statement<'_> {
         }
     }
 
+    /// The text without a copy, until the next row. NULL gives an empty text.
+    #[cfg(all(feature = "backup", feature = "continuous"))]
+    pub fn view(&mut self, column: i32) -> &[u16] {
+        unsafe {
+            let data = (self.api.column_text16)(self.raw, column);
+            let len = if data.is_null() { 0 } else { (self.api.column_bytes16)(self.raw, column) as usize / 2 };
+            if len == 0 { &[] } else { std::slice::from_raw_parts(data, len) }
+        }
+    }
+
     pub fn text(&self, column: i32) -> Result<Vec<u16>> {
         unsafe {
             let data = (self.api.column_text16)(self.raw, column);

@@ -63,7 +63,6 @@ impl Piece {
         Self { list, sorted }
     }
 
-    #[cfg_attr(not(feature = "continuous"), allow(dead_code))]
     pub fn list(&self) -> &[Choice] {
         &self.list
     }
@@ -190,10 +189,14 @@ pub struct Following {
 }
 
 impl Following {
+    /// An empty word is a mark without a text. Nothing follows it, and an empty context has all words of the model.
     pub fn read(db: &mut impl Dictionary, word: &[u16]) -> Result<Self> {
+        if word.is_empty() {
+            return Ok(Self { rest: 0.0, rows: Rows::new() });
+        }
         let mut rows = db.scan(word, &[])?;
         let rest = rest(&rows);
-        if !word.is_empty() && character(word) == word {
+        if character(word) == word {
             // The pairs of characters from the texts of the model
             rows.extend(db.scan(&[&[b'~' as u16], word].concat(), &[])?);
         }
@@ -248,13 +251,13 @@ mod tests {
 
     #[test]
     fn only_one_character_has_pairs_of_characters() {
-        for (word, contexts) in [("今", vec!["今", "~今"]), ("𠮷", vec!["𠮷", "~𠮷"]), ("今天", vec!["今天"]), ("", vec![""])] {
+        for (word, contexts) in [("今", vec!["今", "~今"]), ("𠮷", vec!["𠮷", "~𠮷"]), ("今天", vec!["今天"]), ("", vec![])] {
             let mut db = Contexts(Vec::new());
             let found = Following::read(&mut db, &word.encode_utf16().collect::<Vec<_>>()).unwrap();
             assert_eq!(db.0.iter().map(|c| String::from_utf16(c).unwrap()).collect::<Vec<_>>(), contexts);
             assert_eq!(found.rows.len(), contexts.len());
             // The pairs of characters have no part in the rest.
-            assert_eq!(found.rest, 0.9f64.log10());
+            assert_eq!(found.rest, if word.is_empty() { 0.0 } else { 0.9f64.log10() });
         }
     }
 

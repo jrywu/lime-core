@@ -212,6 +212,43 @@ fn a_pick_the_end_and_a_wrong_text_remove_the_text() {
     ld.close();
 }
 
+/// ONE_LEARNING_RULE.md, section 5: the text before the input makes no other phrase weaker. 植物 is first without a text, and 職務 is first
+/// after 公.
+#[test]
+fn a_result_that_only_the_text_brought_keeps_its_count() {
+    // The pick, and the counts of 植物, 職務, and 植務 after it, without a text and with the text
+    let cases = [("職務", [3, 7, 6], [6, 6, 6]), ("植物", [6, 6, 6], [7, 6, 6]), ("植務", [3, 6, 7], [3, 6, 7])];
+    for (pick, without, with) in cases {
+        for (text, expected) in [("", without), ("公", with), ("他", without)] {
+            for parts in [false, true] {
+                let (_folder, database) = pairs();
+                let db = open_file(&database);
+                sql(&db, "INSERT INTO ngram VALUES('','植務',-6,0,NULL)").unwrap();
+                sql(&db, "UPDATE ngram SET userscore=6 WHERE context='' AND word IN ('植物','職務','植務')").unwrap();
+                let mut desk = characters();
+                let ld = desk.open(&database, true);
+                ld.before(text).unwrap();
+                // The keys come one by one, and the text can arrive late.
+                for key in ["5", "6", "j", "4"] {
+                    ld.key(key).unwrap();
+                    ld.results().unwrap();
+                }
+                if parts {
+                    ld.before("").unwrap();
+                    ld.results().unwrap();
+                    ld.before(text).unwrap();
+                }
+                ld.choose(pick);
+                take(ld, &database);
+                ld.close();
+                let uses = |word: &str| crate::fixture::rows(&db, &format!("SELECT userscore FROM ngram WHERE context='' AND word='{word}'"));
+                let found = ["植物", "職務", "植務"].map(|word| uses(word)[0].parse::<i32>().unwrap());
+                assert_eq!(found, expected, "{pick} after {text:?}");
+            }
+        }
+    }
+}
+
 /// The text goes to no file, also not with the learning. The learning is the same as without it if the order is the same.
 /// With 公, 職務 is the first result, so its pick only confirms the order. ONE_LEARNING_RULE.md has this rule for each list.
 #[test]

@@ -51,6 +51,15 @@ Only `score` moves. `basescore` is supplied and never becomes a count. The move 
 **5. How the ranking uses the count**
 - A phrase gets log10(1 + 30 × count), as today: +1.5 for one use, +1.8 for two, +2.5 for ten. There is no limit for the count. A limit of 10 made 連打 worse, see section 9.
 - A large old count, for example 300 from LIME 6, can hide new corrections. So a phrase that was first and that the user did not want keeps half of its count, rounded down. A count of one becomes zero. This rule is for the pick in 連打. Section 9 has the measurement. The exchange between the two files on iOS never lowers a count, so there the larger count can come back from the app.
+- The text before the input can bring another result to the first place. The learning compares with the order without this text, because the text must not make another phrase weaker. The table has the three cases. F is the first result without the text, and T is the first result that the user sees.
+
+| Pick | Uses of the pick | Uses of F | Uses of T |
+|---|---|---|---|
+| T | No change, because the user only confirms the order. A phrase that nobody knows gets one use, as in each list. | No change, also if F is another result | See the pick |
+| F, and T is another result | One more | See the pick | No change |
+| Another result | One more | Half, rounded down, as without a text | No change, if T is not F |
+
+If the search for F did not end before the pick, no phrase loses uses.
 - A single character in 注音 and 二碼 gets only 0.3 for each use, up to the same limit. This is measured: wrong characters go from 2,355 to 2,071 in 注音, and from 2,108 to 1,976 in 二碼.
 - After one accidental pick, one correction is enough. In normal typing this needs no rule of its own: the accident and the usual text have one use each, and then the supplied order decides. 連打 needs the rule above. A phrase that the model does not have gets the score -6, and this is more than the score of a rare phrase of the model. Without the rule, the accidental phrase then stays first. Section 9 has the numbers.
 - In 智慧選字 the rejected phrases for the same keys lose their count in the rows with keys, as in DIME 2.0. One correction is not always enough there. If the accident is a single character and the correction is a phrase with other keys, the row of the character stays. This is the same as in DIME 2.0, and it is open for a later version.

@@ -310,7 +310,9 @@ LimeResult lime_ld_key(LimeLd *session, LimeUtf8 keys, uint64_t *revision);
  *   A list with a limit, and the joined phrases (LIME_LD_BUILT), can have other results.
  * - It keeps the text in memory only. It writes the text to no file and no log, no message contains it, and the learning never
  *   gets it. The memory is free after lime_ld_end_input.
- * - A pick is learned by the list that the user sees. The first result of a list with a text only confirms the order, as in each list.
+ * - A pick of the first result that the user sees only confirms the order, as in each list, so no count changes. If the user
+ *   picks another result, it gets one use. Then only the first result without the text can lose half of its uses, and only
+ *   if it is not the pick. A result that only the text brought to the first place loses nothing.
  *
  * Other characters before the input give a new revision, so get the list again. The same characters change nothing.
  * A call between lime_ld_pick and lime_ld_confirm is permitted, but lime_ld_confirm with `applied` 1 removes this text.
@@ -322,7 +324,9 @@ LimeResult lime_ld_before(LimeLd *session, LimeUtf8 text, uint64_t *revision);
 LimeResult lime_ld_backspace(LimeLd *session, uint64_t *revision);
 
 /* Search for the keys that have no pick yet. The list, the callback, and the errors are the same as for lime_ld_search.
- * `revision` belongs to this list. LIME_OUTDATED: the user typed or picked during the search. `visit` does not run then. */
+ * `revision` belongs to this list. LIME_OUTDATED: the user typed or picked during the search. `visit` does not run then.
+ * With a text before the input, the function also searches without the text after `visit`, for the learning. The list is ready
+ * at `visit`, and a pick does not wait. If the pick is complete before the end of this search, no phrase loses uses. */
 LimeResult lime_ld_results(LimeLd *session, LimeLdVisit visit, void *context, uint64_t *revision);
 
 /* The effect of a pick: `keys` typed keys leave the start of the input, and `rest` keys stay. For the phonetic table, `keys`

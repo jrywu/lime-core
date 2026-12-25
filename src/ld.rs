@@ -11,6 +11,7 @@ use crate::model::{Model, Phrases};
 use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
+use crate::typing::LONGEST_LEARNED;
 use crate::selection::{Dictionary, character};
 use crate::sqlite::Connection;
 use shares::Shares;
@@ -368,6 +369,8 @@ pub struct Options {
 pub struct Session {
     files: Files,
     search: Search,
+    /// The search for the same keys without the text before them, see `first_without_text`
+    plain: Search,
     cache: Cache,
     options: Options,
     /// The number of the last change of the table
@@ -375,7 +378,6 @@ pub struct Session {
     /// The shares of the readings in 注音, and the state of the data that they belong to
     shares: Option<Arc<Shares>>,
     checked: Option<([i32; 2], i32)>,
-    path: String,
     /// The most results of a list
     pub most: usize,
     /// The Chinese characters directly before the input. Only the search uses them.
@@ -386,16 +388,17 @@ impl Session {
     pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
         let mut files = Files::open(database, options.quick && options.phonetic)?;
         // The first key must not wait for them.
-        let shares = if options.phonetic { Shares::read(&mut files.model.db, database).unwrap_or(None) } else { None };
+        let shares = if options.phonetic { Shares::read(&mut files.model.db).unwrap_or(None) } else { None };
+        let search = || Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 });
         Ok(Self {
             files,
-            search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
+            search: search(),
+            plain: search(),
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
             shares,
             checked: None,
-            path: database.to_string(),
             most: usize::MAX,
             before: Word::new(),
         })
@@ -421,10 +424,31 @@ impl Session {
         stop.check()?;
         self.files.stop = stop;
         let (table, longest) = host.refresh(table, longest)?;
-        if table != self.table {
+        if table != self.table || longest != self.cache.longest {
             self.cache = Cache { longest, ..Cache::default() };
             self.table = table;
         }
+        self.results(host, keys)
+    }
+
+    /// The first result for all keys if no text is before them. The learning needs it, because the text must not decide which phrase
+    /// loses uses. It is none without a text, and for more keys than a learned phrase has. So the second search stays small.
+    /// Call it after `search` for the same keys.
+    pub fn first_without_text(&mut self, host: &mut impl Host, stop: Stop, keys: &str) -> Result<Option<Word>> {
+        if self.before.is_empty() || keys.len() > LONGEST_LEARNED * (self.cache.longest + 1) {
+            return Ok(None);
+        }
+        self.files.stop = stop;
+        let before = std::mem::take(&mut self.before);
+        std::mem::swap(&mut self.search, &mut self.plain);
+        let found = self.results(host, keys);
+        std::mem::swap(&mut self.search, &mut self.plain);
+        self.before = before;
+        Ok(found?.into_iter().find(|one| one.keys == keys.len()).map(|one| one.text))
+    }
+
+    fn results(&mut self, host: &mut impl Host, keys: &str) -> Result<Vec<Found>> {
+        let longest = self.cache.longest;
         let keyboard = self.options.keyboard;
         let keys = remap(keyboard, keys);
         let used = &keys[..keys.len().min(crate::continuous::LONGEST_INPUT)];
@@ -461,12 +485,12 @@ impl Session {
         result
     }
 
-    /// Read the shares again after a change. An upgrade can have replaced the table. The search also works without them, so an error
+    /// Look at the table again after a change of the file, and not for each key. Another program can have changed any row. The search also works without them, so an error
     /// here takes no result away, and the next search tries it again.
     fn read_shares(&mut self) {
         let now = Some((self.files.version, self.table));
         if self.options.phonetic && self.checked != now {
-            let shares = Shares::read(&mut self.files.model.db, &self.path);
+            let shares = Shares::read(&mut self.files.model.db);
             self.checked = if shares.is_ok() { now } else { None };
             self.shares = shares.unwrap_or(None);
         }
@@ -624,6 +648,7 @@ impl Session {
     pub fn end_input(&mut self) {
         self.before = Word::new();
         self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
+        self.plain = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
         self.files.end();
         self.cache.limit();
     }

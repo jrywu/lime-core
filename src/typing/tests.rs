@@ -207,3 +207,39 @@ fn the_rejected_phrase_has_the_same_keys() {
         pick(typing, "很", 3);
     }), [None]);
 }
+
+/// ONE_LEARNING_RULE.md, section 5: with a text before the input, only the first result without this text can lose uses.
+#[test]
+fn a_text_before_the_input_lowers_no_count_of_its_own_result() {
+    // The user sees 天器 first. The first result without the text can come before the pick, after it, or never.
+    let rejected = |index: usize, without: &str, when: usize| {
+        let mut typing = Typing::new(true, 0);
+        typing.key("wu0fu4").unwrap();
+        typing.set_before(&[0x4eca]);
+        let revision = typing.revision();
+        let wide = |text: &str| text.encode_utf16().collect::<Word>();
+        let tell = |typing: &mut Typing, now: usize| {
+            if now == when {
+                typing.without_text(revision, wide(without));
+            }
+        };
+        typing.show(revision, 7, 0, vec![found("天器", 6), found("天氣", 6), found("田器", 6)]).unwrap();
+        tell(&mut typing, 0);
+        let edit = typing.pick(revision, 7, index).unwrap();
+        tell(&mut typing, 1);
+        typing.confirm(edit.action, true).unwrap();
+        // This is too late, because the input ended.
+        tell(&mut typing, 2);
+        typing.take_ended().0[0].rejected.as_ref().map(|text| String::from_utf16_lossy(text))
+    };
+    for when in 0..=3 {
+        let known = |text: &str| (when < 2).then(|| text.to_string());
+        // The pick of the first result that the user sees is no new decision.
+        assert_eq!(rejected(0, "天氣", when), None, "{when}");
+        // The pick is the first result without the text.
+        assert_eq!(rejected(1, "天氣", when), None, "{when}");
+        // The pick is neither of them. The result that the text brought to the first place loses nothing.
+        assert_eq!(rejected(2, "天氣", when), known("天氣"), "{when}");
+        assert_eq!(rejected(2, "天器", when), known("天器"), "{when}");
+    }
+}

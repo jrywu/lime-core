@@ -266,9 +266,10 @@ pub struct Layer {
 }
 
 impl Layer {
-    /// The choice of a character that a way has here
+    /// The choice of a character that a way has here. A mark is one choice, also if it has several characters or none.
     fn choice(&self, ch: &[u16]) -> &ways::Choice {
-        self.piece.get(ch).expect("each character of a way is a choice")
+        let found = if self.mark { self.piece.list().first() } else { self.piece.get(ch) };
+        found.expect("each character of a way is a choice")
     }
 
     fn prepare(&mut self, db: &mut impl Dictionary, phonetic: bool) -> Result<()> {
@@ -366,7 +367,8 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
 
     /// The phrases stay on their layer, so the graph can use them again.
     fn phrases(&mut self, start: usize, piece: &Piece) -> Result<Vec<Partial>> {
-        let Some(prev) = self.graph.layers[..start].last() else { return Ok(Vec::new()) };
+        // A mark starts no phrase. It can be a word, and its piece has only the first character of it.
+        let Some(prev) = self.graph.layers[..start].last().filter(|prev| !prev.mark) else { return Ok(Vec::new()) };
         let mut new = Vec::new();
         if !self.graph.phonetic || !prev.key.is_empty() || start <= self.graph.fixed {
             for one in prev.piece.sorted() {
