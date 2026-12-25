@@ -1,11 +1,26 @@
 ﻿# Place: lime-core, tables
-file	SHA-256	filters
-data/cj_punctuation.tsv	654d4084f5702cc0ac6515ee97e8268afeeaaade23bad303f780ecf5a891bb0b	
-data/old_cangjie_codes.tsv	18dfce85fc6e8386d06f55d2982b4754d33ddfe92d9d0a65d810d096cbe0d8ef	
-scripts/build_cangjie_tables.py	c0895bb1dcf1159902c8ddfccf50c433960d82d276cedd0a9c63d743aff74a95	C-01, C-02, C-03, C-05, C-07
-scripts/build_phonetic_tables.py	4b0cd22fb03d0d8b64f1be4779ea8a9d0e42b60d9b4251183cf857c436ef4b48	C-06, C-07
-scripts/build_related_table.py	43a50cfa377ad3d4c8fbaada78a5aaed77b014c630341160f9394c3468e5fd0c	R-02, R-03
-scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01
-scripts/pack_lime_tables.py	20dedeaf4214b0de7a8aa73d0d5af3c8ffcb3980c86119e44bb421334fa779fb	
-scripts/pack_related_table.py	dff5326c1a9bbfa79e48c8a548ffb03bd5e845ba0732c164183002f988eaa6fc	
-scripts/read_moe_dictionaries.py	253811e08472bc6c75162fd77509f1e871cfabcebb811257347176ca98f4b27a	
+file	SHA-256	filters	reason
+data/NOTICE.txt	49106f758d314ba077ab89d3bdba5f5e8d506a80cb55e4cc232d03eb71cbba70		a notice
+data/babelstone/IDS.TXT	4e25e5933d6e3aef13d8c1ce8831128990c0520e769e46665619b158a3bde1ab		the source file, without a change
+data/cangjie3-plus/cj3.txt	0727cacc60542ebe09326c7e70dc802e85193921ee1c2cc4acc2870ad1f7bfb9		the source file, without a change
+data/cangjie5/Cangjie5_TC.txt	ff0d00ebc91a569fdca04e93cd1239778f143a37a9a4d5d63ed523c88f372fbb		the source file, without a change
+data/cj_punctuation.tsv	654d4084f5702cc0ac6515ee97e8268afeeaaade23bad303f780ecf5a891bb0b		the source file, without a change
+data/mcbopomofo/BPMFBase.txt	0acea11158afb2d4bf6e81729b427c3807c377c9656f6438221ac510ccae29bd		the source file, without a change
+data/mcbopomofo/BPMFMappings.txt	3343217d7ee9a679d59455d67408fd6a7eb60dbdb70e115f07591c7979fe43d4		the source file, without a change
+data/mcbopomofo/phrase.occ	00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc		the source file, without a change
+data/old_cangjie_codes.tsv	18dfce85fc6e8386d06f55d2982b4754d33ddfe92d9d0a65d810d096cbe0d8ef		more codes. The file leaves out nothing.
+data/openvanilla/bpmf-ext.cin	5242c6e813cf42710c82378376aa59df14047db2f13fd446ffe2e64f636dae1f		the source file, without a change
+data/phrase_corrections.tsv	74aa4c15e2d7a7d4ef4cf25b66c31afa70343d04826f0fd858d0da615adf10c8		it changes the order of a few phrases. The documents say this.
+data/phrase_counts.tsv	10179a5f74396e229f8c44099283ba4d24e74de635e57d4c68121101f6f9f481		counts for the order
+scripts/build_cangjie_tables.py	2552b0eda2450586b4868aab44ef0007ac539cf2004abcdfeeaf9c03e21a8df1	C-01, C-02, C-03, C-05	C-07 is removed
+scripts/build_phonetic_tables.py	0283ebd5c327006fca304b896de87bf31db4ca08bedd7e131ed5e22453f7fd53	C-06	C-07 is removed
+scripts/build_related_table.py	43a50cfa377ad3d4c8fbaada78a5aaed77b014c630341160f9394c3468e5fd0c	R-02, R-03	
+scripts/compare_lime_packages.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/find_old_cangjie_codes.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/lime_package_files.tsv	542067b0bca7d9869afb0b89efbbc13f2321882a40e9630d3154a47a5ee8d6aa		an output of the script
+scripts/lime_phrase_files.tsv	f86038b717067072f45e270f3fc4949a721cd3ec41c4e834ad88509f14cbe8cc		an output of the script
+scripts/lime_related_files.tsv	abe49303229654fd3227601208aa4768672fe7efe4c27973bfce4388299424e8		an output of the script
+scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01	
+scripts/pack_lime_tables.py	683449674006ccce4056659b288b39798927253823efa1991024b4cb8dc6bf2c		its steps do not look at the meaning. The documents have them below C-06.
+scripts/pack_related_table.py	dff5326c1a9bbfa79e48c8a548ffb03bd5e845ba0732c164183002f988eaa6fc		it writes all rows of build_related_table.py
+scripts/read_moe_dictionaries.py	253811e08472bc6c75162fd77509f1e871cfabcebb811257347176ca98f4b27a		it finds wrong readings. They come last, and no pair is left out.
