@@ -11,6 +11,7 @@
 use crate::common;
 use crate::converter;
 use crate::sqlite::{Connection, Result};
+use crate::uses::{self, IS_PLACE};
 use std::collections::BTreeMap;
 use std::ffi::CString;
 
@@ -47,20 +48,6 @@ fn wide(text: impl ToString) -> Vec<u16> {
     text.to_string().encode_utf16().collect()
 }
 
-/// The name can be in SQL text without quotes.
-pub fn is_name(table: &str) -> bool {
-    !table.is_empty() && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
-}
-
-/// The table and the code of a place, or None for another context
-fn parts(context: &[u16]) -> Option<(String, Vec<u16>)> {
-    let start: Vec<u16> = crate::uses::ORDER.encode_utf16().collect();
-    let text = context.strip_prefix(&start[..])?;
-    let end = text.iter().position(|&ch| ch == u16::from(b'/'))?;
-    let table = String::from_utf16(&text[..end]).ok()?;
-    is_name(&table).then(|| (table, text[end + 1..].to_vec()))
-}
-
 /// The keys of `lime_core` with this start, without the start, and their values
 fn rows(db: &Connection, schema: &str, start: &str) -> Result<Vec<(Vec<u16>, Vec<u16>)>> {
     let sql = format!("SELECT substr(key,{}),CAST(value AS TEXT) FROM {schema}.lime_core WHERE key GLOB '{start}*' AND value IS NOT NULL", start.len() + 1);
@@ -80,13 +67,13 @@ pub fn markers(db: &Connection, schema: &str) -> Result<Markers> {
     }
     for (table, time) in rows(db, schema, TABLE)? {
         let (table, time) = (String::from_utf16_lossy(&table), String::from_utf16_lossy(&time));
-        if let (true, Ok(time)) = (is_name(&table), time.parse()) {
+        if let (true, Ok(time)) = (uses::is_name(&table), time.parse()) {
             result.tables.insert(table, time);
         }
     }
     for (key, value) in rows(db, schema, PLACE)? {
         let Some(end) = key.iter().position(|&ch| ch == u16::from(b'\t')) else { continue };
-        let Some((table, _)) = parts(&key[..end]) else { continue };
+        let Some((table, _)) = uses::place(&key[..end]) else { continue };
         let value = String::from_utf16_lossy(&value);
         let Some((Ok(time), Ok(count))) = value.split_once(' ').map(|(time, count)| (time.parse::<i32>(), count.parse::<i32>())) else { continue };
         if time > result.deleted(&table) && count >= 0 {
@@ -108,15 +95,16 @@ fn write_place(db: &mut Connection, (context, word): &Place, (time, count): (i32
     write(db, &[&wide(PLACE)[..], context, &[u16::from(b'\t')], word].concat(), &format!("{time} {count}"))
 }
 
-/// `other` has a later change of this place, so the row is from before it.
+/// `other` has a later change of this place, so the uses of the row are from before it. A mark in the row is no part of the place.
 pub fn is_old(context: &[u16], word: &[u16], own: &Markers, other: &Markers) -> bool {
-    parts(context).is_some_and(|(table, _)| {
-        let place = (context.to_vec(), word.to_vec());
-        other.deleted(&table) > own.deleted(&table) || other.set(&place) > own.set(&place)
+    uses::place(context).is_some_and(|(table, _)| {
+        let one = (context.to_vec(), word.to_vec());
+        other.deleted(&table) > own.deleted(&table) || other.set(&one) > own.set(&one)
     })
 }
 
-/// Delete the rows and the waiting uses of the table, and set its marker. The caller owns the transaction, and `lime_core` exists.
+/// Delete the places and the waiting uses of the table, and set its marker. The phrases with their keys in this table stay.
+/// The caller owns the transaction, and `lime_core` exists.
 fn delete(db: &mut Connection, table: &str, time: i32) -> Result<()> {
     // The old scores in the table must not bring the rows back.
     converter::forget_places(db, table)?;
@@ -124,9 +112,11 @@ fn delete(db: &mut Connection, table: &str, time: i32) -> Result<()> {
     let (from, to) = (format!("@#{table}/"), format!("@#{table}0"));
     let places = [wide(format!("{PLACE}{from}")), wide(format!("{PLACE}{to}"))];
     let (from, to) = (wide(from), wide(to));
-    db.execute(c"DELETE FROM main.ngram WHERE context>=? AND context<?", &[&from, &to])?;
+    let run = |sql: &str| db.execute(&CString::new(sql).map_err(|_| 1)?, &[&from, &to]);
+    run(&format!("DELETE FROM main.ngram WHERE context>=? AND context<? AND {IS_PLACE} AND customorder IS NULL"))?;
+    run(&format!("UPDATE main.ngram SET userscore=0 WHERE context>=? AND context<? AND {IS_PLACE}"))?;
     if common::exists(db, "main", "learn_waiting")? {
-        db.execute(c"DELETE FROM main.learn_waiting WHERE context>=? AND context<?", &[&from, &to])?;
+        run(&format!("DELETE FROM main.learn_waiting WHERE kind=1 AND context>=? AND context<? AND {IS_PLACE}"))?;
     }
     db.execute(c"DELETE FROM main.lime_core WHERE key>=? AND key<?", &[&places[0], &places[1]])?;
     write_table(db, table, time)
@@ -135,7 +125,7 @@ fn delete(db: &mut Connection, table: &str, time: i32) -> Result<()> {
 /// The user deletes the places of this table. The caller owns the transaction, and `lime_core` exists.
 pub fn forget(db: &mut Connection, table: &str) -> Result<()> {
     let own = markers(db, "main")?;
-    let changes = own.places.iter().filter(|((context, _), _)| parts(context).is_some_and(|(name, _)| name == table));
+    let changes = own.places.iter().filter(|((context, _), _)| uses::place(context).is_some_and(|(name, _)| name == table));
     let last = changes.map(|(_, (time, _))| *time).fold(own.deleted(table), i32::max);
     delete(db, table, common::clock().max(last.saturating_add(1)))
 }
@@ -143,7 +133,7 @@ pub fn forget(db: &mut Connection, table: &str) -> Result<()> {
 /// Give the place this count, delete its waiting uses, and set its marker. The caller owns the transaction, and `lime_core` exists.
 fn give(db: &mut Connection, place: &Place, change: (i32, i32)) -> Result<()> {
     let (context, word) = place;
-    let Some((table, code)) = parts(context) else { return Err(1) };
+    let Some((table, code)) = uses::place(context) else { return Err(1) };
     // The old score in the table must not bring the larger count back.
     converter::forget_place(db, &table, &code, word)?;
     db.execute(
@@ -156,14 +146,14 @@ fn give(db: &mut Connection, place: &Place, change: (i32, i32)) -> Result<()> {
         &[context, word],
     )?;
     if common::exists(db, "main", "learn_waiting")? {
-        db.execute(c"DELETE FROM main.learn_waiting WHERE context=? AND word=?", &[context, word])?;
+        db.execute(c"DELETE FROM main.learn_waiting WHERE kind=1 AND context=? AND word=?", &[context, word])?;
     }
     write_place(db, place, change)
 }
 
 /// The user sets the count of a place. Return the count from before. The caller owns the transaction, and `lime_core` exists.
 pub fn set_place(db: &mut Connection, table: &str, code: &[u16], word: &[u16], count: i32) -> Result<i32> {
-    let place = (crate::uses::order(table, code), word.to_vec());
+    let place = (uses::order(table, code), word.to_vec());
     let own = markers(db, "main")?;
     let last = own.set(&place).0.max(own.deleted(table));
     let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[&place.0, &place.1])?;
@@ -184,7 +174,7 @@ pub fn follow(db: &mut Connection, other: &Markers) -> Result<()> {
     let own = markers(db, "main")?;
     for (place, &change) in &other.places {
         // A place from before the deletion of its table is gone.
-        let deleted = parts(&place.0).map_or(i32::MAX, |(table, _)| own.deleted(&table));
+        let deleted = uses::place(&place.0).map_or(i32::MAX, |(table, _)| own.deleted(&table));
         if change.0 > deleted && change > own.set(place) {
             give(db, place, change)?;
         }
@@ -201,21 +191,8 @@ pub fn replace(db: &mut Connection, other: &Markers) -> Result<()> {
     other.places.iter().try_for_each(|(place, &change)| write_place(db, place, change))
 }
 
-/// Lower the old scores in the tables to the counts that the user set. Only the copy for a package needs it, because DIME 2.0 reads
-/// these scores. The smallest score is 1: DIME and LIME take a word of the user from a package only if it has a score. The caller
-/// owns the transaction.
-pub fn lower_scores(db: &mut Connection) -> Result<()> {
-    for (context, word) in markers(db, "main")?.places.into_keys() {
-        let Some((table, code)) = parts(&context) else { continue };
-        let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[&context, &word])?;
-        let score = wide(if stmt.next()? { stmt.int(0).max(1) } else { 1 });
-        drop(stmt);
-        for source in [table.clone(), format!("{table}_user")] {
-            if common::columns(db, "main", &source, &["code", "word", "score"])?.len() == 3 {
-                let sql = format!("UPDATE main.[{source}] SET score=CAST(?1 AS INTEGER) WHERE code=?2 AND word=?3 AND score>CAST(?1 AS INTEGER)");
-                db.execute(&CString::new(sql).map_err(|_| 1)?, &[&score, &code, &word])?;
-            }
-        }
-    }
-    Ok(())
+/// Give the tables of a package the counts that the user set, because DIME 2.0 reads the scores there. See
+/// `converter::write_scores`. The caller owns the transaction.
+pub fn write_scores(db: &mut Connection) -> Result<()> {
+    converter::write_scores(db, markers(db, "main")?.places.into_keys())
 }

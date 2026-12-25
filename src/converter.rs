@@ -492,6 +492,63 @@ pub fn forget_place(db: &mut Connection, table: &str, code: &[u16], word: &[u16]
     base.write_key(db, &places_key(table))
 }
 
+/// DIME 2.0 orders a list by the score in the table. So the copy for a package gets the counts of these places as scores, larger or
+/// smaller. The other rows of the same codes get their present count too. Otherwise the new number of one row would change the order
+/// of rows that the user did not change, because their later uses are only in `ngram`.
+///
+/// - A row that the user changed, or that had a score, keeps at least 1: DIME and LIME take a word of the user from a package only if it
+///   has a score.
+/// - A score that is larger than the base has a use that `ngram` does not know yet, see `update`. It counts.
+/// - The number is only for the place. For a phrase, the state gets the new score, so no later `update` takes it as uses of the
+///   phrase. Without a state, the score of a phrase does not get larger.
+///
+/// The caller owns the transaction.
+pub fn write_scores(db: &mut Connection, places: impl Iterator<Item = Key>) -> Result<()> {
+    let mut codes: BTreeMap<(String, Vec<u16>), HashSet<Vec<u16>>> = BTreeMap::new();
+    for (context, word) in places {
+        if let Some(place) = uses::place(&context) {
+            codes.entry(place).or_default().insert(word);
+        }
+    }
+    let old = if converted(db)? { State::read(db)? } else { None };
+    let mut state = old.clone();
+    for ((table, code), changed) in &codes {
+        let base = State::read_key(db, &places_key(table))?.unwrap_or_default();
+        let context = uses::order(table, code);
+        for source in [table.clone(), format!("{table}_user")] {
+            if common::columns(db, "main", &source, &["code", "word", "score"])?.len() < 3 {
+                continue;
+            }
+            let sql = format!(
+                "SELECT rowid,word,CASE WHEN typeof(score)='integer' THEN max(0,min(score,2000000)) ELSE 0 END,
+                coalesce((SELECT userscore FROM main.ngram WHERE context=?2 AND word=t.word),0) FROM main.[{source}] AS t WHERE code=?1 AND typeof(word)='text'"
+            );
+            let mut stmt = db.query(&CString::new(sql).map_err(|_| 1)?, &[code, &context])?;
+            let mut rows = Vec::new();
+            while stmt.next()? {
+                rows.push((stmt.int(0), stmt.text(1)?, stmt.int(2), stmt.int(3)));
+            }
+            drop(stmt);
+            for (row, word, score, count) in rows {
+                let least = i32::from(score > 0 || changed.contains(&word));
+                let place = (context.clone(), word);
+                let new = count.max(score - base.score(&place).unwrap_or(0)).max(least);
+                if new > score && matches!(characters(&place.1), Some(2..=4)) {
+                    let Some(state) = &mut state else { continue };
+                    state.add([(hash(&(Vec::new(), place.1)), new)].into_iter());
+                }
+                if new != score {
+                    common::run(db, &format!("UPDATE main.[{source}] SET score={new} WHERE rowid={row}"))?;
+                }
+            }
+        }
+    }
+    match state {
+        Some(state) if Some(&state) != old.as_ref() => state.write(db),
+        _ => Ok(()),
+    }
+}
+
 /// The user merges the package in `schema` on purpose. Its scores count, also after a deletion or a change of a place here. The old
 /// scores in the own tables do not. If the package has a base, its scores up to the base do not count here either. `before` is the
 /// learning before the merge of the tables. The caller owns the transaction.

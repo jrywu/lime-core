@@ -1077,11 +1077,15 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         if !same && !old_pairs {
             pairs::merge(db, "app")?;
         }
-        let part = rows(db, if second { "main" } else { "app" }, &place)?;
-        for row in part.iter().filter(|row| !old_pairs || !pairs::is_context(&row.context)) {
-            // The copy is from before a deletion or a change of this place by the user, so it says nothing about it.
+        let mut part = rows(db, if second { "main" } else { "app" }, &place)?;
+        for row in part.iter_mut().filter(|row| !old_pairs || !pairs::is_context(&row.context)) {
+            // The copy is from before a deletion or a change of this place by the user, so its uses say nothing. A mark is a decision
+            // about a phrase, and it still counts.
             if forget::is_old(&row.context, &row.word, &theirs, &own) {
-                continue;
+                if !is_mark(row) {
+                    continue;
+                }
+                row.uses = 0;
             }
             if second { drop_old(db, row)? } else { merge(db, row, reset, revision)? }
         }
@@ -1211,8 +1215,10 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
 pub fn reset(path: &str) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
-        run(db, &format!("DELETE FROM main.ngram WHERE basescore IS NULL AND NOT {}", uses::IS_ORDER))?;
-        run(db, &format!("UPDATE main.ngram SET userscore=0,customorder=NULL WHERE (userscore<>0 OR customorder IS NOT NULL) AND NOT {}", uses::IS_ORDER))?;
+        // The places stay, because they are the order that the user made. A mark in such a row is a decision about a phrase, so it goes.
+        run(db, &format!("DELETE FROM main.ngram WHERE basescore IS NULL AND (userscore=0 OR NOT {})", uses::IS_PLACE))?;
+        run(db, &format!("UPDATE main.ngram SET userscore=0 WHERE userscore<>0 AND NOT {}", uses::IS_PLACE))?;
+        run(db, "UPDATE main.ngram SET customorder=NULL WHERE customorder IS NOT NULL")?;
         // These tables have words of the user. No entry from before the reset needs them.
         for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES, pairs::TABLE] {
             if exists(db, "main", table)? {

@@ -142,9 +142,9 @@ After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` fr
 
 The move itself needs no new call. `lime_convert_files` and `lime_learning_update` write the rows from the old scores. DIME copies the numbers of its table `cj` one time at the upgrade, see `src/cj.rs`. No other list of DIME uses such numbers.
 
-A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6.
+A reset of the learning keeps the rows `@#table/code`, because they are also the old order of LIME 6. It removes the phrases that the user added or removed, in each table. A phrase in a table without a short prefix looks like a place at its start: `@#cj5/ab #cj5/cd`. The second key with the prefix of the table shows that it is a phrase, and a mark in `customorder` is always a decision about a phrase. `uses::place` and `IS_PLACE` are the one test for this.
 
-**Delete the learned rows of one table.** `lime_learning_forget_table` deletes the rows `@#table/code` of one table. LIME calls it if the user removes an input method without its learned words, or imports a table with 還原已學習記錄 off. If the user keeps the learned words, LIME does not call it, and the rows stay while the table is away.
+**Delete the learned rows of one table.** `lime_learning_forget_table` deletes the rows `@#table/code` of one table. The phrases with their keys in this table stay. The name must be a table of LIME, and another name gives `LIME_ARGUMENT`. LIME calls it if the user removes an input method without its learned words, or imports a table with 還原已學習記錄 off. If the user keeps the learned words, LIME does not call it, and the rows stay while the table is away.
 - The common counts of phrases, the rows with keys, the pairs and all other tables stay.
 - `lime_core` gets a marker for the table with the time of the deletion. On iOS, the file with the smaller marker deletes its rows and its waiting uses of this table. So the larger count of the other file does not come back. This is the way of the reset, for one table.
 - A use after the deletion counts from zero, and the exchange keeps it. A use in the keyboard before it knows the deletion is lost, as after a reset.
@@ -164,7 +164,7 @@ A reset of the learning keeps the rows `@#table/code`, because they are also the
 | Deletion of the table after it, or before it | The later one wins |
 | Merge with an older backup | The larger count wins, also here. The backup can bring back the number that it has, because the user starts the merge. The old `score` in the own table of the user does not come back |
 | Restore of an older backup in LIME | All numbers are the ones of the backup |
-| Package from after the edit | `lime_package_write` lowers the old `score` in the package to the number, and to 1 for the number 0. So DIME 2.0 shows the new number and keeps the word. Another LIME takes the base too, so the old number does not come back there |
+| Package from after the edit | `lime_package_write` writes the number into `score` of the package, larger or smaller, and 1 for the number 0. The other rows of the same code get their present count, so their order stays the same. So DIME 2.0 shows the new number and keeps the word. Another LIME takes the base too, so the old number does not come back there |
 | Reset of the learning | The places stay, as in section 10, and so do the markers |
 
 **12. Many pairs.** A test version kept only 20,000 pairs that are not in the model. The number was a choice without a measurement. The owner decided that there is no limit if the speed is good.

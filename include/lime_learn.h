@@ -69,9 +69,9 @@ LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 secon
  *   result that the user took. For example, the list of `su3cl3` starts with 你好 and has 你 later. 你 is the first result with 3 keys,
  *   so its pick needs no call. A pick of 妳 with 3 keys needs one. Call it only for a result with LIME_LD_TABLE. lime_ld_finish has
  *   its own rule for phrases, and LIME calls it in each case.
- * - `table` is the full name of the table, for example "cj". `code` and `word` are the texts of the row in the table. If the user
- *   typed no tone, `code` of the result has no tone either. Then LIME takes the code from its row, because a place with another code
- *   has no effect.
+ * - `table` is the full name of a table of LIME, for example "cj". Another name gives LIME_ARGUMENT. `code` and `word` are the
+ *   texts of the row in the table. If the user typed no tone, `code` of the result has no tone either. Then LIME takes the code from
+ *   its row, because a place with another code has no effect.
  * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
 LimeResult lime_learn_place(LimeLearnBatch *batch, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word);
 
@@ -129,9 +129,10 @@ LimeResult lime_learning_reset(LimeUtf8 database);
 /* Delete the learned places of one table: the rows of `ngram` with the context `@#table/code`, see lime_learn_place. Call it if the
  * user removes an input method without its learned words, or imports a table with the switch 還原已學習記錄 off. If the user
  * keeps the learned words, do not call it: the rows stay, also while the table is away.
- * - `table` is the full name of the table, for example "array". The rows of "array10" stay. Another text gives LIME_ARGUMENT.
- * - The phrases, the pairs, the corrections of 智慧選字, and the rows of all other tables stay. The function does not change the
- *   table itself. If it or its copy `array_user` still has old scores, lime_learning_update counts only a larger score from now
+ * - `table` is the full name of a table of LIME, for example "array". The rows of "array10" stay. Another name gives LIME_ARGUMENT.
+ * - The phrases that the user added or removed with their keys in this table stay. They have the context `@#cj5/ab #cj5/cd`.
+ * - The counts of the phrases, the pairs, the corrections of 智慧選字, and the rows of all other tables stay. The
+ *   function does not change the table itself. If it or its copy `array_user` still has old scores, lime_learning_update counts only a larger score from now
  *   on. So empty both first if the user can import the table with its scores later.
  * - Later uses count from zero. Write or free the older batches first, because a batch does not know the deletion.
  * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take, and its
@@ -139,12 +140,17 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  *   and no waiting use brings the rows back. If the app gets a new or an older file without lime_learning_restored, it deletes
  *   its rows of this table at the next lime_learn_transfer, also places that the user learned in this file.
  * - A merge of a package and a restore can bring the rows back, also from DIME 2.0. The user starts them on purpose.
+ * - A package has the old scores of the table and the information that they do not count. A merge on another device takes both. If
+ *   that device then imports the same table with smaller scores, those scores do not count either. Other scores count. To take
+ *   them, empty the table and its copy there, call this function there, and then import the table.
  * - lime_learn_transfer gives LIME_DATABASE_BUSY if the deletion comes during its work. The next call continues.
  *
  * This function opens the file, so inside a transaction of LIME it gives LIME_DATABASE_BUSY. If the import of a table and the
  * deletion must be one transaction, LIME runs these statements in it. Here the table is `array`. `0` is the character after `/`.
+ * The condition with `instr` keeps the phrases with their keys, and a mark in `customorder` is a decision about a phrase.
  *   CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
- *   DELETE FROM ngram WHERE context>='@#array/' AND context<'@#array0';
+ *   DELETE FROM ngram WHERE context>='@#array/' AND context<'@#array0' AND instr(context,' #array/')=0 AND customorder IS NULL;
+ *   UPDATE ngram SET userscore=0 WHERE context>='@#array/' AND context<'@#array0' AND instr(context,' #array/')=0;
  *   DELETE FROM lime_core WHERE key='lime_forgotten_scores/array' OR key>='lime_place/@#array/' AND key<'lime_place/@#array0';
  *   INSERT OR REPLACE INTO lime_core(key,value) VALUES('lime_forgotten/array',
  *     max(coalesce((SELECT CAST(value AS INTEGER)+1 FROM lime_core WHERE key='lime_forgotten/array'),1),
@@ -162,6 +168,8 @@ LimeResult lime_learning_forget_table(LimeUtf8 database, LimeUtf8 table);
  * - `before` gets the old count of this file. It can be null. The undo is the same call with this count.
  * - The number is only for this place. The count of the phrase, the pairs, and the row of the table do not change, so 0 takes no word
  *   away. To remove a word, use lime_phrase_block or delete the row.
+ * - lime_package_write writes the number into `score` of the package, and at least 1, so DIME 2.0 shows the same order. The other rows
+ *   of the same code get their present count there. For a phrase of 2 to 4 characters, the file must be converted first.
  * - Do not write the number into the column `score` of the table. The function keeps the old score there as a base, so
  *   lime_learning_update counts only a larger one.
  * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take. Then it has

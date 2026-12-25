@@ -7,6 +7,8 @@
 //! The caller knows if the user made a decision. The first result of a list confirms the usual text and teaches nothing, so the
 //! caller does not report it. The search in 智慧選字 has more rows with keys, see `Model::learn`.
 #[cfg(feature = "backup")]
+use crate::common;
+#[cfg(feature = "backup")]
 use crate::pairs;
 #[cfg(feature = "backup")]
 use crate::phrases::{blocked, ideograph};
@@ -20,13 +22,37 @@ pub fn order(table: &str, code: &[u16]) -> Vec<u16> {
     format!("{ORDER}{table}/").encode_utf16().chain(code.iter().copied()).collect()
 }
 
-pub fn is_order(context: &[u16]) -> bool {
-    context.starts_with(&[b'@' as u16, b'#' as u16])
+/// Can this be the full name of a table? A shorter name is a prefix of 智慧選字, for example `@#c/ab`, see `phrases::PREFIXES`.
+#[cfg(feature = "backup")]
+pub fn is_name(table: &str) -> bool {
+    table.len() > 1 && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
 }
 
-/// SQL: a row for the place in a list. A reset keeps it, as it always kept the scores in the tables, because it is the order that
-/// the user made. `@#c/` with one letter is a correction in 智慧選字 of DIME.
-pub const IS_ORDER: &str = "context GLOB '@#[a-z][a-z0-9_]*/*'";
+/// A table that this version knows. The host can change only the places of these tables.
+#[cfg(feature = "backup")]
+pub fn is_table(name: &str) -> bool {
+    common::TABLES.contains(&name) || name == common::ARRAY40
+}
+
+/// The table and the code of a place, or None for another context. This function and `IS_PLACE` are the only test for it.
+///
+/// A phrase with its keys in a table without a short prefix starts in the same way: `@#cj5/ab #cj5/cd`. It has a second key with
+/// the prefix of the table, and a place has not. A space alone says nothing, because a code of 注音 can have one. In a row, the
+/// place has only `userscore`. A mark in `customorder` is always a decision about a phrase, also with one key.
+#[cfg(feature = "backup")]
+pub fn place(context: &[u16]) -> Option<(String, Vec<u16>)> {
+    let text = context.strip_prefix(&[b'@' as u16, b'#' as u16])?;
+    let end = text.iter().position(|&ch| ch == u16::from(b'/'))?;
+    let table = String::from_utf16(&text[..end]).ok()?;
+    let second: Vec<u16> = format!(" #{table}/").encode_utf16().collect();
+    let good = is_name(&table) && !text.windows(second.len()).any(|part| part == second);
+    good.then(|| (table, text[end + 1..].to_vec()))
+}
+
+/// The same test in SQL, for the column `context`
+#[cfg(feature = "backup")]
+pub const IS_PLACE: &str = "(substr(context,1,2)='@#' AND instr(context,'/')>4 AND substr(context,3,instr(context,'/')-3) NOT GLOB '*[^a-z0-9_]*'
+    AND instr(context,' '||substr(context,2,instr(context,'/')-1))=0)";
 
 /// The switches of the user. A switch that is off keeps the learned rows, but nothing new counts. The added and removed phrases
 /// do not depend on the switches.
@@ -62,7 +88,7 @@ pub fn add(db: &mut Connection, context: &[u16], word: &[u16], uses: i32) -> Res
 pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, switches: Switches) -> Result<bool> {
     let allowed = if context.is_empty() {
         !blocked(db, word)? && (switches.phrases || known || is_known(db, word)?)
-    } else if is_order(context) {
+    } else if place(context).is_some() {
         switches.order
     } else {
         let there = switches.pairs && db.query(c"SELECT 1 FROM main.ngram WHERE context=? AND word=?", &[context, word])?.next()?;

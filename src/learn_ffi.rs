@@ -3,7 +3,6 @@
 //! Safety: the host keeps each input alive until the call returns. It uses a batch in one thread at a time.
 use crate::check::text;
 use crate::failure::{Code, Result, fail};
-use crate::forget;
 use crate::ld_ffi::{Ld, lock, run, session};
 use crate::learn::{self, Use};
 use crate::lime_files::{FileResult, Utf8};
@@ -122,17 +121,19 @@ unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8
     })
 }
 
-/// The two texts of a pair
 /// The table, the code, and the text of a row
 fn place(table: Utf8, code: Utf8, word: Utf8) -> Result<(String, Vec<u16>, Vec<u16>)> {
     let (table, code, word) = (table.text("table")?, code.text("code")?, word.text("word")?);
     let wrong = |text: &str| text.is_empty() || text.contains(char::is_control);
-    if !forget::is_name(&table) || wrong(&code) || wrong(&word) {
+    let units: Vec<u16> = code.encode_utf16().collect();
+    // The keys of a phrase are no code.
+    if !uses::is_table(table) || wrong(code) || wrong(word) || uses::place(&uses::order(table, &units)).is_none() {
         return fail(Code::Argument, "place");
     }
-    Ok((table.to_string(), code.encode_utf16().collect(), word.encode_utf16().collect()))
+    Ok((table.to_string(), units, word.encode_utf16().collect()))
 }
 
+/// The two texts of a pair
 pub(crate) fn pair(first: Utf8, second: Utf8) -> Result<(Vec<u16>, Vec<u16>)> {
     let wide = |text: Utf8| Ok::<Vec<u16>, crate::failure::Failure>(text.text("pair")?.encode_utf16().collect());
     let (first, second) = (wide(first)?, wide(second)?);
@@ -201,10 +202,10 @@ unsafe extern "C" fn lime_learning_reset(database: Utf8) -> FileResult {
 unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> FileResult {
     run(|| {
         let table = table.text("table")?;
-        if !forget::is_name(&table) {
+        if !uses::is_table(table) {
             return fail(Code::Argument, "table");
         }
-        Ok(learn::forget_table(text(&file(database)?)?, &table)?)
+        Ok(learn::forget_table(text(&file(database)?)?, table)?)
     })
 }
 
