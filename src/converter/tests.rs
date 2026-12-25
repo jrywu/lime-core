@@ -41,12 +41,13 @@ fn fixed_cases() {
     for name in ["cj", "cj4"] {
         run(&lime, &format!("CREATE TABLE {name}_user AS SELECT * FROM cj")).unwrap();
     }
-    // LD and QP rows of one phrase, supplied rows, one character, and six characters
+    // LD and QP rows of one phrase, supplied rows, one character, and phrases of up to nine characters
     add(&lime, "phonetic", &[("su3cl3", "你好", 5), ("sc", "你好", 7), ("wj", "台灣", 0), ("su3", "你", 90)]);
     add(&lime, "dayi", &[("abcd", "你好", 3)]);
     add(&lime, "custom", &[("zz", "今天天氣很好", 9)]);
     add(&lime, "cj", &[("abc", "明天", 4), ("qq", "𠀀𠀁", 2), ("q", "𠀀", 2), ("at", "@家", 8), ("big", "很多", 5_000_000)]);
     add(&lime, "cj", &[("neg", "負數", -3), ("four", "一二三四", 1), ("five", "一二三四五", 1), ("", "", 5)]);
+    add(&lime, "cj", &[("eight", "一二三四五六七八", 6), ("nine", "一二三四五六七八九", 6), ("ten", "一二三四五六七八九十", 6)]);
     // `cj` has rows, so its old copy does not count. `cj4` is empty.
     add(&lime, "cj_user", &[("abe", "昨天", 6)]);
     add(&lime, "cj4_user", &[("abd", "後天", 6)]);
@@ -61,9 +62,9 @@ fn fixed_cases() {
     let (counts, added, changed) = convert(&mut lime, &mut learning).unwrap().unwrap();
     // One row of the model has a larger number already.
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
-    assert_eq!(counts, Counts { phrases: 9, pairs: 2, characters: 2, long: 2, signs: 3 });
+    assert_eq!(counts, Counts { phrases: 12, pairs: 2, characters: 2, long: 2, signs: 3 });
     let wanted = [
-        "|一二三四|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|後天|6", "|你好|7", "|明天|50", "|快速|500", "|很多|1000000",
+        "|一二三四|1", "|一二三四五|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|一二三四五六七八|6", "|後天|6", "|你好|7", "|今天天氣很好|9", "|明天|50", "|快速|500", "|很多|1000000",
         "今天|的天氣很好|2", "你|好|8",
     ];
     assert_eq!(rows(&learning, LEARNED), wanted);
@@ -112,7 +113,7 @@ fn a_restore_in_released_lime_starts_the_converter_again() {
     add(&lime, "cj", &[("abc", "明天", 4)]);
     convert(&mut lime, &mut learning).unwrap().unwrap();
     let first = identity(&learning).unwrap();
-    assert!(first.starts_with("1-") && first.len() == 34, "{first}");
+    assert!(first.starts_with("2-") && first.len() == 34, "{first}");
     // Released LIME replaces lime.db and does not know learning.db.
     let other = Fixture::new();
     let (mut old, _) = files(&other);

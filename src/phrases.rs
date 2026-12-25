@@ -28,8 +28,9 @@ pub const ANY_MARK: &str = "(substr(context,1,1)='@' AND customorder IS NOT NULL
 
 /// SQLite uses this error for a wrong call.
 pub const MISUSE: i32 = 21;
-/// The number of characters in an added phrase. The automatic learning has its own limit.
-const LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
+/// The number of characters in an added phrase, and in a phrase that the converter takes from LIME. The automatic learning has its
+/// own limit.
+pub const LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
 
 /// The state of a phrase. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
