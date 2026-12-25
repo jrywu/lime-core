@@ -136,11 +136,11 @@ fn a_keyboard_with_two_meanings_reads_the_table_itself() {
         old.close();
         new.close();
         // The word that the user selected comes first.
-        sql(&db, "UPDATE phonetic SET score=5 WHERE word='妳'").unwrap();
+        select(&db, "phonetic", "su3", "妳", 5);
         let ld = open(&database, "phonetic", Setup { keyboard, ..SETUP }).unwrap();
         assert_eq!(ld.texts(one_key)[0], "妳");
         ld.close();
-        sql(&db, "UPDATE phonetic SET score=0").unwrap();
+        sql(&db, "DELETE FROM ngram WHERE context='@#phonetic/su3'").unwrap();
     }
     assert!(open(&database, "cj", Setup { keyboard: 4, ..SETUP }).is_err());
 }
