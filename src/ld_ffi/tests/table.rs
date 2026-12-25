@@ -215,6 +215,34 @@ fn a_rare_reading_comes_later_if_the_table_has_the_order_of_dime() {
     hsu.close();
 }
 
+/// The spoken tone of 一 has no deduction, see spoken.rs. 智慧選字 has the same test.
+#[test]
+fn a_spoken_tone_is_as_good_as_the_usual_one() {
+    use crate::spoken::tests::{LISTS, ROWS, TEXTS};
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, words) in LISTS.into_iter().chain(ORDER) {
+        for word in words.chars() {
+            add(&db, "phonetic", code, &word.to_string(), 0, 1);
+        }
+    }
+    for (context, word, score) in ROWS {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore) VALUES('{context}','{word}',{score},0)")).unwrap();
+    }
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    for (keys, expected) in TEXTS {
+        // The first tone is a Space.
+        let keys: String = keys.split(' ').map(|key| if key.ends_with(['3', '4', '6', '7']) { key.into() } else { format!("{key} ") }).collect();
+        assert_eq!(ld.texts(&keys)[0], expected, "{keys}");
+    }
+    // 許氏 has other keys for the same reading.
+    let hsu = open(&database, "phonetic", Setup { keyboard: 4, ..SETUP }).unwrap();
+    assert_eq!(hsu.texts("dgsejnemd")[0], "的一年");
+    hsu.close();
+    ld.close();
+}
+
 /// The version and the scores of the table do not decide. A wrong mark or a damaged score changes no first result here, and no result
 /// goes away.
 #[test]

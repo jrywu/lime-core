@@ -34,6 +34,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, RARE_READING, UNKNOWN, deduction, highest, score, unknown};
+use crate::spoken::{Last, Tones};
 use crate::ways::{self, Following, Match, Partial, Piece, Rules, Way, back};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -224,6 +225,11 @@ struct Cost {
     pair: f64,
     /// The score already has the choice of the user.
     chosen: bool,
+    /// The tones of the first character
+    first: Tones,
+    /// The last character, and the deduction if it is 一 or 不 with its spoken tone. In other words, `before` is `pair`.
+    last: Last,
+    before: f64,
 }
 
 type Path = Way<Known>;
@@ -232,6 +238,8 @@ type Path = Way<Known>;
 struct Known {
     /// A pair gave the score.
     linked: bool,
+    /// The same for the score with the spoken tone
+    spoken_linked: bool,
     /// The user imported or learned this word.
     personal: bool,
     /// The user imported, learned, or selected this word. The end of a sentence does not lower its score.
@@ -250,6 +258,8 @@ pub struct Layer {
     taught: HashMap<Word, (f64, usize)>,
     /// The pairs without keys that the user learned, with their value before the learning.
     unlearned: HashMap<Word, f64>,
+    /// The words after each path that can end in 一 or 不 with a spoken tone: the score of the pair, and if the user taught it.
+    spoken: Vec<(usize, HashMap<Word, (f64, bool)>)>,
     /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
     decided: HashMap<(usize, Word), Vec<Word>>,
     ready: bool,
@@ -277,12 +287,12 @@ impl Layer {
             return Ok(());
         }
         for (i, node) in self.paths.iter().enumerate() {
+            let mut spoken = node.spoken.map(|_| HashMap::new());
             let mut transition = |next: Word, pair: Entry| {
                 if next.starts_with(&[b'@' as u16]) && pair.uses == 0 {
                     return;
                 }
-                let value = node.score
-                    + if pair.uses != 0 {
+                let more = if pair.uses != 0 {
                         // `@keys:` and one character. A pair without keys can be a selection with a 簡碼 in 行列, so it is as
                         // strong as in DIME 2.0. A pair that the user only typed looks the same.
                         let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| next[0] == b'@' as u16);
@@ -291,6 +301,13 @@ impl Layer {
                     } else {
                         score(pair)
                     };
+                let value = node.score + more;
+                if let Some(spoken) = &mut spoken {
+                    let one = spoken.entry(next.clone()).or_insert((more, pair.uses != 0));
+                    if more > one.0 {
+                        *one = (more, pair.uses != 0);
+                    }
+                }
                 if pair.uses != 0 {
                     if next.starts_with(&[b'@' as u16]) {
                         // Only the two-key mode has these keys. The other modes compare the uses.
@@ -320,6 +337,7 @@ impl Layer {
                 transition(word, e);
             }
             self.rests.push(rest);
+            self.spoken.extend(spoken.map(|spoken| (i, spoken)));
             let value = node.score + rest;
             if i == 0 || value > self.fallback {
                 self.fallback = value;
@@ -360,7 +378,8 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
                 e.base = known(e) + character_bonus(e.uses);
                 e.uses = 0;
             }
-            self.graph.add(self.db, &mut self.out, start, word, e, Cost { share, pair: deduction(share), chosen })?;
+            let last = Last::new(&[], word, one.tones);
+            self.graph.add(self.db, &mut self.out, start, word, e, Cost { share, pair: deduction(share), chosen, first: one.tones, last, before: 0.0 })?;
         }
         Ok(())
     }
@@ -376,7 +395,7 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
                 for (word, e) in self.db.scan(&[], head)? {
                     // Most of the phrases do not fit, so check this before the copy.
                     if word.len() > head.len() && piece.get(character(&word[head.len()..])).is_some() {
-                        new.push(Partial::new(start - 1, word.into(), e, head.len(), 1, one.share));
+                        new.push(Partial::new(start - 1, word.into(), e, 1, one));
                     }
                 }
             }
@@ -385,7 +404,8 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
     }
 
     fn complete(&mut self, phrase: Partial) -> Result<()> {
-        let Partial { start, word, entry: mut e, mut reading, rare, .. } = phrase;
+        let (start, before) = (phrase.start(), phrase.spoken().unwrap_or(phrase.reading));
+        let Partial { word, entry: mut e, mut reading, rare, first, last, .. } = phrase;
         if self.db.blocked(&word) {
             return Ok(());
         }
@@ -403,7 +423,7 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
         } else if original.uses != 0 {
             self.ignored.insert((start, word.to_vec()), original);
         }
-        self.graph.add(self.db, &mut self.out, start, &word, e, Cost { share: reading, pair: reading, chosen: false })
+        self.graph.add(self.db, &mut self.out, start, &word, e, Cost { share: reading, pair: reading, chosen: false, first, last, before })
     }
 
     fn keep(&mut self, phrase: Partial) {
@@ -457,17 +477,24 @@ impl Graph {
             score: base,
             start,
             prior: 0,
+            spoken: None,
             more: Known {
                 linked: false,
+                spoken_linked: false,
                 personal: e.personal(),
                 chosen: cost.chosen || e.personal(),
             },
         };
+        // 一 or 不 at the end can have its spoken tone. Then `spoken` is the score of the same way without the deduction for it.
+        let mut last = (!unknown(e) && cost.last.is_open() && cost.pair < cost.before).then_some(cost.last);
+        let plain = score(e) + cost.before;
+        let mut spoken = plain;
         if start != 0 {
             self.layers[start - 1].prepare(db, self.phonetic)?;
             let prev = &self.layers[start - 1];
             path.prior = prev.prior;
             path.score += prev.fallback;
+            spoken += prev.fallback;
             let mut hit = prev.transitions.get(word).copied();
             if !out.key.is_empty() {
                 let mut query = vec![b'@' as u16];
@@ -490,6 +517,7 @@ impl Graph {
                 hit = prev.transitions.get(&query).copied().or(hit);
             }
             if let Some((mut value, mut index, learned)) = hit {
+                let pair = (index, if learned { value } else { value + cost.before });
                 if !learned && cost.pair < 0.0 {
                     value += cost.pair;
                     if let Some(&taught) = prev.taught.get(word)
@@ -504,7 +532,33 @@ impl Graph {
                     path.score = best;
                     path.prior = index;
                     path.more.linked = true;
+                    spoken = prev.paths[index].score + prev.rests[index] + plain;
                 }
+                if path.prior == pair.0 && pair.1 > spoken {
+                    spoken = pair.1;
+                    path.more.spoken_linked = true;
+                }
+            }
+            // A way before this word can end in 一 or 不 with the spoken tone.
+            for (index, pairs) in &prev.spoken {
+                let front = prev.paths[*index].before(word, cost.first);
+                if front == prev.paths[*index].score {
+                    continue;
+                }
+                let pair = pairs.get(word).map(|&(value, taught)| (front + value, taught));
+                let value = |deduction: f64| pair.map_or(f64::MIN, |(value, taught)| if taught { value } else { value + deduction });
+                let front = front + prev.rests[*index];
+                let best = highest(front + base, value(cost.pair), 0.0);
+                out.evidence |= pair.is_some();
+                if best > path.score {
+                    (path.score, path.prior) = (best, *index);
+                    path.more.linked = best > front + base;
+                    spoken = highest(front + plain, value(cost.before), 0.0);
+                    path.more.spoken_linked = spoken > front + plain;
+                }
+            }
+            if word.len() == 1 {
+                last = last.map(|last| last.after(&prev.paths[path.prior].word));
             }
         }
         if let Some(limits) = self.limits
@@ -520,8 +574,10 @@ impl Graph {
                 }
             } else {
                 path.score = (path.score + limits.start).max(listed + cost.pair);
+                spoken = (spoken + limits.start).max(listed + cost.before);
             }
         }
+        path.spoken = last.filter(|_| spoken > path.score).map(|last| (last, spoken - path.score));
         out.evidence |= start < self.layers.len() || e.uses != 0;
         if out.paths.is_empty() || path.score > out.paths[out.best].score {
             out.best = out.paths.len();
@@ -547,13 +603,14 @@ impl Graph {
             // 注音 reading is better than the table order.
             out.evidence = true;
         }
+        let tones = if self.phonetic { Tones::of(unit.key) } else { Tones::default() };
         let (mut choices, mut seen) = (Vec::new(), HashSet::new());
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize) || !single(word) || !seen.insert(word) {
                 continue;
             }
             let share = if unit.locked { 0.0 } else { unit.scores.get(i).copied().unwrap_or(0.0) };
-            choices.push(ways::Choice { word: word.into(), grade: Match::Exact, place: i as u32, share });
+            choices.push(ways::Choice { word: word.into(), grade: Match::Exact, place: i as u32, share, tones });
         }
         if choices.is_empty() {
             return Ok(false);
@@ -714,7 +771,7 @@ impl Graph {
         {
             if phonetic && unit.punctuation || unit.mark() {
                 let prior = self.last_word(db)?;
-                let choice = ways::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0 };
+                let choice = ways::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0, tones: Tones::default() };
                 let mut boundary = Layer {
                     piece: Rc::new(Piece::new(vec![choice])),
                     evidence: true,
@@ -726,7 +783,8 @@ impl Graph {
                     score: 0.0,
                     start: self.layers.len(),
                     prior,
-                    more: Known { linked: false, personal: false, chosen: false },
+                    spoken: None,
+                    more: Known { linked: false, spoken_linked: false, personal: false, chosen: false },
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
@@ -773,6 +831,7 @@ impl Graph {
     pub fn choices(&self) -> Vec<Choice> {
         let mut linked = false;
         let mut result = Vec::new();
+        let mut next: Option<&Path> = None;
         for (end, path) in self.best_path() {
             let mut rest = &path.word[..];
             for i in path.start..end {
@@ -791,7 +850,9 @@ impl Graph {
                 }
                 rest = &rest[ch.len()..];
             }
-            linked = path.more.linked;
+            let spoken = next.is_some_and(|next| path.before(&next.word, self.layers[end].choice(character(&next.word)).tones) > path.score);
+            linked = if spoken { path.more.spoken_linked } else { path.more.linked };
+            next = Some(path);
         }
         result
     }

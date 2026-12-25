@@ -824,6 +824,42 @@ fn a_phrase_with_a_rare_reading_gets_the_deductions_of_its_characters() {
     assert_eq!(db.best("wji 2u4"), "拖地");
 }
 
+/// The spoken tone of 一 has no deduction, see spoken.rs.
+#[test]
+fn a_spoken_tone_is_as_good_as_the_usual_one() {
+    use crate::spoken::tests::{LISTS, ROWS, TEXTS};
+    let folder = Fixture::new();
+    let mut model = Model::open(&folder.database("lime.db"), "", false, false).unwrap();
+    for (context, word, base) in ROWS {
+        crate::common::run(&model.db, &format!("INSERT INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
+    }
+    let shares = |list: &str| -> Vec<f64> {
+        let place = |one: char, list: &str| list.chars().position(|other| other == one).map_or(0.0, |place| 1.0 / (place + 1) as f64);
+        list.chars().map(|one| (place(one, list) / LISTS.iter().map(|other| place(one, other.1)).sum::<f64>()).log10()).collect()
+    };
+    for (keys, expected) in TEXTS {
+        let rows: Vec<_> = keys.split(' ').map(|key| LISTS.iter().find(|row| row.0 == key).unwrap()).collect();
+        let keys: Vec<_> = rows.iter().map(|row| wide(row.0)).collect();
+        let words: Vec<Vec<Word>> = rows.iter().map(|row| row.1.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let scores: Vec<_> = rows.iter().map(|row| shares(row.1)).collect();
+        let units: Vec<_> = (0..rows.len())
+            .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), scores: &scores[i], key: &keys[i], value: &words[i][0], ..Default::default() })
+            .collect();
+        model.begin().unwrap();
+        // The graph gets the units one by one, as in the program.
+        let mut graph = Graph::default();
+        for end in 1..=units.len() {
+            graph.build(&mut model, &[], &units[..end], true).unwrap();
+        }
+        model.end().unwrap();
+        let mut text = vec![Word::new(); units.len()];
+        for choice in graph.choices() {
+            text[choice.position] = words[choice.position][choice.selected as usize].clone();
+        }
+        assert_eq!(String::from_utf16(&text.concat()).unwrap(), expected);
+    }
+}
+
 #[test]
 fn a_reading_row_gives_a_phrase_with_a_second_reading() {
     let mut db = Readings::new();

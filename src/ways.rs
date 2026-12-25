@@ -3,6 +3,7 @@
 use crate::entry::{Entry, Result, Rows};
 use crate::rank::{RARE_READING, deduction, rest};
 use crate::selection::{Dictionary, character};
+use crate::spoken::{Last, Tones};
 use std::rc::Rc;
 
 /// How a character or a row agrees with the typed keys.
@@ -37,6 +38,7 @@ impl std::ops::Deref for Character {
 }
 
 /// One character that a part of the input can be
+#[derive(Clone, Copy)]
 pub struct Choice {
     pub word: Character,
     #[cfg_attr(not(feature = "continuous"), allow(dead_code))]
@@ -45,6 +47,8 @@ pub struct Choice {
     pub place: u32,
     /// The share of this reading of the character, as a logarithm. 0 if it is not known, or if the user selected the character.
     pub share: f64,
+    /// The tones of this reading
+    pub tones: Tones,
 }
 
 /// The characters that one part of the input can be. 智慧選字 has one piece for each unit.
@@ -81,7 +85,7 @@ impl Piece {
     pub fn continued<'a>(&'a self, phrases: impl Iterator<Item = &'a Partial>, keys: u8) -> impl Iterator<Item = Partial> {
         phrases.filter_map(move |phrase| {
             let one = self.get(phrase.next()).filter(|one| one.grade != Match::Contrary)?;
-            Some(phrase.advance(keys, one.share))
+            Some(phrase.advance(keys, one))
         })
     }
 }
@@ -122,7 +126,7 @@ pub type Cuts = [u8; LONGEST_PHRASE];
 /// A phrase whose first characters fit the input
 #[derive(Clone)]
 pub struct Partial {
-    pub start: usize,
+    start: u32,
     pub word: Rc<[u16]>,
     pub entry: Entry,
     /// The number of UTF-16 units and of characters that the input contains. They are small, because a long input has many phrases.
@@ -133,15 +137,35 @@ pub struct Partial {
     pub reading: f64,
     /// One of these readings is rare.
     pub rare: bool,
+    /// The tones of the first character
+    pub first: Tones,
+    /// The last character, and the values of `reading` and `rare` before it, see `spoken`.
+    pub last: Last,
+    reading_before: f32,
+    rare_before: bool,
 }
 
 impl Partial {
-    /// A phrase that starts with a character of `length` units, of `keys` keys, and with this share of its reading
-    pub fn new(start: usize, word: Rc<[u16]>, entry: Entry, length: usize, keys: u8, share: f64) -> Self {
+    /// A phrase that starts with this character, which has `keys` keys
+    pub fn new(start: usize, word: Rc<[u16]>, entry: Entry, keys: u8, first: &Choice) -> Self {
         let mut cuts = Cuts::default();
         cuts[0] = keys;
         // The sum starts with 0.0, so that a share of -0.0 has no effect.
-        Self { start, word, entry, offset: length as u8, count: 1, cuts, reading: 0.0 + deduction(share), rare: share < RARE_READING }
+        let (reading, rare) = (0.0 + deduction(first.share), first.share < RARE_READING);
+        let (offset, last) = (first.word.len() as u8, Last::new(&[], &first.word, first.tones));
+        Self { start: start as u32, word, entry, offset, count: 1, cuts, reading, rare, first: first.tones, last, reading_before: 0.0, rare_before: false }
+    }
+
+    /// The position before the first character
+    pub fn start(&self) -> usize {
+        self.start as usize
+    }
+
+    /// `reading` without the last character, if this is 一 or 不 with a deduction
+    pub fn spoken(&self) -> Option<f64> {
+        let before = f64::from(self.reading_before);
+        // The value before has less digits, so a character without a deduction can have a very small difference.
+        (self.last.is_open() && self.reading < before - 0.001).then_some(before)
     }
 
     /// The first character that the input does not contain yet
@@ -164,17 +188,23 @@ impl Partial {
         self.rest() == 0
     }
 
-    /// The same phrase with its next character, which has `keys` keys and this share of its reading.
+    /// The same phrase with its next character, which has `keys` keys.
     /// The phrase must not be complete, and it must have fewer than `LONGEST_PHRASE` characters now.
-    fn advance(&self, keys: u8, share: f64) -> Self {
+    fn advance(&self, keys: u8, one: &Choice) -> Self {
+        let (before, rest) = self.word.split_at(self.offset.into());
+        let spoken = self.spoken().filter(|_| self.last.is_spoken(rest, one.tones));
+        let (reading, rare) = spoken.map_or((self.reading, self.rare), |before| (before, self.rare_before));
         let mut cuts = self.cuts;
         cuts[self.count()] = keys;
         Self {
             offset: self.offset + self.next().len() as u8,
             count: self.count + 1,
             cuts,
-            reading: self.reading + deduction(share),
-            rare: self.rare || share < RARE_READING,
+            reading: reading + deduction(one.share),
+            rare: rare || one.share < RARE_READING,
+            last: Last::new(before, &one.word, one.tones),
+            reading_before: reading as f32,
+            rare_before: rare,
             ..self.clone()
         }
     }
@@ -214,8 +244,20 @@ pub struct Way<T> {
     pub start: usize,
     /// The number of the way before the last word, at the position `start`
     pub prior: usize,
+    /// The last word can end in 一 or 不 with a spoken tone. Then `score` with the second value added has no deduction for this tone.
+    pub spoken: Option<(Last, f64)>,
     /// The values that only one of the searches needs
     pub more: T,
+}
+
+impl<T> Way<T> {
+    /// The score of this way in front of a word. `first` has the tones of the first character of the word.
+    pub fn before(&self, word: &[u16], first: Tones) -> f64 {
+        match self.spoken {
+            Some((last, more)) if last.is_spoken(word, first) => self.score + more,
+            _ => self.score,
+        }
+    }
 }
 
 /// This way and all ways before it, from the end to the position `first`, each one with its end.
@@ -264,7 +306,7 @@ mod tests {
     #[test]
     fn a_piece_finds_its_characters() {
         let word = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-        let choice = |(place, text)| Choice { word: word(text)[..].into(), grade: Match::Exact, place, share: 0.0 };
+        let choice = |(place, text)| Choice { word: word(text)[..].into(), grade: Match::Exact, place, share: 0.0, tones: Tones::default() };
         let piece = Piece::new((0..).zip(["天", "一", "𠮷", "人"]).map(choice).collect());
         let places = |list: Vec<&Choice>| list.iter().map(|one| one.place).collect::<Vec<_>>();
         assert_eq!(places(piece.list().iter().collect()), [0, 1, 2, 3]);
@@ -278,9 +320,10 @@ mod tests {
     #[test]
     fn a_phrase_takes_one_character_of_each_piece() {
         let word = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-        let piece = |text, grade, share| Piece::new(vec![Choice { word: word(text)[..].into(), grade, place: 0, share }]);
+        let choice = |text, grade, share| Choice { word: word(text)[..].into(), grade, place: 0, share, tones: Tones::default() };
+        let piece = |text, grade, share| Piece::new(vec![choice(text, grade, share)]);
         let next = |phrase: &Partial, keys, piece: Piece| piece.continued([phrase].into_iter(), keys).next();
-        let first = Partial::new(3, word("今𠮷天").into(), Entry::default(), 1, 2, 0.0);
+        let first = Partial::new(3, word("今𠮷天").into(), Entry::default(), 2, &choice("今", Match::Exact, 0.0));
         assert!(next(&first, 1, piece("天", Match::Exact, 0.0)).is_none());
         assert!(next(&first, 4, piece("𠮷", Match::Contrary, 0.0)).is_none());
         let second = next(&first, 4, piece("𠮷", Match::InPhrase, -0.25)).unwrap();
@@ -289,12 +332,34 @@ mod tests {
         assert!(third.complete() && third.rare);
         // The deduction for a rare reading counts two times.
         assert_eq!((first.reading, second.reading, third.reading), (0.0, -0.25, -2.25));
+        // A long input has thousands of phrases.
+        assert!(size_of::<Partial>() <= 64);
         assert_eq!((third.start, third.count, third.offset, third.cuts), (3, 3, 4, [2, 4, 1, 0, 0, 0, 0, 0]));
+    }
+
+    /// 一 with ㄧˋ is right before 生, and 一 with ㄧˊ is not. The deduction then goes away, also the mark for a rare reading.
+    #[test]
+    fn a_spoken_tone_has_no_deduction() {
+        let word = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let tones = |code: &str| Tones::of(&word(code));
+        for (code, reading, rare) in [("u4", -0.5, false), ("u6", -2.5, true)] {
+            let choice = |text, share, code| Choice { word: word(text)[..].into(), grade: Match::Exact, place: 0, share, tones: tones(code) };
+            let next = |phrase: &Partial, one| Piece::new(vec![one]).continued([phrase].into_iter(), 2).next().unwrap();
+            let first = Partial::new(0, word("這一生").into(), Entry::default(), 2, &choice("這", -0.25, "5k4"));
+            let second = next(&first, choice("一", -1.0, code));
+            assert_eq!((second.reading, second.rare, second.spoken(), second.first), (-2.25, true, Some(-0.25), tones("5k4")));
+            assert_eq!(first.spoken(), None);
+            let third = next(&second, choice("生", -0.25, "g/"));
+            assert_eq!((third.reading, third.rare), (reading, rare), "{code}");
+            // The end of a way before the next word
+            let way = Way { word: word("一")[..].into(), score: -4.0, start: 0, prior: 0, spoken: Some((Last::new(&[], &word("一"), tones(code)), 1.5)), more: () };
+            assert_eq!(way.before(&word("生"), tones("g/")), if rare { -4.0 } else { -2.5 });
+        }
     }
 
     #[test]
     fn a_way_goes_back_to_the_first_position() {
-        let way = |word: &str, start, prior| Way { word: word.encode_utf16().collect(), score: 0.0, start, prior, more: () };
+        let way = |word: &str, start, prior| Way { word: word.encode_utf16().collect(), score: 0.0, start, prior, spoken: None, more: () };
         let ways = [vec![], vec![way("今", 0, 0)], vec![way("天", 1, 0), way("今天", 0, 0)], vec![way("氣", 2, 1), way("天氣", 1, 0)]];
         let text = |way: &Way<()>, first| -> Vec<_> {
             back(3, way, first, |position| &ways[position]).map(|(end, way)| (end, String::from_utf16(&way.word).unwrap())).collect()

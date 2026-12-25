@@ -439,6 +439,34 @@ With 倉頡, 2,000 inputs gave 1 better and 0 worse first results. The time for 
 
 One effect on the learning: the learning never gets the text, but the text can bring another result to the first place. A pick of the first result only confirms the order, so it teaches nothing. This is the rule for each list. If the user selects another result, the result that the text brought to the first place keeps its count. Only the first result without the text can lose uses. [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md), section 5, has the three cases. `lime_ld_results` calculates the first result without the text after the list, so the list does not come later. The complete call needs 1.09 ms at the median with a text, and 0.65 ms without this calculation.
 
+**Number 8: the spoken tones of 一 and 不.** It is in the code of `jrywu/one-search`, in `src/spoken.rs`.
+
+In front of another character, 一 is ㄧˊ before the fourth tone and ㄧˋ before the other tones. 不 is ㄅㄨˊ before the fourth tone. Many users type these tones. The table has them late in their lists, for example 一 at place 21 of ㄧˋ. So the shares of number 2 put 一生 with ㄧˋ from place 1 to place 20.
+
+- With the correct spoken tone, 一 and 不 have no deduction. The tone of the next character decides. A neutral tone after 一 permits both tones, for example in 一個.
+- The rule works inside a phrase, and also at the end of a word in front of the next word. The second part is necessary: in 經過一年的努力 the best way has 一 and 年 as two words. With only the first part, 59 of 633 places stay wrong in 智慧選字.
+- 一 has no spoken tone after 第, after a digit, or before a digit, for example in 第一名, 十一月, and 一二月. It has one before 百, 千, 萬, and 億. At the end of a phrase it has none if no word follows, for example in 第一 and 統一.
+- 看一看 has the same rule. The table has no 一 with a neutral tone.
+- Another reading, for example 其 as ㄐㄧ, keeps its deduction.
+- The rule is only in lime-core. 智慧選字 and 連打 use the same code. DIME gives the shares as before and needs no rule.
+
+The shared data has a part of these readings. Of the 4,321 rows `@keys` of the model with 一, 1,906 have a spoken tone. Only 智慧選字 reads these rows. The rule needs no list.
+
+The measurement typed the same texts with the usual reading and with the spoken tones. The other characters have their usual reading.
+
+| Search and texts | Right with the usual reading | Right with the spoken tones, before and after |
+|---|---|---|
+| 智慧選字: 633 places of 一 and 不 in 602 parts of real sentences | 622 | 571 and 617 |
+| 智慧選字: 2,862 phrases of the model with 一 or 不 | 2514 | 2394 and 2559 |
+| 連打: 426 parts of real sentences with 一 or 不, first result | 329 | 274 and 331 |
+| 連打: the same 2,862 phrases, first result | 2608 | 2503 and 2605 |
+
+The results with the usual reading of 一 do not change. The time for one key stays the same, and an input of 200 keys needs 38.9 MB in place of 38.2 MB.
+
+The price: some words with 意, 議, 易, or 移 have the same sounds as a word with 一, and the word with 一 is more frequent. In 連打, 27 of 614 such words lose the first place, for example 議程 (一成), 移位 (一位), and 儀隊 (一對). 24 of them are at place 2 then. In 325 parts of real sentences, 4 are worse. 智慧選字 loses 7 of the 614 words and 1 of the 325 parts, for example 議場 (一場).
+
+Alone, 一人 and 一棟 with the spoken tone come after 藝人 and 移動, because the model has a higher score for these words. In 連打, 一年 comes after 翌年, and 一夜 after 一頁. In a sentence, the words around them decide: 只有一人, 看到一棟白色的房子.
+
 **Number 7: a consonant alone.** It is in the code of `jrywu/one-search`.
 
 - The table of DIME has 17 rows with a rare character for a consonant alone, for example 㧍 for ㄅ. The search used them as syllables. So `1g` gave 㧍是, 㧍時, and 㧍事, and the phrases of 快拼 came later.

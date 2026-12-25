@@ -3,6 +3,7 @@
 use crate::entry::Result;
 use crate::keys::Keyboard;
 use crate::selection::single;
+use crate::spoken::Tones;
 use crate::ways::{Choice, Match};
 
 pub type Word = Vec<u16>;
@@ -158,10 +159,10 @@ pub trait Codes {
 
 /// Keep each word one time, at the first place of its best match. A row with another tone can come before the row with the typed
 /// tone, and its place says nothing about the typed one.
-/// The last values are the share of the reading and its code. The readings of one word with the best match add their shares. An equal
+/// The last values are the share of the reading and its code. The readings of one word with the best match add their shares and tones. An equal
 /// row, for example after an import, is the same reading, so it counts one time.
-fn best(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<(Word, Match, f64)> {
-    let mut found: Vec<(Word, Match, f64)> = Vec::new();
+fn best(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<(Word, Match, f64, Tones)> {
+    let mut found: Vec<(Word, Match, f64, Tones)> = Vec::new();
     let mut best: std::collections::HashMap<Word, usize> = std::collections::HashMap::new();
     // For each place in `found`, the code of its first row. `others` has the codes of the other rows.
     let mut first: Vec<Word> = Vec::new();
@@ -170,13 +171,15 @@ fn best(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<(Word, Matc
         match best.get(&word) {
             Some(&old) if found[old].1 < grade => {}
             Some(&old) if found[old].1 == grade => {
+                let tones = Tones::of(&code);
                 if first[old] != code && others.insert((old, code)) {
                     found[old].2 += share;
+                    found[old].3.add(tones);
                 }
             }
             _ => {
                 best.insert(word.clone(), found.len());
-                found.push((word, grade, share));
+                found.push((word, grade, share, Tones::of(&code)));
                 first.push(code);
             }
         }
@@ -191,13 +194,13 @@ fn best(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<(Word, Matc
 
 /// The same for rows with one character
 fn choices(rows: impl Iterator<Item = (Word, Match, f64, Word)>) -> Vec<Choice> {
-    let choice = |(place, (word, grade, share)): (u32, (Word, Match, f64))| Choice { word: word[..].into(), grade, place, share: share.min(1.0).log10() };
+    let choice = |(place, (word, grade, share, tones)): (u32, (Word, Match, f64, Tones))| Choice { word: word[..].into(), grade, place, share: share.min(1.0).log10(), tones };
     (0..).zip(best(rows)).map(choice).collect()
 }
 
 /// The same without shares
 fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
-    best(rows.map(|(word, grade)| (word, grade, 1.0, Word::new()))).into_iter().map(|(word, grade, _)| (word, grade)).collect()
+    best(rows.map(|(word, grade)| (word, grade, 1.0, Word::new()))).into_iter().map(|(word, grade, ..)| (word, grade)).collect()
 }
 
 fn exact(piece: &[Choice]) -> bool {
