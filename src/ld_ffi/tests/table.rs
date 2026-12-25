@@ -189,8 +189,11 @@ fn the_rows_are_there_before_the_model() {
 fn a_phrase_with_an_unknown_step_is_loose() {
     let (_folder, database) = common_file();
     let db = open_file(&database);
-    for (code, word) in [("a", "七"), ("b", "山"), ("c", "使用者"), ("d", "都"), ("e", "很好"), ("f", "天氣"), ("g", "，"), ("h", "𠀀")] {
+    // A phrase from parts uses only the rows with one character.
+    for (code, word) in ["a七", "b山", "c使", "i用", "j者", "d都", "e很", "k好", "f天", "l氣", "g，", "h𠀀"].map(|row| row.split_at(1)) {
         add(&db, "custom", code, word, 0, 0);
+    }
+    for word in ["七", "山", "都", "𠀀", "，", "使用者", "很好", "天氣"] {
         sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
     }
     // The three ways to know a step: the pair of words, the pair of characters, and the word of the two characters
@@ -202,7 +205,8 @@ fn a_phrase_with_an_unknown_step_is_loose() {
         (one.source & 8 != 0, one.flags & 16 != 0)
     };
     for (keys, text, loose) in [
-        ("ab", "七山", true), ("cd", "使用者都", false), ("fe", "天氣很好", false), ("cda", "使用者都七", false), ("cdab", "使用者都七山", true),
+        ("ab", "七山", true), ("cijd", "使用者都", false), ("flek", "天氣很好", false), ("cijda", "使用者都七", false),
+        ("cijdab", "使用者都七山", true),
         ("dg", "都，", false), ("abg", "七山，", true), ("ha", "𠀀七", true),
     ] {
         assert_eq!(flag(keys, text), (true, loose), "{text}");
