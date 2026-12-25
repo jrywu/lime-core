@@ -79,6 +79,12 @@ pub fn is_removed(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<
     Ok(find(db, first, second)?.is_some_and(|last| last.0))
 }
 
+/// The user added this pair.
+#[cfg(feature = "backup")]
+pub fn is_added(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bool> {
+    Ok(find(db, first, second)?.is_some_and(|last| !last.0))
+}
+
 /// Write a decision that the user makes now. `always` false: only change a deleted pair. Return true after a change. The caller
 /// owns the transaction.
 ///
@@ -167,7 +173,7 @@ pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
 /// The context is the first text of a pair. The other rows of `ngram` have no context or a sign at its start.
 #[cfg(feature = "backup")]
 pub fn is_context(context: &[u16]) -> bool {
-    !context.is_empty() && !crate::ngram::reserved(context)
+    !context.is_empty() && !crate::ngram::reserved(context) && !crate::ngram::boundary(context)
 }
 
 /// Forget the uses of all pairs and the pairs that the user added up to this time. A pair that the user deleted stays away, and

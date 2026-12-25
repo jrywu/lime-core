@@ -14,6 +14,7 @@ use crate::converter;
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
+use crate::uses::{self, Done, Switches};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -58,6 +59,8 @@ const CORE: &str = "CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY K
 /// The keys in `lime_core`
 const NAME: &str = "learning_name";
 const COUNTER: &str = "learning_counter";
+/// The number of new pairs since the last `uses::limit`
+const NEW_PAIRS: &str = "learning_new_pairs";
 /// The generation and the revision of the app that the keyboard saw last
 const APP: &str = "learning_app";
 /// The name of the file of the app with this generation and this revision
@@ -228,15 +231,6 @@ pub fn learnable(text: &[u16]) -> bool {
     }) && (2..=4).contains(&count)
 }
 
-fn add_uses(db: &mut Connection, context: &[u16], word: &[u16], uses: i32) -> Result<()> {
-    db.query(
-        c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,min(CAST(? AS INTEGER),1000000))
-        ON CONFLICT(context,word) DO UPDATE SET userscore=min(userscore+excluded.userscore,1000000)",
-        &[context, word, &wide(uses)],
-    )?
-    .finish()
-}
-
 fn mark(db: &mut Connection, context: &[u16], word: &[u16], order: i32) -> Result<()> {
     db.query(
         c"INSERT INTO main.ngram(context,word,customorder) VALUES(?,?,CAST(? AS INTEGER))
@@ -295,22 +289,24 @@ fn wait(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16], uses: i3
     set(db, COUNTER, &number)
 }
 
-/// One use of a phrase or of a pair
+/// One use of a phrase, of a pair, or of a character in the list of a code. `uses::count` has the rules.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Use {
-    /// The first text of a pair. It is empty for a phrase.
+    /// The first text of a pair, or `uses::order` for a character. It is empty for a phrase.
     pub context: Vec<u16>,
     pub word: Vec<u16>,
     /// The generation of the learning file at this time
     pub generation: i32,
-    /// The table or the model has the phrase, or nobody asked.
+    /// The host found the phrase in its table or in the model. If not, the switch of the phrases decides.
     pub known: bool,
+    /// The first result that the user did not want. See `uses::reject`.
+    pub rejected: Option<Vec<u16>>,
 }
 
 /// Write the uses in one transaction. Return false if all of them are from before a restore or a reset.
-pub fn apply(path: &str, uses: &[Use], waiting: bool) -> Result<bool> {
+pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Result<bool> {
     let mut db = open(path)?;
-    let mut present = false;
+    let (mut present, mut new) = (false, 0);
     db.write(|db| {
         if waiting {
             prepare(db, &KEYBOARD_TABLES)?;
@@ -318,24 +314,23 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool) -> Result<bool> {
         let generation = common::generation(db)?;
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
-            if !one.context.is_empty() {
-                // A deleted pair stays away until the user adds it, as a removed phrase does.
-                if pairs::is_removed(db, &one.context, &one.word)? {
-                    continue;
-                }
-                add_uses(db, &one.context, &one.word, 1)?;
-                if waiting {
-                    wait(db, Kind::Use, &one.context, &one.word, 1)?;
-                }
-                continue;
+            let done = uses::count(db, &one.context, &one.word, one.known, switches)?;
+            new += i32::from(done == Done::NewPair);
+            if waiting && done != Done::Nothing {
+                wait(db, Kind::Use, &one.context, &one.word, 1)?;
             }
-            if blocked(db, &one.word)? || !one.known && !is_known(db, &one.word)? {
-                continue;
+            if let Some(rejected) = one.rejected.as_ref().filter(|_| done != Done::Nothing && one.context.is_empty()) {
+                uses::reject(db, rejected)?;
             }
-            add_uses(db, &[], &one.word, 1)?;
-            if waiting {
-                wait(db, Kind::Use, &[], &one.word, 1)?;
+        }
+        if new > 0 {
+            prepare(db, &[CORE])?;
+            let count = get_number(db, NEW_PAIRS)? + new;
+            let full = count >= limits().1 / 20;
+            if full {
+                uses::limit(db, uses::PAIRS)?;
             }
+            set(db, NEW_PAIRS, &wide(if full { 0 } else { count }))?;
         }
         if waiting {
             join(db)?;
@@ -344,12 +339,6 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool) -> Result<bool> {
     })?;
     step("applied")?;
     Ok(present || uses.is_empty())
-}
-
-/// The database has the phrase: a row of the model, a use, an import, or a mark of the user.
-fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
-    let row = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND (userscore>0 OR customorder>0 OR basescore IS NOT NULL)", &[word])?.next()?;
-    Ok(row || db.query(c"SELECT 1 FROM main.ngram WHERE customorder<0 AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
 }
 
 /// If too many entries wait, join the uses of each phrase. Uses before an addition or a removal of the same phrase stay
@@ -407,7 +396,7 @@ impl Change<'_> {
             phrases::keep_time(db, self.word)?;
             let used = self.count_use && before != State::Added;
             if used {
-                add_uses(db, &[], self.word, 1)?;
+                uses::add(db, &[], self.word, 1)?;
             }
             match self.side {
                 Side::One => {}
@@ -474,7 +463,7 @@ impl Cleared {
             if *revision < self.revision {
                 db.execute(c"DELETE FROM main.learn_waiting WHERE number=CAST(? AS INTEGER)", &[&wide(number)])?;
             } else {
-                add_uses(db, context, word, *uses)?;
+                uses::add(db, context, word, *uses)?;
             }
         }
         self.write(db)
@@ -906,7 +895,7 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
             Some(Kind::Use) if new => {
                 let removed = if entry.context.is_empty() { blocked(db, &entry.word)? } else { pairs::is_removed(db, &entry.context, &entry.word)? };
                 if !removed {
-                    add_uses(db, &entry.context, &entry.word, entry.uses)?;
+                    uses::add(db, &entry.context, &entry.word, entry.uses)?;
                 }
             }
             Some(kind @ (Kind::Add | Kind::Remove)) => {
@@ -1186,8 +1175,8 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
 pub fn reset(path: &str) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
-        run(db, "DELETE FROM main.ngram WHERE basescore IS NULL")?;
-        run(db, "UPDATE main.ngram SET userscore=0,customorder=NULL WHERE userscore<>0 OR customorder IS NOT NULL")?;
+        run(db, &format!("DELETE FROM main.ngram WHERE basescore IS NULL AND NOT {}", uses::IS_ORDER))?;
+        run(db, &format!("UPDATE main.ngram SET userscore=0,customorder=NULL WHERE (userscore<>0 OR customorder IS NOT NULL) AND NOT {}", uses::IS_ORDER))?;
         // These tables have words of the user. No entry from before the reset needs them.
         for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES, pairs::TABLE] {
             if exists(db, "main", table)? {
@@ -1230,7 +1219,7 @@ pub fn adopt(path: &str) -> Result<()> {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
-        for key in [NAME, SENT, JOINED, PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, NEW_PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;
@@ -1251,7 +1240,7 @@ fn restart(db: &mut Connection, last: i32) -> Result<()> {
         run(db, "DELETE FROM main.learn_waiting")?;
     }
     if exists(db, "main", "lime_core")? {
-        for key in [NAME, SENT, JOINED, PAIRS, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, NEW_PAIRS, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;

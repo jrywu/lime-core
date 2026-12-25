@@ -48,10 +48,15 @@ pub const WINDOWS_DAYI: &str = "dime-dayi-";
 
 /// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
 #[cfg(feature = "backup")]
-pub const KEPT: [(&str, &str); 5] =
-    [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1]];
+pub const KEPT: [(&str, &str); 7] =
+    [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1], KEPT_INPUT[2], KEPT_INPUT[3]];
 /// The same for the tables without data of the user in DIME: a selection in a list does not change their order.
-pub const KEPT_INPUT: [(&str, &str); 2] = [("array", "lime_array"), ("phonetic", "lime_phonetic")];
+pub const KEPT_INPUT: [(&str, &str); 4] = [
+    ("array", "lime_array"),
+    ("phonetic", "lime_phonetic"),
+    ("array_shortcode", "lime_array_shortcode"),
+    ("array_special", "lime_array_special"),
+];
 
 /// Tables for 行列 that a merge takes from a package if no program supplied the rows. The target must have no rows.
 #[cfg(feature = "backup")]
@@ -380,7 +385,18 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// version. `renew` explains the second part. After a failure or a stop, the database is usable, and the caller tries
 /// again later. Error 5 means that another maintenance task is active. Do not
 /// call this function from the thread that handles keys.
+///
+/// The last part gives the lists of 倉頡 the selections of DIME 2.0. It needs no seed.
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
+    let data = upgrade_data(path, seed);
+    match crate::cj::take_places(path) {
+        Ok(true) if data == Ok(false) => Ok(true),
+        Err(error) if data.is_ok() => Err(error),
+        _ => data,
+    }
+}
+
+fn upgrade_data(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
     let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);

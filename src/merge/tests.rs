@@ -120,7 +120,7 @@ fn a_lime_table_goes_through_dime_to_a_new_phone() {
     }
     assert_eq!(all(&new, "SELECT score FROM dictionary WHERE word='hello'"), ["3"]);
     assert_eq!(all(&new, "SELECT * FROM emoji_user"), ["😀|99|4"]);
-    assert_eq!(all(&new, "SELECT word,userscore FROM ngram WHERE userscore>0 ORDER BY word"), ["我的|4", "詞語|2"]);
+    assert_eq!(all(&new, "SELECT word,userscore FROM ngram WHERE userscore>0 AND context NOT LIKE '@#%' ORDER BY word"), ["我的|4", "詞語|2"]);
     assert!(!exists(&open(&new), "main", "lime_dayi").unwrap());
 
     // A second merge changes nothing in both directions.
@@ -882,6 +882,17 @@ fn the_tables_of_ios_have_other_columns() {
     assert_eq!(all(&computer, "SELECT * FROM im WHERE code LIKE '%phonetic'").len(), 0);
 }
 
+/// The score of a LIME user goes to an added row of DIME, and the row keeps its sign: a `basescore` below 0.
+#[test]
+fn an_added_row_takes_the_score_and_keeps_its_sign() {
+    let folder = Fixture::new();
+    let (phone, computer) = (lime(&folder, "phone.db"), dime(&folder, "computer.db"));
+    sql(&computer, "INSERT INTO cj(code,word,score,basescore) VALUES('jq','车',0,-1),('xe','氵',0,-1)");
+    sql(&phone, "INSERT INTO cj(code,word,score,basescore) VALUES('jq','车',6,5),('xe','氵',0,5)");
+    into_dime(&computer, &phone);
+    assert_eq!(all(&computer, "SELECT code,score,basescore FROM cj WHERE word IN ('车','氵') ORDER BY _id"), ["jq|6|-1", "xe|0|-1"]);
+}
+
 /// Give a table `im` rows, so that a merge knows its source.
 fn source_of(path: &str, table: &str, source: &str) {
     sql(path, &format!("INSERT INTO im(code,title,desc) VALUES('{table}','source','{source}'),('{table}','amount','9')"));
@@ -1244,18 +1255,28 @@ fn later_tables_of_array_stay_complete() {
     let lines = into_lime(&new, &computer);
     let back = dime(&folder, "back.db");
     into_dime(&back, &new);
-    for table in ["array_shortcode", "array_special"] {
+    // DIME fills these tables, so the table of the user gets a second name there. LIME takes it back under its own name.
+    let again = live(&folder, "again.db");
+    into_lime(&again, &back);
+    for (table, kept) in [("array_shortcode", "lime_array_shortcode"), ("array_special", "lime_array_special")] {
         assert_eq!(line(&lines, table), Some((Outcome::Added, true)));
+        assert_eq!(all(&back, table), Vec::<String>::new());
+        let expected = if table == "array_special" { ["1|x|1|三", "2|y|1|五", "3|x|2|四"].map(String::from).to_vec() } else { all(&computer, table) };
+        for (path, name) in [(&new, table), (&back, kept), (&again, table)] {
+            assert_eq!(all(path, name), expected, "{name}");
+        }
     }
-    assert_eq!(all(&back, "array_shortcode"), all(&computer, "array_shortcode"));
-    assert_eq!(all(&back, "array_special"), ["1|x|1|三", "2|y|1|五", "3|x|2|四"]);
-    // The old form again, and two rows with one place
-    assert_eq!(left(&into_dime(&back, &computer), "array_special"), []);
-    sql(&back, "DELETE FROM array_shortcode");
+    let lines = into_dime(&back, &new);
+    assert_eq!((line(&lines, "lime_array_special"), left(&lines, "lime_array_special")), (Some((Outcome::Merged, true)), vec![]));
+    // The old form again
+    assert_eq!(left(&into_dime(&back, &computer), "lime_array_special"), []);
+    // Two rows with one place: DIME keeps both, and LIME reports the second one.
+    sql(&back, "DELETE FROM lime_array_shortcode");
     sql(&computer, "DROP INDEX array_shortcode_idx_code");
     sql(&computer, "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'六')");
-    assert_eq!(left(&into_dime(&back, &computer), "array_shortcode"), [(1, "not-usable")]);
-    assert_eq!(left(&into_dime(&back, &new), "array_special"), []);
+    assert_eq!(left(&into_dime(&back, &computer), "lime_array_shortcode"), []);
+    let last = live(&folder, "last.db");
+    assert_eq!(left(&into_lime(&last, &back), "array_shortcode"), [(1, "not-usable")]);
 }
 
 /// Set LIME_TEST_SCJ to the unpacked database of `scj.limedb`.

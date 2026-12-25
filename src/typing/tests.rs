@@ -148,3 +148,62 @@ fn the_ended_phrases_have_a_limit() {
     assert_eq!(typing.ended().count(), WAITING);
     assert_eq!(typing.ended().next().unwrap().0[0].keys.len(), 4);
 }
+
+/// The first result only confirms the order. Another result, more than one pick, or an unknown phrase is a decision.
+#[test]
+fn the_first_result_teaches_only_an_unknown_phrase() {
+    let list = |source: u32| {
+        let mut list = vec![found("天氣", 6), found("天器", 6)];
+        list.iter_mut().for_each(|one| one.source = source);
+        list
+    };
+    for (index, source, teaches) in [(0, TABLE, false), (0, MODEL, false), (0, LEARNED, false), (1, MODEL, true), (0, 8, true), (1, 8, true)] {
+        let mut typing = Typing::new(true, 0);
+        typing.key("wu0fu4").unwrap();
+        let revision = typing.revision();
+        typing.show(revision, 7, 0, list(source)).unwrap();
+        let edit = typing.pick(revision, 7, index).unwrap();
+        typing.confirm(edit.action, true).unwrap();
+        let ended = typing.take_ended().0;
+        assert_eq!(ended.iter().map(Ended::teaches).collect::<Vec<_>>(), [teaches], "{index} {source}");
+    }
+    // The user made a known phrase from its characters, because the list did not start with it.
+    let mut typing = Typing::new(true, 0);
+    typing.key("wu0fu4").unwrap();
+    typing.show(typing.revision(), 7, 0, list(MODEL)).unwrap();
+    pick(&mut typing, "天", 3);
+    pick(&mut typing, "氣", 3);
+    let ended = typing.take_ended().0;
+    assert!(ended[0].known && ended[0].teaches());
+}
+
+/// The first result for the same keys lost against the text of the user.
+#[test]
+fn the_rejected_phrase_has_the_same_keys() {
+    let list = || vec![found("田", 3), found("天器", 6), found("天氣", 6)];
+    let rejected = |work: &dyn Fn(&mut Typing)| {
+        let mut typing = Typing::new(true, 0);
+        typing.key("wu0fu4").unwrap();
+        typing.show(typing.revision(), 7, 0, list()).unwrap();
+        work(&mut typing);
+        typing.take_ended().0.iter().map(|one| one.rejected.as_ref().map(|text| String::from_utf16_lossy(text))).collect::<Vec<_>>()
+    };
+    let choose = |typing: &mut Typing, index: usize| {
+        let edit = typing.pick(typing.revision(), 7, index).unwrap();
+        typing.confirm(edit.action, true).unwrap();
+    };
+    assert_eq!(rejected(&|typing| choose(typing, 1)), [None]);
+    assert_eq!(rejected(&|typing| choose(typing, 2)), [Some("天器".to_string())]);
+    // The user makes the phrase from its characters.
+    assert_eq!(rejected(&|typing| {
+        choose(typing, 0);
+        pick(typing, "氣", 3);
+    }), [Some("天器".to_string())]);
+    // More keys came after the first pick, so the phrase has other keys.
+    assert_eq!(rejected(&|typing| {
+        choose(typing, 0);
+        typing.key("cp3").unwrap();
+        pick(typing, "氣", 3);
+        pick(typing, "很", 3);
+    }), [None]);
+}

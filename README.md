@@ -16,7 +16,7 @@ This repository contains no dictionary and no language model. The library contai
 | [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for each system |
 | [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
 | [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
-| [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the score of a selected row |
+| [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the count of a selected row |
 | [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
 | [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
 | [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
@@ -75,7 +75,7 @@ All exported functions use the C calling convention and the `lime_` prefix. Text
 | [lime_files.h](include/lime_files.h) | C | `lime_convert_files`, `lime_learning_settle`, `lime_learning_update`, `lime_merge_files`, `lime_related_update`, `lime_model_renew`, `lime_model_renew_with`, `lime_package_write`, `lime_scores_open`, `lime_scores_get`, `lime_scores_close` | Conversion, merge, and backup for LIME, and the scores for an import. The text is UTF-8. Needs the feature `backup`. |
 | [lime_phrases.h](include/lime_phrases.h) | C | `lime_phrase_add`, `lime_phrase_block`, `lime_phrase_remove`, `lime_phrase_state`, `lime_phrase_list`, `lime_phrase_generation` | The phrases that the user adds or removes, for LIME. The text is UTF-8. Needs the feature `backup`. |
 | [lime_ld.h](include/lime_ld.h) | C | `lime_sqlite_version`, `lime_ld_open`, `lime_ld_open_table`, `lime_ld_quick`, `lime_ld_limit`, `lime_ld_rows`, `lime_ld_search`, `lime_ld_key`, `lime_ld_backspace`, `lime_ld_results`, `lime_ld_pick`, `lime_ld_confirm`, `lime_ld_cancel`, `lime_ld_table_changed`, `lime_ld_end_input`, `lime_ld_close` | The 連打 search and the typing session, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
-| [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored`, `lime_learning_adopt`, `lime_learn_pair` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
+| [lime_learn.h](include/lime_learn.h) | C | `lime_ld_finish`, `lime_learn_batch`, `lime_learn_phrase`, `lime_learn_apply`, `lime_learn_free`, `lime_learn_transfer`, `lime_learn_take`, `lime_learning_reset`, `lime_learning_restored`, `lime_learning_adopt`, `lime_learn_pair`, `lime_learn_place` | The learning, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_next.h](include/lime_next.h) | C | `lime_next_open`, `lime_next_words`, `lime_next_close` | The texts that can follow a committed text, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. [DESIGN_NEXT_WORD.md](docs/DESIGN_NEXT_WORD.md) describes the order. |
 | [lime_pairs.h](include/lime_pairs.h) | C | `lime_pair_remove`, `lime_pair_allow`, `lime_pair_clear`, `lime_pair_list` | The pairs that the user deletes, adds, or used, for LIME. The text is UTF-8. Needs the features `backup` and `continuous`. |
 | [lime_text.h](include/lime_text.h) | C | `lime_han_convert`, `lime_han_convert_utf16`, `lime_han_convert_words`, `lime_han_convert_words_utf16` | The 繁簡 conversion of a text for the application, for LIME and DIME: with single characters, or with words. Each build has it. |
@@ -149,9 +149,30 @@ The host parses its source table, generates the three-code shortcuts, and calls 
 
 The installed database supplies the rows of `cj`, and `lime_model_upgrade` copies them into a personal database that does not have this table. `lime_model_cj_ready` returns 1 if the table has rows. If it returns 0, the host can read the installed database.
 
-`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. `score` counts the selections of the user, and it comes before `basescore`. The search `Supplied` and the search for a word do not use `score`. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
+`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The number of selections by the user comes before `basescore`. It is `userscore` in the row of `ngram` with the context `@#cj/` and the code. The search `Supplied` and the search for a word do not use this number. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
 
-A pair with the context `^#c/` and a code in `lime_model_learn` raises the `score` of one row. This is one `UPDATE` in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
+A row with a `basescore` below 0 is an **added row**. The supplied table uses the value -1 for the codes that came later than the other ones. An added row never takes the place of another row:
+
+- In a list for one code or for a pattern, the order of `basescore` puts it last.
+- In the list `Codes`, which has the order of the codes, all added rows come after the other rows.
+- `Supplied` leaves out an added row if the language model has its word and the code has another row. 智慧選字 could prefer this word.
+- `Supplied` also leaves out an added Chinese character if the other rows of the code have none. For example, the code `xi` has 、. A phrase ends at this mark, and 广 in the same list would change this.
+
+If the user selected the row, it has its usual place.
+
+A pair with the context `^#c/` and a code in `lime_model_learn` adds 1 to the number of selections of one row. This is one statement in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
+
+DIME 2.0 counted the selections in the column `score` of `cj`. `lime_model_upgrade` copies these numbers into `ngram`. The larger number counts, so a user can go back to DIME 2.0 and come again. This part needs no supplied database.
+
+### Reverse lookup
+
+The search for a word gives the codes that a program can show with the names of the keys. This rule is for every table:
+
+- A code is left out if one of its keys has no name, and if the word has another code.
+- A digit does not need a name. It shows itself, for example in the codes `w0` to `w9` of 行列.
+- If each code of a word has a key without a name, all its codes stay, and the key shows itself.
+
+The names are `imkeys` and `imkeynames` in the table `im`. The supplied 倉頡 tables do not have these rows, so the library uses the letters a to z for `cj`, `cj4`, `cj5`, `scj`, and `ecj`. If the names of another table are not known, or if the numbers of keys and names are different, all codes stay.
 
 ### Generation
 

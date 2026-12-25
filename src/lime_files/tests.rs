@@ -253,7 +253,7 @@ fn a_leftover_journal_stops_no_function() {
             assert_eq!(result, OK, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM ez WHERE word LIKE '未完%'"), 0, "{function} {name} {kind}");
             assert_eq!(f.count("lime.db", "SELECT count(*) FROM pragma_integrity_check WHERE integrity_check<>'ok'"), 0);
-            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word IN('詞語','習')"), 2);
+            assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%' AND word IN('詞語','習')"), 2);
         }
     };
     std::thread::scope(|scope| {
@@ -359,7 +359,8 @@ fn convert_works_one_time() {
     let mut seen = Seen::default();
     assert_eq!(f.convert(&mut seen), OK);
     assert_eq!(seen.lines, ["5 0 ngram 2/0/0 merged phrases=1 pairs=1 characters=1 long=0 signs=0"]);
-    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram"), 5);
+    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram WHERE context NOT LIKE '@#%'"), 5);
+    assert_eq!(f.count("lime.db", "SELECT total(userscore) FROM ngram WHERE context LIKE '@#ez/%'"), 8);
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram INDEXED BY imported WHERE customorder<0"), 0);
     assert_eq!(fs::read(f.path("lime.db")).unwrap()[18..20], [2, 2], "the mode of LIME stays");
     // Learning that is only in the tables stays there, and the report has the number.
@@ -387,7 +388,7 @@ fn merge_a_backup_of_dime() {
     ];
     assert_eq!(seen.lines, wanted);
     assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 9);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 3);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%'"), 3);
     for phase in 0..3 {
         let last = seen.progress.iter().rev().find(|p| p.0 == phase).unwrap();
         assert!(phase == 1 || last.1 == last.2 && last.1 != 0, "{phase} {last:?}");
@@ -450,12 +451,15 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
             assert_eq!(if call == "merge" { f.merge(&mut seen) } else { f.convert(&mut seen) }, OK);
         }
         assert_eq!(f.count("lime.db", "SELECT score FROM phonetic WHERE word='刪掉'"), 5);
-        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='刪掉'"), 0, "{calls:?}");
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context='' AND word='刪掉'"), 0, "{calls:?}");
+        // The list of the table keeps its order.
+        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#phonetic/x' AND word='刪掉'"), 5, "{calls:?}");
         // The learning of this phone is in the file in both orders.
         results.push(crate::fixture::rows(&f.open("lime.db"), "ngram"));
     }
     assert_eq!(results[0], results[1]);
-    assert_eq!(results[0].len(), 3);
+    // The learned phrase and pair of this phone, and 天氣 of the package. Then the places of 字, 詞語, 刪掉, and 日 of `lime_cj`.
+    assert_eq!(results[0].len(), 7, "{:?}", results[0]);
 }
 
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
@@ -468,7 +472,7 @@ fn learned_words_of_the_tables_after_the_conversion() {
     // The first call converts.
     let mut seen = Seen::default();
     assert_eq!(update(&f, &mut seen), OK);
-    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram"), 2);
+    assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context NOT LIKE '@#%'"), 2);
     let copy = |name: &str| fs::read(f.path(name)).unwrap();
     let file = copy("lime.db");
     let mut seen = Seen::default();
@@ -491,8 +495,8 @@ fn learned_words_of_the_tables_after_the_conversion() {
         let mut seen = Seen::default();
         assert_eq!(update(&f, &mut seen), OK);
         assert_eq!(seen.lines, [format!("5 {status} ngram {added}/0/1 partial only-in-tables=1")]);
-        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE word='來自備份'"), 0);
-        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE word='等待'"), 2);
+        assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE context='' AND word='來自備份'"), 0);
+        assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='等待'"), 2);
     }
     let mut seen = Seen { stop_after: Some(0), ..Default::default() };
     assert_eq!(update(&f, &mut seen).code, Code::Cancelled as i32);
@@ -511,7 +515,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let path = f.path("lime.db");
     let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     learn::transfer(&path, &copy).unwrap();
-    learn::apply(&path, &[use_one(), use_one()], true).unwrap();
+    learn::apply(&path, &[use_one(), use_one()], true, crate::uses::Switches::ON).unwrap();
     let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
@@ -1551,7 +1555,7 @@ fn write_a_package_that_dime_can_read() {
     fs::write(f.path("prefs.json"), b"{}").unwrap();
     assert_eq!(f.convert(&mut Seen::default()), OK);
     let one = crate::learn::Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
-    crate::learn::apply(&f.path("lime.db"), &[one], true).unwrap();
+    crate::learn::apply(&f.path("lime.db"), &[one], true, crate::uses::Switches::ON).unwrap();
     let write = |seen: &mut Seen, settings: bool| f.call(seen, |p, c| unsafe {
         let settings = if settings { p("prefs.json") } else { Utf8 { data: std::ptr::null(), size: 0 } };
         lime_package_write(p("lime.db"), settings, p("out.limedb"), Some(on_progress), Some(on_report), c)
@@ -1775,7 +1779,7 @@ fn a_backup_keeps_unknown_prefixes() {
     reader.extract(entry, &mut File::create(f.path("copy.db")).unwrap()).unwrap();
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context";
     let found = crate::fixture::rows(&f.open("copy.db"), query);
-    assert_eq!(found, ["@#cj5/a|明|2|~", "@#later9/a #later9/b|明日|3|-1"]);
+    assert_eq!(found, ["@#cj5/a|明|2|~", "@#ez/a|字|5|~", "@#ez/ab|詞語|3|~", "@#later9/a #later9/b|明日|3|-1"]);
 }
 
 /// The artificial model works as the supplied file of a LIME database with a model.
@@ -1794,4 +1798,26 @@ fn the_artificial_model_is_a_supplied_model() {
     let supplied = f.count("supplied.db", "SELECT count(*) FROM ngram");
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL"), supplied);
     assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='天氣'"), 7);
+}
+
+/// The order rows of LIME went into DIME 2.0 and come back in its package. ORDER_ROWS_PACKAGE is the path of the package. The test
+/// the_order_rows_of_lime_survive_a_backup of lime-core ddc733a makes it.
+#[test]
+#[ignore = "needs a package of DIME 2.0"]
+fn the_order_rows_come_back_from_dime() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    fs::copy(std::env::var("ORDER_ROWS_PACKAGE").unwrap(), f.path("backup.limedb")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(f.merge(&mut Seen::default()), OK);
+        let mut wanted: Vec<_> = crate::common::TABLES
+            .iter()
+            .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
+            .chain(["@#ez/a|字|~|5|~", "@#ez/ab|詞語|~|3|~"].map(String::from)) // The learning of this phone
+            .collect();
+        wanted.sort();
+        let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");
+        found.sort();
+        assert_eq!(found, wanted);
+    }
 }

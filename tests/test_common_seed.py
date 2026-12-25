@@ -126,6 +126,15 @@ class Seed(unittest.TestCase):
         self.write('cj.tsv', '\t'.join(seed.COLUMNS), 'a\t\t日\t\t5\t900', 'b\t\t月\t\t0\t1', 'c\t\t金\t\t0\t1')
         self.refuse()
 
+    def test_added_rows(self):
+        """The sign of an added row of cj is the basescore -1. No other value below 0 is correct."""
+        head = '\t'.join(seed.COLUMNS)
+        rows = ['a\t\t日\t\t0\t900', 'b\t\t月\t\t0\t0']
+        self.write('cj.tsv', head, *rows, 'b\t\t車\t\t0\t-2')
+        self.refuse()
+        self.write('cj.tsv', head, *rows, 'b\t\t車\t\t0\t-1')
+        self.assertEqual(self.rows(self.build('added.db'), 'SELECT word,basescore FROM cj ORDER BY _id'), [('日', 900), ('月', 0), ('車', -1)])
+
     def test_refused_lime_columns(self):
         self.run_sql('lime.db', 'ALTER TABLE keyboard ADD COLUMN extra')
         self.refuse()

@@ -137,6 +137,7 @@ pub fn other(first: &[u16]) -> bool {
         && chars.last().is_some_and(|&ch| !ideograph(ch))
         && !chars.iter().any(|ch| ch.is_control())
         && !crate::ngram::reserved(first)
+        && !crate::ngram::boundary(first)
 }
 
 fn chinese(word: &[u16]) -> bool {

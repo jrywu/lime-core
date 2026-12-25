@@ -176,7 +176,9 @@ fn clear(database: &str, options: i32) -> FileResult {
 fn an_empty_list_blocks_nothing() {
     let (_folder, database) = model();
     let db = open(&database);
-    for text in ["INSERT INTO ngram VALUES('','你們',NULL,3,NULL)", "INSERT INTO ngram VALUES('@su3 a','你們',NULL,2,-1)"] {
+    for text in ["INSERT INTO ngram VALUES('','你們',NULL,3,NULL)", "INSERT INTO ngram VALUES('@su3 a','你們',NULL,2,-1)",
+        // The order of a list, and the start and the end of a sentence
+        "INSERT INTO ngram VALUES('@#cj/ab','明',NULL,2,NULL),('^^','我',NULL,1,NULL),('$$','了',NULL,1,NULL)"] {
         crate::common::run(&db, text).unwrap();
     }
     let next = next_words(&database, "你");
@@ -185,9 +187,11 @@ fn an_empty_list_blocks_nothing() {
     learn_pair(&database, "3C", "產品", false);
     assert_eq!(allow(&database, "天", "空", ADDED), OK);
     assert_eq!(remove(&database, "你好", "天", 0), OK);
-    let others = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context='' OR context LIKE '@%' ORDER BY context,word";
+    let others = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context='' OR context LIKE '@%' OR context IN ('^^','$$') ORDER BY context,word";
     let before = rows(&db, others);
     assert_eq!(list(&database).len(), 5);
+    // The user can type the sign for the start of a sentence, but it is no first text of a pair.
+    assert_eq!(allow(&database, "^^", "我", ADDED).code, Code::Argument as i32);
     assert_eq!(clear(&database, 0), OK);
     assert_eq!(list(&database), ["你好|天|0|2"], "only the deleted pair stays away");
     assert_eq!((next_words(&database, "你"), rows(&db, others)), (next, before));

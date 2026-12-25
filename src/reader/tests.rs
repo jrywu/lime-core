@@ -9,6 +9,37 @@ fn run(db: &Connection, sql: &str) {
     common::run(db, sql).unwrap();
 }
 
+/// The codes of a word that a program can show
+#[test]
+fn a_code_with_a_key_without_a_name() {
+    let folder = Fixture::new();
+    let mut db = tables(&folder);
+    run(&db, "INSERT INTO array(code,word,basescore) VALUES('w0','ㄅ',0),('w','ㄅ',0),('=<','ㄅ',9),('=<','〈',0),('<','〈',0),('q','一',0),('W=','一',0)");
+    run(&db, "INSERT INTO cj5(code,word,basescore) VALUES('!','難',9),('x','難',0),('a1','難',0)");
+    run(&db, "INSERT INTO wb(code,word) VALUES('/','難'),('x','難')");
+    let mut codes = |table: &str, word: &str| find(&mut db, &[source(table, Order::Table)], Search::Word, &[word]).replace(word, "");
+    // Without names, each code counts.
+    assert_eq!(codes("array", "ㄅ"), "00:=< 00:w0 00:w");
+    assert_eq!(codes("wb", "難"), "00:/ 00:x");
+    // The keys of 倉頡 are the letters. A digit shows itself.
+    assert_eq!(codes("cj5", "難"), "00:x 00:a1");
+    let names = |db: &Connection, keys: &str, names: &str| {
+        run(db, "DELETE FROM im WHERE code='array'");
+        run(db, &format!("INSERT INTO im(code,title,desc) VALUES('array','imkeys','{keys}'),('array','imkeynames','{names}')"));
+    };
+    names(&db, "QW=", "1⇡|2⇡|");
+    let mut codes = |word: &str| find(&mut db, &[source("array", Order::Table)], Search::Word, &[word]).replace(word, "");
+    assert_eq!(codes("ㄅ"), "00:w0 00:w");
+    assert_eq!(codes("一"), "00:q");
+    // A word without a better code keeps all codes.
+    assert_eq!(codes("〈"), "00:=< 00:<");
+    // The numbers of the keys and of the names are different.
+    names(&db, "QW=", "1⇡|2⇡");
+    assert_eq!(find(&mut db, &[source("array", Order::Table)], Search::Word, &["一"]), "00:q一 00:W=一");
+    run(&db, "DROP TABLE im");
+    assert_eq!(find(&mut db, &[source("cj5", Order::Table)], Search::Word, &["難"]), "00:x難 00:a1難");
+}
+
 /// Small tables. The rows are not in the order of their scores or places.
 fn tables(folder: &Fixture) -> Connection {
     let path = folder.database("lime.db");
@@ -23,6 +54,8 @@ fn tables(folder: &Fixture) -> Connection {
         "INSERT INTO array_ext_b(_id,code,position,word) VALUES(1,'ab',2,'𠀁'),(2,'ab',1,'𠀀'),(3,'b',1,'𠀀'),(4,'a',1,'𠀂')",
         "INSERT INTO array_ext_cd(_id,code,position,word) VALUES(1,'ab',1,'𪜀')",
         "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'⎔'),('a',2,'一')",
+        "INSERT INTO ngram(context,word,userscore) VALUES('@#phonetic/5j/4','種',7),('@#phonetic/5j/4','中心',9),('@#cj/5j/4','重',99),
+            ('@#phonetic/5j/','重',99),('','重',99)",
     ] {
         run(&db, sql);
     }
@@ -121,6 +154,20 @@ fn a_stop_and_the_scores() {
     .unwrap();
     assert_eq!(longest(&mut db, &source("phonetic", Order::Table)), Ok([4, 3]));
     assert_eq!(longest(&mut db, &source("array_shortcode", Order::Table)), Ok([1, 0]));
+}
+
+/// The selections are in `ngram`. Only a file of LIME 6 without this table has them in the column `score`.
+#[test]
+fn the_place_of_the_selections() {
+    let folder = Fixture::new();
+    let mut db = tables(&folder);
+    let list = |db: &mut Connection, order| find(db, &[source("phonetic", order)], Search::Exact, &["5j/4"]).replace("00:5j/4", "");
+    run(&db, "UPDATE phonetic SET score=100 WHERE word='重'");
+    assert_eq!(list(&mut db, Order::Selected), "中心 種 重");
+    run(&db, "DELETE FROM ngram WHERE context='@#phonetic/5j/4' AND word='中心'");
+    assert_eq!((list(&mut db, Order::Selected), list(&mut db, Order::Lime)), ("種 重 中心".into(), "種 重 中心".into()));
+    run(&db, "DROP TABLE ngram");
+    assert_eq!((list(&mut db, Order::Selected), list(&mut db, Order::Lime)), ("重 中心 種".into(), "重 種 中心".into()));
 }
 
 #[test]
@@ -228,7 +275,7 @@ fn a_code_uses_the_index() {
 fn a_missing_column_has_its_default_value() {
     for (column, selected, toneless, scores) in [
         ("code3r", "00:5j/4中心 00:5j/4種 00:5j/4重", "", "9,1 7,8 0,8"),
-        ("score", "00:5j/4種 00:5j/4重 00:5j/4中心", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心", "0,8 0,8 0,1"),
+        ("score", "00:5j/4中心 00:5j/4種 00:5j/4重", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心", "9,1 7,8 0,8"),
         ("basescore", "00:5j/4中心 00:5j/4種 00:5j/4重", "00:5j/4中心 00:5j/4種 00:5j/中 00:5j/4重", "9,0 7,0 0,0"),
     ] {
         let folder = Fixture::new();

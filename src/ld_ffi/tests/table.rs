@@ -33,16 +33,25 @@ fn common_file() -> (Fixture, String) {
     (folder, database)
 }
 
-fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, score: i32, base: i32) {
+/// Add a row to a table. The user selected it `uses` times.
+fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32, base: i32) {
     let bare = code.replace(['3', '4', '6', '7', ' '], "");
-    sql(db, &format!("INSERT INTO {table}(code,code3r,word,score,basescore) VALUES('{code}','{bare}','{word}',{score},{base})")).unwrap();
+    sql(db, &format!("INSERT INTO {table}(code,code3r,word,score,basescore) VALUES('{code}','{bare}','{word}',0,{base})")).unwrap();
+    if uses > 0 {
+        select(db, table, code, word, uses);
+    }
+}
+
+fn select(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32) {
+    sql(db, &format!("INSERT INTO ngram(context,word,userscore) VALUES('@#{table}/{code}','{word}',{uses})")).unwrap();
 }
 
 #[test]
 fn both_calls_give_the_same_lists() {
     let (_folder, database) = common_file();
     let db = open_file(&database);
-    sql(&db, "UPDATE phonetic SET score=2 WHERE word='天'").unwrap();
+    let code = ROWS.iter().find(|row| row.1 == "天").unwrap().0;
+    select(&db, "phonetic", code, "天", 2);
     for (code, word) in [("ab", "明"), ("ab", "你好"), ("a", "日"), ("b", "月")] {
         add(&db, "cj", code, word, 0, 0);
     }
@@ -247,11 +256,12 @@ fn a_change_of_the_table_needs_no_call() {
     add(&db, "cj", "abcdef", "乙", 0, 1);
     assert_eq!(ld.texts("abcdef"), ["甲", "乙"]);
     // The user selects a row.
-    sql(&db, "UPDATE cj SET score=1 WHERE word='乙'").unwrap();
+    select(&db, "cj", "abcdef", "乙", 1);
     let found = ld.search("abcdef").unwrap();
     assert_eq!((&found[0].text[..], found[0].flags), ("乙", 1));
     // A row in place of another one has the same number of rows and the same last `_id`.
     sql(&db, "UPDATE cj SET code='abcdefgh' WHERE word='乙'").unwrap();
+    select(&db, "cj", "abcdefgh", "乙", 1);
     assert_eq!(ld.changed(), OK);
     assert_eq!(ld.texts("abcdefgh"), ["乙", "甲"]);
     sql(&db, "DROP TABLE cj").unwrap();

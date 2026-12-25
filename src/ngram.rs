@@ -40,6 +40,13 @@ pub(crate) fn reserved(text: &[u16]) -> bool {
     text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
 }
 
+/// The start and the end of a sentence have such a context, for example `^^`. A user can also type these signs, so they are never
+/// the first text of a pair.
+#[cfg_attr(not(feature = "backup"), allow(dead_code))]
+pub(crate) fn boundary(context: &[u16]) -> bool {
+    context == [b'^' as u16; 2] || context == [b'$' as u16; 2] || context.starts_with(&[b'^' as u16, b'#' as u16])
+}
+
 /// The three values of a row, from this column on
 pub fn entry(stmt: &Statement<'_>, column: i32) -> Entry {
     Entry { base: stmt.base(column), uses: stmt.int(column + 1), order: stmt.int(column + 2) }

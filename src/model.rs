@@ -7,7 +7,7 @@ pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
 use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
-use crate::{cj, phrases};
+use crate::{cj, phrases, uses};
 use crate::sqlite::{Connection, Result};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -51,6 +51,19 @@ pub(crate) struct Cache {
 impl Cache {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+    /// Remove only the rows that `learn` changes. The long measurements keep the other rows.
+    #[cfg(test)]
+    pub(crate) fn clear_changed(&mut self, changes: &[(&[u16], &[u16])]) {
+        let contexts = changes.iter().flat_map(|(context, _)| match context.split_first() {
+            Some((&first, keys)) if first == u16::from(b'-') => [b'@', b'*', b'+'].map(|c| [&[u16::from(c)], keys].concat()).to_vec(),
+            _ => vec![context.to_vec()],
+        });
+        let contexts: std::collections::HashSet<_> = contexts.collect();
+        let heads: std::collections::HashSet<_> = changes.iter().filter(|(c, _)| c.is_empty()).map(|(_, w)| crate::selection::character(w).to_vec()).collect();
+        self.entries.retain(|(context, _), _| !contexts.contains(context));
+        self.scans.retain(|(context, head), _| if context.is_empty() { !heads.contains(head) } else { !contexts.contains(context) });
+        self.scanned = self.scans.values().map(|rows| rows.len() + 1).sum();
     }
 }
 
@@ -443,12 +456,7 @@ impl Model {
                     )?
                     .finish()?;
                 }
-                db.query(
-                    c"INSERT INTO ngram(context,word,userscore) VALUES(?,?,1)
-                    ON CONFLICT(context,word) DO UPDATE SET userscore=min(userscore+1,1000000)",
-                    &[context, word],
-                )?
-                .finish()?;
+                uses::add(db, context, word, 1)?;
             }
             Ok(())
         })

@@ -104,7 +104,7 @@ fn blocks(path: &str, word: &str) -> bool {
 fn try_learn(path: &str, words: &[&str]) -> Result<bool> {
     let generation = common::generation(&mut open_file(path))?;
     let uses: Vec<_> = words.iter().map(|word| Use { word: wide(word), generation, known: true, ..Use::default() }).collect();
-    apply(path, &uses, true)
+    apply(path, &uses, true, Switches::ON)
 }
 
 fn learn(path: &str, words: &[&str]) {
@@ -182,22 +182,23 @@ fn a_batch_counts_each_use_one_time() {
     let folder = Fixture::new();
     let path = file(&folder, "learning.db");
     sql(&path, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1),('','匯入',7)");
-    let one = |word: &str, known| Use { word: wide(word), generation: 0, known, ..Use::default() };
+    let one = |word: &str, known: bool| Use { word: wide(word), generation: 0, known, ..Use::default() };
     sql(&path, "INSERT INTO ngram(context,word,basescore) VALUES('','模型',-5)");
-    // The option "only known": the model or the learning has the phrase.
+    // The switch of the phrases is off: the model or the learning has the phrase.
+    let known_only = Switches { phrases: false, ..Switches::ON };
     let list = ["新的", "加入", "匯入", "模型", "移除"].map(|word| one(word, false));
-    assert_eq!(apply(&path, &list, false), Ok(true));
+    assert_eq!(apply(&path, &list, false, known_only), Ok(true));
     assert_eq!(["新的", "加入", "匯入", "模型", "移除"].map(|word| uses(&path, word)), [0, 1, 1, 1, 0]);
     // A blocked phrase stays blocked.
-    assert_eq!(apply(&path, &[one("新的", true), one("新的", true), one("移除", true)], false), Ok(true));
+    assert_eq!(apply(&path, &[one("新的", true), one("新的", true), one("移除", true)], false, Switches::ON), Ok(true));
     assert_eq!((uses(&path, "新的"), uses(&path, "移除"), blocks(&path, "移除")), (2, 0, true));
     // Without the other file, the learning file has no new table.
     assert_eq!(number(&path, "SELECT count(*) FROM sqlite_master WHERE type='table'"), 2);
     // A restore came between the input and the write.
     let old = Use { generation: 4, ..one("新的", true) };
-    assert_eq!(apply(&path, &[old.clone()], false), Ok(false));
-    assert_eq!(apply(&path, &[old, one("新的", true)], false), Ok(true));
-    assert_eq!((uses(&path, "新的"), apply(&path, &[], false)), (3, Ok(true)));
+    assert_eq!(apply(&path, &[old.clone()], false, Switches::ON), Ok(false));
+    assert_eq!(apply(&path, &[old, one("新的", true)], false, Switches::ON), Ok(true));
+    assert_eq!((uses(&path, "新的"), apply(&path, &[], false, Switches::ON)), (3, Ok(true)));
 }
 
 /// The keyboard gets the complete file of the app. After that, each change goes one time in both directions.
@@ -266,6 +267,8 @@ fn a_copy_is_known_by_its_time_and_size() {
         // The app counts uses without a revision, and the size of the file stays.
         sql(&app, &format!("UPDATE ngram SET userscore={uses_in_app} WHERE word='天氣' AND context=''"));
         let _ = std::fs::remove_file(&copy);
+        // Some systems have a clock of 10 ms for the time of a file. Real copies of the app are never so close.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         sql(&app, &format!("VACUUM INTO '{copy}'"));
         all(|| take(&copy, &keyboard)).unwrap();
         assert_eq!(uses(&keyboard, "天氣"), uses_in_app);
@@ -331,8 +334,8 @@ fn busy_keyboard(folder: &Fixture) -> Vec<String> {
         let one = PairChange { first: &first, second: &second, removed, added: !removed, side: Side::Keyboard, generation: common::ANY_GENERATION };
         one.write(&keyboard).unwrap();
     }
-    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true };
-    assert_eq!(apply(&keyboard, &[one], true), Ok(true));
+    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true, rejected: None };
+    assert_eq!(apply(&keyboard, &[one], true, Switches::ON), Ok(true));
     vec![keyboard, app]
 }
 
@@ -1105,7 +1108,7 @@ fn a_decision_during_a_take_is_later_than_the_copy() {
 fn a_stop_while_the_keyboard_follows_an_empty_list() {
     let pair = |path: &str, word: &str| {
         let generation = common::generation(&mut open_file(path)).unwrap();
-        apply(path, &[Use { context: wide("天"), word: wide(word), generation, known: true }], true).unwrap();
+        apply(path, &[Use { context: wide("天"), word: wide(word), generation, known: true, rejected: None }], true, Switches::ON).unwrap();
     };
     let prepare = |folder: &Fixture| {
         let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));

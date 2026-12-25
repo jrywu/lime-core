@@ -30,6 +30,9 @@ fn find(model: &mut Model, search: Search, text: &str) -> String {
     found.join(" ")
 }
 
+/// The selections in `ngram`
+const PLACES: &str = "SELECT context,word,userscore FROM ngram WHERE context GLOB '@#cj/*' ORDER BY context,word";
+
 fn pick(model: &mut Model, code: &str, word: &str) -> Result<()> {
     model.learn(&[(&wide(&format!("^#c/{code}")), &wide(word))], 0, ANY_GENERATION)
 }
@@ -63,13 +66,43 @@ fn each_search_has_its_order() {
     assert_eq!((Search::from_number(-1), Search::from_number(5)), (None, None));
 }
 
+/// The added rows are the rows with a negative `basescore`.
+#[test]
+fn an_added_row_never_takes_the_place_of_another_row() {
+    let folder = Fixture::new();
+    let mut model = table(&folder);
+    run(&model, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(20,'aa','車',0,-1),(21,'ab','丶',0,-1),(22,'ab','门',0,-1),
+        (23,'zx','丶',0,-1),(24,'!','明',0,-1),(25,'!','！',0,-1)");
+    run(&model, "INSERT INTO ngram(context,word,basescore) VALUES('','丶',-7)");
+    // The live list has the old rows in their old order.
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 21ab丶 22ab门");
+    assert_eq!(find(&mut model, Search::Codes, "z*"), "23zx丶");
+    assert_eq!(find(&mut model, Search::Pattern, "a*"), "2a日 4ab明 1a曰 5abc暝 9a[b鎖 3ab冐 7ab𠀀 20aa車 21ab丶 22ab门");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀 21ab丶 22ab门");
+    // The language model knows 丶, so 智慧選字 could prefer it.
+    assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀 22ab门");
+    assert_eq!(find(&mut model, Search::Supplied, "zx"), "23zx丶");
+    assert_eq!(find(&mut model, Search::Word, "明"), "4ab明 8cb明");
+    assert_eq!(find(&mut model, Search::Word, "！"), "25!！");
+    // A phrase ends at a mark. A Chinese character in the same list would change this, but another mark does not.
+    run(&model, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(26,'xi','、',0,0),(27,'xi','广',0,-1),(28,'xi','‧',0,-1)");
+    assert_eq!(find(&mut model, Search::Supplied, "xi"), "26xi、 28xi‧");
+    assert_eq!(find(&mut model, Search::Exact, "xi"), "26xi、 27xi广 28xi‧");
+    // A selection of the user gives the row its usual place.
+    pick(&mut model, "ab", "丶").unwrap();
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 21ab丶 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 22ab门");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "21ab丶 4ab明 3ab冐 7ab𠀀 22ab门");
+    assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀 21ab丶 22ab门");
+}
+
 #[test]
 fn a_selection_raises_only_its_row() {
     let folder = Fixture::new();
     let mut model = table(&folder);
-    let before = rows(&model.db, "ngram");
+    let others = "SELECT * FROM ngram WHERE context NOT GLOB '@#cj/*' ORDER BY context,word";
+    let before = rows(&model.db, others);
     pick(&mut model, "ab", "冐").unwrap();
-    assert_eq!(rows(&model.db, "SELECT _id,score FROM cj WHERE score<>0"), ["3|1"]);
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|冐|1"]);
     assert_eq!(find(&mut model, Search::Exact, "ab"), "3ab冐 4ab明 7ab𠀀");
     assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 3ab冐 4ab明 7ab𠀀 5abc暝");
     assert_eq!(find(&mut model, Search::Pattern, "ab*"), "3ab冐 4ab明 5abc暝 7ab𠀀");
@@ -81,17 +114,40 @@ fn a_selection_raises_only_its_row() {
         pick(&mut model, "ab", "明").unwrap();
     }
     assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
-    // The model has no row for a selection.
-    assert_eq!(rows(&model.db, "ngram"), before);
-    // A row of LIME can have no score, and a score can be at the limit.
+    // No other row of `ngram` changes, and the table does not change.
+    assert_eq!(rows(&model.db, others), before);
+    assert_eq!(rows(&model.db, "SELECT count(*),total(score) FROM cj"), ["9|0.0"]);
+    // A row of LIME can have no score, and a count can be at the limit.
     run(&model, "UPDATE cj SET score=NULL,basescore=NULL WHERE _id=7");
-    run(&model, "UPDATE cj SET score=2147483647 WHERE _id=4");
+    run(&model, "UPDATE ngram SET userscore=1000000 WHERE context='@#cj/ab' AND word='明'");
     pick(&mut model, "ab", "𠀀").unwrap();
     pick(&mut model, "ab", "明").unwrap();
-    assert_eq!(rows(&model.db, "SELECT _id,score FROM cj WHERE code='ab' ORDER BY _id"), ["3|1", "4|2147483647", "7|1"]);
     // A word that is not in the table, for example from the file of the user
     pick(&mut model, "ab", "日").unwrap();
-    assert_eq!(rows(&model.db, "SELECT count(*) FROM cj"), ["9"]);
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|冐|1", "@#cj/ab|明|1000000", "@#cj/ab|𠀀|1", "@#cj/cb|明|1"]);
+}
+
+/// DIME 2.0 counted in the column `score`. The user can go back to it and come again.
+#[test]
+fn an_upgrade_takes_the_selections_of_dime_2() {
+    let folder = Fixture::new();
+    let mut model = table(&folder);
+    let path = folder.path("lime.db");
+    let upgrade = || crate::common::upgrade(&path, &folder.path("missing.db"));
+    assert_eq!(upgrade(), Ok(false));
+    run(&model, "UPDATE cj SET score=4 WHERE _id=3");
+    run(&model, "UPDATE cj SET score=2147483647 WHERE _id=1");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
+    assert_eq!((upgrade(), upgrade()), (Ok(true), Ok(false)));
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/a|曰|1000000", "@#cj/ab|冐|4"]);
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "3ab冐 4ab明 7ab𠀀");
+    pick(&mut model, "ab", "冐").unwrap();
+    // DIME 2.0 raises the column again. The larger number counts.
+    run(&model, "UPDATE cj SET score=5 WHERE _id=3");
+    assert_eq!(upgrade(), Ok(false));
+    run(&model, "UPDATE cj SET score=9 WHERE _id IN (3,4)");
+    assert_eq!(upgrade(), Ok(true));
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/a|曰|1000000", "@#cj/ab|冐|9", "@#cj/ab|明|9"]);
 }
 
 #[test]
@@ -100,12 +156,12 @@ fn a_selection_is_in_the_transaction_of_the_learning() {
     let mut model = table(&folder);
     let (context, word, row) = (wide("@#c/ab"), wide("明"), wide("^#c/ab"));
     model.learn(&[(&[], &word), (&context, &word), (&row, &word)], 1, ANY_GENERATION).unwrap();
-    assert_eq!(rows(&model.db, "SELECT score FROM cj WHERE code='ab' AND word='明'"), ["1"]);
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|明|1"]);
     assert_eq!(model.lookup(&context, &word).unwrap().uses, 1);
-    // An error takes back the score too.
+    // An error takes back the selection too.
     assert!(model.learn(&[(&row, &word), (&context, &[])], 0, ANY_GENERATION).is_err());
     assert_eq!(model.learn(&[(&row, &word)], 0, 7), Err(crate::common::OUTDATED));
-    assert_eq!(rows(&model.db, "SELECT sum(score) FROM cj"), ["1"]);
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|明|1"]);
 }
 
 #[test]
@@ -133,10 +189,10 @@ fn an_unfinished_table_is_not_ready_and_gets_no_selection() {
     run(&model, "INSERT OR REPLACE INTO metadata(key,value) VALUES('unfinished_tables','cj5,cj,related')");
     assert!(!model.cj_ready());
     pick(&mut model, "ab", "冐").unwrap();
-    assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["0.0"]);
+    assert!(rows(&model.db, PLACES).is_empty());
     // Another unfinished table has no effect.
     run(&model, "UPDATE metadata SET value='cj5,related' WHERE key='unfinished_tables'");
     assert!(model.cj_ready());
     pick(&mut model, "ab", "冐").unwrap();
-    assert_eq!(rows(&model.db, "SELECT total(score) FROM cj"), ["1.0"]);
+    assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|冐|1"]);
 }
