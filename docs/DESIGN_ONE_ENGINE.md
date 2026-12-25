@@ -308,14 +308,16 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 | 7d | One loop over the positions. The two old loops go away | No |
 | 7e | The differences of section 8.4, each one behind a switch in the tests | Only after a decision, one commit for each |
 
-**State, 2026-12-25.** The steps 7a, 7b, and 7c are done on `jrywu/one-search`. `src/ways.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, and `back`. Against the version before step 7:
+**State, 2026-12-25.** The steps 7a to 7d are done on `jrywu/one-search`. `src/ways.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, `back`, and the loop `extend`. Against the version before step 7:
 
-- 智慧選字 with 注音, `cj`, and 二碼 with `cj`, with each kind of data of a user: 0 differences. Each step had 40 texts for each kind and its own seed. 行列 has 0 differences after 7c, with two seeds.
+- 智慧選字 with 注音, `cj`, and 二碼 with `cj`, with each kind of data of a user: 0 differences. Each step had 40 texts for each kind and its own seed. 行列 has 0 differences after 7c with two seeds, and after 7d with one seed.
 - 連打, 快拼, and the next words: 0 differences in about 2,600 lists for each step.
-- Time for one key at the median: 1.26 ms and 1.25 ms in 連打, and 0.46 ms and 0.48 ms in 智慧選字 (new and old). This is the same within the error of the measurement.
+- Time for one key at the median after 7d: 1.42 ms and 1.40 ms in 連打, and 0.53 ms and 0.52 ms in 智慧選字 (new and old). This is the same within the error of the measurement.
 - The tests of the search parts pass on Windows. The complete suites and the other systems are open.
 
-**Step 7d.** `Graph::extend` and `Search::extend` do the same work in the same order: the single characters of a piece, the phrases that a piece completes, and then the ways. One function in `ways.rs` does this for a list of pieces that end at a position. Each search gives it a set of rules: how it opens new phrases, the score of a word, the words that it adds from the rows with keys, and the ways that stay.
+**The loop of step 7d.** `ways::extend` finds all words for a new position from the pieces that end there: first the characters of a piece, then the phrases that the piece completes or continues. Each search gives it the four functions of the trait `Rules`. `UnitWords` in `selection.rs` is for 智慧選字, and `KeyWords` in `continuous.rs` is for 連打.
+
+These parts still have their own code in each search, because the rules are different: the join of a word with the ways before it, and the choice of the ways that stay. 智慧選字 looks for the best pair of all ways at the same time, also for the rows with keys. 連打 joins each way alone. Step 7e decides if one of them takes the rules of the other one.
 
 Each of the steps 7a to 7d can go into a release alone. If a step makes a search slower by more than 10 % at the median, we first find the reason.
 

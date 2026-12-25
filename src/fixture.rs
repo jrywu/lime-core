@@ -11,13 +11,19 @@ pub(crate) struct Fixture(pub(crate) PathBuf);
 impl Fixture {
     pub(crate) fn new() -> Self {
         static ID: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "lime-測試-{}-{}",
-            std::process::id(),
-            ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
-        Self(dir)
+        loop {
+            let dir = std::env::temp_dir().join(format!(
+                "lime-測試-{}-{}",
+                std::process::id(),
+                ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                // A test that somebody stopped leaves its folder, and a later process can have the same number.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{}: {error}", dir.display()),
+            }
+        }
     }
 
     pub(crate) fn path(&self, name: &str) -> String {
