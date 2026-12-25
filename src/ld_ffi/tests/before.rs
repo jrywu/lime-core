@@ -5,7 +5,7 @@ use crate::learn_ffi::tests::take;
 use std::fs;
 
 impl Handle {
-    fn before(self, text: &str) -> Outcome<u64> {
+    pub fn before(self, text: &str) -> Outcome<u64> {
         self.before_view(Utf8::view(text))
     }
     fn before_view(self, text: Utf8) -> Outcome<u64> {
@@ -201,7 +201,7 @@ fn a_pick_the_end_and_a_wrong_text_remove_the_text() {
     ld.before("公").unwrap();
     ld.end();
     assert_eq!(ld.kept(), "");
-    assert!(unsafe { &*ld.0 }.inner.lock().unwrap().0.before.is_empty());
+    assert!(unsafe { &*ld.0 }.inner.lock().unwrap().as_ref().unwrap().0.before.is_empty());
 
     ld.before("公").unwrap();
     let wrong = Utf8 { data: b"\xe5\x85".as_ptr(), size: 2 };

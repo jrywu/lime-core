@@ -15,7 +15,7 @@ use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 
 /// The longest permitted code of one character
@@ -142,7 +142,7 @@ impl Host for Origin {
     }
 }
 
-/// A session and the parts that other threads can change
+/// A session and the parts that other threads can change. The pointer of the host counts as one owner, see `keep`.
 pub struct Ld {
     /// The thread that uses `inner` now
     owner: Mutex<Option<ThreadId>>,
@@ -157,13 +157,14 @@ pub struct Ld {
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
-    inner: Mutex<(Session, Origin)>,
+    /// `lime_ld_close` empties it.
+    inner: Mutex<Option<(Session, Origin)>>,
 }
 
 /// One call that uses the session. A call of another thread waits for its end.
 struct Use<'a> {
     owner: &'a Mutex<Option<ThreadId>>,
-    inner: Option<MutexGuard<'a, (Session, Origin)>>,
+    inner: Option<MutexGuard<'a, Option<(Session, Origin)>>>,
 }
 
 /// The parts that a panic cannot leave incomplete
@@ -184,16 +185,21 @@ impl<'a> Use<'a> {
         let inner = ld.inner.lock().unwrap_or_else(|error| {
             // A panic can leave the search incomplete. Start it again.
             let mut inner = error.into_inner();
-            inner.0.end_input();
+            if let Some(inner) = inner.as_mut() {
+                inner.0.end_input();
+            }
             ld.inner.clear_poison();
             inner
         });
+        if inner.is_none() {
+            return fail(Code::Argument, "session");
+        }
         *lock(&ld.owner) = Some(thread::current().id());
         Ok(Self { owner: &ld.owner, inner: Some(inner) })
     }
 
     fn inner(&mut self) -> &mut (Session, Origin) {
-        self.inner.as_mut().unwrap()
+        self.inner.as_mut().and_then(|inner| inner.as_mut()).expect("a session in use is open")
     }
 }
 
@@ -214,6 +220,16 @@ pub(crate) fn run(work: impl FnOnce() -> Result<()>) -> FileResult {
 
 pub(crate) unsafe fn session<'a>(ld: *const Ld) -> Result<&'a Ld> {
     unsafe { ld.as_ref() }.map_or_else(|| fail(Code::Argument, "session"), Ok)
+}
+
+/// The same for a function that uses the session after a callback. The host can close the session there, so the function is also an
+/// owner until its end.
+unsafe fn keep(ld: *const Ld) -> Result<Arc<Ld>> {
+    unsafe {
+        session(ld)?;
+        Arc::increment_strong_count(ld);
+        Ok(Arc::from_raw(ld))
+    }
 }
 
 /// The longest code in the column that the session uses
@@ -248,7 +264,7 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
         let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near != 0, error: 0 }))?;
-        unsafe { output.write(Box::into_raw(Box::new(ld))) };
+        unsafe { output.write(Arc::into_raw(Arc::new(ld)).cast_mut()) };
         Ok(())
     })
 }
@@ -268,7 +284,7 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
         let Some(table) = Tables::open(database, name, options.sort != 0, options.near != 0)? else { return fail(Code::Argument, "table") };
         let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0 };
         let ld = start(database, settings, table.longest() as u64, Origin::Table(table))?;
-        unsafe { output.write(Box::into_raw(Box::new(ld))) };
+        unsafe { output.write(Arc::into_raw(Arc::new(ld)).cast_mut()) };
         Ok(())
     })
 }
@@ -305,7 +321,7 @@ fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Re
         most: AtomicI32::new(0),
         stop: Stop::default(),
         typing: Mutex::new(Typing::new(settings.phonetic, generation)),
-        inner: Mutex::new((session, origin)),
+        inner: Mutex::new(Some((session, origin))),
     })
 }
 
@@ -482,7 +498,7 @@ unsafe extern "C" fn lime_ld_backspace(ld: *const Ld, revision: *mut u64) -> Fil
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, context: *mut c_void, revision: *mut u64) -> FileResult {
     run(|| {
-        let ld = unsafe { session(ld) }?;
+        let ld = &*unsafe { keep(ld) }?;
         let (Some(visit), false) = (visit, revision.is_null()) else { return fail(Code::Argument, "visit") };
         let stop = ld.stop.now();
         let (now, keys, before) = {
@@ -493,7 +509,8 @@ unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, contex
         lock(&ld.typing).show(now, table, generation, found.clone())?;
         unsafe { revision.write(now) };
         unsafe { give(&found, visit, context) };
-        // The user has the list now, so this work delays nothing. A new key stops it. Without a result, no phrase loses uses.
+        // The user has the list now, so this work delays only the return of this function. `lime_ld_cancel` stops it, but a new key does
+        // not. Without a result, no phrase loses uses. After a close in the callback, the revision is another one.
         if lock(&ld.typing).needs_plain(now) {
             let mut busy = Use::new(ld)?;
             let (session, caller) = busy.inner();
@@ -583,8 +600,12 @@ pub(crate) unsafe extern "C" fn lime_ld_close(ld: *mut Ld, dropped: *mut usize) 
     run(|| {
         let mut lost = 0;
         if !ld.is_null() {
-            // A callback cannot free the session that calls it.
-            drop(Use::new(unsafe { session(ld) }?)?);
+            // A callback for rows cannot free the session that calls it. The callback with the list can, see `keep`. The connection ends
+            // here in each case, so the host can delete the file.
+            let mut busy = Use::new(unsafe { session(ld) }?)?;
+            let content = busy.inner.as_mut().and_then(|inner| inner.take());
+            drop(busy);
+            drop(content);
             let mut typing = lock(unsafe { &(*ld).typing });
             typing.end();
             let (ended, earlier) = typing.take_ended();
@@ -596,7 +617,7 @@ pub(crate) unsafe extern "C" fn lime_ld_close(ld: *mut Ld, dropped: *mut usize) 
         if ld.is_null() {
             return Ok(());
         }
-        drop(unsafe { Box::from_raw(ld) });
+        drop(unsafe { Arc::from_raw(ld) });
         Ok(())
     })
 }
