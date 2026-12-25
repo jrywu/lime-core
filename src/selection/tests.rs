@@ -416,7 +416,7 @@ fn shared_and_tagged_uses_do_not_add_up() {
         let mut db = Learning::new();
         db.learn("乙丙", &[], |_| rows.iter().map(|(c, w)| (wide(c), wide(w))).collect());
         let graph = db.graph(true).1;
-        graph.layers[1].paths.iter().filter(|p| *p.word == *wide("乙丙")).map(|p| p.score).fold(f64::MIN, f64::max)
+        graph.layers[2].paths.iter().filter(|p| *p.word == *wide("乙丙")).map(|p| p.score).fold(f64::MIN, f64::max)
     };
     let shared = value(&[("", "乙丙")]);
     assert_eq!(value(&[("*#e/k1 #e/k2", "乙丙")]), shared); // An old row of the trial
@@ -587,7 +587,7 @@ fn an_added_phrase_has_the_same_score_with_each_mark() {
             .collect();
         let mut graph = Graph::default();
         graph.build(&mut db.model, &[], &units, false).unwrap();
-        let paths: Vec<_> = graph.layers[1].paths.iter().map(|p| (p.word.clone(), p.score.to_bits())).collect();
+        let paths: Vec<_> = graph.layers[2].paths.iter().map(|p| (p.word.clone(), p.score.to_bits())).collect();
         results.push((db.best(true), db.best(false), paths));
     }
     assert_eq!(results[1], results[2]);
@@ -637,7 +637,7 @@ fn a_removed_phrase_is_not_offered() {
     // The phrases that the graph has, and that the menu thus shows
     let offered = |db: &mut Learning, two_key: bool| {
         let (text, graph) = db.graph(two_key);
-        (text, graph.layers[1].paths.iter().any(|p| *p.word == *wide("甲丙")))
+        (text, graph.layers[2].paths.iter().any(|p| *p.word == *wide("甲丙")))
     };
     for two_key in [true, false] {
         for uses in [0, 9] {

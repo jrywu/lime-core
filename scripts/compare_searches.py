@@ -6,7 +6,11 @@ both libraries. It prints each kind of call with the number of the lists that ar
 It works on Windows only. Build both libraries with the features `backup` and `continuous`. The script reads the version of each
 library. A library without `lime_core_version` has the structures of version 0.7.0. The commits from 18c0ba9 to 021b699 have
 newer structures and no version, so do not use them here. If both libraries have version 0.8.0 or later, the script also
-compares the code of each result, and the lists of `cj` with longer and shorter codes.
+compares the code of each result, and the lists of `cj` with longer and shorter codes. If both have lime_ld_before, it also compares
+the lists after a text in the application.
+
+If the model file has no table `phonetic`, the copy gets the one of PHONETIC.db. With the table of DIME, 連打 then uses the shares of
+the readings. Some texts have 一 or 不 with the spoken tone.
 
 Use:
   python -I scripts/compare_searches.py OLD.dll NEW.dll MODEL.db PHONETIC.db CJ.db [NUMBER] [SEED]
@@ -20,6 +24,10 @@ import sqlite3
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.dont_write_bytecode = True
+from compare_selection import spoken
 
 
 class Text(c.Structure):
@@ -91,6 +99,9 @@ class Library:
         self.library.lime_next_words.argtypes = [c.c_void_p, Text, c.c_int32, c.c_void_p, c.c_size_t, c.c_int32, WORDS, c.c_void_p]
         self.library.lime_next_close.argtypes = [c.c_void_p]
         self.version = version_of(self.library)
+        self.before = getattr(self.library, 'lime_ld_before', None)
+        if self.before:
+            self.before.argtypes = [c.c_void_p, Text, c.c_void_p]
         self.codes = False  # Also compare the code of each result.
         self.model, self.table, self.sessions, self.calls = str(model), table, {}, []
         self.next = c.c_void_p()
@@ -131,8 +142,8 @@ class Library:
         self.sessions[name, quick, near] = session
         return session
 
-    def search(self, name, quick, keys, near=0):
-        """The lists after each key"""
+    def search(self, name, quick, keys, near=0, before=''):
+        """The lists after each key. `before` is the text in the application."""
         session, lists = self.session(name, quick, near), []
 
         def visit(_, found, count):
@@ -140,6 +151,8 @@ class Library:
             lists.append([(r.text.read(), r.keys, r.cuts[:r.cut_count], r.source, r.flags, r.code.read() if self.codes else '')
                           for r in found[:count]])
 
+        if before:
+            self.check(self.before(session, Text.of(before), None))
         for end in range(1, len(keys) + 1):
             self.check(self.library.lime_ld_search(session, Text.of(keys[:end]), VISIT(visit), None))
         self.check(self.library.lime_ld_end_input(session))
@@ -175,6 +188,17 @@ def rows_of(path, name):
     return columns, longest
 
 
+def add_phonetic(path, source):
+    """Give the copy the table phonetic, in the order of the source."""
+    database = sqlite3.connect(path)
+    if not database.execute("SELECT 1 FROM sqlite_master WHERE name='phonetic'").fetchone():
+        rows = sqlite3.connect(source).execute('SELECT _id,code,code3r,word,score,basescore FROM phonetic ORDER BY _id').fetchall()
+        database.execute('CREATE TABLE phonetic(_id INTEGER PRIMARY KEY,code TEXT,code3r TEXT,word TEXT,score INTEGER,basescore INTEGER)')
+        database.executemany('INSERT INTO phonetic VALUES(?,?,?,?,?,?)', rows)
+        database.commit()
+    database.close()
+
+
 def personal(path, chance):
     """Add the data of a user. The words come from the model, and some phrases are new."""
     database = sqlite3.connect(path)
@@ -206,7 +230,9 @@ def main():
     try:
         copy = folder / 'lime.db'
         shutil.copyfile(model, copy)
+        add_phonetic(copy, phonetic)
         words, phrases = personal(copy, chance)
+        changing = [word for word in words if word[0] in '一不']
         table = {'phonetic': rows_of(phonetic, 'phonetic'), 'cj': rows_of(cj, 'cj')}
         codes = {name: {} for name in table}
         for name, (columns, _) in table.items():
@@ -216,6 +242,7 @@ def main():
                         codes[name].setdefault(word, code)
         both = [Library(path, copy, table) for path in (old, new)]
         same_form = all(one.version >= 800 for one in both)
+        after_text = all(one.before for one in both)
         for one in both:
             one.codes = same_form
         print('Versions:', *(one.version for one in both))
@@ -243,8 +270,16 @@ def main():
                         short = ''.join(part[:1] for part in bare)[:8]
                         compare('快拼', lambda one: one.search(name, 1, short), short)
                     compare(name, lambda one: one.search(name, 0, keys), keys)
+                    if after_text:
+                        before = chance.choice(words) if i % 2 else chance.choice(words)[:1]
+                        compare(f'{name} after a text', lambda one: one.search(name, 0, keys, before=before), f'{before} {keys}')
                     if name != 'phonetic' and same_form:
                         compare(f'{name} with other codes', lambda one: one.search(name, 0, keys, 1), keys)
+            text = chance.choice(words) + chance.choice(changing) + chance.choice(words)[:1]
+            if all(one in codes['phonetic'] for one in text):
+                keys = ''.join(part if part[-1] in '3467' else part + ' ' for part in spoken(text, [codes['phonetic'][one] for one in text]))
+                before = chance.choice(words) if after_text and i % 3 == 0 else ''
+                compare('phonetic with spoken tones', lambda one: one.search('phonetic', 0, keys, before=before), f'{before} {keys}')
             last = chance.randint(1, 2)
             compare('next words', lambda one: one.words(text, last), text)
         for kind, (lists, rows, different) in results.items():

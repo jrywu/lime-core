@@ -1,7 +1,8 @@
 # Purpose: compare 智慧選字 of two builds of lime-core. A step of docs/DESIGN_ONE_ENGINE.md must not change a result, except a
 #   difference that the document names. The script sends the same units to both libraries, one after the other. It compares the
-#   selected characters after each unit, and the menus with their scores. It does this four times: without data of a user,
-#   with used phrases and pairs, with added phrases, and with corrected characters.
+#   selected characters after each unit, and the menus with their scores, rounded to 9 digits. It does this four times: without data of a user,
+#   with used phrases and pairs, with added phrases, and with corrected characters. In 注音, each second text has 一 and 不 with
+#   their spoken tones.
 # Use, on Windows only: python -I scripts/compare_selection.py OLD.dll NEW.dll MODEL.db TABLE.db TABLE [NUMBER] [SEED]
 #   MODEL.db has the table ngram. TABLE.db has the input table TABLE, for example phonetic or cj. TABLE can be cj:2 for 二碼: each
 #   code has only its first and its last key. NUMBER is the number of texts, 40 if it is not given. Build both libraries
@@ -86,7 +87,7 @@ class Library:
                 array[place].selected, array[place].value = selected, array[place].words[selected]
 
             def item(_, text, start, choices, count, score):
-                found.append((c.string_at(text.data, text.length * 2), start, tuple(choices[:count]), score))
+                found.append((c.string_at(text.data, text.length * 2), start, tuple(choices[:count]), round(score, 9)))
                 return 1
 
             ok = self.dll.lime_session_recalculate(graph, self.source, Buffer(array, end, view(''), end - 1, phonetic), c.byref(state))
@@ -135,6 +136,18 @@ def read_table(path, name, two_key):
     return lists, scores, code_of
 
 
+def spoken(text, codes):
+    """The codes with the spoken tones: 一 is ㄧˊ before the fourth tone and ㄧˋ before the others. 不 is ㄅㄨˊ before the fourth tone."""
+    codes = list(codes)
+    for i, one in enumerate(text[:-1]):
+        falls = codes[i + 1][-1] == '4'
+        if one == '一':
+            codes[i] = 'u6' if falls else 'u4'
+        elif one == '不':
+            codes[i] = '1j6' if falls else '1j4'
+    return codes
+
+
 def learned(kind, texts, key, chance):
     """Rows of `ngram` for the words of the texts"""
     words = [word for text in texts for word in text]
@@ -166,6 +179,9 @@ def main():
                                     'ORDER BY basescore DESC,word LIMIT 20000') if all(x in code_of for x in w)]
     db.close()
     texts = [[chance.choice(words) for _ in range(chance.randint(4, 8))] for _ in range(number)]
+    changing = [word for word in words if word[0] in '一不']
+    for text in texts[1::2] if phonetic else []:
+        text[chance.randrange(len(text))] = chance.choice(changing)
     with tempfile.TemporaryDirectory(prefix='lime-compare-', ignore_cleanup_errors=True) as folder:
         for place, kind in enumerate(['no data of a user', 'used phrases and pairs', 'added phrases', 'corrected characters']):
             path = Path(folder) / f'{place}.db'
@@ -178,8 +194,11 @@ def main():
             libraries = [Library(library, path) for library in (old, new)]
             results = different = 0
             example = ''
-            for text in map(''.join, texts):
-                units = [(key(x), lists[code_of[x]], scores[code_of[x]] if phonetic else [], 8 if two_key else 0) for x in text]
+            for place, text in enumerate(map(''.join, texts)):
+                typed = [code_of[x] for x in text]
+                if phonetic and place % 2:
+                    typed = spoken(text, typed)
+                units = [(code if phonetic else key(x), lists[code], scores[code] if phonetic else [], 8 if two_key else 0) for x, code in zip(text, typed)]
                 menus = set(chance.sample(range(1, len(units) + 1), 3))
                 one, two = (library.type(units, phonetic, menus) for library in libraries)
                 results += len(one)

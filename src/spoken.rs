@@ -3,7 +3,7 @@
 //!
 //! The table has these readings, but late in their lists, so the share of the reading is small. With the correct spoken
 //! tone, 一 and 不 get no deduction. This is so inside a phrase, and also at the end of a word in front of the next word. 智慧選字 and 連打 both
-//! use this rule, through `ways::Partial` and `ways::Way`. A host gives only the shares, and it needs no rule.
+//! use this rule, through `search::Partial` and `search::Way`. A host gives only the shares, and it needs no rule.
 //! docs/DESIGN_ONE_ENGINE.md, section 8.4, has the measurement.
 
 /// The tones that a character can have with the typed keys. Without a typed tone, a character can have more than one.
