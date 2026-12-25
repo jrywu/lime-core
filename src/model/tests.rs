@@ -268,13 +268,13 @@ fn a_new_generation_rebuilds_the_graph() {
     graph.build(&mut db, &[], &[unit()], false).unwrap();
     db.0.base = -3.0;
     graph.build(&mut db, &[], &[unit(), unit()], false).unwrap();
-    let kept = graph.layers[1].fallback;
+    let kept = graph.layers[1].next.rest;
     db.1 = 2;
     graph.build(&mut db, &[], &[unit(), unit()], false).unwrap();
     assert_eq!(graph.layers.len(), 2);
     // Only a complete build uses the new score in the first layer.
     graph.extend(&mut db, &unit()).unwrap();
-    assert!(graph.layers[0].fallback < kept - 1.0);
+    assert!(graph.layers[0].next.rest < kept - 1.0);
 }
 
 #[test]

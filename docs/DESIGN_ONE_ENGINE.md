@@ -554,6 +554,8 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 | 7i | One search that owns the positions: a new position, the work for the earlier keys that stays, a new start after a change of the data, and the state after an error | The loops of `Graph::build` and `Search::update` |
 | 7j | The files get their final form: `search.rs` has the search, `selection.rs` has the rules and the views of 智慧選字, and `continuous.rs` has the ones of 連打 | The rest of the double code |
 
+**The state.** Step 7f is ready: `Next` in `src/ways.rs`. It has two forms of storage, because the measurements are different. The pairs of one way come from the database nearly in their order, so 連打 uses a sorted list. A hash table made the first key after a text 20 % slower. 智慧選字 puts the pairs of all ways together, so it uses a hash table. A sorted list made it 19 % slower there.
+
 **The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary. This is an open point: one order for both would be simpler, and we can decide it later with examples.
 
 **A place that needs attention.** In step 7h, a word that ends in 一 or 不 takes its second score from the best way before it. Today it takes the best one of all ways. If a list changes, we show the examples before the step goes on.

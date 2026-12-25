@@ -1,9 +1,10 @@
 ﻿//! The common parts of the two searches: the ways through a text and the words after a word.
 //! docs/DESIGN_ONE_ENGINE.md, section 8, has the plan. This module does not depend on a platform or on an input method.
 use crate::entry::{Entry, Result, Rows};
-use crate::rank::{RARE_READING, deduction, rest};
+use crate::rank::{RARE_READING, deduction, highest, rest};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// How a character or a row agrees with the typed keys.
@@ -234,6 +235,118 @@ impl Following {
     }
 }
 
+/// The score of a word after another word
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub score: f64,
+    /// The number of the way that ends with the first word
+    pub way: u32,
+    pub taught: bool,
+}
+
+/// The best pair of each word
+enum Pairs {
+    /// The pairs of one way, in the order of the words. The database gives them nearly in this order, so the list is fast to make.
+    Sorted(Vec<(Vec<u16>, Pair)>),
+    /// The pairs of several ways. A sort of all of them takes more time than this table.
+    Joined(HashMap<Vec<u16>, Pair>),
+}
+
+/// The words after one way, or after all ways of a position together. 連打 has one table for each way, because it needs several results.
+/// 智慧選字 needs only the best way to each word, so one table has all ways of a position, and the scores contain the ones of the ways.
+pub struct Next {
+    /// The best score for a word without a pair, and the way that it belongs to
+    pub rest: f64,
+    pub way: usize,
+    pairs: Pairs,
+    /// The best pair that the user taught. Another pair can be better before its deduction. In the list of one way, only the words with
+    /// two pairs are here.
+    taught: HashMap<Vec<u16>, Pair>,
+}
+
+/// The best way to a word
+pub struct Joined {
+    pub score: f64,
+    pub way: usize,
+    /// A pair gave the score.
+    pub linked: bool,
+}
+
+impl Default for Next {
+    fn default() -> Self {
+        Self::one(0, 0.0, Vec::new())
+    }
+}
+
+/// Keep the better pair of a word. The first one stays if two are equal.
+fn keep(table: &mut HashMap<Vec<u16>, Pair>, word: Vec<u16>, pair: Pair) {
+    let best = table.entry(word).or_insert(pair);
+    if pair.score > best.score {
+        *best = pair;
+    }
+}
+
+impl Next {
+    /// The words after one way. A word can have two pairs, see `Following`.
+    pub fn one(way: usize, rest: f64, mut pairs: Vec<(Vec<u16>, Pair)>) -> Self {
+        let mut taught = HashMap::new();
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        pairs.dedup_by(|(next, pair), (word, best)| {
+            let same = next == word;
+            if same {
+                for one in [*best, *pair].into_iter().filter(|one| one.taught) {
+                    keep(&mut taught, word.clone(), one);
+                }
+                if pair.score > best.score {
+                    *best = *pair;
+                }
+            }
+            same
+        });
+        Self { rest, way, pairs: Pairs::Sorted(pairs), taught }
+    }
+
+    /// The words after several ways. `way` has the best score `rest` for a word without a pair. The first pair of a word counts if two
+    /// are equal.
+    pub fn joined(way: usize, rest: f64, pairs: Vec<(Vec<u16>, Pair)>) -> Self {
+        let (mut all, mut taught) = (HashMap::with_capacity(pairs.len()), HashMap::new());
+        for (word, pair) in pairs {
+            if pair.taught {
+                keep(&mut taught, word.clone(), pair);
+            }
+            keep(&mut all, word, pair);
+        }
+        Self { rest, way, pairs: Pairs::Joined(all), taught }
+    }
+
+    pub fn pair(&self, word: &[u16]) -> Option<Pair> {
+        match &self.pairs {
+            Pairs::Sorted(list) => list.binary_search_by(|(one, _)| one.as_slice().cmp(word)).ok().map(|i| list[i].1),
+            Pairs::Joined(table) => table.get(word).copied(),
+        }
+    }
+
+    /// The best score of a word. `front` is the score of the ways, if the table does not contain it. `base` is the score of the word alone, with
+    /// its deductions. `pair` is the best pair of the word, see `pair`. The model has no reading for a pair, so the score gets the deduction
+    /// `reading`, but a pair that the user taught does not.
+    /// The order of the sums has an effect on the last digit, and so on the order of texts that are nearly equal.
+    pub fn join(&self, front: f64, word: &[u16], base: f64, pair: Option<Pair>, reading: f64) -> Joined {
+        let mut best = Joined { score: front + base + self.rest, way: self.way, linked: false };
+        let Some(mut pair) = pair else { return best };
+        if !pair.taught && reading < 0.0 {
+            pair.score += reading;
+            if let Some(taught) = self.taught.get(word).filter(|taught| taught.score > pair.score) {
+                pair = *taught;
+            }
+        }
+        let score = highest(best.score, front + pair.score, 0.0);
+        if score > best.score {
+            best = Joined { score, way: pair.way as usize, linked: true };
+        }
+        best
+    }
+}
+
 /// A way from the start of the text to one position: the last word, and the way before it
 #[derive(Clone)]
 pub struct Way<T> {
@@ -301,6 +414,37 @@ mod tests {
             // The pairs of characters have no part in the rest.
             assert_eq!(found.rest, if word.is_empty() { 0.0 } else { 0.9f64.log10() });
         }
+    }
+
+    #[test]
+    fn the_join_takes_the_best_pair() {
+        // Few words and few scores, so a word has several pairs, and equal scores are frequent. Quarters have exact sums.
+        let mut state = 7_u32;
+        let mut chance = |n: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) % n
+        };
+        let mut linked = 0;
+        for _ in 0..2000 {
+            let count = chance(12);
+            let mut pairs: Vec<_> = (0..count)
+                .map(|_| (vec![chance(5) as u16], Pair { score: -0.25 * f64::from(chance(9)), way: chance(3), taught: chance(3) == 0 }))
+                .collect();
+            let (base, rest, reading) = (-0.25 * f64::from(chance(9)), -0.25 * f64::from(chance(3)), -0.25 * f64::from(chance(4)));
+            for front in [0.0, -1.0] {
+                let ways = Next::joined(2, rest, pairs.clone());
+                pairs.iter_mut().for_each(|(_, pair)| pair.way = 2);
+                for (next, word) in [ways, Next::one(2, rest, pairs.clone())].iter().flat_map(|next| (0..5).map(move |word| (next, [word]))) {
+                    let of = pairs.iter().filter(|(one, _)| *one == word).map(|(_, pair)| pair.score + if pair.taught { 0.0 } else { reading });
+                    let best = of.fold(f64::MIN, f64::max);
+                    let joined = next.join(front, &word, base, next.pair(&word), reading);
+                    assert_eq!(joined.score, front + best.max(base + rest), "{word:?}");
+                    assert_eq!(joined.linked, best > base + rest);
+                    linked += usize::from(joined.linked);
+                }
+            }
+        }
+        assert!(linked > 2000);
     }
 
     #[test]

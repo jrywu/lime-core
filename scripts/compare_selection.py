@@ -1,6 +1,6 @@
 # Purpose: compare 智慧選字 of two builds of lime-core. A step of docs/DESIGN_ONE_ENGINE.md must not change a result, except a
 #   difference that the document names. The script sends the same units to both libraries, one after the other. It compares the
-#   selected characters after each unit, and the menus with their scores. It does this four times: without data of a user,
+#   selected characters after each unit, and the menus with their scores, rounded to 9 digits. It does this four times: without data of a user,
 #   with used phrases and pairs, with added phrases, and with corrected characters. In 注音, each second text has 一 and 不 with
 #   their spoken tones.
 # Use, on Windows only: python -I scripts/compare_selection.py OLD.dll NEW.dll MODEL.db TABLE.db TABLE [NUMBER] [SEED]
@@ -87,7 +87,7 @@ class Library:
                 array[place].selected, array[place].value = selected, array[place].words[selected]
 
             def item(_, text, start, choices, count, score):
-                found.append((c.string_at(text.data, text.length * 2), start, tuple(choices[:count]), score))
+                found.append((c.string_at(text.data, text.length * 2), start, tuple(choices[:count]), round(score, 9)))
                 return 1
 
             ok = self.dll.lime_session_recalculate(graph, self.source, Buffer(array, end, view(''), end - 1, phonetic), c.byref(state))

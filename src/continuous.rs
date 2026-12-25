@@ -7,10 +7,10 @@
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
 use crate::codes::{Codes, SPACE, Word};
 use crate::entry::{Entry, Result};
-use crate::rank::{UNKNOWN, base, deduction, highest, score};
+use crate::rank::{UNKNOWN, base, deduction, score};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
-use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Partial, Piece, Rules, Way, back};
+use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Rules, Way, back};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -65,29 +65,6 @@ struct Edge {
 struct Head {
     start: usize,
     characters: Vec<Choice>,
-}
-
-/// The transitions from one word.
-struct Transitions {
-    fallback: f64,
-    /// In the order of the words, with their score. A word can appear two times. The user taught the pairs with `true`.
-    next: Vec<(Word, f64, bool)>,
-}
-
-impl Transitions {
-    /// The model has no reading for a pair, so the score gets the deduction `reading`.
-    fn pair(&self, word: &[u16], reading: f64) -> Option<f64> {
-        let first = self.next.partition_point(|(next, ..)| next.as_slice() < word);
-        let same = self.next[first..].iter().take_while(|(next, ..)| next == word);
-        same.map(|&(_, score, taught)| if taught { score } else { score + reading }).reduce(f64::max)
-    }
-
-    /// The score of a word after this one. `front` is the score of the way to this word. `base` is the score of the word alone, with the
-    /// deduction `reading`.
-    fn join(&self, front: f64, word: &[u16], base: f64, reading: f64) -> f64 {
-        let pair = self.pair(word, reading).map_or(f64::MIN, |pair| front + pair);
-        highest(front + base, pair, self.fallback)
-    }
 }
 
 /// The results for the keys before one position.
@@ -165,7 +142,7 @@ pub struct Search {
     bonus: f64,
     /// Rows of the model for this input. They depend on the data only.
     phrases: HashMap<Word, Rc<[Known]>>,
-    following: HashMap<Rc<[u16]>, Rc<Transitions>>,
+    following: HashMap<Rc<[u16]>, Rc<Next>>,
     singles: HashMap<Word, Entry>,
     pieces: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
@@ -177,15 +154,15 @@ pub struct Search {
 }
 
 /// The best origin has the score 0.
-type Origin = (f64, Rc<Transitions>);
+type Origin = (f64, Rc<Next>);
 
 fn cuts(keys: &Cuts) -> Vec<usize> {
     keys.iter().filter(|&&n| n > 0).map(|&n| usize::from(n)).collect()
 }
 
-/// The best score of a word after one of these words, see `Transitions::join`.
+/// The best score of a word after one of these words, see `Next::join`
 fn join(origins: &[Origin], word: &[u16], base: f64, reading: f64) -> f64 {
-    let scores = origins.iter().map(|(score, next)| next.join(*score, word, base, reading));
+    let scores = origins.iter().map(|(score, next)| next.join(*score, word, base, next.pair(word), reading).score);
     scores.fold(f64::MIN, f64::max)
 }
 
@@ -647,16 +624,16 @@ impl Search {
         Ok(out)
     }
 
-    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Transitions>> {
+    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Next>> {
         if let Some(found) = self.following.get(word) {
             return Ok(found.clone());
         }
-        let Following { rest: fallback, mut rows } = Following::read(db, word)?;
+        let Following { rest, rows } = Following::read(db, word)?;
         // A row with `@` belongs to the corrections of 智慧選字.
-        rows.retain(|(word, entry)| word.first() != Some(&(b'@' as u16)) && base(*entry) > UNKNOWN);
-        let mut next: Vec<_> = rows.into_iter().map(|(word, entry)| (word, score(entry), entry.uses != 0)).collect();
-        next.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let found = Rc::new(Transitions { fallback, next });
+        let useful = |word: &[u16], entry| word.first() != Some(&(b'@' as u16)) && base(entry) > UNKNOWN;
+        let pair = |entry: Entry| Pair { score: score(entry), way: 0, taught: entry.uses != 0 };
+        let pairs = rows.into_iter().filter(|(word, entry)| useful(word, *entry)).map(|(word, entry)| (word, pair(entry))).collect();
+        let found = Rc::new(Next::one(0, rest, pairs));
         self.following.insert(word.clone(), found.clone());
         Ok(found)
     }
@@ -670,7 +647,7 @@ impl Search {
             prior: usize,
         }
         let mut found = Vec::new();
-        let mut follow: HashMap<usize, Vec<Rc<Transitions>>> = HashMap::new();
+        let mut follow: HashMap<usize, Vec<Rc<Next>>> = HashMap::new();
         for (i, edge) in edges.iter().enumerate() {
             if edge.start == 0 {
                 let front = base(self.single(db, character(&edge.word))?);
@@ -684,7 +661,7 @@ impl Search {
             }
             let paths = &self.positions[edge.start].paths;
             for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
-                let score = next.join(path.before(&edge.word, edge.first), &edge.word, edge.base, edge.reading);
+                let score = next.join(path.before(&edge.word, edge.first), &edge.word, edge.base, next.pair(&edge.word), edge.reading).score;
                 found.push(Joined { score, front: path.more.front, edge: i, prior });
             }
         }
@@ -721,7 +698,8 @@ impl Search {
                             last = last.after(&path.word);
                         }
                         let next = &follow[&edge.start][joined.prior];
-                        (last, next.join(path.before(&edge.word, edge.first), &edge.word, base, reading) - joined.score)
+                        let front = path.before(&edge.word, edge.first);
+                        (last, next.join(front, &edge.word, base, next.pair(&edge.word), reading).score - joined.score)
                     });
                     paths.push(Path {
                         spoken,

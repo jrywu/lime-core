@@ -33,9 +33,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
-use crate::rank::{ADDED_SCORE, RARE_READING, UNKNOWN, deduction, highest, score, unknown};
+use crate::rank::{ADDED_SCORE, RARE_READING, UNKNOWN, deduction, score, unknown};
 use crate::spoken::{Last, Tones};
-use crate::ways::{self, Following, Match, Partial, Piece, Rules, Way, back};
+use crate::ways::{self, Following, Match, Next, Pair, Partial, Piece, Rules, Way, back};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -252,14 +252,12 @@ pub struct Layer {
     longer: Vec<Partial>,
     best: usize,
     evidence: bool,
-    /// The score, the path before, and if the user taught this pair.
-    transitions: HashMap<Word, (f64, usize, bool)>,
-    /// The best pair that the user taught. An untaught pair can be better before its deduction.
-    taught: HashMap<Word, (f64, usize)>,
+    /// The words after all paths together. `prepare` sets it.
+    pub next: Next,
     /// The pairs without keys that the user learned, with their value before the learning.
     unlearned: HashMap<Word, f64>,
-    /// The words after each path that can end in 一 or 不 with a spoken tone: the score of the pair, and if the user taught it.
-    spoken: Vec<(usize, HashMap<Word, (f64, bool)>)>,
+    /// The words after each path that can end in 一 or 不 with a spoken tone, without the score of the path
+    spoken: Vec<Next>,
     /// The learned words after a path for the keys `@#e/xx:` of the two-key mode.
     decided: HashMap<(usize, Word), Vec<Word>>,
     ready: bool,
@@ -267,8 +265,6 @@ pub struct Layer {
     /// A word that ends here must not start before this layer.
     barrier: usize,
     boundary: bool,
-    pub fallback: f64,
-    prior: usize,
     /// For each path, the share of the next words that have no pair. `prepare` sets it.
     rests: Vec<f64>,
     /// A mark, for example a comma. The next word starts a sentence.
@@ -286,64 +282,49 @@ impl Layer {
         if self.ready {
             return Ok(());
         }
+        let mut pairs = Vec::new();
+        let mut best = (0, 0.0);
         for (i, node) in self.paths.iter().enumerate() {
-            let mut spoken = node.spoken.map(|_| HashMap::new());
-            let mut transition = |next: Word, pair: Entry| {
-                if next.starts_with(&[b'@' as u16]) && pair.uses == 0 {
-                    return;
+            let Following { rest, rows } = Following::read(db, &node.word)?;
+            let mut spoken = node.spoken.map(|_| Vec::with_capacity(rows.len()));
+            pairs.reserve(rows.len());
+            for (next, pair) in rows {
+                let taught = pair.uses != 0;
+                let with_keys = next.starts_with(&[b'@' as u16]);
+                if with_keys && !taught {
+                    continue;
                 }
-                let more = if pair.uses != 0 {
-                        // `@keys:` and one character. A pair without keys can be a selection with a 簡碼 in 行列, so it is as
-                        // strong as in DIME 2.0. A pair that the user only typed looks the same.
-                        let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| next[0] == b'@' as u16);
-                        let character = keys.is_some_and(|i| single(&next[i + 1..])) && (phonetic || next[1..].starts_with(&TWO_KEY));
-                        (if character { CHARACTER_AFTER_WORD } else { -0.1 }) / f64::from(pair.uses)
-                    } else {
-                        score(pair)
-                    };
-                let value = node.score + more;
-                if let Some(spoken) = &mut spoken {
-                    let one = spoken.entry(next.clone()).or_insert((more, pair.uses != 0));
-                    if more > one.0 {
-                        *one = (more, pair.uses != 0);
-                    }
-                }
-                if pair.uses != 0 {
-                    if next.starts_with(&[b'@' as u16]) {
+                let mut value = score(pair);
+                if taught {
+                    // `@keys:` and one character. A pair without keys can be a selection with a 簡碼 in 行列, so it is as
+                    // strong as in DIME 2.0. A pair that the user only typed looks the same.
+                    let keys = next.iter().rposition(|&ch| ch == b':' as u16).filter(|_| with_keys);
+                    let character = keys.is_some_and(|i| single(&next[i + 1..])) && (phonetic || next[1..].starts_with(&TWO_KEY));
+                    value = (if character { CHARACTER_AFTER_WORD } else { -0.1 }) / f64::from(pair.uses);
+                    if let Some(end) = keys {
                         // Only the two-key mode has these keys. The other modes compare the uses.
-                        if next[1..].starts_with(&TWO_KEY)
-                            && let Some(end) = next.iter().rposition(|&ch| ch == b':' as u16)
-                        {
+                        if next[1..].starts_with(&TWO_KEY) {
                             let words = self.decided.entry((i, next[..=end].to_vec())).or_default();
                             words.push(next[end + 1..].to_vec());
                         }
-                    } else {
+                    } else if !with_keys {
                         let old = node.score + score(Entry { uses: 0, ..pair });
                         let before = self.unlearned.entry(next.clone()).or_insert(old);
                         *before = before.max(old);
-                        let hit = self.taught.entry(next.clone()).or_insert((value, i));
-                        if value > hit.0 {
-                            *hit = (value, i);
-                        }
                     }
                 }
-                let hit = self.transitions.entry(next).or_insert((value, i, pair.uses != 0));
-                if value > hit.0 {
-                    *hit = (value, i, pair.uses != 0);
+                if let Some(spoken) = &mut spoken {
+                    spoken.push((next.clone(), Pair { score: value, way: i as u32, taught }));
                 }
-            };
-            let Following { rest, rows } = Following::read(db, &node.word)?;
-            for (word, e) in rows {
-                transition(word, e);
+                pairs.push((next, Pair { score: node.score + value, way: i as u32, taught }));
             }
             self.rests.push(rest);
-            self.spoken.extend(spoken.map(|spoken| (i, spoken)));
-            let value = node.score + rest;
-            if i == 0 || value > self.fallback {
-                self.fallback = value;
-                self.prior = i;
+            self.spoken.extend(spoken.map(|pairs| Next::one(i, rest, pairs)));
+            if i == 0 || node.score + rest > best.1 {
+                best = (i, node.score + rest);
             }
         }
+        self.next = Next::joined(best.0, best.1, pairs);
         self.ready = true;
         Ok(())
     }
@@ -492,10 +473,7 @@ impl Graph {
         if start != 0 {
             self.layers[start - 1].prepare(db, self.phonetic)?;
             let prev = &self.layers[start - 1];
-            path.prior = prev.prior;
-            path.score += prev.fallback;
-            spoken += prev.fallback;
-            let mut hit = prev.transitions.get(word).copied();
+            let mut hit = prev.next.pair(word);
             if !out.key.is_empty() {
                 let mut query = vec![b'@' as u16];
                 for layer in &self.layers[start..] {
@@ -506,55 +484,40 @@ impl Graph {
                 query.push(b':' as u16);
                 // In the two-key mode, a learned choice for these keys has priority over a pair that
                 // all modes share. The choice must be possible now.
-                if let Some((value, index, learned)) = &mut hit
+                if let Some(pair) = &mut hit
                     && let Some(&old) = prev.unlearned.get(word)
-                    && let Some(words) = prev.decided.get(&(*index, query.clone()))
+                    && let Some(words) = prev.decided.get(&(pair.way as usize, query.clone()))
                     && words.iter().any(|w| !db.blocked(w) && fits(&self.layers[start..], out, w))
                 {
-                    (*value, *learned) = (old, false);
+                    (pair.score, pair.taught) = (old, false);
                 }
                 query.extend(word);
-                hit = prev.transitions.get(&query).copied().or(hit);
+                hit = prev.next.pair(&query).or(hit);
             }
-            if let Some((mut value, mut index, learned)) = hit {
-                let pair = (index, if learned { value } else { value + cost.before });
-                if !learned && cost.pair < 0.0 {
-                    value += cost.pair;
-                    if let Some(&taught) = prev.taught.get(word)
-                        && taught.0 > value
-                    {
-                        (value, index) = taught;
-                    }
-                }
+            let joined = prev.next.join(0.0, word, base, hit, cost.pair);
+            (path.score, path.prior, path.more.linked) = (joined.score, joined.way, joined.linked);
+            spoken += if joined.linked { prev.paths[joined.way].score + prev.rests[joined.way] } else { prev.next.rest };
+            if let Some(pair) = hit {
                 out.evidence = true;
-                let best = highest(path.score, value, 0.0);
-                if best > path.score {
-                    path.score = best;
-                    path.prior = index;
-                    path.more.linked = true;
-                    spoken = prev.paths[index].score + prev.rests[index] + plain;
-                }
-                if path.prior == pair.0 && pair.1 > spoken {
-                    spoken = pair.1;
+                let value = if pair.taught { pair.score } else { pair.score + cost.before };
+                if path.prior == pair.way as usize && value > spoken {
+                    spoken = value;
                     path.more.spoken_linked = true;
                 }
             }
             // A way before this word can end in 一 or 不 with the spoken tone.
-            for (index, pairs) in &prev.spoken {
-                let front = prev.paths[*index].before(word, cost.first);
-                if front == prev.paths[*index].score {
+            for next in &prev.spoken {
+                let front = prev.paths[next.way].before(word, cost.first);
+                if front == prev.paths[next.way].score {
                     continue;
                 }
-                let pair = pairs.get(word).map(|&(value, taught)| (front + value, taught));
-                let value = |deduction: f64| pair.map_or(f64::MIN, |(value, taught)| if taught { value } else { value + deduction });
-                let front = front + prev.rests[*index];
-                let best = highest(front + base, value(cost.pair), 0.0);
+                let pair = next.pair(word);
                 out.evidence |= pair.is_some();
-                if best > path.score {
-                    (path.score, path.prior) = (best, *index);
-                    path.more.linked = best > front + base;
-                    spoken = highest(front + plain, value(cost.before), 0.0);
-                    path.more.spoken_linked = spoken > front + plain;
+                let joined = next.join(front, word, base, pair, cost.pair);
+                if joined.score > path.score {
+                    (path.score, path.prior, path.more.linked) = (joined.score, next.way, joined.linked);
+                    let joined = next.join(front, word, plain, pair, cost.before);
+                    (spoken, path.more.spoken_linked) = (joined.score, joined.linked);
                 }
             }
             if word.len() == 1 {
