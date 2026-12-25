@@ -130,6 +130,10 @@ const READING_BONUS: f64 = 0.75;
 /// A reading with a smaller share (1/3, as a logarithm) is rare.
 const RARE_READING: f64 = -0.478;
 
+/// The share of a character that is only in the list. The text gets it if the user selected it for this code. 注音 does not
+/// use this value, because the host calculates its shares.
+const LISTED_ONLY: f64 = f64::NEG_INFINITY;
+
 /// The deduction for a rare reading counts two times.
 fn deduction(share: f64) -> f64 {
     if share < RARE_READING { 2.0 * share } else { share }
@@ -314,7 +318,10 @@ impl Graph {
         if start < out.barrier {
             return Ok(());
         }
-        let base = if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
+        let listed_only = !self.phonetic && reading == LISTED_ONLY;
+        let base = if listed_only {
+            LISTED_ONLY
+        } else if e.base <= -100.0 && e.order == 0 && e.uses == 0 {
             -10.0
         } else {
             score(e) + share
@@ -333,7 +340,7 @@ impl Graph {
             let prev = &self.layers[start - 1];
             path.prior = prev.prior;
             path.score += prev.fallback;
-            let mut hit = prev.transitions.get(word).copied();
+            let mut hit = if listed_only { None } else { prev.transitions.get(word).copied() };
             if !out.key.is_empty() {
                 let mut query = vec![b'@' as u16];
                 for layer in &self.layers[start..] {
@@ -372,6 +379,9 @@ impl Graph {
                 }
             }
         }
+        if listed_only && path.score == LISTED_ONLY {
+            return Ok(());
+        }
         out.evidence |= start < self.layers.len() || e.uses != 0;
         if out.paths.is_empty() || path.score > out.paths[out.best].score {
             out.best = out.paths.len();
@@ -409,9 +419,15 @@ impl Graph {
             out.choices.insert(word.to_vec(), i as u32);
             singles.push((i, word));
         }
+        let mut listed_only = false;
         for (i, word) in singles {
-            let mut e = db.lookup(word)?;
             let mut share = out.readings.get(i).copied().unwrap_or(0.0);
+            if !self.phonetic && share == LISTED_ONLY {
+                listed_only = true;
+                self.add(db, &mut out, end, word, Entry::default(), share, share)?;
+                continue;
+            }
+            let mut e = db.lookup(word)?;
             if share < RARE_READING {
                 ignore_other_readings(&mut e);
             }
@@ -420,7 +436,7 @@ impl Graph {
             }
             self.add(db, &mut out, end, word, e, share, deduction(share))?;
         }
-        if out.paths.is_empty() {
+        if out.paths.is_empty() && !listed_only {
             return Ok(false);
         }
         // The words with uses that do not count, see `ignore_other_readings`.
@@ -478,7 +494,7 @@ impl Graph {
                     }
                 }
                 let deductions = reading;
-                if e.uses != 0 || e.order != 0 {
+                if (e.uses != 0 || e.order != 0) && (self.phonetic || reading != LISTED_ONLY) {
                     reading = 0.0;
                 } else if original.uses != 0 {
                     ignored.insert((start, word.clone()), original);
@@ -564,6 +580,10 @@ impl Graph {
                 e.order = 0;
                 self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
             }
+        }
+        // Without a selection of the user, a code that has only such characters and marks ends the phrase.
+        if out.paths.is_empty() {
+            return Ok(false);
         }
         self.layers.push(out);
         Ok(true)

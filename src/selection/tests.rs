@@ -1030,3 +1030,104 @@ fn a_fixed_order_puts_a_phrase_of_the_user_after_the_supplied_phrases() {
         assert_eq!(menu(&mut db), before);
     }
 }
+
+/// Characters that are only in the list. The first code is as `xi` of 倉頡: it has the mark 、 before 丶 and 广.
+/// `hidden` leaves them out, as the versions before did.
+struct Listed {
+    db: Learning,
+    units: Vec<(Word, Vec<Word>, Vec<f64>)>,
+}
+impl Listed {
+    fn new(units: &[(&str, &str, &str)]) -> Self {
+        let mut db = Learning::new();
+        // The model likes these characters more than all others.
+        for (context, word) in [("", "丶"), ("", "甲丶"), ("", "丶丙"), ("甲", "丶"), ("甲", "丁")] {
+            db.model.db.query(c"INSERT INTO ngram VALUES(?,?,-0.1,0,NULL)", &[&wide(context), &wide(word)]).unwrap().finish().unwrap();
+        }
+        let word = |c: char| wide(&c.to_string());
+        let units = units.iter().map(|(key, usual, listed)| {
+            let words: Vec<_> = usual.chars().chain(listed.chars()).map(word).collect();
+            let shares = (0..words.len()).map(|i| if i < usual.chars().count() { 0.0 } else { LISTED_ONLY }).collect();
+            (wide(&format!("#c/{key}")), words, shares)
+        });
+        Self { units: units.collect(), db }
+    }
+    /// `selected` has the choices of the user, and the other units have the first character.
+    fn make(&self, selected: &[(usize, usize)], hidden: bool) -> Vec<Unit<'_>> {
+        Self::units(&self.units, selected, hidden)
+    }
+    fn units<'a>(units: &'a [(Word, Vec<Word>, Vec<f64>)], selected: &[(usize, usize)], hidden: bool) -> Vec<Unit<'a>> {
+        let mut result = Vec::new();
+        for (i, (key, words, shares)) in units.iter().enumerate() {
+            let choice = selected.iter().find(|s| s.0 == i).map(|s| s.1);
+            let count = if hidden { shares.iter().filter(|&&s| s == 0.0).count() } else { words.len() };
+            let index = choice.unwrap_or(0);
+            result.push(Unit {
+                words: words[..count].iter().map(|w| &w[..]).collect(), scores: if hidden { &[] } else { shares }, key,
+                value: &words[index], selected: index as u32, locked: choice.is_some(), span: usize::from(choice.is_some()),
+                ..Default::default()
+            });
+        }
+        result
+    }
+    fn text(&mut self, selected: &[(usize, usize)], hidden: bool) -> String {
+        let mut graph = Graph::default();
+        let mut result: Vec<_> = (0..self.units.len()).map(|i| selected.iter().find(|s| s.0 == i).map_or(0, |s| s.1)).collect();
+        self.db.model.begin().unwrap();
+        let units = Self::units(&self.units, selected, hidden);
+        graph.build(&mut self.db.model, &[], &units, false).unwrap();
+        self.db.model.end().unwrap();
+        for choice in graph.choices().iter().filter(|c| !units[c.position].locked) {
+            result[choice.position] = choice.selected as usize;
+        }
+        result.iter().zip(&self.units).map(|(&i, unit)| String::from_utf16(&unit.1[i]).unwrap()).collect()
+    }
+    fn send(&mut self, selected: &[(usize, usize)]) {
+        let units = self.make(selected, false);
+        let (words, pairs) = (corrections(&units, false), context_choices(&units, false, None));
+        let rows: Vec<_> = words.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
+        self.db.model.learn(&rows, words.len(), crate::model::ANY_GENERATION).unwrap();
+    }
+}
+
+#[test]
+fn a_character_that_is_only_in_the_list_needs_a_selection() {
+    let xi = ("xi", "、", "丶广");
+    let (left, right) = (("k1", "甲乙", ""), ("k2", "丁丙", ""));
+    for (codes, place) in [(vec![xi], 0), (vec![left, xi], 1), (vec![xi, right], 0), (vec![left, xi, right], 1), (vec![left, xi, xi, right], 1)] {
+        let new = || Listed::new(&codes);
+        let mut text = new();
+        let before = text.text(&[], true);
+        assert_eq!(before.chars().nth(place), Some('、'));
+        assert_eq!(text.text(&[], false), before);
+        // Selections of 丶 and 广 for other codes do not change this code.
+        for (context, word) in [("", "丶"), ("", "广"), ("", "甲丶"), ("甲", "丶"), ("甲", "广"), ("@#c/i", "丶"), ("甲", "@#c/i:丶")] {
+            text.db.model.learn(&[(&wide(context), &wide(word))], usize::from(context.is_empty()), crate::model::ANY_GENERATION).unwrap();
+        }
+        assert_eq!(text.text(&[], false), text.text(&[], true));
+        assert_eq!(text.text(&[], false).chars().nth(place), Some('、'));
+        // The list has all characters.
+        let units = text.make(&[], false);
+        assert_eq!(units[place].words, [wide("、"), wide("丶"), wide("广")]);
+        for (choice, word) in [(1, '丶'), (2, '广')] {
+            let mut text = new();
+            let menu = Graph::menu(Some(&mut Learning::new().model), &mut text.make(&[], false), place, &[], false, true).unwrap();
+            let singles: Vec<_> = menu.iter().filter(|item| item.indices.len() == 1).map(|item| String::from_utf16(&item.word).unwrap()).collect();
+            assert_eq!(singles, ["、", "丶", "广"]);
+            // The selection stays, and DIME learns it for this code.
+            assert_eq!(text.text(&[(place, choice)], false).chars().nth(place), Some(word));
+            text.send(&[(place, choice)]);
+            assert_eq!(text.text(&[], false).chars().nth(place), Some(word));
+        }
+    }
+}
+
+#[test]
+fn the_other_characters_of_the_code_give_the_same_text() {
+    // As `kdd`, where the code has usual characters too
+    for codes in [vec![("k1", "丙甲", "丶"), ("k2", "丁丙", "")], vec![("k1", "甲乙", ""), ("k2", "丁丙", "丶广")], vec![("k2", "庚", "丶"), ("k1", "丁丙", "丶")]] {
+        let mut text = Listed::new(&codes);
+        assert_eq!(text.text(&[], false), text.text(&[], true));
+        assert!(!text.text(&[], false).contains('丶'));
+    }
+}

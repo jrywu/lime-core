@@ -7,6 +7,8 @@ struct Graph;
 struct State { size_t count, fixed, skipped; };
 // The two low bits of kind: 1 short code, 2 symbol. Bit 4 is a phrase boundary after the unit.
 // Bit 8 is a two-key code of Dayi. The scores order its characters.
+// `scores` is empty or has one value for each word. In 注音, it is the share of the reading as a logarithm. In the other
+// methods, it is 0, or -infinity for a word that is only in the list: the text gets it if the user selected it for this code.
 struct Input
 {
     const Text* words;
