@@ -49,7 +49,10 @@ typedef struct LimeLdAnswer LimeLdAnswer; /* The rows of one request */
  * codes, then "score DESC, basescore DESC, length(code) DESC, _id". Give at most the number of rows that the list can show, for
  * example 210. No row is correct too, for example if the setting for unfinished codes is off.
  * LIME_LD_CODES_READINGS is a request of the keyboards HSU and ETEN26. The rows are the same as for LIME_LD_CODE3R, but all of them are one
- * list in the order of the table, for example "score DESC, basescore DESC, _id", and not one list for each code. */
+ * list in the order of the table, for example "score DESC, basescore DESC, _id", and not one list for each code.
+ * lime-core sends the last two numbers only if the host asks for them: LIME_LD_CODES_NEAR with `near_codes` of LimeLdOptions, and
+ * LIME_LD_CODES_READINGS with these two keyboards. A later number will also need such a choice. So a callback can return LIME_LD_READ_ERROR for
+ * each number that it does not know, and this always shows a real fault. */
 enum { LIME_LD_CODE = 0, LIME_LD_CODE3R = 1, LIME_LD_CODES_NEAR = 2, LIME_LD_CODES_READINGS = 3 };
 
 /* The answer of the callback. LIME_LD_READ_OK is also correct if there is no row. */
@@ -100,7 +103,11 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
        LIME_LD_KEYS_HSU = 4, LIME_LD_KEYS_ETEN26 = 5 };
 
 /* The structures of this header can get new fields at their end in a new version. LIME MUST compile with the header of the same
- * version as the library. Version 0.8.0 has the field `database` in place of `model` and `learning`. */
+ * version as the library, and compare the two numbers of lime_version.h when it starts. Set all fields that you do not use to 0,
+ * for example with `LimeLdOptions options = {0};`. Changes in version 0.8.0:
+ * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
+ * - LimeLdResult has the new field `code`, so each result is longer.
+ * - lime_ld_open_table and LimeLdTable are new. */
 typedef struct {
     LimeUtf8 database;       /* The path of lime.db */
     int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
@@ -111,6 +118,7 @@ typedef struct {
     LimeLdRead read;
     void *context;           /* For the callback. It can select the table and the connection of LIME. */
     int32_t quick;           /* 1: also 快拼, see lime_ld_quick. Only for the table "phonetic". 0: the list has only 連打. */
+    int32_t near_codes;      /* 1: the callback knows LIME_LD_CODES_NEAR, and the list has these rows. 0: lime-core never sends it. */
 } LimeLdOptions;
 
 /* Open a session. Another table, another keyboard, or another file needs a new session. `session` is null after an
@@ -129,7 +137,7 @@ typedef struct {
     int32_t build;           /* 1: also join words to new phrases */
     int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
     int32_t sort;            /* 1: the order "score DESC, basescore DESC, _id", the setting 選字排序. 0: only "_id" */
-    int32_t near;            /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */
+    int32_t near_codes;      /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */
 } LimeLdTable;
 
 /* Open a session that reads the input table itself, so it needs no callback. All other functions of this header stay the same.

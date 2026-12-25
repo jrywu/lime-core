@@ -147,9 +147,13 @@ The [table in the README](../README.md#c-interface) lists each header with its f
 
 ### 4.1 The header and the library must be equal
 
-The library has no function that tells its own version. A struct can get a new field at its end in a later version. If the host compiles with an older header, the library then reads memory after the end of the struct.
+A struct can get a new field at its end in a later version. If the host compiles with an older header, the library then reads memory after the end of the struct.
 
 **So the host always compiles with the header of the same commit as the library.** Use a Git submodule or a pinned commit, and take the headers and the library from it together. The build script of LIME 7 puts a hash of the headers into the name of a symbol, so a wrong pair does not link. This is under development and not in a public branch yet.
+
+**A check at the start.** From `v0.8.0`, [lime_version.h](../include/lime_version.h) has the number `LIME_CORE_VERSION`, and `lime_core_version()` gives the number of the library. The host compares them before each other call, and it does not use the library if they are different. Each change of a struct or of a callback gets a new version, also before a release. A test fails if a struct of `lime_ld.h` gets another size.
+
+**New requests of a callback.** The library sends a new number to a callback only if the host chose it in the options, for example with `near_codes`. So an error of a callback is always a real error.
 
 ### 4.2 Texts and memory
 

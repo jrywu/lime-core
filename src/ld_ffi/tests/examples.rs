@@ -88,6 +88,7 @@ impl Lime {
             read: Some(read_table),
             context: (self as *mut Self).cast(),
             quick: std::env::var("LIME_LD_QUICK").is_ok_and(|value| value == "1").into(),
+            near: 0,
         };
         open_session(&options).unwrap()
     }

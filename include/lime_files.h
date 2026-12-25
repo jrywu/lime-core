@@ -2,6 +2,7 @@
 #define LIME_FILES_H
 #include <stddef.h>
 #include <stdint.h>
+#include "lime_version.h" /* Compare the versions when the host starts. */
 
 /* Conversion, merge, and backup for LIME on Android and iOS. The library contains these functions only with
  * the Cargo feature "backup". This header is plain C.

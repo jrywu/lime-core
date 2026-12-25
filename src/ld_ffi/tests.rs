@@ -127,6 +127,7 @@ impl Desk {
             read: Some(read),
             context: (self as *mut Self).cast(),
             quick: 0,
+            near: 1,
         }
     }
 
@@ -731,6 +732,32 @@ fn the_host_decides_about_unfinished_codes() {
     assert_eq!(ld.changed(), OK);
     assert_eq!(ld.texts("ab"), ["尼"]);
     ld.close();
+}
+
+/// A callback of an older host gives an error for a number that it does not know. This error must stay an error, so lime-core
+/// sends the number only to a host that asks for it.
+#[test]
+fn a_callback_gets_no_request_that_the_host_did_not_choose() {
+    let (_folder, database) = files();
+    let mut desk = Desk::new(&[("ab", "尼"), ("abc", "好")]);
+    let mut options = desk.options(&database, false);
+    options.near = 0;
+    let ld = open_session(&options).unwrap();
+    assert_eq!(ld.texts("ab"), ["尼"]);
+    assert!(desk.near.is_empty() && !desk.requests.is_empty());
+    // A real error of the callback still ends the search.
+    desk.answer = 7;
+    assert_eq!(ld.search("x").unwrap_err(), FileResult { code: Code::Host as i32, sqlite: 7 });
+    ld.close();
+}
+
+/// If this test fails, a structure of `lime_ld.h` has another form. Then a host with an older header reads wrong addresses. Give
+/// lime-core a new version in Cargo.toml and in lime_version.h, and only then change the numbers here and in tests/binding.cpp.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn another_form_of_a_structure_needs_a_new_version() {
+    let sizes = [size_of::<Options>(), size_of::<TableOptions>(), size_of::<View>(), size_of::<HostRowView>()];
+    assert_eq!((crate::version::lime_core_version(), sizes), (800, [64, 56, 64, 48]));
 }
 
 /// A key that another table has only with Shift

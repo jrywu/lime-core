@@ -52,6 +52,7 @@ pub struct Options {
     read: Option<Read>,
     context: *mut c_void,
     quick: i32,
+    near: i32,
 }
 
 /// The options of a session that reads the table itself
@@ -82,12 +83,17 @@ type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
 struct Caller {
     read: Read,
     context: *mut c_void,
+    /// The host knows the request for longer and shorter codes. An older callback would give an error for it.
+    near: bool,
     /// The error number of the host
     error: i32,
 }
 
 impl Host for Caller {
     fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        if column == Column::Near && !self.near {
+            return Ok(Vec::new());
+        }
         let codes: Vec<String> = codes.iter().map(|code| String::from_utf16_lossy(code)).collect();
         let views: Vec<Utf8> = codes.iter().map(|code| Utf8::view(code)).collect();
         let column = match column {
@@ -240,7 +246,7 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         sqlite::version()?;
         let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
-        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, error: 0 }))?;
+        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near != 0, error: 0 }))?;
         unsafe { output.write(Box::into_raw(Box::new(ld))) };
         Ok(())
     })
