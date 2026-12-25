@@ -347,3 +347,29 @@ fn a_count_during_a_transfer() {
     bring(&folder, &files[1], keyboard);
     assert_eq!((places(keyboard)[1].as_str(), state(keyboard)), ("@#array/a|日|1", state(&files[1])));
 }
+
+/// The cases of an empty list of pairs, for the count of a place: a copy from before the app has a name, and an older file of the
+/// app that learns other places.
+#[test]
+fn an_old_copy_or_file_does_not_bring_the_old_count_back() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    sql(&app, ROWS);
+    bring(&folder, &app, &keyboard);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    put(&app, "日", 1);
+    bring(&folder, &app, &keyboard);
+    let wanted = ["@#array//x|左|2", "@#array/a|日|1", "@#array/ab|明日|7"];
+    all(|| take(&old, &keyboard)).unwrap();
+    assert_eq!(places(&keyboard), wanted);
+    send(&keyboard, &app);
+    assert_eq!(places(&app), wanted);
+    // The older file has the old count and learns another place.
+    std::fs::copy(&old, &app).unwrap();
+    sql(&app, "INSERT INTO ngram(context,word,userscore) VALUES('@#array/a','月',4)");
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    let wanted = ["@#array//x|左|2", "@#array/a|日|1", "@#array/a|月|4", "@#array/ab|明日|7"];
+    assert_eq!((places(&keyboard), places(&app)), (wanted.map(String::from).to_vec(), wanted.map(String::from).to_vec()));
+}

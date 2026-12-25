@@ -539,6 +539,57 @@ fn a_reset_stays_with_each_later_function() {
     }
 }
 
+/// The user emptied the list of the pairs, or set the count of a place. The old scores of LIME 6 do not undo it, before the
+/// conversion and after it.
+#[test]
+fn an_empty_list_and_a_count_stay_with_each_later_function() {
+    const PLACE: &str = "SELECT userscore FROM ngram WHERE context='@#cj/a'";
+    for converted_before in [true, false] {
+        let folder = Fixture::new();
+        let mut lime = files(&folder);
+        let path = folder.path("lime.db");
+        add(&lime, "cj", &[("a", "舊詞", 9)]);
+        run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',50),('自','訂',0)").unwrap();
+        if converted_before {
+            convert(&mut lime).unwrap().unwrap();
+        }
+        drop(lime);
+        crate::learn::clear_pairs(&path, crate::learn::Side::One, -1).unwrap();
+        crate::learn::set_place(&path, "cj", &['a' as u16], &"舊詞".encode_utf16().collect::<Vec<_>>(), 2, -1).unwrap();
+        lime = open(&path);
+        assert_eq!(convert(&mut lime).unwrap().is_none(), converted_before);
+        let check = |lime: &mut Connection, wanted: &[&str]| {
+            update(lime).unwrap();
+            assert_eq!((rows(lime, LEARNED), rows(lime, PLACE)), (wanted.iter().map(|text| text.to_string()).collect(), vec!["2".to_string()]), "{converted_before}");
+            let added = if common::exists(lime, "main", pairs::TABLE).unwrap() { count(lime, "SELECT count(*) FROM pair_decision").unwrap() } else { 0 };
+            assert_eq!(added, 0, "{converted_before}");
+        };
+        check(&mut lime, &["|舊詞|9"]);
+        // One use in both places, and two uses only in the table
+        run(&lime, "INSERT INTO ngram(context,word,userscore) VALUES('你','好',1)").unwrap();
+        run(&lime, "UPDATE related SET score=CASE cword WHEN '好' THEN 51 ELSE 2 END").unwrap();
+        check(&mut lime, &["|舊詞|9", "你|好|1", "自|訂|2"]);
+    }
+}
+
+/// `lime_learn.h` promises the error 1 of SQLite for a file of LIME 6 without `ngram`.
+#[test]
+fn a_file_without_the_learning_table_refuses_each_change() {
+    let folder = Fixture::new();
+    let path = folder.path("lime.db");
+    std::fs::File::create_new(&path).unwrap();
+    let lime = open(&path);
+    common::create_tables(&lime).unwrap();
+    run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',50)").unwrap();
+    drop(lime);
+    let word: Vec<u16> = "日".encode_utf16().collect();
+    assert_eq!(crate::learn::clear_pairs(&path, crate::learn::Side::App, -1), Err(1));
+    assert_eq!(crate::learn::set_place(&path, "cj", &['a' as u16], &word, 1, -1), Err(1));
+    assert_eq!(crate::learn::forget_table(&path, "cj"), Err(1));
+    let lime = open(&path);
+    assert!(!common::exists(&lime, "main", "lime_core").unwrap());
+}
+
 type Rows = Vec<(String, String, i64)>;
 
 /// Two generated lists. The rows 1000 to 1999 are in both lists, with other numbers. The first list has one pair two times.

@@ -138,3 +138,19 @@ fn one_accident_needs_one_correction() {
         }
     }
 }
+
+/// DIME 2.0 saves a correction after a word with its keys in the word, for example `@#e/k2:丙`. This is no pair.
+#[test]
+fn a_correction_after_a_word_is_not_in_the_limit() {
+    let folder = Fixture::new();
+    let mut db = database(&folder);
+    run(&db, "INSERT INTO ngram VALUES('天','@#e/k2:丙',NULL,1,NULL),('天','~a',NULL,1,NULL),('天','!#e/k2:丁',NULL,1,NULL),
+        ('天','空',NULL,3,NULL),('天','使',NULL,2,NULL),('地','方',NULL,1,NULL)").unwrap();
+    let keys = "SELECT count(*) FROM ngram WHERE context='天' AND (word GLOB '@*' OR word GLOB '~*' OR word GLOB '!*')";
+    // The three pairs fit, so nothing leaves.
+    limit(&mut db, 3).unwrap();
+    assert_eq!((rows(&db, keys), rows(&db, "SELECT word FROM ngram WHERE word='方'")), (vec!["3".to_string()], vec!["方".to_string()]));
+    limit(&mut db, 1).unwrap();
+    assert_eq!(rows(&db, keys), ["3"]);
+    assert_eq!(rows(&db, "SELECT word FROM ngram WHERE word IN ('空','使','方')"), ["空"]);
+}

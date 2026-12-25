@@ -1141,6 +1141,74 @@ fn a_stop_while_the_keyboard_follows_an_empty_list() {
     }
 }
 
+/// One use of a pair in the keyboard (`waiting`) or in the app
+fn pair(path: &str, first: &str, word: &str, waiting: bool) {
+    let generation = common::generation(&mut open_file(path)).unwrap();
+    let one = Use { context: wide(first), word: wide(word), generation, known: true, rejected: None };
+    apply(path, &[one], waiting, Switches::ON).unwrap();
+}
+
+/// The keyboard followed an empty list. Then the app has an older state of its file, for example on a restored phone without
+/// lime_learning_restored. The pairs of the app still come to the keyboard.
+#[test]
+fn an_older_file_of_the_app_still_gives_its_pairs() {
+    for emptied_before in [true, false] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        learn(&keyboard, &["天氣"]);
+        send(&keyboard, &app);
+        if emptied_before {
+            clear_pairs(&app, Side::App, -1).unwrap();
+            bring(&folder, &app, &keyboard);
+        }
+        (0..3).for_each(|_| pair(&app, "天", "下", false));
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        clear_pairs(&app, Side::App, -1).unwrap();
+        bring(&folder, &app, &keyboard);
+        assert_eq!(state(&keyboard), ["|天氣|1|~"]);
+        // The keyboard learns a pair after it.
+        pair(&keyboard, "地", "方", true);
+        std::fs::copy(&old, &app).unwrap();
+        pair(&app, "後", "來", false);
+        for _ in 0..2 {
+            send(&keyboard, &app);
+            bring(&folder, &app, &keyboard);
+            assert_eq!(state(&keyboard), ["|天氣|1|~", "地|方|1|~", "天|下|3|~", "後|來|1|~"], "{emptied_before}");
+            assert_eq!(state(&app), state(&keyboard));
+        }
+        // The next empty list works as before.
+        clear_pairs(&app, Side::App, -1).unwrap();
+        bring(&folder, &app, &keyboard);
+        send(&keyboard, &app);
+        assert_eq!((state(&keyboard), state(&app)), (vec!["|天氣|1|~".to_string()], vec!["|天氣|1|~".to_string()]));
+    }
+}
+
+/// A file of the app has no name before its first exchange. A copy from that time is older than the empty list.
+#[test]
+fn a_copy_without_a_name_brings_no_pair_back() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    (0..3).for_each(|_| pair(&app, "天", "下", false));
+    bring(&folder, &app, &keyboard);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    clear_pairs(&app, Side::App, -1).unwrap();
+    bring(&folder, &app, &keyboard);
+    assert!(state(&keyboard).is_empty());
+    for _ in 0..2 {
+        all(|| take(&old, &keyboard)).unwrap();
+        assert!(state(&keyboard).is_empty(), "{:?}", state(&keyboard));
+        send(&keyboard, &app);
+        assert!(state(&app).is_empty());
+    }
+    // The next pair of the app comes.
+    pair(&app, "天", "下", false);
+    bring(&folder, &app, &keyboard);
+    assert_eq!(state(&keyboard), ["天|下|1|~"]);
+}
+
 /// Finding 7: a restored phone has an older file of the app than of the keyboard.
 #[test]
 fn an_older_file_of_the_app_gets_the_missing_uses() {
