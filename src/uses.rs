@@ -32,16 +32,23 @@ fn chinese(text: &[u16]) -> bool {
     !text.is_empty() && char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
 }
 
+/// A word from a list, for example 3C店 or 卡拉OK. It needs one Chinese character, so a number, a part of a password, and a mark do
+/// not count.
+fn word_of_list(word: &[u16]) -> bool {
+    let Ok(chars) = char::decode_utf16(word.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
+    chars.len() <= crate::next::LONGEST && chars.iter().any(|&ch| ideograph(ch)) && !chars.iter().any(|ch| ch.is_control()) && !crate::ngram::reserved(word)
+}
+
 /// The typed pairs have a first text of one character and one of two characters. The second one makes the list much better.
 const TYPED_ENDS: usize = 2;
 
-/// Count one use of `word` directly after `before`. A pair that the user deleted counts nothing. Other text than Chinese characters
-/// counts nothing too: it can be a number or a part of a password. The caller owns the transaction.
+/// Count one use of `word` directly after `before`. The host gives the texts of its lists only, and no text
+/// that the user typed letter by letter. A pair that the user deleted counts nothing. The caller owns the transaction.
 pub fn typed(db: &mut Connection, before: &[u16], word: &[u16]) -> Result<bool> {
     let mut counted = false;
     for characters in 1..=TYPED_ENDS {
         let first = crate::next::end(before, characters);
-        if !chinese(first) || !chinese(word) || word.len() > crate::next::LONGEST || pairs::is_removed(db, first, word)? {
+        if !chinese(first) || !word_of_list(word) || pairs::is_removed(db, first, word)? {
             break;
         }
         add(db, &typed_after(first), word, 1)?;

@@ -24,19 +24,33 @@ fn a_typed_text_counts_after_the_last_character_only_for_the_next_words() {
 }
 
 #[test]
-fn only_chinese_text_counts_as_typed() {
+fn a_typed_text_needs_a_chinese_character() {
     let folder = Fixture::new();
     let path = folder.database("lime.db");
     let mut model = Model::open(&path, "", false, false).unwrap();
     let long = "字".repeat(65);
     for (before, word) in [
         ("", "天"), ("天", ""), ("天", "，"), ("，", "天"), ("天1", "天"), ("天", "1"), ("天", "abc"), ("a", "b"), ("天", "😀"), ("天", "ㄅ"),
-        ("天", "天a"), ("天", " "), ("天\n", "天"), ("天", "@天"), ("天", &long),
+        ("天", "天\n"), ("天", "2025"), ("天", " "), ("天\n", "天"), ("天", "@天"), ("天", &long),
     ] {
         assert_eq!(model.typed_next(&wide(before), &wide(word), ANY_GENERATION), Ok(false), "{before} {word}");
     }
     assert_eq!(model.typed_next(&[0x5929, 0xd840], &wide("天"), ANY_GENERATION), Ok(false));
     assert_eq!(rows(&open(&path), LEARNED), [""; 0]);
+}
+
+/// The user selected the word from a list of an input method, so it counts and then has its place in the list.
+#[test]
+fn a_selected_word_with_letters_and_digits_counts() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    for (before, word) in [("我去", "3C店"), ("去唱", "卡拉OK"), ("3C店", "家")] {
+        assert_eq!(model.typed_next(&wide(before), &wide(word), ANY_GENERATION), Ok(true), "{before} {word}");
+    }
+    assert_eq!(rows(&open(&path), LEARNED), ["@>去|3C店|1", "@>去唱|卡拉OK|1", "@>唱|卡拉OK|1", "@>店|家|1", "@>我去|3C店|1"]);
+    let list = model.next(&wide("我去"), 1, &[], 10).unwrap();
+    assert_eq!(list.iter().map(|one| String::from_utf16(&one.text).unwrap()).collect::<Vec<_>>(), ["3C店"]);
 }
 
 #[test]
