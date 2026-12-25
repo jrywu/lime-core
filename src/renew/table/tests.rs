@@ -1,5 +1,5 @@
 ﻿use super::*;
-use crate::fixture::{Fixture, make_common, open as open_file, rows};
+use crate::fixture::{Fixture, make_common, open as open_file, prepare, rows};
 use crate::renew::tests::with_hook;
 use std::fs;
 
@@ -16,22 +16,23 @@ impl Files {
         let (old, new) = (folder.database("lime.db"), folder.database("seed.db"));
         make_common(&old);
         make_common(&new);
-        for sql in [
+        Self::run_all(&old, [
             "INSERT INTO cj(code,word,score,basescore) VALUES('a','曰',5,300),('b','月',0,10),('c','舊',0,9),('d','用',2,8),('e','自',1,0)",
             "UPDATE im SET keyboard='own' WHERE title='keyboard'",
             "UPDATE im SET desc='lime-core-cj-5-41ff4f3dcd' WHERE title='version'",
-        ] {
-            run(&open_file(&old), sql).unwrap();
-        }
-        for sql in [
+        ]);
+        Self::run_all(&new, [
             "UPDATE cj SET basescore=15718 WHERE word='日'",
             // The new row comes before the others, so the numbers of the rows are different.
             "INSERT INTO cj(_id,code,word,score,basescore) VALUES(10,'b','新',0,20),(11,'a','曰',0,400),(12,'b','月',0,10)",
             "UPDATE im SET desc='lime-core-cj-5-41ff4f3dcd-98cd283f' WHERE title='version'",
-        ] {
-            run(&open_file(&new), sql).unwrap();
-        }
+        ]);
         Self { folder, old, new }
+    }
+
+    fn run_all(path: &str, statements: [&str; 3]) {
+        let db = open_file(path);
+        prepare(&db, || statements.iter().for_each(|sql| run(&db, sql).unwrap()));
     }
 
     fn check(&self) {
@@ -81,9 +82,8 @@ fn the_added_rows_get_their_sign() {
 }
 
 /// The rows of one code with equal base scores follow the seed. The test compares all rows with `_id`, so the order of a
-/// wildcard search is equal too.
-#[test]
-fn equal_base_scores_keep_the_order_of_the_seed() {
+/// wildcard search is equal too. The four tests below use another number of rows for each part, and they run at the same time.
+fn equal_base_scores_keep_the_order_of_the_seed(part: usize) {
     // The old rows, and the number and the word of each row that stays after the rows of the seed
     let cases = [
         // Rows are missing at the start, in the middle, and at the end.
@@ -95,37 +95,55 @@ fn equal_base_scores_keep_the_order_of_the_seed() {
         ("INSERT INTO cj(_id,code,word,score,basescore) VALUES(40,'b','一',0,0),(41,'b','二',5,0),(50,'c','六',0,3),(60,'b','五',0,0)", ""),
     ];
     for (sql, own) in cases {
-        for part in [1, 2, 3, 100] {
-            for stop in [0, 1, 2, 3] {
-                let files = Files::new();
-                let (old, new) = (open_file(&files.old), open_file(&files.new));
-                run(&old, "DELETE FROM cj").unwrap();
-                run(&new, "DELETE FROM cj").unwrap();
-                run(&old, sql).unwrap();
-                run(&new, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','一',0,0),(2,'b','二',0,0),(3,'b','三',0,0),(4,'b','四',0,0),
-                    (5,'c','六',0,3),(6,'b','五',0,0)").unwrap();
-                let learned = "SELECT code,word,score FROM cj WHERE score>0 ORDER BY code,word";
-                let before = rows(&old, learned);
-                if stop > 0 {
-                    let mut left = stop;
-                    let _ = with_hook(
-                        move |_| {
-                            left -= 1;
-                            assert!(left > 0, "stop");
-                        },
-                        || std::panic::catch_unwind(|| renew_parts(&files.old, &files.new, part, Duration::ZERO)),
-                    );
-                    assert_eq!(rows(&old, learned), before, "{sql} {part} {stop}");
-                }
-                renew_parts(&files.old, &files.new, part, Duration::ZERO).unwrap();
-                let all = "SELECT _id,code,word,basescore FROM cj WHERE _id<=6 ORDER BY _id";
-                assert_eq!(rows(&old, all), rows(&new, all), "{sql} {part} {stop}");
-                assert_eq!(rows(&old, "SELECT word FROM cj WHERE _id>6 ORDER BY _id").concat(), own, "{sql} {part} {stop}");
+        for stop in [0, 1, 2, 3] {
+            let files = Files::new();
+            let (old, new) = (open_file(&files.old), open_file(&files.new));
+            run(&old, "DELETE FROM cj").unwrap();
+            run(&new, "DELETE FROM cj").unwrap();
+            run(&old, sql).unwrap();
+            run(&new, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(1,'b','一',0,0),(2,'b','二',0,0),(3,'b','三',0,0),(4,'b','四',0,0),
+                (5,'c','六',0,3),(6,'b','五',0,0)").unwrap();
+            let learned = "SELECT code,word,score FROM cj WHERE score>0 ORDER BY code,word";
+            let before = rows(&old, learned);
+            if stop > 0 {
+                let mut left = stop;
+                let _ = with_hook(
+                    move |_| {
+                        left -= 1;
+                        assert!(left > 0, "stop");
+                    },
+                    || std::panic::catch_unwind(|| renew_parts(&files.old, &files.new, part, Duration::ZERO)),
+                );
                 assert_eq!(rows(&old, learned), before, "{sql} {part} {stop}");
-                assert_eq!(rows(&old, "PRAGMA integrity_check"), ["ok"]);
             }
+            renew_parts(&files.old, &files.new, part, Duration::ZERO).unwrap();
+            let all = "SELECT _id,code,word,basescore FROM cj WHERE _id<=6 ORDER BY _id";
+            assert_eq!(rows(&old, all), rows(&new, all), "{sql} {part} {stop}");
+            assert_eq!(rows(&old, "SELECT word FROM cj WHERE _id>6 ORDER BY _id").concat(), own, "{sql} {part} {stop}");
+            assert_eq!(rows(&old, learned), before, "{sql} {part} {stop}");
+            assert_eq!(rows(&old, "PRAGMA integrity_check"), ["ok"]);
         }
     }
+}
+
+#[test]
+fn equal_base_scores_with_parts_of_1() {
+    equal_base_scores_keep_the_order_of_the_seed(1);
+}
+
+#[test]
+fn equal_base_scores_with_parts_of_2() {
+    equal_base_scores_keep_the_order_of_the_seed(2);
+}
+
+#[test]
+fn equal_base_scores_with_parts_of_3() {
+    equal_base_scores_keep_the_order_of_the_seed(3);
+}
+
+#[test]
+fn equal_base_scores_with_parts_of_100() {
+    equal_base_scores_keep_the_order_of_the_seed(100);
 }
 
 #[test]

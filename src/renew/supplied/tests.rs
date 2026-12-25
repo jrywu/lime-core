@@ -1,6 +1,6 @@
 ﻿use super::*;
 use crate::common::PLACED;
-use crate::fixture::{Fixture, make_common, open as open_file, rows};
+use crate::fixture::{Fixture, make_common, open as open_file, prepare, rows};
 use crate::model::Model;
 use crate::reader::{self, Order, Search, Source, State};
 use crate::renew::tests::with_hook;
@@ -27,16 +27,23 @@ impl Files {
         make_common(&seed);
         let files = Self { folder, live, seed };
         let db = open_file(&files.seed);
-        common::create_desktop(&db).unwrap();
-        for table in TABLES {
-            files.supply(table, "1", &["一", "二", "三"]);
-        }
+        prepare(&db, || {
+            common::create_desktop(&db).unwrap();
+            for table in TABLES {
+                Self::supply_to(&db, table, "1", &["一", "二", "三"]);
+            }
+        });
         files
     }
 
+    /// Give the seed another version of a table.
     fn supply(&self, table: &str, version: &str, words: &[&str]) {
         let db = open_file(&self.seed);
-        let sql = |sql: &str| run(&db, sql).unwrap();
+        prepare(&db, || Self::supply_to(&db, table, version, words));
+    }
+
+    fn supply_to(db: &Connection, table: &str, version: &str, words: &[&str]) {
+        let sql = |sql: &str| run(db, sql).unwrap();
         sql(&format!("DELETE FROM [{table}]"));
         sql(&format!("DELETE FROM sqlite_sequence WHERE name='{table}'"));
         for (i, word) in words.iter().enumerate() {
@@ -153,9 +160,9 @@ fn a_program_never_reads_a_part_of_a_table() {
     files.check();
 }
 
-#[test]
-fn a_stop_at_each_step_continues_later() {
-    for stop in 0.. {
+/// The four tests below stop at each step together. They run at the same time, because each stop waits for the disk.
+fn stop_at_each_fourth_step(first: usize) {
+    for stop in (first..).step_by(4) {
         let files = Files::new();
         files.supply("array", "2", &["四", "五", "六"]);
         let left = Cell::new(stop);
@@ -176,6 +183,26 @@ fn a_stop_at_each_step_continues_later() {
         assert_eq!(files.renew(), Ok(true), "{stop}");
         files.check();
     }
+}
+
+#[test]
+fn a_stop_at_each_step_continues_later_from_0() {
+    stop_at_each_fourth_step(0);
+}
+
+#[test]
+fn a_stop_at_each_step_continues_later_from_1() {
+    stop_at_each_fourth_step(1);
+}
+
+#[test]
+fn a_stop_at_each_step_continues_later_from_2() {
+    stop_at_each_fourth_step(2);
+}
+
+#[test]
+fn a_stop_at_each_step_continues_later_from_3() {
+    stop_at_each_fourth_step(3);
 }
 
 #[test]
