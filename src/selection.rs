@@ -33,7 +33,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
-use crate::rank::{ADDED_SCORE, UNKNOWN, highest, rest, score, unknown};
+use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
+use crate::ways::Following;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -322,15 +323,9 @@ impl Layer {
                     *hit = (value, i, pair.uses != 0);
                 }
             };
-            let rows = db.scan(&node.word, &[])?;
-            let rest = rest(&rows);
+            let Following { rest, rows } = Following::read(db, &node.word)?;
             for (word, e) in rows {
                 transition(word, e);
-            }
-            if node.word.len() == 1 {
-                for (word, e) in db.scan(&[b'~' as u16, node.word[0]], &[])? {
-                    transition(word, e);
-                }
             }
             self.rests.push(rest);
             let value = node.score + rest;

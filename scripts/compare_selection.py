@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -101,6 +102,22 @@ class Library:
         self.dll.lime_graph_free(graph)
         return results
 
+    def time(self, units, phonetic):
+        """The time in ms for the calculation after each unit, for measure_search.py"""
+        array, keep, times = (Unit * len(units))(), [], []
+        for i, (key, words, scores, kind) in enumerate(units):
+            texts, values = (Text * len(words))(*map(view, words)), (c.c_double * len(scores))(*scores)
+            keep += [texts, values]
+            array[i] = Unit(texts, len(words), values, len(scores), view(key), view(words[0]), 0, 0, 0, 0, kind)
+        graph, state = self.dll.lime_graph_new(), State()
+        for end in range(1, len(units) + 1):
+            buffer = Buffer(array, end, view(''), end - 1, phonetic)
+            start = time.perf_counter()
+            assert self.dll.lime_session_recalculate(graph, self.source, buffer, c.byref(state))
+            times.append((time.perf_counter() - start) * 1000)
+        self.dll.lime_graph_free(graph)
+        return times
+
 
 def read_table(path, name, two_key):
     """{code: characters in their order}, and {character: its code}"""
@@ -174,4 +191,5 @@ def main():
                 library.close()
 
 
-main()
+if __name__ == '__main__':
+    main()

@@ -7,8 +7,9 @@
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
 use crate::codes::{Codes, Match, SPACE, Word};
 use crate::entry::Result;
-use crate::rank::{UNKNOWN, base, highest, rest, score};
+use crate::rank::{UNKNOWN, base, highest, score};
 use crate::selection::{Dictionary, character};
+use crate::ways::Following;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -78,13 +79,13 @@ struct Head {
 }
 
 /// The transitions from one word.
-struct Following {
+struct Transitions {
     fallback: f64,
     /// In the order of the words. A word can appear two times.
     next: Vec<(Word, f64)>,
 }
 
-impl Following {
+impl Transitions {
     fn pair(&self, word: &[u16]) -> Option<f64> {
         let first = self.next.partition_point(|(next, _)| next.as_slice() < word);
         let same = self.next[first..].iter().take_while(|(next, _)| next == word);
@@ -174,7 +175,7 @@ pub struct Search {
     bonus: f64,
     /// Rows of the model for this input. They depend on the data only.
     phrases: HashMap<Word, Rc<[Known]>>,
-    following: HashMap<Rc<[u16]>, Rc<Following>>,
+    following: HashMap<Rc<[u16]>, Rc<Transitions>>,
     singles: HashMap<Word, f64>,
     pieces: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
@@ -580,32 +581,16 @@ impl Search {
         Ok(())
     }
 
-    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Following>> {
+    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Transitions>> {
         if let Some(found) = self.following.get(word) {
             return Ok(found.clone());
         }
-        let mut fallback = 0.0;
-        let mut next = Vec::new();
-        let mut contexts = vec![word.to_vec()];
-        if count(word) == 1 {
-            // The pairs of characters from the texts of the model.
-            contexts.push([&[b'~' as u16], &word[..]].concat());
-        }
-        for (i, context) in contexts.iter().enumerate() {
-            let rows = db.scan(context, &[])?;
-            if i == 0 {
-                fallback = rest(&rows);
-            }
-            for (word, entry) in rows {
-                // A row with `@` belongs to the corrections of 智慧選字.
-                if word.first() == Some(&(b'@' as u16)) || base(entry) <= UNKNOWN {
-                    continue;
-                }
-                next.push((word, score(entry)));
-            }
-        }
+        let Following { rest: fallback, mut rows } = Following::read(db, word)?;
+        // A row with `@` belongs to the corrections of 智慧選字.
+        rows.retain(|(word, entry)| word.first() != Some(&(b'@' as u16)) && base(*entry) > UNKNOWN);
+        let mut next: Vec<_> = rows.into_iter().map(|(word, entry)| (word, score(entry))).collect();
         next.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let found = Rc::new(Following { fallback, next });
+        let found = Rc::new(Transitions { fallback, next });
         self.following.insert(word.clone(), found.clone());
         Ok(found)
     }
@@ -619,7 +604,7 @@ impl Search {
             prior: usize,
         }
         let mut found = Vec::new();
-        let mut follow: HashMap<usize, Vec<Rc<Following>>> = HashMap::new();
+        let mut follow: HashMap<usize, Vec<Rc<Transitions>>> = HashMap::new();
         for (i, edge) in edges.iter().enumerate() {
             if edge.start == 0 {
                 let front = self.single(db, character(&edge.word))?;

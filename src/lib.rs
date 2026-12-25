@@ -130,6 +130,9 @@ mod sqlite;
 #[cfg(all(any(windows, target_vendor = "apple", feature = "backup"), feature = "continuous"))]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod table;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]
+#[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
+mod ways;
 #[cfg(all(test, feature = "continuous-cases"))]
 mod cases;
 
