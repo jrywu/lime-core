@@ -9,7 +9,6 @@ type Ptr = *mut c_void;
 pub type Result<T> = std::result::Result<T, i32>;
 const ROW: i32 = 100;
 const DONE: i32 = 101;
-#[cfg(windows)]
 const SQL_NULL: i32 = 5;
 const TRANSIENT: isize = -1;
 
@@ -82,6 +81,8 @@ mod native {
         pub fn sqlite3_column_text16(stmt: Ptr, column: i32) -> *const u16;
         pub fn sqlite3_column_bytes16(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_column_int(stmt: Ptr, column: i32) -> i32;
+        pub fn sqlite3_column_double(stmt: Ptr, column: i32) -> f64;
+        pub fn sqlite3_column_type(stmt: Ptr, column: i32) -> i32;
         pub fn sqlite3_progress_handler(db: Ptr, steps: i32, handler: Progress, context: Ptr);
         pub fn sqlite3_file_control(db: Ptr, name: *const c_char, operation: i32, value: Ptr) -> i32;
         #[cfg(test)]
@@ -113,6 +114,8 @@ linked! {
     column_text16 = sqlite3_column_text16(Ptr, i32) -> *const u16;
     column_bytes16 = sqlite3_column_bytes16(Ptr, i32) -> i32;
     column_int = sqlite3_column_int(Ptr, i32) -> i32;
+    column_double = sqlite3_column_double(Ptr, i32) -> f64;
+    column_type = sqlite3_column_type(Ptr, i32) -> i32;
     progress_handler = sqlite3_progress_handler(Ptr, i32, Progress, Ptr) -> ();
     file_control = sqlite3_file_control(Ptr, *const c_char, i32, Ptr) -> i32;
     #[cfg(test)]
@@ -402,7 +405,6 @@ impl Statement<'_> {
         unsafe { (self.api.column_int)(self.raw, column) }
     }
 
-    #[cfg(windows)]
     pub fn base(&self, column: i32) -> f64 {
         unsafe {
             if (self.api.column_type)(self.raw, column) == SQL_NULL {
@@ -414,13 +416,18 @@ impl Statement<'_> {
     }
 
     pub fn text(&self, column: i32) -> Result<Vec<u16>> {
+        self.units(column).map(<[u16]>::to_vec)
+    }
+
+    /// The text without a copy. It is valid until the next row.
+    pub fn units(&self, column: i32) -> Result<&[u16]> {
         unsafe {
             let data = (self.api.column_text16)(self.raw, column);
             if data.is_null() {
                 return Err(1);
             }
             let len = (self.api.column_bytes16)(self.raw, column) as usize / 2;
-            Ok(std::slice::from_raw_parts(data, len).to_vec())
+            Ok(std::slice::from_raw_parts(data, len))
         }
     }
 }

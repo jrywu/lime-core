@@ -1,0 +1,169 @@
+﻿# The corrections of the 繁簡 table. scripts/build_han_table.py reads this file.
+#
+# The file has 87 rows: 69 for 繁 to 簡 and 18 for 簡 to 繁. The owner of LIME and DIME accepted 41 of them on 2026-12-24.
+# Section 2.6 of the LIME document "繁簡 and emoji through lime-core" has the measurements for these 41. The other 46 rows
+# came with version 0.6.1: 37 at "The check with the official tables", and 9 at "The check of common words".
+#
+# A line with [ ] starts a direction. Each row has a character, a tab, and its new result. Two equal characters mean that
+# the character does not change. Each group has a reason. The script refuses a row that has no effect.
+
+[繁 to 簡]
+
+# Reason: LIME converts these characters today, on Android and on the iPhone. OpenCC does not: it has these pairs only in
+# TWVariants.txt, in the other direction. Without the rows, the characters would stay 繁.
+著	着
+簷	檐
+痺	痹
+
+# Reason: the same as above, but only the iPhone converts this character today.
+睪	睾
+
+# Reason: these characters are other forms of common characters. OpenCC does not convert them. LIME converts them today, on
+# Android and on the iPhone, and both give the same result.
+砲	炮
+暱	昵
+燄	焰
+徬	彷
+籐	藤
+燿	耀
+姪	侄
+歛	敛
+瑯	琅
+銲	焊
+賸	剩
+搾	榨
+慇	殷
+搆	构
+倣	仿
+濬	浚
+鼇	鳌
+餽	馈
+毬	球
+燐	磷
+櫺	棂
+嬝	袅
+隄	堤
+撚	捻
+勗	勖
+跼	局
+唚	吣
+沍	冱
+
+# The check with the official tables
+#
+# 規範表 is the 通用规范汉字表 of 2013. Its appendix 1 gives the 規範字 for each 繁體字 and 異體字. A number is the number of
+# the 規範字 in this table. A footnote (註) is a footnote of appendix 1. txt/han_check_official.txt has each character of
+# the check with its source.
+
+# Reason: appendix 1 has the character as a 異體字 or a 繁體字 of the result, and it is not a common character for names.
+# The numbers of the results are: 1467 3048 2802 2342 2966 2906 2424 0358 4848 2034 3380 1753 1408 0246.
+揹	背
+勦	剿
+彊	强
+啣	衔
+瘉	愈
+煖	暖
+婬	淫
+攷	考
+啗	啖
+傚	效
+嬾	懒
+羢	绒
+艸	草
+衹	只
+
+# Reason: appendix 1 has 甦 as a 異體字 of 苏 (0677). Note 19 permits 甦 only in names of persons. Taiwan uses it in the
+# common words 復甦 and 甦醒.
+甦	苏
+
+# Reason: these characters are not in the official tables. Each one is another form of the same character in the same
+# words: 糢糊 and 模糊, 車伕 and 車夫, 逶迆 and 逶迤, 念玆在玆 and 念茲在茲, 玨 and 珏, 螞螘 and 螞蟻. The sources are the
+# dictionary of the 教育部 of Taiwan for 糢, 伕, and 玨, and the Unihan database for 迆, 玆, and 螘.
+糢	模
+伕	夫
+迆	迤
+玆	兹
+玨	珏
+螘	蚁
+
+# Reason: OpenCC only makes the parts of these characters simple. Appendix 1 has the characters as a 異體字 of another
+# character. The numbers of the results are: 0821 0952 2495 2979 6313 6280 2101.
+鉋	刨
+槼	规
+紬	绸
+頴	颖
+騌	鬃
+鰌	鳅
+讌	宴
+
+# Reason: 篠 is another form of 筱 (5504), and 穭 is another form of 稆 (7189). This is from the Unihan database. The
+# results of OpenCC, 筿 and 穞, are not in the 規範表.
+篠	筱
+穭	稆
+
+# Reason: these characters are 規範字 (6205, 7838, 6522), so they do not change. 薹 is a plant (蒜薹), and 苔 is moss. 扞 is
+# also a 異體字 of 捍, but note 35 keeps 扞 in 扞格. This is its only word in Taiwan.
+薹	薹
+薳	薳
+扞	扞
+
+# Reason: no official table connects 碕 with 埼.
+碕	碕
+
+# Reason: China uses another character for these chemical elements. That is an exchange of words. 矽 and 鉲 stay for the
+# same reason.
+鉳	鉳
+錼	錼
+鍅	鍅
+
+# These characters have no row, on purpose:
+# - 迺 甯 頫 炤 煇 琍 珮 祐 are in names of persons (甘迺迪, 朱西甯, 趙孟頫, 林碧炤, 戴國煇, 瑪琍). 阯 is in the name 交阯.
+#   Appendix 1 has 炤 煇 琍 阯 as a 異體字, and it permits 迺 甯 頫 in names.
+# - 薰 槃 郤 磐 爿 佘 郃 醯 哢 and 祐 are 規範字.
+# - 扡 濔 儅 糸 have no source for another result.
+
+[簡 to 繁]
+
+# Reason: OpenCC has several results for each of these characters. The words in the tables of LIME and the conversion of
+# Apple agree on another choice than the first one.
+干	乾
+钟	鐘
+杆	桿
+签	簽
+艳	艷
+
+# Reason: these characters are also normal 繁 characters. OpenCC would change them in a text that is already 繁 (臺, 巖, 汙).
+台	台
+岩	岩
+污	污
+
+# Reason: 溼 and 濕 are two forms of one character. OpenCC gives 溼. The words in the tables of LIME and the conversion of
+# Apple have 濕.
+湿	濕
+
+# The check of common words
+#
+# Each row corrects a wrong character in a common word, and its result is right in all common words of Taiwan. The source
+# is the dictionary of the 教育部 (重編國語辭典修訂本). txt/han_check_common_words.txt has the characters that no single result
+# can make right.
+
+# Reason: these characters are also normal 繁 characters. The table made 嶽父 of 岳父, 佔卜 of 占卜, 吉兇 of 吉凶, 蝨目魚 of
+# 虱目魚, 夥食 of 伙食, and 傢夥 of 傢伙. The dictionary also has 山岳, 占領, 凶手, and 伙伴 with these characters. 虱 is another form
+# of 蝨.
+岳	岳
+占	占
+凶	凶
+虱	虱
+伙	伙
+
+# Reason: 祢 is the word "you" for God in the Chinese of Taiwan. The dictionary has it only as another form of 禰.
+祢	祢
+
+# Reason: 苧麻 is a normal 繁 word. 薴 is only in names of chemistry.
+苧	苧
+
+# Reason: 嘩啦 has only 嘩. 嘩 is also another form of 譁, as in 喧嘩.
+哗	嘩
+
+# Reason: 淒涼, 淒厲, 淒美, and 淒風苦雨 have 淒. This is also the result of the old table of LIME.
+凄	淒

@@ -191,6 +191,41 @@ LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, 
 LimeResult lime_package_write(LimeUtf8 lime, LimeUtf8 learning, LimeUtf8 settings, LimeUtf8 output,
                               LimeProgress, LimeReport, void *context);
 
+/* The scores of characters, for the import of a table that has no scores, and for the order of a search with wildcards. They
+ * replace getBaseScore and hanconvertv2.db.
+ * The library has no scores. It calculates them from the language model in `database`, the live lime.db.
+ * The rules are the ones of the file hanconvert.txt for LIME 6 (scripts/build_hanconvert_text.py), so the same model gives the
+ * same scores. 的 has 310,665. A character that only its 繁 or 簡 partner has in the model gets 2 to 19.
+ *
+ * Open the scores at the start of an import, and close them at the end. The open reads all words of the model one time. It
+ * needs a part of a second, so do not call it in the thread of the user interface, and do not call it for each row. It closes
+ * the file before it returns. It only reads, so in the mode DELETE another connection cannot write during the open. */
+typedef struct LimeScores LimeScores;
+
+/* `scores` is null after an error. LIME_SQLITE with `sqlite` 14: the file does not exist. LIME_DAMAGED: it is no database.
+ * LIME_OTHER_SCHEMA: it has no table `ngram`, or no 的. After an error, LIME can import the table with the score 0. */
+LimeResult lime_scores_open(LimeUtf8 database, LimeScores **scores);
+
+/* `character` is exactly one character. Another text gives LIME_ARGUMENT and the score 0. A character above U+FFFF has two units
+ * in Kotlin and in NSString, but it is one character. LIME gives a word with several characters the score 1 itself, as
+ * before. An unknown character has the score 0, and the result is LIME_OK. Each thread can call this function at any time
+ * between the open and the close. */
+LimeResult lime_scores_get(const LimeScores *scores, LimeUtf8 character, int32_t *score);
+
+/* The order of the candidates of a search with * or ?, the most common character first. `texts` has the `count` candidates in the
+ * order of the table. `order` has space for `count` numbers. The function writes the place in `texts` of the first candidate, of
+ * the second one, and so on, from 0. After an error, `order` does not change.
+ * - A character of the model comes first, then a character that only its 繁 or 簡 partner has in the model. Between two rare
+ *   characters with the same score, the more common one comes first.
+ * - A text with several characters has the score 1. An unknown character, an empty text, and wrong UTF-8 come last.
+ * - Candidates with the same score keep their order.
+ * Each build has this function, also a build without the feature `backup`. DIME opens the scores with lime_model_scores_open of
+ * model.h. Threads: as for lime_scores_get. A list of 3,000 candidates needs less than a millisecond. */
+LimeResult lime_scores_order(const LimeScores *scores, const LimeUtf8 *texts, size_t count, size_t *order);
+
+/* Null is permitted. No other thread can use the scores now or later. */
+LimeResult lime_scores_close(LimeScores *scores);
+
 #ifdef __cplusplus
 }
 #endif

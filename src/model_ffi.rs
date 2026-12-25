@@ -6,6 +6,8 @@ use crate::cj;
 use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
+use crate::emoji;
+use crate::han::scores::{Scores, WORDS};
 use crate::model::{Entry, Model, Rows};
 use crate::phrases::{self, Change, Method, Phrase};
 use crate::reader::{self, Order, Source};
@@ -425,6 +427,51 @@ unsafe extern "C" fn lime_model_dayi_rows(
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_emoji_use(ptr: *mut Model, emoji: Text, seconds: i64) -> i32 {
+    call(ptr, false, |m| m.use_emoji(emoji.units(), seconds))
+}
+
+/// Return a session for the functions of `lime_emoji.h`, or null if the database has no emoji or after an error.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_emoji_open(ptr: *mut Model) -> *mut emoji::Session {
+    let mut result = std::ptr::null_mut();
+    call(ptr, false, |m| {
+        result = Box::into_raw(m.emoji_session()?);
+        Ok(())
+    });
+    result
+}
+
+/// Return the scores of the characters for `lime_scores_order`, or null if the database has no model or after an error.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_scores_open(ptr: *mut Model) -> *mut Scores {
+    let mut result = null_mut();
+    call(ptr, false, |m| {
+        // `once` does not keep the statement. A host calls this function one time.
+        if let Some(scores) = Scores::read(m.db.once(WORDS)?)? {
+            result = Box::into_raw(Box::new(scores));
+        }
+        Ok(())
+    });
+    result
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_model_emoji_recent(
+    ptr: *mut Model,
+    limit: usize,
+    visit: unsafe extern "C" fn(*mut std::ffi::c_void, Text, i64),
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        for (emoji, seconds) in m.recent_emoji(limit)? {
+            unsafe { visit(context, Text::view(&emoji), seconds) };
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn lime_model_cj_ready(ptr: *mut Model) -> i32 {
     let mut ready = false;
     call(ptr, false, |m| {
@@ -660,3 +707,6 @@ unsafe extern "C" fn lime_model_number(ptr: *mut Model, sql: *const std::ffi::c_
     });
     result
 }
+
+#[cfg(test)]
+mod tests;

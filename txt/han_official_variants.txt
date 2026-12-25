@@ -1,0 +1,87 @@
+﻿# The 異體字 of the 通用规范汉字表 (2013) that lime-core does not convert from 繁 to 簡. This file is a record for a later version. No
+# program reads it.
+#
+# Appendix 1 of the table has 670 characters without a row in lime-core 0.6.0. 202 of them are in Big5, so a user in Taiwan
+# can type them more easily. OpenCC does not convert them. Version 0.6.1 gives a row only to 14 of the 202. They had a result
+# in the old table of DIME, and they have it again:
+# 揹 勦 彊 啣 瘉 煖 婬 攷 啗 傚 嬾 羢 艸 衹. src/han/corrections.txt has the reasons.
+#
+# This file has the other 188. Each row has the character, the 規範字, its number in the table, and the opinion. The opinions
+# are from the check for 0.6.1, with the word list of DIME. They need a decision before a later version uses them.
+
+[Never: 2]
+# 牠 and 妳 never change. This is a decision of the project.
+牠	它	0314
+妳	你	0782	The table has it for 你, and also for 奶 0332.
+
+[No: 14]
+# The character is in names, or it has another meaning in Taiwan.
+頫	俯	1966	趙孟頫.
+炤	照	2911	林碧炤.
+煇	辉	2606	戴國煇.
+琍	璃	3051	瑪琍.
+阯	址	0623	交阯.
+叡	睿	5692	曹叡, 吳叡人.
+勣	绩	2486	李勣. Note 42 permits it in names.
+鑪	炉	1238	The chemical element Rf. Note 29 keeps it as 𬬻 for this meaning.
+菑	灾	0883	臨菑, the name of a place.
+暠	皓	2698	李暠.
+埜	野	2265	It is in names.
+痳	淋	2413	痳疹 and 痳瘋 are other forms of 麻疹 and 麻瘋, so 淋 would be wrong there.
+酖	鸩	4373	It is also another form of 耽.
+殽	淆	2422	殽山 is 崤山.
+
+[Not sure: 5]
+# The result needs a check of the words first.
+觔	斤	0137	觔斗. China writes 筋斗 more often than 斤斗.
+摃	扛	0354	摃龜 and 摃丸 are words of Taiwan. 摃 is there for 槓 and 貢.
+敺	驱	0930	Taiwan also uses it for 毆.
+薙	剃	1661	薙髮 is 剃发, but 薙刀 is the name of a weapon.
+砦	寨	3171	鹿砦, 軌條砦. China also writes 鹿砦.
+
+[Yes: 30]
+# The result is right in the common words of Taiwan.
+瞇	眯	2262	笑瞇瞇, 瞇起眼. This is the most useful one.
+藷	薯	3321	甘藷, 番藷.
+鎗	枪	1027	It is 槍.
+疋	匹	0099	布疋.
+踫	碰	2880	It is 碰.
+搥	捶	2171	搥背, 搥胸頓足.
+剉	锉	5185	剉冰.
+荳	豆	0696	荳蔻.
+坵	丘	0268	烏坵. China writes 乌丘.
+斲	斫	4168	斲傷, 斲喪.
+枒	丫	0056	枝枒.
+遯	遁	5216	遯世.
+瘖	喑	5156	瘖啞.
+毘	毗	4206	毘沙門天, 荼毘.
+蹧	糟	3428	蹧蹋.
+囓	啮	4829	囓齒類.
+拏	拿	1983	It is 拿.
+阨	厄	3514	困阨.
+懃	勤	2848	慇懃. 慇 becomes 殷 today, so the result is 殷懃 now.
+雰	氛	1124	It is 氛.
+蔾	藜	6320	It is 藜.
+迻	移	2316	迻譯.
+絏	绁	4075	縲絏.
+繖	伞	0493	It is 傘.
+怳	恍	1687	It is 恍.
+櫂	棹	5097	It is 棹.
+幙	幕	2854	It is 幕.
+啎	忤	3786	It is 忤.
+搨	拓	0957	搨本 is 拓本.
+嬭	奶	0332	It is 奶.
+
+[Not common: 137]
+# The word list of DIME has no word with these characters. The results are right by the table, but a row has little use.
+殀夭0126 秖只0246 僊仙0272 尒尔0286 裌夹0402 颿帆0437 髣仿0474 懽欢0587 讙欢0587 驩欢0587 衖弄0600 搤扼0619 撦扯0624
+埳坎0639 阬坑0645 儗拟0657 蘤花0665 疘肛0804 鑤刨0821 愬诉0894 玅妙0919 駮驳0935 觝抵0975 桮杯1020 虖呼1099 謼呼1099
+嵒岩1106 儌侥1142 遉侦1145 癈废1220 匟炕1236 寔实1285 葠参1334 攩挡1379 塼砖1447 偺咱1508 喒咱1508 欬咳1513 毧绒1753
+琖盏1779 醆盏1779 獘毙1878 鈆铅1934 俛俯1966 挐拿1983 肐胳1997 缾瓶2051 淛浙2066 濇涩2088 誖悖2090 醼宴2101 搯掏2180
+蔆菱2199 惏婪2222 捄救2232 媮偷2330 朢望2394 睠眷2401 觕粗2403 麤粗2403 釬焊2408 揫揪2527 蔕蒂2556 偪逼2582 鴈雁2593
+蹔暂2599 餧喂2641 諠喧2646 鉏锄2661 耡锄2661 筩筒2685 皜皓2698 媿愧2776 詶酬2874 掽碰2880 磟碌2882 晻暗2909 蹻跷2914
+寘置2931 穨颓2950 蝯猿2978 闚窥3027 寑寝3029 臝裸3032 牓榜3081 堿碱3091 尟鲜3135 譔撰3205 橤蕊3210 譆嘻3236 跴踩3243
+蜨蝶3245 鷰燕3319 繙翻3445 蝡蠕3478 惷蠢3488 灨赣3495 鑵罐3499 袟帙3927 罋瓮3975 荍荞4118 斮斫4168 饟饷4299 碪砧4476
+儵倏4568 臙胭4592 獧狷4601 褭袅4608 澣浣4657 襢袒4671 縚绦4704 覜眺4814 噉啖4848 牋笺4893 萲萱5091 箠棰5099 啑喋5128
+蚘蛔5147 痐蛔5147 椷缄5330 柟楠5393 楥楦5405 椗碇5422 粺稗5498 疿痱5541 雝雍5551 慴慑5589 搉榷5670 蜋螂5713 甖罂5729
+篛箬5747 臕膘5966 骾鲠5968 艣橹6061 蜺霓6078 矙瞰6086 騣鬃6313

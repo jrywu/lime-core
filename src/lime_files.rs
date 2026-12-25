@@ -8,6 +8,7 @@ use crate::check::{self, SCHEMA, text};
 use crate::common;
 use crate::converter::{self, Learning};
 use crate::failure::{Code, Failure, Result, fail};
+pub(crate) use crate::ffi::{FileResult, INTERNAL, Utf8};
 use crate::merge::{self, Line, Outcome};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::progress::{Active, Callback, Phase, tell};
@@ -19,19 +20,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// UTF-8 text with its length in bytes. A null pointer with the length 0 is an empty text.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Utf8 {
-    pub(crate) data: *const u8,
-    pub(crate) size: usize,
-}
-
 impl Utf8 {
-    pub(crate) fn view(text: &str) -> Self {
-        Self { data: text.as_ptr(), size: text.len() }
-    }
-
     /// A text that is not empty. `name` is for the error.
     pub(crate) fn text(&self, name: &str) -> Result<&str> {
         if self.data.is_null() || self.size == 0 || self.size > isize::MAX as usize {
@@ -54,14 +43,6 @@ impl Utf8 {
 
 type Report = unsafe extern "C" fn(*mut c_void, i32, i32, Utf8, u64, u64, u64, Utf8);
 
-#[repr(C)]
-#[derive(Debug, PartialEq)]
-pub struct FileResult {
-    pub code: i32,
-    pub sqlite: i32,
-}
-
-pub(crate) const INTERNAL: i32 = 100;
 /// The parts and the status values of the report. `lime_files.h` has the same numbers.
 const PART_PACKAGE: i32 = 4;
 const PART_ROWS: i32 = 5;

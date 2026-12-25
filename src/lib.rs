@@ -25,16 +25,23 @@ mod dayi2;
 mod dbserver;
 #[cfg(all(windows, feature = "backup"))]
 mod dbserver_ffi;
+mod emoji;
+#[cfg(windows)]
+mod emoji_use;
 #[cfg(feature = "backup")]
 mod failure;
+mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
 #[cfg(all(test, any(windows, feature = "backup")))]
 mod fixture;
+mod han;
 #[cfg(feature = "backup")]
 mod lime_files;
 #[cfg(windows)]
 mod maintenance;
+#[cfg(test)]
+mod memory;
 #[cfg(feature = "backup")]
 mod merge;
 #[cfg(windows)]

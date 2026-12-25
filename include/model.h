@@ -148,6 +148,21 @@ enum class TwoKeyActionKind : int
 };
 struct TwoKeyAction { TwoKeyActionKind kind; unsigned int value; };
 TwoKeyAction lime_dayi2_key(TwoKeyState, TwoKey, unsigned int value);
+// Start a session for the functions of lime_emoji.h with the rows of the table emoji_data. The result is a LimeEmoji*. It does not
+// need the model later, so the database can be closed. Close it with lime_emoji_close. The result is null if the table has no
+// rows, and after an error. The function reads all rows, so do not call it in the thread of the user interface.
+void* lime_model_emoji_open(Model*);
+// The use of emoji in the table emoji_user. lime_emoji.h has the search. Seconds are the time since 1970.
+// Count one more use. Returns 0 for a read-only database, a database without the table, or an error. Then nothing changes.
+int lime_model_emoji_use(Model*, Text emoji, long long seconds);
+// List the last used emoji, the last one first. Give them to lime_emoji_set_used. Returns 0 after a failure, and the visitor
+// did not run. The visitor must not throw, and the text is valid until it returns.
+typedef void (*EmojiUseVisit)(void* context, Text emoji, long long lastUsed);
+int lime_model_emoji_recent(Model*, size_t limit, EmojiUseVisit, void* context);
+// The scores of the characters, from the supplied model in the database. The result is a LimeScores* for lime_scores_order of lime_files.h.
+// It does not need the model later, so the database can be closed. Close it with lime_scores_close. The result is null if the
+// database has no model, and after an error. The function reads all words of the model one time, so keep the result.
+void* lime_model_scores_open(Model*);
 #ifdef LIME_UNIT_TESTING
 int lime_model_clear(Model*);
 int lime_model_number(Model*, const char* sql);
