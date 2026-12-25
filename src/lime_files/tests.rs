@@ -1810,6 +1810,9 @@ fn the_order_rows_come_back_from_dime() {
             .iter()
             .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
             .chain(["@#ez/a|字|~|5|~", "@#ez/ab|詞語|~|3|~"].map(String::from)) // The learning of this phone
+            // The scores in the tables of the package
+            .chain(["@#cj/a|日|~|4|~", "@#cj/xx|日|~|2|~", "@#dayi/1f|詩|~|3|~"].map(String::from))
+            .chain(["@#phonetic/su3|你|~|9|~", "@#phonetic/su3cl3|你好|~|5|~"].map(String::from))
             .collect();
         wanted.sort();
         let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");
