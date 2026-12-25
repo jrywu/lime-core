@@ -269,6 +269,31 @@ fn a_change_of_the_table_needs_no_call() {
     ld.close();
 }
 
+/// A pick that was not the first result: the next list of the open session has it first. The code is the one of the row. A user who
+/// types no tone gets a result with the typed keys as its code, and a place for these keys has no effect.
+#[test]
+fn a_pick_moves_its_row_up_in_the_next_list() {
+    use crate::learn_ffi::tests::learn_place;
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for word in ["明", "盟"] {
+        add(&db, "cj", "ab", word, 0, 0);
+    }
+    let first = |ld: &Handle, keys: &str| ld.search(keys).unwrap()[0].text.clone();
+    let ld = open(&database, "cj", SETUP).unwrap();
+    assert_eq!(first(&ld, "ab"), "明");
+    learn_place(&database, "cj", "ab", "盟");
+    assert_eq!(first(&ld, "ab"), "盟");
+    ld.close();
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("你".into(), "你".into()));
+    learn_place(&database, "phonetic", "su", "妳");
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("你".into(), "你".into()));
+    learn_place(&database, "phonetic", "su3", "妳");
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("妳".into(), "妳".into()));
+    ld.close();
+}
+
 #[test]
 fn a_table_that_an_upgrade_fills_waits() {
     let (_folder, database) = common_file();

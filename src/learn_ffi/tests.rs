@@ -47,6 +47,14 @@ pub(crate) fn learn_pair(database: &str, first: &str, second: &str, waiting: boo
     assert_eq!(batch.apply(database, waiting), OK);
 }
 
+/// The user took a result that was not the first one.
+pub(crate) fn learn_place(database: &str, table: &str, code: &str, text: &str) {
+    let mut batch = null_mut();
+    assert_eq!(unsafe { lime_learn_batch(Utf8::view(database), 0, &mut batch) }, OK);
+    let batch = Held(batch);
+    assert_eq!((batch.place(table, code, text), batch.apply(database, false)), (0, OK));
+}
+
 pub(crate) fn transfer(keyboard: &str, app: &str) {
     let mut more = 1;
     while more != 0 {
