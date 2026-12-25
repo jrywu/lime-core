@@ -94,7 +94,7 @@ def in_standard(name):
 
 # The codecs of Python supply the lists of Big5 and HKSCS-2004. The codec of HKSCS also contains Big5.
 in_big5, in_hkscs = in_standard('big5'), in_standard('big5hkscs')
-SETS = {
+SETS = {  # FILTER C-05
     'full': lambda word: True,
     'small': lambda word: ord(word) < 0x10000 or in_hkscs(word),
     'big5': in_big5,
@@ -212,11 +212,11 @@ def build(table, characters='full', value=None, symbols=False, more=frozenset())
         pairs.difference_update([pair for pair in pairs if unwanted(*pair)])
         report[name] = before - len(pairs)
 
-    remove('private-use characters', lambda code, word: private(word))
-    remove('codes that start with z', lambda code, word: code[0] == 'z' and not (symbols and block(word) == len(BLOCKS)))
+    remove('private-use characters', lambda code, word: private(word))  # FILTER C-07
+    remove('codes that start with z', lambda code, word: code[0] == 'z' and not (symbols and block(word) == len(BLOCKS)))  # FILTER C-01
     # A few rare characters have only a code with a z inside. Keep such a code only for them.
     without_z = {word for code, word in pairs if 'z' not in code}
-    remove('second codes with a z inside', lambda code, word: 'z' in code[1:] and code[0] != 'z' and word in without_z)
+    remove('second codes with a z inside', lambda code, word: 'z' in code[1:] and code[0] != 'z' and word in without_z)  # FILTER C-02
     if table == 'cj5':
         # An x code repeats a plain code for a character that shares it with another character.
         # It has at most five letters, so it can contain only the start of the plain code.
@@ -224,7 +224,7 @@ def build(table, characters='full', value=None, symbols=False, more=frozenset())
         for code, word in pairs:
             if code[0] != 'x':
                 plain.setdefault(word, []).append(code)
-        remove('x codes', lambda code, word: code[0] == 'x'
+        remove('x codes', lambda code, word: code[0] == 'x'  # FILTER C-03
                and any(c.startswith(code.lstrip('x')) for c in plain.get(word, [])))
     before = len(pairs)
     old = set(old_codes(table)) - pairs

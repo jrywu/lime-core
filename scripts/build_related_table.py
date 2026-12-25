@@ -21,22 +21,22 @@ RULES = 3
 COLUMNS = ('pword', 'cword', 'score', 'basescore')
 # The number of selected rows after a single character, and after a word of two or more characters. The common phrases come on top.
 # The merge of lime-core must know the number of supplied rows, so LIME writes it as related_rows into its table lime_core.
-CHARACTER_ROWS, WORD_ROWS = 54000, 25000
+CHARACTER_ROWS, WORD_ROWS = 54000, 25000  # FILTER R-02
 # LIME knows a phrase as a whole only from the row "first character + rest". All phrases of the model with this count in phrase.occ
 # and at most LONGEST characters get this row. They do not count for the limits.
-COMMON, LONGEST = 10, 4
+COMMON, LONGEST = 10, 4  # FILTER R-02
 # The filter for names in the model also removes some other phrases with a surname as the first character. These come back:
 # a surname and a title, a word and one of ENDINGS, and the phrases of NO_NAMES.
 TITLES, ENDINGS, NO_NAMES = ('先生', '女士', '小姐', '總統'), '你您裡', ('高男組',)
 # The first suggestions of each single character are always in the table. No word has more than MOST suggestions.
-FIRST, MOST = 5, 100
+FIRST, MOST = 5, 100  # FILTER R-02
 # Two words that follow each other get a lower weight than the parts of one phrase: after a single character, and after a longer word.
 CHARACTER_WEIGHT, WORD_WEIGHT = 0.1, 0.3
 # After a word, a longer suggestion saves more keys. Its value is multiplied by its length to this power.
 LENGTH_POWER = 0.5
 # LIME also compares basescore between phrases with the same reading. A text that is no phrase, for example 個國, gets its number
 # multiplied by OTHER_WEIGHT, so 各國 wins. The first FIXED suggestions of each character keep their order.
-OTHER_WEIGHT, FIXED = 0.25, 15
+OTHER_WEIGHT, FIXED = 0.25, 15  # FILTER R-03
 # basescore is the probability of the pair multiplied by this number.
 SCALE = 10 ** 8
 
@@ -70,7 +70,7 @@ def probabilities(model):
     return result, words.keys()
 
 
-def no_name(word, words):
+def no_name(word, words):  # FILTER R-01
     """True for a phrase that the filter for names removed by mistake."""
     return word[1:] in TITLES or word[:-1] in words and word[-1] in ENDINGS or word in NO_NAMES
 

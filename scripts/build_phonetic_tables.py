@@ -26,8 +26,8 @@ SOURCE = ('McBopomofo (MIT), https://github.com/openvanilla/McBopomofo; '
           'OpenVanilla bpmf-ext.cin (public domain), https://github.com/openvanilla/openvanilla')
 TABLES = ('phonetic', 'phoneticcomplete')
 # Keep a phrase with this count or more. A lower limit makes the table much larger than all present LIME tables.
-MINIMUM_COUNT = 10
-LONGEST_PHRASE = 4
+MINIMUM_COUNT = 10  # FILTER C-06
+LONGEST_PHRASE = 4  # FILTER C-06
 TONES = re.compile('[3467]')
 
 
@@ -47,7 +47,7 @@ def keys_and_characters():
     for code, word in pairs:
         if len(word) != 1 or not set(code) <= set(keys.values()):
             raise ValueError(f'unknown character row: {code!r} {word!r}')
-    return keys, {(code, word) for code, word in pairs if not common.private(word)}
+    return keys, {(code, word) for code, word in pairs if not common.private(word)}  # FILTER C-07
 
 
 @functools.cache

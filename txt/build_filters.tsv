@@ -1,0 +1,11 @@
+﻿# Place: lime-core, tables
+file	SHA-256	filters
+data/cj_punctuation.tsv	654d4084f5702cc0ac6515ee97e8268afeeaaade23bad303f780ecf5a891bb0b	
+data/old_cangjie_codes.tsv	18dfce85fc6e8386d06f55d2982b4754d33ddfe92d9d0a65d810d096cbe0d8ef	
+scripts/build_cangjie_tables.py	c0895bb1dcf1159902c8ddfccf50c433960d82d276cedd0a9c63d743aff74a95	C-01, C-02, C-03, C-05, C-07
+scripts/build_phonetic_tables.py	4b0cd22fb03d0d8b64f1be4779ea8a9d0e42b60d9b4251183cf857c436ef4b48	C-06, C-07
+scripts/build_related_table.py	5e624d5c209bf339ed991bfdb1e9904551aed46d6f463e537544d376d8a48f5c	R-01, R-02, R-03
+scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01
+scripts/pack_lime_tables.py	20dedeaf4214b0de7a8aa73d0d5af3c8ffcb3980c86119e44bb421334fa779fb	
+scripts/pack_related_table.py	dff5326c1a9bbfa79e48c8a548ffb03bd5e845ba0732c164183002f988eaa6fc	
+scripts/read_moe_dictionaries.py	253811e08472bc6c75162fd77509f1e871cfabcebb811257347176ca98f4b27a	

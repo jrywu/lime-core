@@ -24,7 +24,7 @@ def character_amounts(scores):
     return amounts
 
 
-def whole_number(amount, highest, present):
+def whole_number(amount, highest, present):  # FILTER B-01
     """The basescore of an amount. Without an amount, a character with a present value stays below all others in the present order."""
     if amount:
         return LOWEST + round(SCALE * amount / highest)
