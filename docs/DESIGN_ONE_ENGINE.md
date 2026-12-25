@@ -531,6 +531,42 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 2. LIME reads the list and decides about the parts of sentences. A rule for them is necessary, for example no text that starts or ends with 的 or 了. No measurement of such a rule exists.
 3. The learning needs a rule for a pick of such a text. The pick must count as a joined phrase, because the model does not have the text as one word. See [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md).
 
+### 8.7 The last part of step 7: one search in place of two
+
+**The goal.** One search owns the positions, the ways, and the join. 智慧選字 and 連打 are then only an input, some rules, and a view of it. `Graph` and the `Search` of `continuous.rs` have no search code of their own after the last step.
+
+| Part | One code for both | What each side gives |
+|---|---|---|
+| Input | The pieces between two positions | 智慧選字: one piece for each unit. 連打: a piece for each possible code of the keys |
+| Words | The loop `ways::extend` and `Partial`, as today | The scores and the uses of the user (`Rules`). Decision 4 of section 8.4 keeps the strength of LIME |
+| Join | One table for the words after a way, and one function for the score of a word after it | 智慧選字 also has the rows with keys, and the start and the end of a sentence |
+| Keep | One rule for the ways that stay at a position | 智慧選字: the best way to each word. 連打: the 30 best different texts |
+| Text before the input | Fixed positions in front of the input | 智慧選字 permits a phrase over the border, 連打 does not |
+| View | One walk back through the best way | The text and the menu, or the list of LIME |
+
+**The steps.** Each one is a commit of its own, and each one gives 0 differences.
+
+| Step | Work | What goes away |
+|---|---|---|
+| 7f | One type for the words after a way: the score of each pair, if the user taught it, and the rest. One function `join`. 智慧選字 makes one table for all ways of a position, and 連打 makes one table for each way | `Layer::prepare` and `Transitions`, and three places that calculate the score of a pair |
+| 7g | One type for a position, and one rule for the ways that stay | `Layer`, `Position`, and the two parts that sort and select ways |
+| 7h | The text before the input is a row of fixed positions in both searches | `origins` in `continuous.rs` |
+| 7i | One search that owns the positions: a new position, the work for the earlier keys that stays, a new start after a change of the data, and the state after an error | The loops of `Graph::build` and `Search::update` |
+| 7j | The files get their final form: `search.rs` has the search, `selection.rs` has the rules and the views of 智慧選字, and `continuous.rs` has the ones of 連打 | The rest of the double code |
+
+**The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary.
+
+**A place that needs attention.** In step 7h, a word that ends in 一 or 不 takes its second score from the best way before it. Today it takes the best one of all ways. If a list changes, we show the examples before the step goes on.
+
+**The checks of each step**
+
+- `scripts/compare_selection.py`: 注音, `cj`, 二碼, and 行列, with each kind of data of a user, with new seeds.
+- `scripts/compare_searches.py`: complete lists with and without tones, `cj`, and 快拼. Before step 7f, the script also gets lists after a text in the application and texts with the spoken tones of 一 and 不, because it does not have them today.
+- `scripts/measure_search.py`: the median time for one key and the memory stay within 10 %.
+- The tests of the searches after each step. The complete suites and GitHub come after 7f, 7h, and 7j.
+
+The interface, the data, and the files do not change. DIME and LIME change nothing.
+
 ## 9. Risks
 
 | Risk | What we do |
