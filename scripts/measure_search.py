@@ -59,7 +59,8 @@ def run(library, database, texts):
     dll.lime_ld_search.argtypes = [c.c_void_p, compare_searches.Text, compare_searches.VISIT, c.c_void_p]
     dll.lime_ld_end_input.argtypes = [c.c_void_p]
     dll.lime_ld_close.argtypes = [c.c_void_p, c.c_void_p]
-    search, table = c.c_void_p(), Table(text(database), text('phonetic'), 0, 1, 0, 1)
+    names = text(database), text('phonetic')  # A structure has only the address, so the texts must stay here.
+    search, table = c.c_void_p(), Table(*names, 0, 1, 0, 1)
     assert dll.lime_ld_open_table(c.byref(table), c.byref(search)) == 0
     nothing = compare_searches.VISIT(lambda *_: None)
     result = {}
