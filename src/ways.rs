@@ -2,8 +2,62 @@
 //! docs/DESIGN_ONE_ENGINE.md, section 8, has the plan. This module does not depend on a platform or on an input method.
 use crate::entry::{Entry, Result, Rows};
 use crate::rank::rest;
-use crate::selection::{Dictionary, character};
+use crate::selection::{Dictionary, Word, character};
 use std::rc::Rc;
+
+/// How a character or a row agrees with the typed keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(feature = "continuous"), allow(dead_code))] // Only 連打 has the other grades.
+pub enum Match {
+    Exact,
+    /// The character is correct only after another character of the same phrase.
+    InPhrase,
+    /// The keys are correct, but the user typed another tone.
+    Contrary,
+}
+
+/// One character that a part of the input can be
+pub struct Choice {
+    pub word: Word,
+    #[cfg_attr(not(feature = "continuous"), allow(dead_code))]
+    pub grade: Match,
+    /// The place in the list of the caller
+    pub place: u32,
+    /// The share of this reading of the character, as a logarithm. 0 if it is not known, or if the user selected the character.
+    pub share: f64,
+}
+
+/// The characters that one part of the input can be. 智慧選字 has one piece for each unit.
+#[derive(Default)]
+pub struct Piece {
+    /// In the order of the table, each character one time
+    list: Vec<Choice>,
+    /// The places in `list`, in the order of the characters
+    sorted: Vec<u32>,
+}
+
+impl Piece {
+    pub fn new(list: Vec<Choice>) -> Self {
+        let mut sorted: Vec<_> = (0..list.len() as u32).collect();
+        sorted.sort_unstable_by(|&a, &b| list[a as usize].word.cmp(&list[b as usize].word));
+        Self { list, sorted }
+    }
+
+    #[cfg_attr(not(feature = "continuous"), allow(dead_code))]
+    pub fn list(&self) -> &[Choice] {
+        &self.list
+    }
+
+    /// The choices in the order of their characters
+    pub fn sorted(&self) -> impl Iterator<Item = &Choice> {
+        self.sorted.iter().map(|&i| &self.list[i as usize])
+    }
+
+    pub fn get(&self, word: &[u16]) -> Option<&Choice> {
+        let found = self.sorted.binary_search_by(|&i| self.list[i as usize].word.as_slice().cmp(word));
+        found.ok().map(|i| &self.list[self.sorted[i] as usize])
+    }
+}
 
 /// The number of characters of the longest phrase
 pub const LONGEST_PHRASE: usize = 8;
@@ -128,6 +182,19 @@ mod tests {
             // The pairs of characters have no part in the rest.
             assert_eq!(found.rest, 0.9f64.log10());
         }
+    }
+
+    #[test]
+    fn a_piece_finds_its_characters() {
+        let word = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let choice = |(place, text)| Choice { word: word(text), grade: Match::Exact, place, share: 0.0 };
+        let piece = Piece::new((0..).zip(["天", "一", "𠮷", "人"]).map(choice).collect());
+        let places = |list: Vec<&Choice>| list.iter().map(|one| one.place).collect::<Vec<_>>();
+        assert_eq!(places(piece.list().iter().collect()), [0, 1, 2, 3]);
+        assert_eq!(places(piece.sorted().collect()), [1, 3, 0, 2]);
+        assert_eq!(piece.get(&word("𠮷")).map(|one| one.place), Some(2));
+        assert!(piece.get(&word("地")).is_none() && piece.get(&[]).is_none());
+        assert!(Piece::default().get(&word("天")).is_none());
     }
 
     #[test]

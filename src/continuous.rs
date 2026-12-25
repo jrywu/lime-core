@@ -5,11 +5,11 @@
 //! The search reads only. The result depends on the keys and the data only. The work for the earlier
 //! keys stays in memory, and it has the same content as a new search for these keys.
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
-use crate::codes::{Codes, Match, SPACE, Word};
+use crate::codes::{Codes, SPACE, Word};
 use crate::entry::{Entry, Result};
 use crate::rank::{UNKNOWN, base, highest, score};
 use crate::selection::{Dictionary, character};
-use crate::ways::{Cuts, Following, LONGEST_PHRASE, Partial, Way, back};
+use crate::ways::{Choice, Cuts, Following, LONGEST_PHRASE, Match, Partial, Piece, Way, back};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -73,13 +73,6 @@ impl Transitions {
         let same = self.next[first..].iter().take_while(|(next, _)| next == word);
         same.map(|(_, score)| *score).reduce(f64::max)
     }
-}
-
-/// The characters for one piece.
-#[derive(Default)]
-struct Piece {
-    list: Vec<(Word, Match)>,
-    grades: HashMap<Word, Match>,
 }
 
 /// The results for the keys before one position.
@@ -344,7 +337,7 @@ impl Search {
                 rows.extend(codes.direct(&[&before[..], code].concat())?.into_iter().map(|(word, _)| word));
             }
             for partial in partials {
-                if pieces.iter().any(|piece| piece.grades.contains_key(partial.next())) {
+                if pieces.iter().any(|piece| piece.get(partial.next()).is_some()) {
                     let front = self.single(db, character(&partial.word))?;
                     let mut keys = partial.cuts;
                     keys[partial.count] = (end - start) as u8;
@@ -381,9 +374,8 @@ impl Search {
         if let Some(piece) = self.pieces.get(keys) {
             return Ok(piece.clone());
         }
-        let list = codes.piece(keys)?;
-        let grades = list.iter().cloned().collect();
-        let piece = Rc::new(Piece { list, grades });
+        let choice = |(place, (word, grade))| Choice { word, grade, place, share: 0.0 };
+        let piece = Rc::new(Piece::new((0..).zip(codes.piece(keys)?).map(choice).collect()));
         self.pieces.insert(keys.to_vec(), piece.clone());
         Ok(piece)
     }
@@ -403,7 +395,7 @@ impl Search {
     fn boundary(&mut self, codes: &mut impl Codes, start: usize, end: usize) -> Result<Option<usize>> {
         for key in (start + 1..end - 1).filter(|key| self.idle(*key)).collect::<Vec<_>>() {
             let (before, after) = (self.active(start..key, &[]), self.active(key + 1..end, &[]));
-            let complete = |piece: Rc<Piece>| !piece.list.is_empty();
+            let complete = |piece: Rc<Piece>| !piece.list().is_empty();
             if !before.is_empty() && !after.is_empty() && complete(self.piece(codes, &before)?) && complete(self.piece(codes, &after)?) {
                 return Ok(Some(key));
             }
@@ -470,7 +462,7 @@ impl Search {
             }
             let keys = self.active(start..end, &[]);
             let piece = self.piece(codes, &keys)?;
-            if !piece.list.is_empty() {
+            if !piece.list().is_empty() {
                 if let Some(key) = self.boundary(codes, start, end)? {
                     if !out.boundaries.contains(&key) {
                         out.boundaries.push(key);
@@ -512,7 +504,7 @@ impl Search {
         edges: &mut Vec<Edge>,
         out: &mut Position,
     ) -> Result<()> {
-        let exact = || piece.list.iter().filter(|(_, grade)| *grade == Match::Exact).map(|(word, _)| word);
+        let exact = || piece.list().iter().filter(|one| one.grade == Match::Exact).map(|one| &one.word);
         let size = (end - start) as u8;
         if start == 0 || !self.positions[start].paths.is_empty() {
             let mut singles = Vec::new();
@@ -535,7 +527,7 @@ impl Search {
             }
         }
         self.open_heads(db, start)?;
-        let has = |next: &[u16]| matches!(piece.grades.get(next), Some(Match::Exact | Match::InPhrase));
+        let has = |next: &[u16]| piece.get(next).is_some_and(|one| one.grade != Match::Contrary);
         for partial in self.positions[start].partials.iter().filter_map(|partial| partial.advance(size, has)) {
             if partial.complete() {
                 let base = base(partial.entry) + self.bonus;
@@ -641,7 +633,7 @@ impl Search {
         };
         before = &before[..last];
         let found = self.positions[end].pieces.iter().find_map(|(start, piece)| {
-            let grade = *piece.grades.get(&word[last..])?;
+            let grade = piece.get(&word[last..])?.grade;
             if before.is_empty() {
                 return (*start == 0 && grade == Match::Exact).then(|| vec![end]);
             }
@@ -731,8 +723,12 @@ impl Search {
             let here = &self.positions[position];
             let piece = here.pieces.iter().find(|(start, _)| *start == 0);
             // The rows for the full input also contain the symbols.
-            let list = if position == last { Some(&here.rows) } else { piece.map(|(_, piece)| &piece.list) };
-            let list = list.into_iter().flatten().filter(|(word, _)| count(word) == 1);
+            let list: Vec<_> = if position == last {
+                here.rows.iter().map(|(word, grade)| (word, grade)).collect()
+            } else {
+                piece.iter().flat_map(|(_, piece)| piece.list()).map(|one| (&one.word, &one.grade)).collect()
+            };
+            let list = list.into_iter().filter(|(word, _)| count(word) == 1);
             let kind = |grade| if grade == Match::Exact { Kind::Character } else { Kind::Contrary };
             list.map(|(word, grade)| Candidate {
                 text: word.clone(),

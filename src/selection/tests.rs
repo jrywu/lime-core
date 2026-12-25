@@ -2,6 +2,7 @@
 use crate::model::Model;
 use crate::model::tests::Fixture;
 use crate::phrases;
+use std::collections::BTreeMap;
 
 #[path = "limits.rs"]
 mod limits;

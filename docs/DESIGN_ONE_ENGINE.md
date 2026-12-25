@@ -271,10 +271,10 @@ The input is a row of positions. Between two positions there are pieces, and eac
 
 **What the search keeps for each position**
 
-- 智慧選字 keeps each last word with the best way to it. This gives the exact best text, and the menu needs each word.
+- 智慧選字 keeps each last word, from each start, with the best way to it. This gives the exact best text, and the menu needs each word.
 - 連打 keeps the 30 best different texts, because the list shows several results.
 
-Both are one rule with two numbers: how many ways for each last word, and how many ways together. The search has this as a parameter, so no result changes.
+Both are one rule with two numbers: how many ways for each last word and start, and how many ways together. The search has this as a parameter, so no result changes.
 
 **The views**
 
@@ -308,6 +308,15 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 | 7d | One loop over the positions. The two old loops go away | No |
 | 7e | The differences of section 8.4, each one behind a switch in the tests | Only after a decision, one commit for each |
 
+**State, 2026-12-25.** The steps 7a, 7b, and 7c are done on `jrywu/one-search`. `src/ways.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, and `back`. Against the version before step 7:
+
+- 智慧選字 with 注音, `cj`, and 二碼 with `cj`, with each kind of data of a user: 0 differences. Each step had 40 texts for each kind and its own seed. 行列 has 0 differences after 7c, with two seeds.
+- 連打, 快拼, and the next words: 0 differences in about 2,600 lists for each step.
+- Time for one key at the median: 1.26 ms and 1.25 ms in 連打, and 0.46 ms and 0.48 ms in 智慧選字 (new and old). This is the same within the error of the measurement.
+- The tests of the search parts pass on Windows. The complete suites and the other systems are open.
+
+**Step 7d.** `Graph::extend` and `Search::extend` do the same work in the same order: the single characters of a piece, the phrases that a piece completes, and then the ways. One function in `ways.rs` does this for a list of pieces that end at a position. Each search gives it a set of rules: how it opens new phrases, the score of a word, the words that it adds from the rows with keys, and the ways that stay.
+
 Each of the steps 7a to 7d can go into a release alone. If a step makes a search slower by more than 10 % at the median, we first find the reason.
 
 ### 8.4 The named differences for the user
@@ -334,7 +343,7 @@ Each step compares the libraries before and after it, with the real model:
 | 智慧選字: text after each unit, and menus, for 注音, 二碼, 行列, and 倉頡. No data, used phrases, added phrases, and corrected characters. Two seeds | `scripts/compare_selection.py` | 0 differences in 7a to 7d |
 | 連打 and 快拼: complete lists with and without tones, and `cj`. Two seeds | `scripts/compare_searches.py` | 0 differences in 7a to 7d |
 | The lists of one code | `scripts/compare_tables.py` | 0 differences |
-| Time for one key: median, 95 %, and slowest. Also for an input of up to 200 keys | A new script in `scripts/` | At most 10 % slower at the median |
+| Time for one key: median, 95 %, and slowest. Also for an input of up to 200 keys | `scripts/measure_search.py` | At most 10 % slower at the median |
 | Memory for an input of 200 keys | The same script | At most 10 % more |
 | All tests, with all features and without features, on each system | `cargo test` and GitHub | All pass |
 

@@ -2,6 +2,7 @@
 //! the keys, and the rows of the table for the full keys. Everything else is in continuous.rs.
 use crate::entry::Result;
 use crate::selection::single;
+use crate::ways::Match;
 
 pub type Word = Vec<u16>;
 
@@ -100,16 +101,6 @@ fn longer(keys: &[u16]) -> Vec<Word> {
 /// The code without its tones
 pub fn bare(keys: &[u16]) -> Word {
     keys.iter().copied().filter(|&key| !tone(key)).collect()
-}
-
-/// How a character or a row agrees with the typed keys.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Match {
-    Exact,
-    /// The character is correct only after another character of the same phrase.
-    InPhrase,
-    /// The keys are correct, but the user typed another tone.
-    Contrary,
 }
 
 /// An input method.

@@ -34,8 +34,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
-use crate::ways::{Following, LONGEST_PHRASE, Partial, Way, back};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::ways::{self, Following, LONGEST_PHRASE, Match, Partial, Piece, Way, back};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub type Word = Vec<u16>;
@@ -216,7 +216,7 @@ fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
     let valid = layers.iter().chain([last]).all(|layer| {
         let ch = character(rest);
         rest = &rest[ch.len()..];
-        !ch.is_empty() && layer.choices.contains_key(ch)
+        !ch.is_empty() && layer.piece.get(ch).is_some()
     });
     valid && rest.is_empty()
 }
@@ -245,9 +245,7 @@ struct Known {
 }
 #[derive(Default)]
 pub struct Layer {
-    choices: BTreeMap<Word, u32>,
-    /// The share of this reading for each choice, as a logarithm. Empty if the user selected the character.
-    readings: Vec<f64>,
+    piece: Piece,
     paths: Vec<Path>,
     longer: Vec<Partial>,
     best: usize,
@@ -274,6 +272,11 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// The choice of a character that a way has here
+    fn choice(&self, ch: &[u16]) -> &ways::Choice {
+        self.piece.get(ch).expect("each character of a way is a choice")
+    }
+
     fn prepare(&mut self, db: &mut impl Dictionary, phonetic: bool) -> Result<()> {
         if self.ready {
             return Ok(());
@@ -456,7 +459,6 @@ impl Graph {
         let end = self.layers.len();
         let mut out = Layer {
             key: unit.key.to_vec(),
-            readings: if unit.locked { Vec::new() } else { unit.scores.to_vec() },
             boundary: unit.boundary,
             barrier: match self.layers.last() {
                 Some(prev) if prev.boundary => end,
@@ -473,20 +475,18 @@ impl Graph {
         // One learned character has a small effect, see `character_bonus`.
         let weak = self.phonetic || unit.two_key;
         // `add` needs all choices of the unit.
-        let mut singles = Vec::new();
+        let (mut singles, mut choices, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
         for (i, &word) in unit.words.iter().enumerate() {
-            if (unit.locked && i != unit.selected as usize)
-                || !single(word)
-                || out.choices.contains_key(word)
-            {
+            if (unit.locked && i != unit.selected as usize) || !single(word) || !seen.insert(word) {
                 continue;
             }
-            out.choices.insert(word.to_vec(), i as u32);
-            singles.push((i, word));
+            let share = if unit.locked { 0.0 } else { unit.scores.get(i).copied().unwrap_or(0.0) };
+            choices.push(ways::Choice { word: word.to_vec(), grade: Match::Exact, place: i as u32, share });
+            singles.push((word, share));
         }
-        for (i, word) in singles {
+        out.piece = Piece::new(choices);
+        for (word, mut share) in singles {
             let mut e = db.lookup(word)?;
-            let mut share = out.readings.get(i).copied().unwrap_or(0.0);
             if share < RARE_READING {
                 ignore_other_readings(&mut e);
             }
@@ -509,14 +509,14 @@ impl Graph {
         if let Some(prev) = self.layers.last() {
             // Keep unfinished words on their original layer for reuse by the graph.
             let mut matches = Vec::new();
-            let has = |ch: &[u16]| out.choices.contains_key(ch);
+            let has = |ch: &[u16]| out.piece.get(ch).is_some();
             let mut advance = |partial: &Partial| match partial.advance(1, has) {
                 Some(p) if p.complete() => matches.push((p.start, p.word, p.entry)),
                 Some(p) if p.count < LONGEST_PHRASE => out.longer.push(p),
                 _ => {}
             };
             if !self.phonetic || !prev.key.is_empty() || end <= self.fixed {
-                for head in prev.choices.keys() {
+                for head in prev.piece.sorted().map(|one| &one.word) {
                     for (word, e) in db.scan(&[], head)? {
                         // Most of the phrases do not fit, so check this before the copy.
                         if word.len() > head.len() && has(character(&word[head.len()..])) {
@@ -541,7 +541,7 @@ impl Graph {
                     for layer in self.layers[start..].iter().chain([&out]) {
                         let ch = character(rest);
                         rest = &rest[ch.len()..];
-                        let share = *layer.readings.get(layer.choices[ch] as usize).unwrap_or(&0.0);
+                        let share = layer.choice(ch).share;
                         reading += deduction(share);
                         if share < RARE_READING {
                             ignore_other_readings(&mut e);
@@ -703,12 +703,13 @@ impl Graph {
         {
             if phonetic && unit.punctuation || unit.mark() {
                 let prior = self.last_word(db)?;
+                let choice = ways::Choice { word: unit.value.to_vec(), grade: Match::Exact, place: unit.selected, share: 0.0 };
                 let mut boundary = Layer {
+                    piece: Piece::new(vec![choice]),
                     evidence: true,
                     mark: true,
                     ..Default::default()
                 };
-                boundary.choices.insert(unit.value.to_vec(), unit.selected);
                 boundary.paths.push(Path {
                     word: unit.value.into(),
                     score: 0.0,
@@ -767,7 +768,7 @@ impl Graph {
                 let ch = character(rest);
                 if i >= self.fixed {
                     let selected = if self.layers[end - 1].evidence || linked {
-                        self.layers[i].choices[ch]
+                        self.layers[i].choice(ch).place
                     } else {
                         0
                     };
@@ -855,7 +856,7 @@ impl Graph {
                     let mut indices = Vec::new();
                     for layer in &graph.layers[path.start..=end] {
                         let ch = character(rest);
-                        indices.push(layer.choices[ch]);
+                        indices.push(layer.choice(ch).place);
                         rest = &rest[ch.len()..];
                     }
                     items.push(MenuItem {
