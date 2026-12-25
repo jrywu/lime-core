@@ -352,7 +352,7 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 
 1. Numbers 1 and 2 come first, together, and with real texts. LIME sees the examples before the change.
 2. Number 3 is next, with the next model (candidate 4). It has the rows for the start and the end of a sentence.
-3. Number 4 waits for the answer of LIME: can its programs give the text before the input on Android, iPhone, and Mac?
+3. Number 4 waits for the answer of LIME: can its programs give the text before the input on Android, iPhone, and Mac? The call always accepts an empty text. Then the list is the same as today.
 4. Number 5: LIME keeps its present strength.
 5. Number 6: both products keep their order.
 
