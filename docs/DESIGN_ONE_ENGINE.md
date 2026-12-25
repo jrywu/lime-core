@@ -352,9 +352,17 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 
 1. Numbers 1 and 2 come first, together, and with real texts. LIME sees the examples before the change.
 2. Number 3 is next, with the next model (candidate 4). It has the rows for the start and the end of a sentence.
-3. Number 4 waits for the answer of LIME: can its programs give the text before the input on Android, iPhone, and Mac? The call always accepts an empty text. Then the list is the same as today.
+3. Number 4 comes after 1, 2, and 3. LIME can give the text before the input on Android and iPhone, and probably on the Mac. LIME did not try the Mac yet. The rules of the call are below.
 4. Number 5: LIME keeps its present strength.
 5. Number 6: both products keep their order.
+
+**The call for the text before the input (number 4), with the conditions of LIME**
+
+- One call sets the text for the input. It is no parameter of each search. LIME calls it again when the cursor moves or the field changes. An empty text clears it.
+- The text can be missing, short, or late at any time. A password field, a private field, and an app without text give an empty text. iPhone and Mac cannot always tell that a field is private.
+- With an empty text, each list is the same as today. A test keeps the first candidates that the owner confirmed: `56j4` gives 植物, 職務, 直, 植, 職.
+- Only the search uses the text. The library never stores it in a file and never learns from it, also not in a batch that waits. The text goes away with the session.
+- A text that arrives late changes the ways, so the search must join its words again. The pieces and the phrases of the input stay.
 
 ### 8.5 The comparison
 
