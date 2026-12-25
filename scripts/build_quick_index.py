@@ -26,6 +26,8 @@ LONGEST = 8
 CODES = 64
 # The deduction for a code that no reading of the model has, for example ㄉㄑ for 大氣 from the reading ㄉㄞˋ of 大.
 OTHER_READING = 0.5
+# The rows with these first characters in `context` have no pair of two words. '@' has the keys of a phrase.
+SPECIAL = '@~^$*+-'
 
 
 def first_keys(rows):
@@ -37,12 +39,33 @@ def first_keys(rows):
     return {word: ''.join(sorted(found)) for word, found in keys.items()}
 
 
+def joined(phrase, scores, following):
+    """The best score of the phrase as two or more words, or None. The model must have each word after the word before it."""
+    # For each end, the last word of the ways that end there, and the best score with it
+    ways = [{} for _ in range(len(phrase) + 1)]
+    for end in range(1, len(phrase) + 1):
+        for start in range(end):
+            word = phrase[start:end]
+            if start == 0:
+                found = [scores[word]] if end < len(phrase) and word in scores else []
+            else:
+                found = [score + following[before][word] for before, score in ways[start].items() if word in following.get(before, ())]
+            if found:
+                ways[end][word] = max(found + ([ways[end][word]] if word in ways[end] else []))
+    return max(ways[-1].values(), default=None)
+
+
 def index(rows, keys):
-    """The phrases of each code, the best phrase first. `rows` has the context, the word, and the score of the model."""
-    scores, readings = {}, {}
+    """The phrases of each code, the best phrase first. `rows` has the context, the word, and the score of the model.
+
+    The score of a phrase is the better one of two: the phrase as one word, or as joined words. The texts of the model divide
+    some usual phrases nearly always. 不是 alone is rare there, because the texts have 不 and 是."""
+    scores, readings, following = {}, {}, {}
     for context, word, score in rows:
         if context == '':
             scores[word] = score
+        elif context[0] not in SPECIAL:
+            following.setdefault(context, {})[word] = score
         elif context[0] == '@' and 2 <= len(word) <= LONGEST:
             parts = context[1:].split(' ')
             if len(parts) == len(word) and all(parts):
@@ -51,6 +74,8 @@ def index(rows, keys):
     for word, score in scores.items():
         if not 2 <= len(word) <= LONGEST or ' ' in word:
             continue
+        other = joined(word, scores, following)
+        score = score if other is None else max(score, other)
         known = readings.get(word, set())
         codes = set(known)
         if all(character in keys for character in word):
@@ -65,7 +90,7 @@ def index(rows, keys):
 
 def add(db, keys):
     """Add the index to an open model."""
-    codes = index(db.execute("SELECT context,word,basescore FROM ngram WHERE context='' OR context LIKE '@%'"), keys)
+    codes = index(db.execute('SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL'), keys)
     db.execute('CREATE TABLE quick(code TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID')
     db.execute('CREATE TABLE quick_keys(word TEXT PRIMARY KEY, keys TEXT NOT NULL) WITHOUT ROWID')
     db.executemany('INSERT INTO quick VALUES(?,?)', [(code, ' '.join(words)) for code, words in codes.items()])

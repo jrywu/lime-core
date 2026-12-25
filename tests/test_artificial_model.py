@@ -98,6 +98,30 @@ class ArtificialModel(unittest.TestCase):
         # A phrase with many readings has a limited number of codes.
         self.assertEqual(len(quick.index([('', '甲' * 8, -1)], {'甲': 'abc'})), quick.CODES)
 
+    def test_a_phrase_has_the_better_score_of_one_word_and_of_joined_words(self):
+        keys = {'不': '1', '是': 'g', '表': '1', '示': 'g', '少': 'g', '很': 'c', '好': 'c', '後': 'c', '會': 'c', '了': 'x'}
+        words = [('', '不', -1.9), ('', '是', -1.8), ('', '很', -2.5), ('', '好', -2.8), ('', '不是', -5.8), ('', '表示', -3.4), ('', '不少', -3.9),
+                 ('', '很好', -5.9), ('', '後會', -5), ('', '很好了', -7), ('', '會', -2), ('', '了', -1.7)]
+        pairs = [('不', '是', -1.2), ('很', '好', -1.1), ('好', '了', -1.5), ('很好', '了', -0.4)]
+        self.assertEqual(quick.index(words, keys), {'1g': ['表示', '不少', '不是'], 'cc': ['後會', '很好'], 'ccx': ['很好了']})
+        found = quick.index(words + pairs, keys)
+        self.assertEqual(found, {'1g': ['不是', '表示', '不少'], 'cc': ['很好', '後會'], 'ccx': ['很好了']})
+        scores, following = {word: score for _, word, score in words}, {}
+        for before, word, score in pairs:
+            following.setdefault(before, {})[word] = score
+        # The best way counts, here with three words. The phrase as one word is no way.
+        self.assertAlmostEqual(quick.joined('很好了', scores, following), -2.5 - 1.1 - 1.5)
+        self.assertAlmostEqual(quick.joined('不是', scores, following), -1.9 - 1.2)
+        # A word that the model does not have after the word before it gives no way.
+        self.assertIsNone(quick.joined('表示', scores, following))
+        self.assertIsNone(quick.joined('後會', scores, following))
+        # Joined words never make a score lower, and the pairs of the model add no new phrase.
+        self.assertEqual(quick.index([('', '天', -2), ('', '氣', -2), ('', '天氣', -3), ('天', '氣', -4)], {'天': 'w', '氣': 'f'}), {'wf': ['天氣']})
+        self.assertEqual(quick.index([('', '天', -2), ('天', '氣', -1)], {'天': 'w', '氣': 'f'}), {})
+        # The other rows are no pairs of words.
+        special = [('~不', '是', -0.1), ('$', '是', -0.1), ('^不', '是', -0.1)]
+        self.assertEqual(quick.index(words + special, keys)['1g'], ['表示', '不少', '不是'])
+
     def test_each_score_is_a_share(self):
         shares = {}
         for context, word, score in model.rows():
