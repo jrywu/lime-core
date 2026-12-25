@@ -20,6 +20,8 @@ Date: 2026-12-25. Status: accepted by LIME with six points. This version has the
 | Removed phrase or pair | A mark, no count. It learns nothing until the user adds it again |
 | Private fields: passwords, incognito and private windows, fields that forbid learning | No write of any kind, also no waiting entry |
 
+**One exception, by decision of the owner of 25 December.** In the lists of the input tables, LIME on Android and iOS keeps the order of LIME 6. There each pick that takes all keys and has a row in the table counts one, also the first result, and also if 啟動選取排序 is off. The count is only in the rows `@#table/code`, so it has no effect on the phrases of 連打 and of the other input methods. On Android, the word counts in the lists of all its codes in the table (`lime_learn_word`). On iOS, it counts only in the list of the picked code (`lime_learn_place`). A pick in 連打 that leaves keys, a related word, English and emoji do not count there. On a desktop, DIME and LIME for macOS never move a candidate of an input table, and they write no such count.
+
 **The score of an added phrase** is measured in `docs/DESIGN_ONE_ENGINE.md`, section 3.1, on `jrywu/one-engine`. The user adds one phrase for each error in new texts. "Known" is a phrase that the model has, but it preferred another one. "Other places" are the characters outside the added phrases.
 
 | | Score | New phrase right in its sentence | Known phrase right in its sentence | Other places, worse / better |
@@ -62,6 +64,7 @@ Only `score` moves. `basescore` is supplied and never becomes a count. The move 
 
 If the search for F did not end before the pick, no phrase loses uses.
 - A single character in 注音 and 二碼 gets only 0.3 for each use, up to the same limit. This is measured: wrong characters go from 2,355 to 2,071 in 注音, and from 2,108 to 1,976 in 二碼.
+- In the lists of the input tables, LIME on Android and iOS counts as LIME 6, see the exception in section 2. In the list of exactly the typed code, the characters with a count or a supplied number come first. Then the larger count, the larger supplied number, and the number of the row decide. Without the setting 選字排序, and on a desktop, only the number of the row decides.
 - After one accidental pick, one correction is enough. In normal typing this needs no rule of its own: the accident and the usual text have one use each, and then the supplied order decides. 連打 needs the rule above. A phrase that the model does not have gets the score -6, and this is more than the score of a rare phrase of the model. Without the rule, the accidental phrase then stays first. Section 9 has the numbers.
 - In 智慧選字 the rejected phrases for the same keys lose their count in the rows with keys, as in DIME 2.0. One correction is not always enough there. If the accident is a single character and the correction is a phrase with other keys, the row of the character stays. This is the same as in DIME 2.0, and it is open for a later version.
 
@@ -75,7 +78,7 @@ The count at each commit stores words that the user only typed. So these conditi
 
 智慧選字 takes each used pair as a strong correction, as in DIME 2.0. So a pair that the user only typed in LIME, and that comes to DIME with a backup, has this effect too. The harm is small, see section 9. A weaker score for all pairs without keys was in a test version. It is not in the rule, because 行列 writes such a pair for a selection with a 簡碼. This is a real correction, and the two kinds look the same in the data. If DIME stores typed pairs one day, they need a mark of their own.
 
-**7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: the program makes no new phrase itself. A text from several picks, a result that lime-core built, and a joined pair count only if the table, the model or the words of the user have the text. Each other picked result counts with the switch on and off. A learned phrase stays known when its count goes down to 0. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
+**7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. LIME on Android and iOS is the exception: its picks count with the switch on and off, and the switch changes only the sort, as in LIME 6. So LIME does not set `LIME_LEARN_NO_ORDER` there, and it opens the session with `sort` 0. 自動學習新詞 off: the program makes no new phrase itself. A text from several picks, a result that lime-core built, and a joined pair count only if the table, the model or the words of the user have the text. Each other picked result counts with the switch on and off. A learned phrase stays known when its count goes down to 0. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
 
 **8. Condition.** A proposal becomes a rule only if it is not worse than today for 注音, 倉頡 and 行列, in 連打 and in normal typing. One case is a test: the user takes the first character many times and one time the second one by accident. After one correction, the first character is first again. The same test exists for phrases. `src/uses/tests.rs` has the test for normal typing, and `src/ld/user.rs` has the test for 連打.
 
@@ -124,7 +127,7 @@ One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.
 
 **What a user notices**
 - DIME 2.0: a corrected single character changes less in other words, and a corrected phrase comes back sooner. All learned data stay valid, because the types of the rows are the same. DIME 2.0 can read the data of the new rule and can write into it.
-- LIME 6: the lists look the same after the move. Learned phrases and pairs stay. The order no longer moves when the user only takes the first result. Phrases with very large counts are easier to replace. A learned phrase works in all input methods.
+- LIME 6: the lists look the same after the move. Learned phrases and pairs stay. In 連打, the order no longer moves when the user only takes the first result. The lists of the input tables keep the rule of LIME 6. Phrases with very large counts are easier to replace. A learned phrase works in all input methods.
 
 **Risks.** DIME 2.0 does not take a count away from the row with the empty context, so an accident from DIME 2.0 stays until the new version runs. A LIME 6 that gets a database with the new rows does not know `@#table/code`, so it shows its old order of characters.
 
@@ -132,7 +135,7 @@ One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.
 
 | Action of the user | 連打 and 快拼, with a session | Normal typing, with the list of the host |
 |---|---|---|
-| Takes the first result | `lime_ld_finish` after each input. The library sees that this pick teaches nothing | No call |
+| Takes the first result | `lime_ld_finish` after each input. The library sees that this pick teaches nothing | No call for a phrase. LIME on Android and iOS counts the row, see below |
 | Takes another result | `lime_ld_finish`. The library adds the use of a phrase. For a row of the table also `lime_learn_place`, see below | `lime_learn_batch`, then `lime_learn_place` with the table, the code and the text. For a phrase also `lime_learn_phrase` |
 | Rejects the first result | No call of its own. `lime_ld_finish` finds the first result for the same keys, and `lime_learn_apply` halves its count | No call. The new place of the picked text is enough |
 | Types a phrase that no source has | `lime_ld_finish`. It counts from the first time | `lime_learn_phrase` when the count of its pair is more than 20, as today |
@@ -144,7 +147,7 @@ After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` fr
 
 **What "the first result" means in 連打.** The list has results that take a different number of keys. There are two questions:
 - Does the phrase get a use? `lime_ld_finish` answers this. It compares with the first result of the complete list, and only for one pick that takes all keys (`src/typing.rs`, `pick` and `teaches`). The rejected phrase is the first result that takes all keys.
-- Does the row go up in the list of its code? The host answers this, and calls `lime_learn_place`. It compares with the first result that takes the same number of keys, because only these results stand in one group. A comparison with the complete list would count the usual first character of each phrase that the user builds from characters. Then one accident would no longer be gone after one correction, see section 8. The search of 連打 reads these places too (`src/ld/table.rs`), so they are not only for normal typing.
+- Does the row go up in the list of its code? The host answers this. LIME on Android calls `lime_learn_word`, and LIME on iOS calls `lime_learn_place`, for each pick that takes all keys and has a row in the table. This is the exception of section 2, so the first result counts too. DIME and LIME for macOS make no call. The search of 連打 reads these places too (`src/ld/table.rs`), so they are not only for normal typing.
 
 **The lists and `lime_learn_place` must come in the same version of the host.** Today the list reads `score` in the table, and LIME writes `score`. In the new version, the list reads the rows `@#table/code`, and LIME writes them with `lime_learn_place`.
 - If only the list changes, a new pick has no effect until the next `lime_learning_update`.

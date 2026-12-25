@@ -116,6 +116,47 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
     Ok(allowed)
 }
 
+/// Count one use of a word in the lists of all its codes in the table, as LIME 6 on Android. `context` is the place that the user
+/// picked, and n is its count. Each row of the table with this word gets the count max(own count, n) + 1, at most 1,000,000. Return the
+/// contexts and the numbers that they got. The caller owns the transaction.
+///
+/// Only LIME on the phones uses it. On a desktop, the learning never moves a row of an input table.
+#[cfg(all(feature = "backup", feature = "continuous"))]
+pub fn count_word(db: &mut Connection, context: &[u16], word: &[u16], switches: Switches) -> Result<Vec<(Vec<u16>, i32)>> {
+    let Some((table, _)) = place(context).filter(|_| switches.order) else { return Ok(Vec::new()) };
+    if !common::exists(db, "main", &table)? {
+        return Ok(Vec::new());
+    }
+    // The name is in the list of the tables, so it is safe here.
+    let sql = std::ffi::CString::new(format!("SELECT DISTINCT code FROM main.[{table}] WHERE word=? AND code<>''")).map_err(|_| 1)?;
+    let mut contexts = Vec::new();
+    let mut stmt = db.query(&sql, &[word])?;
+    while stmt.next()? {
+        contexts.push(order(&table, &stmt.text(0)?));
+    }
+    drop(stmt);
+    // The keys of a phrase are no code.
+    contexts.retain(|one| place(one).is_some());
+    let shown = uses_of(db, context, word)?;
+    let mut counted = Vec::new();
+    for one in contexts {
+        let own = uses_of(db, &one, word)?;
+        let more = own.max(shown).saturating_add(1).min(1_000_000) - own;
+        if more > 0 {
+            add(db, &one, word, more)?;
+            counted.push((one, more));
+        }
+    }
+    Ok(counted)
+}
+
+/// The number of uses in a row
+#[cfg(all(feature = "backup", feature = "continuous"))]
+fn uses_of(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<i32> {
+    let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
+    Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })
+}
+
 /// A word from a list, for example 3C店 or 卡拉OK. It needs one Chinese character, so a number, a part of a password, and a mark do
 /// not count.
 fn word_of_list(word: &[u16]) -> bool {

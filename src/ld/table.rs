@@ -19,6 +19,8 @@ pub struct Tables {
     /// The connection has no open transaction between two calls, so it never stops a write.
     db: Connection,
     source: Source,
+    /// The same table for the rows of exactly these codes. LIME 6 puts the characters before the phrases there, and only there.
+    exact: Source,
     phonetic: bool,
     sort: bool,
     /// The list has the rows of longer and shorter codes.
@@ -37,12 +39,13 @@ impl Tables {
     /// The result is `None` for an unknown name. A known table can be empty, and it can be missing in an older file.
     pub fn open(database: &str, name: &str, sort: bool, near: bool) -> Result<Option<Self>> {
         let Some(source) = Source::new(name, if sort { Order::Selected } else { Order::Entered }, false) else { return Ok(None) };
+        let Some(exact) = Source::new(name, if sort { Order::Lime } else { Order::Entered }, false) else { return Ok(None) };
         let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
         // The name is in the list, so it is safe here.
         let state = format!("SELECT max(_id),count(*) FROM main.[{name}]");
         let state = CString::new(state).map_err(|_| 1)?;
-        let mut table = Self { db, source, phonetic: name == "phonetic", sort, near, state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
+        let mut table = Self { db, source, exact, phonetic: name == "phonetic", sort, near, state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
         table.seen[0] = table.version()?;
         table.look(true)?;
         Ok(Some(table))
@@ -81,7 +84,8 @@ impl Tables {
     fn visit(&mut self, search: Search, codes: &[&[u16]], visit: impl FnMut(&reader::Row) -> bool) -> Result<()> {
         self.db.execute(c"BEGIN", &[])?;
         // A table without rows, or one that an upgrade still fills, has no result.
-        let result = reader::rows(&mut self.db, &[self.source], search, codes, visit);
+        let source = if search == Search::Exact { self.exact } else { self.source };
+        let result = reader::rows(&mut self.db, &[source], search, codes, visit);
         let _ = self.db.execute(c"ROLLBACK", &[]);
         result.map(|_| ())
     }

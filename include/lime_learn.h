@@ -3,8 +3,8 @@
 #include "lime_ld.h"
 
 /* The learning for LIME on Android and iOS. lime-core writes the phrases of the user in the table
- * `ngram` of lime.db. LIME writes the scores of the characters and the related pairs in its tables of the same file. lime_learn_place is the common way for the
- * order of the lists. LIME uses it when the search of lime-core reads its rows. The library contains these functions only with
+ * `ngram` of lime.db. LIME writes the scores of the characters and the related pairs in its tables of the same file. lime_learn_place and lime_learn_word are
+ * the common way for the order of the lists. LIME uses them when the search of lime-core reads its rows. The library contains these functions only with
  * the Cargo features "backup" and "continuous". This header is plain C.
  *
  * Rules for each function that has a path:
@@ -38,7 +38,9 @@ typedef struct LimeLearnBatch LimeLearnBatch; /* The uses of some inputs. It nee
  * table, the model, or the words of the user have the text. Each other result that the user picks counts as before. */
 #define LIME_LEARN_KNOWN_ONLY 1
 #define LIME_LEARN_NO_PAIRS   2 /* 啟動自建關聯字 = off: lime_learn_pair has no effect. */
-#define LIME_LEARN_NO_ORDER   4 /* 啟動選取排序 = off: lime_learn_place has no effect. */
+/* lime_learn_place and lime_learn_word have no effect. LIME on Android and iOS does not set it, because in LIME 6 the switch 啟動選取排序
+ * changes only the sort. Use `sort` of LimeLdTable for the switch. */
+#define LIME_LEARN_NO_ORDER   4
 
 /* Take the phrases that ended in the typing session: two or more picks of one input, or one pick for all keys. The function never
  * waits for a search, so the thread of the keyboard can call it. Call it after each input, and before lime_ld_close.
@@ -83,19 +85,24 @@ LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase, int32_t pic
  * already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
 
-/* Move a character or a phrase up in the list of its code. The order of the list in normal typing uses it. Call it only if the user
- * took a result that was not the first one of the list. The first one confirms the usual order and teaches nothing. So one
- * accident is gone after one correction. For a phrase, call lime_learn_phrase too, because 連打 and the next words have their
- * own count.
- * - In 連打, the list has groups with a different number of `keys`. "The first one" is then the first result with the same `keys` as the
- *   result that the user took. For example, the list of `su3cl3` starts with 你好 and has 你 later. 你 is the first result with 3 keys,
- *   so its pick needs no call. A pick of 妳 with 3 keys needs one. Call it only for a result with LIME_LD_TABLE. lime_ld_finish has
- *   its own rule for phrases, and LIME calls it in each case.
+/* Add one use of a row in the list of its code. The order of the list in normal typing uses it. The host decides which picks count.
+ * LIME on Android and iOS keeps the order of LIME 6: it calls this function for each pick that takes all keys, also for the first
+ * result, and also if 啟動選取排序 is off. DIME and LIME for macOS never move a candidate and do not call it. For a phrase,
+ * lime_ld_finish or lime_learn_phrase counts the phrase itself, with its own rule.
  * - `table` is the full name of a table of LIME, for example "cj". Another name gives LIME_ARGUMENT. `code` and `word` are the
  *   texts of the row in the table. If the user typed no tone, `code` of the result has no tone either. Then LIME takes the code from
  *   its row, because a place with another code has no effect.
+ * - A session shows the count only with `sort` 1 in LimeLdTable. With `sort` 0, the order stays fixed.
  * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
 LimeResult lime_learn_place(LimeLearnBatch *batch, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word);
+
+/* Add one use of a word in the lists of all its codes in this table, as LIME 6 on Android. `code` is the code of the row that the
+ * user picked, and n is its count. Each row of the table with this word gets the count max(own count, n) + 1. lime_learn_apply reads n
+ * and the rows and writes the counts in its transaction.
+ * - The limit is 1,000,000. Without a row with this word, nothing changes.
+ * - Use this function or lime_learn_place for one pick, and never both.
+ * - LIME_ARGUMENT as for lime_learn_place. */
+LimeResult lime_learn_word(LimeLearnBatch *batch, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word);
 
 /* Write the batch in one transaction. A phrase that the user removed stays removed.
  * - `waiting` 1 is for the keyboard of iOS: each use also waits for the file of the app. Android and the app use 0.

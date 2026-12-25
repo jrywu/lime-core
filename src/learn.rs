@@ -291,6 +291,8 @@ pub struct Use {
     pub generation: i32,
     /// The host found the phrase in its table or in the model. If not, the switch of the phrases decides.
     pub known: bool,
+    /// `context` is the picked place, and the word counts in the lists of all its codes. See `uses::count_word`.
+    pub all_codes: bool,
     /// The first result that the user did not want. See `uses::reject`.
     pub rejected: Option<Vec<u16>>,
     /// The results that the user picked one after the other for `word`. Each one counts alone if `word` does not count.
@@ -308,6 +310,14 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Res
         let generation = common::generation(db)?;
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
+            if one.all_codes {
+                for (context, more) in uses::count_word(db, &one.context, &one.word, switches)? {
+                    if waiting {
+                        wait(db, Kind::Use, &context, &one.word, more)?;
+                    }
+                }
+                continue;
+            }
             let count = |db: &mut Connection, one: &Use| -> Result<bool> {
                 let counted = uses::count(db, &one.context, &one.word, one.known, switches)?;
                 if waiting && counted {

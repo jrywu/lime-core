@@ -5,6 +5,8 @@ use crate::ld_ffi::tests::{Desk, Handle, ROWS, files};
 use crate::ld_ffi::{lime_ld_close, lime_ld_table_changed};
 use std::ptr::null_mut;
 
+mod order_of_lime6;
+
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
 
 struct Held(*mut Batch);

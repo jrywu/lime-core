@@ -122,6 +122,16 @@ unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8, word: Utf8) -> FileResult {
+    unsafe { row_picked(batch, (table, code, word), false) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learn_word(batch: *mut Batch, table: Utf8, code: Utf8, word: Utf8) -> FileResult {
+    unsafe { row_picked(batch, (table, code, word), true) }
+}
+
+/// The user picked this row of a table. `all_codes`: the word counts in the lists of all its codes.
+unsafe fn row_picked(batch: *mut Batch, (table, code, word): (Utf8, Utf8, Utf8), all_codes: bool) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
         let (table, code, word) = place(table, code, word)?;
@@ -129,7 +139,7 @@ unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8
             return fail(Code::Argument, "place");
         }
         let context = uses::order(&table, &code);
-        batch.uses.push(Use { context, word, generation: batch.generation, known: true, ..Use::default() });
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true, all_codes, ..Use::default() });
         Ok(())
     })
 }

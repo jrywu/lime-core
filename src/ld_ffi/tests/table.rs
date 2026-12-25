@@ -3,16 +3,16 @@ use super::*;
 use crate::common;
 use crate::ld::table::Tables;
 
-struct Setup {
-    keyboard: i32,
-    quick: i32,
-    sort: i32,
-    near: i32,
+pub(crate) struct Setup {
+    pub keyboard: i32,
+    pub quick: i32,
+    pub sort: i32,
+    pub near: i32,
 }
 
-const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1, near: 1 };
+pub(crate) const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1, near: 1 };
 
-fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle, FileResult> {
+pub(crate) fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle, FileResult> {
     let Setup { keyboard, quick, sort, near } = setup;
     let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort, near };
     let mut ld = std::ptr::dangling_mut();
@@ -22,7 +22,7 @@ fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle
 }
 
 /// A database with a model and the tables of LIME. `phonetic` has the rows of `ROWS`.
-fn common_file() -> (Fixture, String) {
+pub(crate) fn common_file() -> (Fixture, String) {
     let (folder, database) = files();
     let db = open_file(&database);
     common::create(&db, |_| Ok(())).unwrap();
@@ -42,7 +42,7 @@ fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses
     }
 }
 
-fn select(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32) {
+pub(crate) fn select(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32) {
     sql(db, &format!("INSERT INTO ngram(context,word,userscore) VALUES('@#{table}/{code}','{word}',{uses})")).unwrap();
 }
 
@@ -106,10 +106,11 @@ fn the_rows_of_longer_and_shorter_codes_follow() {
         ld.close();
         found
     };
-    assert_eq!(texts(SETUP, "abc"), ["日月", "明", "森", "林", "人", "木", "一"]);
+    // As in LIME 6, the character comes before the phrase only in the list of exactly the typed code.
+    assert_eq!(texts(SETUP, "abc"), ["明", "日月", "森", "林", "人", "木", "一"]);
     assert_eq!(texts(Setup { sort: 0, ..SETUP }, "abc"), ["明", "日月", "林", "森", "木", "一", "人"]);
     let without = texts(Setup { near: 0, ..SETUP }, "abc");
-    assert!(without.starts_with(&["日月".into(), "明".into()]) && !without.contains(&"森".into()), "{without:?}");
+    assert!(without.starts_with(&["明".into(), "日月".into()]) && !without.contains(&"森".into()), "{without:?}");
     // LIME 6 has no shorter code with more than five keys.
     add(&db, "custom", "abcdef", "六", 0, 0);
     let long = texts(SETUP, "abcdefg");

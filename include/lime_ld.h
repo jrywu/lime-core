@@ -109,7 +109,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
  * Changes in version 0.8.2: the structures stay the same. lime_learn.h, lime_pairs.h, and lime_phrases.h have new rules for the texts
- * that a user can teach, and lime_learn_phrase has the parameter `picked`.
+ * that a user can teach, and lime_learn_phrase has the parameter `picked`. lime_learn_word is new. With `sort` 1, a session of
+ * lime_ld_open_table puts the characters before the phrases in the list of exactly the typed code.
  * Changes in version 0.8.1:
  * - lime_ld_before is new. Without a call, each list stays as it was.
  * - A call of lime_ld_close in the callback of lime_ld_results is safe now. Before, it could read freed memory. */
@@ -141,7 +142,9 @@ typedef struct {
     int32_t keyboard;        /* LIME_LD_KEYS_... */
     int32_t build;           /* 1: also join words to new phrases */
     int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
-    int32_t sort;            /* 1: the order "score DESC, basescore DESC, _id", the setting 選字排序. 0: only "_id" */
+    int32_t sort;            /* The setting 選字排序. 0: only "_id", so no row ever moves. 1: the order of LIME 6, "score DESC, basescore DESC,
+                              * _id". In the rows of exactly the typed code, the characters with a score or a basescore come first. The
+                              * score is the count of lime_learn_place. */
     int32_t near_codes;      /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */
 } LimeLdTable;
 
