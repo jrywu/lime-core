@@ -4,6 +4,7 @@ use crate::fixture::{Fixture, open as open_file};
 use crate::common::run as sql;
 use std::sync::mpsc;
 
+mod before;
 #[cfg(windows)]
 mod examples;
 pub(crate) mod session;

@@ -4,7 +4,8 @@ Purpose: a step of docs/DESIGN_ONE_ENGINE.md, section 8, must not make a search 
 by key into 連打 (注音 without tones, and one input of about 200 keys) and into 智慧選字 (注音). Each library runs in its own
 process, one after the other and several times. It prints the median, the 95 % value and the slowest time for one key, and the
 memory that the process has more after the long input. It also prints the time to open a session of 連打, the first time and the
-second time, and the memory for it. A computer with other work gives larger times, so compare only the
+second time, and the memory for it. If a library has lime_ld_before, the script also types all texts after a text in the
+application, and it prints the first key of each input alone, because this key divides the text before the input. A computer with other work gives larger times, so compare only the
 two libraries of one run.
 
 Use, on Windows only:
@@ -79,6 +80,13 @@ def run(library, database, texts):
     for one in keys:
         type_keys('連打', one)
         dll.lime_ld_end_input(search)
+    if hasattr(dll, 'lime_ld_before'):
+        dll.lime_ld_before.argtypes = [c.c_void_p, compare_searches.Text, c.c_void_p]
+        for one, line in zip(keys, texts[1:] + texts[:1]):
+            assert dll.lime_ld_before(search, text(line), None) == 0
+            type_keys('連打 after a text', one)
+            result.setdefault('連打 after a text, first key', []).append(result['連打 after a text'][-len(one)])
+            dll.lime_ld_end_input(search)
     before = private()
     type_keys('連打, 200 keys', ''.join(keys)[:200])
     result['memory of 200 keys'] = (private() - before) / 1024

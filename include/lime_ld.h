@@ -107,7 +107,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * for example with `LimeLdOptions options = {0};`. Changes in version 0.8.0:
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
- * - lime_ld_open_table and LimeLdTable are new. */
+ * - lime_ld_open_table and LimeLdTable are new.
+ * - lime_ld_before is new. Without a call, each list stays as it was. */
 typedef struct {
     LimeUtf8 database;       /* The path of lime.db */
     int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
@@ -281,6 +282,39 @@ LimeResult lime_ld_search(LimeLd *session, LimeUtf8 keys, LimeLdVisit visit, voi
  * a pick waits for lime_ld_confirm. The session does not have the key then. So LIME keeps each key that comes between
  * lime_ld_pick and lime_ld_confirm, and gives it again after lime_ld_confirm. */
 LimeResult lime_ld_key(LimeLd *session, LimeUtf8 keys, uint64_t *revision);
+
+/* The text directly before the input, in the application. It helps the search to select the word that fits, for example 店還在
+ * after 只要我的. It works with the typing session and with lime_ld_search, and it counts from the next search. The
+ * function never waits.
+ *
+ * When LIME must call it:
+ * - at the start of each input, before the first search
+ * - after each lime_ld_confirm with `applied` 1 if keys stay. The picked text is before the rest then
+ * - when the cursor moves, or when another program or the user changes the text before the input
+ * - again when the text arrives late. Do not wait for it: search without it first
+ * When LIME must clear it, with an empty text:
+ * - in a password field, and in each field that is private or asks for no learning or no suggestions (for example
+ *   IME_FLAG_NO_PERSONALIZED_LEARNING on Android, isSecureTextEntry on Apple systems). LIME must not read or give the text there
+ * - when the field or the application changes, before the first key in the new one
+ * - when the application gives no text, or LIME does not know if the text is still correct
+ * If LIME cannot tell whether a field is private, it must give an empty text.
+ * lime-core clears the text itself at lime_ld_end_input, and at lime_ld_confirm with `applied` 1. So call lime_ld_before after these
+ * functions. A forgotten call then gives the list without a text, and never a list for a wrong text.
+ *
+ * What lime-core does with it:
+ * - It uses only the Chinese characters directly before the input, at most eight. A mark, a space, a letter, or a digit ends
+ *   them. So `text` can be short: the last 20 characters are sufficient.
+ * - An empty text gives exactly the list without this call.
+ * - It changes only the order. The rows of the table keep their order, so the list for one syllable starts as before.
+ *   A list with a limit, and the joined phrases (LIME_LD_BUILT), can have other results.
+ * - It keeps the text in memory only. It writes the text to no file and no log, no message contains it, and the learning never
+ *   gets it. The memory is free after lime_ld_end_input.
+ * - A pick is learned by the list that the user sees. The first result of a list with a text only confirms the order, as in each list.
+ *
+ * Other characters before the input give a new revision, so get the list again. The same characters change nothing.
+ * A call between lime_ld_pick and lime_ld_confirm is permitted, but lime_ld_confirm with `applied` 1 removes this text.
+ * LIME_ARGUMENT: the text is no correct UTF-8. The session has no text then. */
+LimeResult lime_ld_before(LimeLd *session, LimeUtf8 text, uint64_t *revision);
 
 /* Remove the last key. Without a key, it has no effect on the keys. LIME_ARGUMENT: a pick waits for lime_ld_confirm. LIME then
  * keeps the Backspace, as a key. */

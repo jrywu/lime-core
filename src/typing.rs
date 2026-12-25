@@ -110,16 +110,31 @@ pub struct Typing {
     /// The number of keys that left the input with the picks of the open phrase
     used: usize,
     generation: i32,
+    /// The Chinese characters directly before the input, for the search only. No phrase and no list contains them.
+    before: Word,
 }
 
 impl Typing {
     pub fn new(phonetic: bool, generation: i32) -> Self {
         let (keys, open, ended) = (String::new(), Phrase::default(), VecDeque::new());
-        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), usual: None, used: 0, generation }
+        Self { phonetic, keys, open, revision: 1, list: None, waiting: None, ended, lost: 0, seen: HashSet::new(), usual: None, used: 0, generation, before: Word::new() }
     }
 
     pub fn keys(&self) -> &str {
         &self.keys
+    }
+
+    pub fn before(&self) -> &[u16] {
+        &self.before
+    }
+
+    /// Set the text before the input. Another text gives another list, so a pick in the old list is not possible.
+    pub fn set_before(&mut self, text: &[u16]) -> u64 {
+        if self.before == text {
+            return self.revision;
+        }
+        self.before = text.to_vec();
+        self.change()
     }
 
     pub fn revision(&self) -> u64 {
@@ -211,6 +226,8 @@ impl Typing {
             return Ok(self.revision);
         }
         self.keys.drain(..edit.keys);
+        // The picked text is before the rest now, and only the host knows the complete text there.
+        self.before.clear();
         self.used += edit.keys;
         self.open.0.push(part);
         if self.keys.is_empty() {
@@ -223,6 +240,7 @@ impl Typing {
     pub fn end(&mut self) -> u64 {
         self.waiting = None;
         self.keys.clear();
+        self.before.clear();
         self.close(true);
         self.change()
     }

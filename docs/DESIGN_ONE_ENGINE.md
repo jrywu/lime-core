@@ -351,8 +351,8 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 **The decisions of the coordinator, 2026-12-25**
 
 1. Number 2: yes, with the rule and the shares of 智慧選字. The shares come from the table `phonetic`. Number 1: no.
-2. Number 3 is next, with the next model (candidate 4). It has the rows for the start and the end of a sentence.
-3. Number 4 comes after 1, 2, and 3. LIME can give the text before the input on Android and iPhone, and probably on the Mac. LIME did not try the Mac yet. The rules of the call are below.
+2. Number 3 waits until the next model is final. The measurement is below.
+3. Number 4: yes. One syllable keeps the order of the table, because the owner decided that nothing changes this order. LIME can give the text before the input on Android and iPhone, and probably on the Mac. LIME did not try the Mac yet. The rules of the call are below.
 4. Number 5: LIME keeps its present strength.
 5. Number 6: both products keep their order.
 
@@ -408,6 +408,29 @@ The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The
 **A fault that this step found.** A mark with two characters, such as …… or ——, stopped the calculation of 智慧選字 with an internal error. The text then had no choices. The fault is older than step 7. No table of DIME has such a mark, but a table of the user can have one. The new type for a character corrects it, and a test covers it.
 
 **Number 1: the rows with keys.** With number 2 in place, number 1 gives 1284 and 1284 right first results of 1,600 in the final texts, and 16 inputs are worse where number 2 alone has 9. Without tones, it has no effect.
+
+**Number 3: the start of a sentence.** It is not in the code. The trial used candidate 4, because the present model does not have the rows. After a mark, 6,000 inputs from real texts gave 108 better and 75 worse first results. Better: 為孩子的 (before: 位孩子的), 若是直視會 (弱勢直視會). Worse: 都是便利的 becomes 都市便利的, and 一開始周遭 becomes 亦開始周遭. The gain is small, and the errors are easy to see. So the measurement comes again with the final model. Number 3 also needs the call of number 4, because only the text before the input shows the mark.
+
+**Number 4: the text before the input.** It is in the code of `jrywu/one-search`, with the function `lime_ld_before`.
+
+- The search divides the last eight Chinese characters before the input into words in each way. The last word of each way is then the word before the first word of the input. The scores and the pairs are the same as between two words of the input.
+- The typing session keeps the text, under the same lock as the keys. Another text gives a new revision, so a pick never belongs to a list that the user does not see.
+- `lime_ld_confirm` and `lime_ld_end_input` remove the text. If LIME forgets a call, the list is the one without a text.
+
+The measurement used 6,000 inputs from real texts for each model, with the original text before them. The inputs are parts of one, two, and three words that do not follow a mark, with and without tones. Some inputs overlap. No result was lost.
+
+| Model | Better | Worse |
+|---|---|---|
+| The present one | 122 | 21 |
+| Candidate 4 | 82 | 13 |
+
+Better, with the present model: 店還在 after 只要我的 (before: 電還在), 哪種洗髮水 after 你用 (那種洗髮水), 深厚淵源 after 與臺北赤蛙保育有 (身後淵源). Without tones: 任公路局 after 父親曾 (人公路局).
+
+Worse, with the present model: 像過去 after 也不能再 becomes 向過去. 是有一次在 after 他印象深刻的 becomes 事有一次在. 受到一位老師 after 直到有一天 becomes 收到一位老師. 了解 after 讓大家更 becomes 瞭解.
+
+With 倉頡, 2,000 inputs gave 1 better and 0 worse first results. The time for one key stays the same: the median is 3.06 ms with a text and 3.03 ms without it. The first key of an input needs 0.8 ms at the median and at most 9.3 ms, because it also reads the words before the input.
+
+One effect on the learning: the learning never gets the text, but the text can bring another result to the first place. A pick of the first result only confirms the order, so it teaches nothing. This is the rule for each list, see [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md).
 
 **The call for the text before the input (number 4), with the conditions of LIME**
 

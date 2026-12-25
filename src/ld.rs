@@ -378,6 +378,8 @@ pub struct Session {
     path: String,
     /// The most results of a list
     pub most: usize,
+    /// The Chinese characters directly before the input. Only the search uses them.
+    pub before: Word,
 }
 
 impl Session {
@@ -395,6 +397,7 @@ impl Session {
             checked: None,
             path: database.to_string(),
             most: usize::MAX,
+            before: Word::new(),
         })
     }
 
@@ -471,6 +474,7 @@ impl Session {
 
     fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
         let version = [self.files.version[0], self.files.version[1], self.table];
+        self.search.set_before(&self.before);
         let dual = self.dual();
         let source = Source { cache: &mut self.cache, host, shares: self.shares.as_deref() };
         if dual {
@@ -618,6 +622,7 @@ impl Session {
 
     /// The memory of the search is for one input. The rows of the table stay for the next input.
     pub fn end_input(&mut self) {
+        self.before = Word::new();
         self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
         self.files.end();
         self.cache.limit();

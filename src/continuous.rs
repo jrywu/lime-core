@@ -159,10 +159,26 @@ pub struct Search {
     pieces: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
     completed: Vec<Completed>,
+    /// The Chinese characters directly before the input. They only change scores, and the list never shows them.
+    before: Word,
+    /// The words that can end `before`: the score of the best way to each one, and the words that follow it
+    origins: Option<Rc<[Origin]>>,
 }
+
+/// The best origin has the score 0.
+type Origin = (f64, Rc<Transitions>);
 
 fn cuts(keys: &Cuts) -> Vec<usize> {
     keys.iter().filter(|&&n| n > 0).map(|&n| usize::from(n)).collect()
+}
+
+/// The best score of a word after one of these words. `base` is its score alone, with the deduction `reading`.
+fn join(origins: &[Origin], word: &[u16], base: f64, reading: f64) -> f64 {
+    let scores = origins.iter().map(|(score, next)| {
+        let pair = next.pair(word, reading).map_or(f64::MIN, |pair| score + pair);
+        highest(score + base, pair, next.fallback)
+    });
+    scores.fold(f64::MIN, f64::max)
 }
 
 fn count(word: &[u16]) -> usize {
@@ -280,11 +296,59 @@ impl Search {
             singles: HashMap::new(),
             pieces: HashMap::new(),
             completed: Vec::new(),
+            before: Word::new(),
+            origins: None,
         }
     }
 
     fn clear(&mut self) {
-        *self = Self::new(self.bonus);
+        *self = Self { before: std::mem::take(&mut self.before), ..Self::new(self.bonus) };
+    }
+
+    /// The characters directly before the input, see `selection::tail`. No text gives the results of a search without this call.
+    /// The next `update` joins the words again, but it does not read the rows of the input again.
+    pub fn set_before(&mut self, text: &[u16]) {
+        if self.before == text {
+            return;
+        }
+        self.before = text.to_vec();
+        self.origins = None;
+        self.keys.clear();
+        self.positions.truncate(1);
+        self.completed.clear();
+    }
+
+    /// Divide the text before the input into words in each way, and keep the last words.
+    fn origins(&mut self, db: &mut impl Dictionary) -> Result<Rc<[Origin]>> {
+        if let Some(origins) = &self.origins {
+            return Ok(origins.clone());
+        }
+        let text = self.before.clone();
+        let mut ends = vec![0];
+        while let Some(&last) = ends.last().filter(|&&last| last < text.len()) {
+            ends.push(last + character(&text[last..]).len());
+        }
+        let mut ways: Vec<Vec<Origin>> = vec![Vec::new()];
+        for end in 1..ends.len() {
+            let mut here = Vec::new();
+            for start in 0..end {
+                let word: Rc<[u16]> = text[ends[start]..ends[end]].into();
+                let entry = db.lookup(&word)?;
+                let known = entry.base > -100.0 || entry.personal();
+                if end - start > 1 && (!known || db.blocked(&word)) {
+                    continue;
+                }
+                let score = if start == 0 { base(entry) } else { join(&ways[start], &word, base(entry), 0.0) };
+                here.push((score, self.follow(db, &word)?));
+            }
+            ways.push(here);
+        }
+        let mut last = ways.pop().unwrap_or_default();
+        let best = last.iter().map(|one| one.0).fold(f64::MIN, f64::max);
+        last.iter_mut().for_each(|one| one.0 -= best);
+        let origins: Rc<[Origin]> = last.into();
+        self.origins = Some(origins.clone());
+        Ok(origins)
     }
 
     /// Search for these standard keys. The search uses the results for the keys that are the same as
@@ -535,7 +599,13 @@ impl Search {
         }
         let mut words = KeyWords { search: self, db, end, edges: Vec::new(), heads: Vec::new(), partials: Vec::new() };
         ways::extend(&mut words, &out.pieces)?;
-        let KeyWords { edges, heads, partials, .. } = words;
+        let KeyWords { mut edges, heads, partials, .. } = words;
+        if !self.before.is_empty() {
+            let origins = self.origins(db)?;
+            for edge in edges.iter_mut().filter(|edge| edge.start == 0) {
+                edge.base = join(&origins, &edge.word, edge.base, edge.reading);
+            }
+        }
         (out.heads, out.partials) = (heads, partials);
         let keys = self.active(0..end, &out.boundaries);
         out.rows = codes.direct(&keys)?;

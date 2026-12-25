@@ -16,10 +16,10 @@ impl Handle {
     pub fn key(self, keys: &str) -> Outcome<u64> {
         self.change(|ld, revision| unsafe { lime_ld_key(ld, Utf8::view(keys), revision) })
     }
-    fn backspace(self) -> Outcome<u64> {
+    pub fn backspace(self) -> Outcome<u64> {
         self.change(|ld, revision| unsafe { lime_ld_backspace(ld, revision) })
     }
-    fn confirm(self, action: u64, applied: i32) -> Outcome<u64> {
+    pub fn confirm(self, action: u64, applied: i32) -> Outcome<u64> {
         self.change(|ld, revision| unsafe { lime_ld_confirm(ld, action, applied, revision) })
     }
     pub fn results(self) -> Outcome<Listed> {
@@ -28,7 +28,7 @@ impl Handle {
         assert_eq!(revision.is_ok(), found.is_some());
         revision.map(|revision| (found.unwrap(), revision))
     }
-    fn pick(self, revision: u64, index: usize) -> Outcome<Edit> {
+    pub fn pick(self, revision: u64, index: usize) -> Outcome<Edit> {
         let mut edit = Edit::default();
         let result = unsafe { lime_ld_pick(self.0, revision, index, &mut edit) };
         if result == OK { Ok(edit) } else { Err(result) }
@@ -47,7 +47,7 @@ impl Handle {
     fn typing<T>(self, read: impl FnOnce(&Typing) -> T) -> T {
         read(&lock(&unsafe { &*self.0 }.typing))
     }
-    fn learned(self) -> Vec<String> {
+    pub fn learned(self) -> Vec<String> {
         self.typing(|typing| typing.ended().filter_map(|phrase| phrase.learned()).map(|text| String::from_utf16(&text).unwrap()).collect())
     }
 }

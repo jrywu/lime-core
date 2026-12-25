@@ -9,6 +9,7 @@ use crate::keys::Keyboard;
 use crate::ld::table::Tables;
 use crate::ld::{Found, HOST, HOST_BUSY, Host, HostRow, Options as Settings, Session, Stop};
 use crate::lime_files::{FileResult, INTERNAL, Utf8};
+use crate::selection::tail;
 use crate::sqlite;
 use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
@@ -368,7 +369,7 @@ unsafe extern "C" fn lime_ld_rows(answer: *mut Answer, rows: *const HostRowView,
 }
 
 /// Search for these keys. The numbers are the state of the table and the generation that the list belongs to.
-fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
+fn search(ld: &Ld, stop: Stop, keys: &str, before: Word) -> Result<(u64, i32, Vec<Found>)> {
     let mut busy = Use::new(ld)?;
     // Read the number before the rows. A change during the search thus starts the next search again.
     let table = ld.table.load(Ordering::Acquire);
@@ -377,6 +378,7 @@ fn search(ld: &Ld, stop: Stop, keys: &str) -> Result<(u64, i32, Vec<Found>)> {
         0 => usize::MAX,
         most => most as usize,
     };
+    session.before = before;
     let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
         match error {
             HOST => Err(Failure { code: Code::Host, sqlite: caller.error(), detail: "callback".into() }),
@@ -418,7 +420,9 @@ unsafe extern "C" fn lime_ld_search(ld: *const Ld, keys: Utf8, visit: Option<Vis
         let Some(visit) = visit else { return fail(Code::Argument, "visit") };
         let keys = if keys.is_empty() { "" } else { keys.text("keys")? };
         // A stop that comes while this call waits for another search is also valid.
-        let (_, generation, found) = search(ld, ld.stop.now(), keys)?;
+        let stop = ld.stop.now();
+        let before = lock(&ld.typing).before().to_vec();
+        let (_, generation, found) = search(ld, stop, keys, before)?;
         lock(&ld.typing).saw(generation);
         unsafe { give(&found, visit, context) };
         Ok(())
@@ -457,6 +461,19 @@ unsafe extern "C" fn lime_ld_key(ld: *const Ld, keys: Utf8, revision: *mut u64) 
     unsafe { typed(ld, revision, |typing| typing.key(keys)) }
 }
 
+/// The number of Chinese characters before the input that the search uses
+const BEFORE: usize = 8;
+
+/// Set the text before the input. It never waits, and it counts from the next search. No message contains the text.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_ld_before(ld: *const Ld, text: Utf8, revision: *mut u64) -> FileResult {
+    let text = if text.is_empty() { Ok("") } else { text.text("text") };
+    let wide: Word = text.as_ref().map_or_else(|_| Word::new(), |text| text.encode_utf16().collect());
+    // An incorrect text also removes the old one, because that one is not before the input any more.
+    let result = unsafe { typed(ld, revision, |typing| Ok(typing.set_before(tail(&wide, BEFORE)))) };
+    if text.is_err() { run(|| fail(Code::Argument, "text")) } else { result }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_ld_backspace(ld: *const Ld, revision: *mut u64) -> FileResult {
     unsafe { typed(ld, revision, Typing::backspace) }
@@ -468,11 +485,11 @@ unsafe extern "C" fn lime_ld_results(ld: *const Ld, visit: Option<Visit>, contex
         let ld = unsafe { session(ld) }?;
         let (Some(visit), false) = (visit, revision.is_null()) else { return fail(Code::Argument, "visit") };
         let stop = ld.stop.now();
-        let (now, keys) = {
+        let (now, keys, before) = {
             let typing = lock(&ld.typing);
-            (typing.revision(), typing.keys().to_string())
+            (typing.revision(), typing.keys().to_string(), typing.before().to_vec())
         };
-        let (table, generation, found) = search(ld, stop, &keys)?;
+        let (table, generation, found) = search(ld, stop, &keys, before)?;
         lock(&ld.typing).show(now, table, generation, found.clone())?;
         unsafe { revision.write(now) };
         unsafe { give(&found, visit, context) };
