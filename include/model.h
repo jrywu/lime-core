@@ -95,6 +95,10 @@ int lime_model_emoji_use(Model*, Text emoji, long long seconds);
 // did not run. The visitor must not throw, and the text is valid until it returns.
 typedef void (*EmojiUseVisit)(void* context, Text emoji, long long lastUsed);
 int lime_model_emoji_recent(Model*, size_t limit, EmojiUseVisit, void* context);
+// The scores of the characters, from the supplied model in the database. The result is a LimeScores* for lime_scores_order of lime_files.h.
+// It does not need the model later, so the database can be closed. Close it with lime_scores_close. The result is null if the
+// database has no model, and after an error. The function reads all words of the model one time, so keep the result.
+void* lime_model_scores_open(Model*);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
 // source rows, in source order. The generated shortcuts follow. The version starts with "dime-dayi-"
 // and identifies the source text. The metadata holds titles and values for the im table.

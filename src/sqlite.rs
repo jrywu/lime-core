@@ -476,7 +476,6 @@ impl Statement<'_> {
     }
 
     /// The text without a copy, until the next row. NULL gives an empty text.
-    #[cfg(all(feature = "backup", feature = "continuous"))]
     pub fn view(&mut self, column: i32) -> &[u16] {
         unsafe {
             let data = (self.api.column_text16)(self.raw, column);

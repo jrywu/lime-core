@@ -9,8 +9,8 @@ use crate::ffi::{ARGUMENT, FileResult, INTERNAL, Utf8};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use table::{TO_SIMPLIFIED, TO_TRADITIONAL};
 
-#[cfg(feature = "backup")]
-mod scores;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+pub(crate) mod scores;
 #[rustfmt::skip]
 mod table;
 mod words;

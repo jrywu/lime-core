@@ -1,6 +1,6 @@
 ﻿use super::*;
-use crate::ffi::{ARGUMENT, INTERNAL};
 use crate::fixture::{Fixture, open};
+use crate::sqlite::Connection;
 use std::ptr::{null, null_mut};
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
@@ -23,6 +23,14 @@ impl Opened {
         let mut scores = null_mut();
         assert_eq!((unsafe { lime_scores_open(Utf8::view(model), &mut scores) }, scores.is_null()), (OK, false));
         Self(scores)
+    }
+
+    /// The texts in the order of a wildcard search
+    fn sorted<'a>(&self, texts: &[&'a str]) -> Vec<&'a str> {
+        let views: Vec<_> = texts.iter().map(|text| Utf8::view(text)).collect();
+        let mut order = vec![usize::MAX; texts.len()];
+        assert_eq!(unsafe { lime_scores_order(self.0, views.as_ptr(), views.len(), order.as_mut_ptr()) }, OK);
+        order.into_iter().map(|place| texts[place]).collect()
     }
 
     fn get(&self, character: &str) -> i32 {
@@ -94,6 +102,31 @@ fn the_script_for_lime_6_gives_the_same_scores() {
     let lines: String = scores.iter().map(|(character, score)| format!("{character}\t{score}\n")).collect();
     let value = lines.bytes().fold(0xcbf29ce484222325, |value, byte| (value ^ u64::from(byte)).wrapping_mul(0x100000001b3));
     assert_eq!((scores.len(), value), ARTIFICIAL_MODEL, "{value:#x}");
+}
+
+#[test]
+fn the_order_of_a_wildcard_search() {
+    let folder = Fixture::new();
+    // 嘩 and 髒 have the same score 20, and 髒 is more common. 𠮷 has two units of UTF-16.
+    let words = [("的", -1.0), ("發", -2.0), ("嘩", -9.0), ("髒", -8.0), ("𠮷", -3.0), ("臟", -2.5)];
+    let scores = Opened::new(&model(&folder, "model.db", &words));
+    assert_eq!((scores.get("嘩"), scores.get("髒")), (20, 20));
+    // 发 and 哗 have only a partner in the model. A phrase is between them and the unknown characters. Equal texts keep their order.
+    let texts = ["一", "台灣", "哗", "嘩", "", "髒", "发", "乙", "臟", "𠮷", "發", "的", "大學"];
+    assert_eq!(scores.sorted(&texts), ["的", "發", "臟", "𠮷", "髒", "嘩", "发", "哗", "台灣", "大學", "一", "", "乙"]);
+    assert!(scores.sorted(&[]).is_empty());
+    // Repeated texts keep their order too.
+    let texts = [Utf8::view("一"), Utf8::view("的"), Utf8 { data: b"\xff".as_ptr(), size: 1 }, Utf8 { data: null(), size: 3 }, Utf8::view("的")];
+    let mut order = [9; 5];
+    unsafe {
+        assert_eq!((lime_scores_order(scores.0, texts.as_ptr(), 5, order.as_mut_ptr()), order), (OK, [1, 4, 0, 2, 3]));
+        let mut order = [9; 5];
+        assert_eq!(lime_scores_order(null(), texts.as_ptr(), 5, order.as_mut_ptr()), WRONG);
+        assert_eq!(lime_scores_order(scores.0, null(), 5, order.as_mut_ptr()), WRONG);
+        assert_eq!(lime_scores_order(scores.0, texts.as_ptr(), 5, null_mut()), WRONG);
+        assert_eq!(lime_scores_order(scores.0, texts.as_ptr(), usize::MAX, order.as_mut_ptr()), WRONG);
+        assert_eq!((lime_scores_order(scores.0, null(), 0, null_mut()), order), (OK, [9; 5]));
+    }
 }
 
 #[test]
