@@ -133,10 +133,10 @@ fn a_learned_completion_inside_the_selected_word_comes_last() {
 fn only_the_chinese_characters_at_the_end_count() {
     let mut db = model();
     let wanted = texts(&mut db, "中華", 0, &[]);
-    for text in ["，中華", "abc中華", "天。中華", "\u{fffd}中華"] {
+    for text in ["，中華", "abc中華", "天。中華", "\u{fffd}中華", "⼀中華"] {
         assert_eq!(texts(&mut db, text, 0, &[]), wanted, "{text}");
     }
-    for text in ["", "中華，", "中華 ", "中華a", "ㄉ", "〇", "😀"] {
+    for text in ["", "中華，", "中華 ", "中華a", "ㄉ", "⼀", "😀"] {
         *db.scans.borrow_mut() = 0;
         assert_eq!(list(&mut db, text, 0, &[pair("民國", 2, 5)]), [], "{text}");
         assert_eq!(*db.scans.borrow(), 0);
@@ -230,7 +230,7 @@ fn a_used_pair_can_have_an_emoji_or_a_word_with_letters() {
         db.row("電", word, -100.0, uses, 0);
     }
     let found = find(&mut db, &wide("電"), 1, &[], 1000).unwrap();
-    let own: Vec<_> = found.iter().filter(|one| one.kind & LEARNED != 0 && !chinese(&one.text)).map(|one| narrow(&one.text)).collect();
+    let own: Vec<_> = found.iter().filter(|one| one.kind & LEARNED != 0 && !chinese::all(&one.text)).map(|one| narrow(&one.text)).collect();
     assert_eq!(own, ["🌞", "❤️", "OK", "5G網路", "好！", "Ａ"]);
 }
 

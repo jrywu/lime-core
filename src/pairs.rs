@@ -33,11 +33,20 @@ fn wide(number: i32) -> Vec<u16> {
 pub fn valid(first: &[u16], second: &[u16]) -> bool {
     let read = |text: &[u16]| char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>().ok();
     let (Some(chars), Some(word)) = (read(first), read(second)) else { return false };
-    let chinese = (1..=LONGEST[0]).contains(&chars.len()) && chars.into_iter().all(crate::phrases::ideograph);
+    let chinese = (1..=LONGEST[0]).contains(&chars.len()) && crate::chinese::all(first);
     (chinese || crate::next::other(first))
         && (1..=LONGEST[1]).contains(&word.len())
         && !word.iter().any(|ch| ch.is_control())
         && !crate::ngram::reserved(second)
+}
+
+/// The first text of a pair for a text that the user committed. The next words after 3C店 are the words after 店, so a text with a
+/// Chinese character at its end gives only the Chinese characters there, at most 8. Each other text stays complete.
+#[cfg(feature = "backup")]
+pub fn first(committed: &[u16]) -> &[u16] {
+    let end = crate::selection::tail(committed, LONGEST[0]);
+    let fits = (1..=LONGEST[1]).contains(&char::decode_utf16(committed.iter().copied()).count());
+    if fits && !end.is_empty() { end } else { committed }
 }
 
 /// Create the table. The caller owns the transaction.

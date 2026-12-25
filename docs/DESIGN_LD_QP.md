@@ -198,7 +198,7 @@ The list comes from `lime_ld_results` in the search thread. Its callback copies 
 | Two separate inputs that follow each other often | LIME decides with its related pairs and calls `lime_learn_phrase` |
 | A single character | Nothing. LIME writes its score in `lime.db`. |
 
-- With `known_only` 1 (自動學習新詞 is off), a phrase counts only if the table, the model, or the learning file has it.
+- With `known_only` 1 (自動學習新詞 is off), a text from several picks and a built result count only if the table, the model, or the learning has it. Each other picked result counts.
 - A blocked phrase never counts. [Forced learning and blocking](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) are the functions of `lime_phrases.h`.
 - A learned phrase has no code. The search finds it by its characters. So it works with and without tones, on each keyboard, and in 快拼.
 
@@ -338,7 +338,7 @@ A search writes no data. On Apple systems, a reader that can write the file can 
 
 - The first 200 keys of an input count.
 - A code of one character has 1 to 64 keys.
-- A phrase has at most eight characters. The automatic learning takes two to four.
+- A phrase has at most eight characters. A phrase from several picks has two to four.
 - 快拼 does not learn from a pick with five to eight characters.
 - 許氏 and 倚天 26 have neither 連打 nor 快拼 in lime-core, because one key has several meanings there. [The key filter](DESIGN_FILTERS.md#4-the-key-filter-designed) is the first step for them.
 - No time and no memory was measured on a phone. [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md#time-and-memory) has the numbers of one PC.

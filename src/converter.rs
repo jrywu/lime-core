@@ -9,11 +9,11 @@
 //! run changes no count. It would bring back a phrase that the user deleted, so an identity in `lime_core` and
 //! `metadata` prevents it. For words that come into the tables later, `lime_core` also has the scores at the last run. See
 //! `State`.
+use crate::chinese::PHRASE;
 use crate::common::{self, TABLES};
 use crate::merge;
 use crate::ngram::{boundary, reserved};
 use crate::pairs;
-use crate::phrases::LENGTH;
 use crate::sqlite::{Connection, Result};
 use crate::uses;
 use sha2::{Digest, Sha256};
@@ -38,7 +38,7 @@ pub struct Counts {
     pub pairs: usize,
     /// Rows with one character
     pub characters: usize,
-    /// Rows with more characters than `phrases::LENGTH`. DIME cannot use them.
+    /// Rows with more characters than `chinese::PHRASE`. No search can use them.
     pub long: usize,
     /// Rows that start with a reserved sign.
     pub signs: usize,
@@ -107,7 +107,7 @@ impl Learning {
         match characters(word) {
             None | Some(0) => {}
             Some(1) => self.skipped.characters += 1,
-            Some(count) if !LENGTH.contains(&count) => self.skipped.long += 1,
+            Some(count) if !PHRASE.contains(&count) => self.skipped.long += 1,
             Some(_) if reserved(word) => self.skipped.signs += 1,
             Some(_) => self.raise(&[], word, score),
         }
@@ -121,7 +121,8 @@ impl Learning {
         if reserved(first) || boundary(first) || reserved(second) {
             self.skipped.signs += 1;
         } else {
-            self.raise(first, second, score);
+            // The next words after 3C店 are the ones after 店.
+            self.raise(pairs::first(first), second, score);
         }
     }
 
@@ -169,7 +170,12 @@ impl Learning {
             drop(stmt);
             for pair in merge::pairs::of_user(db)? {
                 let good = |text: &[u16]| matches!(characters(text), Some(1..)) && !reserved(text);
-                if good(&pair.0) && !boundary(&pair.0) && good(&pair.1) && !result.rows.contains_key(&pair) {
+                if !good(&pair.0) || boundary(&pair.0) || !good(&pair.1) {
+                    continue;
+                }
+                // The same first text as in `pair`. Otherwise a used pair looks like one without a use.
+                let pair = (pairs::first(&pair.0).to_vec(), pair.1);
+                if !result.rows.contains_key(&pair) {
                     result.own.insert(pair);
                 }
             }

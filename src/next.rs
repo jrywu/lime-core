@@ -1,6 +1,6 @@
 ﻿//! The texts that can follow a committed text. docs/DESIGN_NEXT_WORD.md describes the order.
+use crate::chinese;
 use crate::entry::{Entry, Result};
-use crate::phrases::ideograph;
 use crate::selection::Dictionary;
 use std::collections::{HashMap, HashSet};
 
@@ -114,7 +114,7 @@ fn ends(text: &[u16]) -> Vec<&[u16]> {
     let mut start = text.len();
     while found.len() < CONTEXT {
         let Some(ch) = char::decode_utf16(text[..start].iter().rev().take(2).rev().copied()).last() else { break };
-        let Some(ch) = ch.ok().filter(|&ch| ideograph(ch)) else { break };
+        let Some(ch) = ch.ok().filter(|&ch| chinese::is(ch as u32)) else { break };
         start -= ch.len_utf16();
         found.push(&text[start..]);
     }
@@ -144,14 +144,10 @@ fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
 pub fn other(first: &[u16]) -> bool {
     let Ok(chars) = char::decode_utf16(first.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
     (1..=LONGEST).contains(&chars.len())
-        && chars.last().is_some_and(|&ch| !ideograph(ch))
+        && chars.last().is_some_and(|&ch| !chinese::is(ch as u32))
         && !chars.iter().any(|ch| ch.is_control())
         && !crate::ngram::reserved(first)
         && !crate::ngram::boundary(first)
-}
-
-fn chinese(word: &[u16]) -> bool {
-    char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
 }
 
 /// Only punctuation and spaces, for example a comma. The learning can have such a row, but it is no useful next word.
@@ -171,7 +167,7 @@ fn committed(word: &[u16], entry: &Entry) -> bool {
 
 /// The model or the user knows this row. The rows of the user can have other signs.
 fn useful(word: &[u16], entry: &Entry) -> bool {
-    entry.order != 0 || (entry.base > -100.0 || entry.uses > 0) && chinese(word)
+    entry.order != 0 || (entry.base > -100.0 || entry.uses > 0) && chinese::all(word)
 }
 
 fn probability(entry: &Entry) -> f64 {

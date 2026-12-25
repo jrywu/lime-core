@@ -87,11 +87,6 @@ fn fold(character: char) -> impl Iterator<Item = char> {
         })
 }
 
-/// The ranges of `isCjkCodePoint` in LimeDB.java, with the small gaps between them
-fn is_chinese(character: char) -> bool {
-    matches!(character as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x2ebef | 0x30000..=0x3134f)
-}
-
 /// The rows with this typed word, or None if it has no letter and no digit. `_` divides a word. All its parts must
 /// match, and only the last one can be the start of a word.
 fn rows_with(data: &Data, word: &str) -> Option<Rows> {
@@ -175,7 +170,7 @@ fn search(data: &Data, panel: bool, text: &str) -> Found {
         if flags {
             (0..data.row_count()).filter(|&row| country(&data.row(row)).is_some()).for_each(|flag| found.add(flag));
         }
-        if let Some(first) = first.filter(|&first| !panel && more && !flags && is_chinese(first)) {
+        if let Some(first) = first.filter(|&first| !panel && more && !flags && crate::chinese::is(first as u32)) {
             characters.join(&rows_with(data, first.encode_utf8(&mut [0; 4])).unwrap(), |a, b| a | b);
         }
         match &mut words {

@@ -22,8 +22,12 @@ fn finish(ld: Handle, known_only: bool) -> (Held, usize) {
 }
 
 impl Held {
+    /// The host joined the text.
     fn phrase(&self, text: &str) -> i32 {
-        unsafe { lime_learn_phrase(self.0, Utf8::view(text)) }.code
+        self.phrase_of(text, 0)
+    }
+    fn phrase_of(&self, text: &str, picked: i32) -> i32 {
+        unsafe { lime_learn_phrase(self.0, Utf8::view(text), picked) }.code
     }
     fn place(&self, table: &str, code: &str, text: &str) -> i32 {
         unsafe { lime_learn_place(self.0, Utf8::view(table), Utf8::view(code), Utf8::view(text)) }.code
@@ -126,6 +130,55 @@ fn a_batch_can_have_only_known_phrases() {
     ld.close();
 }
 
+/// The switch 自動學習新詞 stops only the new phrases that the program makes. A picked result of a source always counts.
+#[test]
+fn a_picked_result_counts_also_without_new_phrases() {
+    let longest = "天氣天氣天氣天氣";
+    for known_only in [false, true] {
+        let (_folder, database) = files();
+        let mut desk = Desk::new(ROWS);
+        // The model has none of these phrases. The first row of each code is only there so that the pick is not the first result.
+        for (code, word) in [("x0", "你氣"), ("x0", "妳氣"), ("x8", "天好"), ("x8", "3C店"), ("x9", "你"), ("x9", longest), ("sucl", "你號"), ("sucl", "尼號")] {
+            desk.rows.push((code.into(), code.into(), word.into(), 0));
+        }
+        let ld = desk.open(&database, true);
+        let teach = |keys: &str, texts: &[&str]| {
+            input(ld, keys, texts);
+            let before = learned(&database);
+            assert_eq!(finish(ld, known_only).0.apply(&database, false), OK);
+            learned(&database).into_iter().filter(|row| !before.contains(row)).collect::<Vec<_>>()
+        };
+        // A phrase of the table, a phrase with other signs, and the longest phrase
+        assert_eq!(teach("x0", &["妳氣"]), ["妳氣|1"]);
+        assert_eq!(teach("x8", &["3C店"]), ["3C店|1"]);
+        assert_eq!(teach("x9", &[longest]), [format!("{longest}|1")]);
+        // A built text, and one that the table also has
+        let built = teach("sucl", &["妳號"]);
+        assert_eq!(built, if known_only { vec![] } else { vec!["妳號|1".to_string()] });
+        assert_eq!(ld.search("sucl").unwrap().iter().find(|one| one.text == "尼號").unwrap().source & 1, 1);
+        assert_eq!(teach("sucl", &["尼號"]), ["尼號|1"]);
+        // A learned phrase without uses is still known.
+        crate::common::run(&open(&database), "UPDATE ngram SET userscore=0 WHERE word='妳氣'").unwrap();
+        let (batch, _) = finish(ld, known_only);
+        assert_eq!((batch.phrase("妳氣"), batch.apply(&database, false)), (0, OK));
+        assert!(learned(&database).contains(&"妳氣|1".to_string()));
+        // Each pick counts alone if the complete text is too long, has another sign, or is not known. The first result teaches nothing.
+        assert_eq!(teach("x8x8", &["3C店", "3C店"]), ["3C店|3"]);
+        assert_eq!(teach("x8x0", &["天好", "妳氣"]), if known_only { vec!["妳氣|2"] } else { vec!["天好妳氣|1"] });
+        // A list of the host: a word of the related list, and a text that the host joined
+        let (batch, _) = finish(ld, known_only);
+        assert_eq!((batch.phrase_of("卡拉OK", 1), batch.phrase_of("外甥女", 1), batch.phrase_of("王小明", 0)), (0, 0, 0));
+        assert_eq!(batch.apply(&database, false), OK);
+        let now = learned(&database);
+        assert_eq!(["卡拉OK|1", "外甥女|1", "王小明|1"].map(|row| now.contains(&row.to_string())), [true, true, !known_only]);
+        // A removed phrase stays away, also with a pick from another source.
+        crate::common::run(&open(&database), "INSERT INTO ngram(context,word,customorder) VALUES('@x','3C店',-2)").unwrap();
+        let (batch, _) = finish(ld, known_only);
+        assert_eq!((batch.phrase_of("3C店", 1), batch.apply(&database, false), learned(&database)), (0, OK, now));
+        ld.close();
+    }
+}
+
 /// These phrases are not in the model. LIME gives them after its related pair has the score 21.
 #[test]
 fn phrases_from_separate_inputs() {
@@ -155,10 +208,18 @@ fn phrases_from_separate_inputs() {
     let (batch, _) = finish(ld, false);
     assert_eq!((batch.phrase("王小明"), batch.apply(&database, false)), (0, OK));
     assert!(!ld.texts("j;vulau/").contains(&"王小明".to_string()));
+    assert_eq!(batch.phrase("我們"), Code::Argument as i32);
+    // These texts have no effect.
+    let before = learned(&database);
+    let (batch, _) = finish(ld, false);
     for text in ["我", "我們公司的", "我a", "我，", ""] {
-        assert_eq!(batch.phrase(text), Code::Argument as i32, "{text}");
-        assert_eq!(finish(ld, false).0.phrase(text), Code::Argument as i32, "{text}");
+        assert_eq!(batch.phrase(text), 0, "{text}");
     }
+    for text in ["我", "3C", "一二三四五六七八九", "@我們", ""] {
+        assert_eq!(batch.phrase_of(text, 1), 0, "{text}");
+    }
+    assert_eq!((batch.phrase_of("我們", 2), batch.phrase_of("我們", -1)), (Code::Argument as i32, Code::Argument as i32));
+    assert_eq!((batch.apply(&database, false), learned(&database)), (OK, before));
     ld.close();
 }
 
@@ -351,7 +412,7 @@ fn wrong_inputs_have_stable_codes() {
         assert_eq!(lime_ld_finish(ld.0, 0, null_mut(), null_mut()).code, argument);
         let mut output = std::ptr::dangling_mut();
         assert_eq!((lime_ld_finish(std::ptr::null(), 0, &mut output, null_mut()).code, output.is_null()), (argument, true));
-        assert_eq!(lime_learn_phrase(null_mut(), Utf8::view("天氣")).code, argument);
+        assert_eq!(lime_learn_phrase(null_mut(), Utf8::view("天氣"), 0).code, argument);
         assert_eq!(lime_learn_apply(path, null_mut(), 0).code, argument);
         lime_learn_free(null_mut());
         assert_eq!(lime_learn_transfer(path, path, &mut more).code, argument);
@@ -457,9 +518,10 @@ fn area_learning() {
             }
         }
         let known_only = case.setting("learn_phrase") == Some(false);
+        // The lists of the cases have one result, so `teaches` has no meaning here.
         let mut uses: Vec<Use> = typing.take_ended().0.iter()
             .map(|one| Use { word: one.text(), generation: 0, known: one.known, ..Use::default() })
-            .filter(|one| learn::learnable(&one.word)).collect();
+            .filter(|one| chinese::is_joined(&one.word)).collect();
         // LIME saves the related pair, and it gives the phrase if the score is more than 20.
         for (first, second, score) in case.related() {
             if score > 20 {
@@ -583,7 +645,7 @@ fn a_deletion_of_the_places_keeps_the_phrases_in_both_files() {
         // These wait in the keyboard.
         decide(&keyboard, table, "等待", false, KEYBOARD);
         decide(&keyboard, table, "不要", true, KEYBOARD);
-        let place = Use { context: uses::order(table, &wide("ab")), word: wide("月"), generation: 0, known: true, rejected: None };
+        let place = Use { context: uses::order(table, &wide("ab")), word: wide("月"), generation: 0, known: true, ..Use::default() };
         assert_eq!(learn::apply(&keyboard, &[place], true, crate::uses::Switches::ON), Ok(true));
         assert_eq!(forget(&app, table), OK);
         let all = [("測詞", 1), ("刪除", 2), ("等待", 1), ("不要", 2)];

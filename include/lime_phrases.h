@@ -37,14 +37,14 @@ extern "C" {
 enum { LIME_PHRASE_NONE = 0, LIME_PHRASE_ADDED = 1, LIME_PHRASE_BLOCKED = 2,
        LIME_PHRASE_RESERVED = LIME_PHRASE_BLOCKED };
 
-/* One character and its key: the code of the character, for example "wu0". The library adds the prefix of the
+/* One character (one code point) and its key: the code of the character, for example "wu0". The library adds the prefix of the
  * table and changes A-Z to a-z. A key can already have the prefix of its table. A key with the prefix of another
  * table gives LIME_ARGUMENT. */
 typedef struct { LimeUtf8 key, character; } LimeUnit;
 
-/* Add one phrase of 2 to 8 units. Each unit has a key without a space, and exactly one Chinese character. A
- * punctuation mark and the sign U+3007 are not permitted. A key cannot be only a prefix. For other units, the
- * result is LIME_ARGUMENT. `generation` is the number from lime_phrase_generation, or -1 for each
+/* Add one phrase of 2 to 8 units. The units together are a phrase that a pick can teach, see lime_learn.h: at least one of them has a
+ * Chinese character, and 3C店 has the units 3, C, and 店. Each unit has exactly one character, and a key without a space. Only the key
+ * of another than a Chinese character can be empty or only a prefix. For other units, the result is LIME_ARGUMENT. `generation` is the number from lime_phrase_generation, or -1 for each
  * generation. After a restore, an older number gives LIME_OUTDATED.
  * With LIME_PHRASE_COUNT_USE, the function also counts one use of the text, as the automatic learning does. It
  * counts only if the phrase was not added before. The options can be 0.
@@ -64,7 +64,7 @@ LimeResult lime_phrase_add(LimeUtf8 database, LimeUtf8 table, const LimeUnit *un
                            int32_t options, int32_t generation, int32_t *before);
 
 /* Remove a phrase for the user: the search and the smart selection do not give it, and the automatic learning does not
- * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add, but a key can be
+ * bring it back. Only lime_phrase_add does. The units and `generation` are the same as for lime_phrase_add, but each key can be
  * empty here. LIME needs this for a result with cut_count 0 in lime_ld.h, for example the row `sc` for 你好: LIME does not know
  * the keys of its characters. The mark blocks the text for all keys. The state is
  * then LIME_PHRASE_BLOCKED. The database keeps the time of each addition and each removal. If a backup has the other

@@ -39,10 +39,14 @@ fn units_become_one_context_and_one_word() {
     assert_eq!(phrase(Method::Phonetic, &stored), phrase(Method::Dayi, &stored));
     // A character outside the first plane is one character.
     assert!(phrase(Method::Dayi, &[("a", "𠀀"), ("b", "㐀")]).is_some());
-    for (key, ch) in [("", "天"), ("a b", "天"), ("a\t", "天"), ("a", ""), ("a", "天氣"), ("a", "，"), ("a", "x"), ("a", "ㄅ"), ("#d/", "天"), ("#e/", "天"),
-        ("a", "〇")] {
+    for (key, ch) in [("", "天"), ("a b", "天"), ("a\t", "天"), ("a", ""), ("a", "天氣"), ("#d/", "天"), ("#e/", "天"), ("a", "\n"), ("a b", "x")] {
         assert_eq!(phrase(Method::Dayi, &[("a", "天"), (key, ch)]), None, "{key} {ch}");
     }
+    // Another character needs no key, but the phrase needs a Chinese one.
+    for (key, ch) in [("a", "，"), ("a", "x"), ("", "x"), ("#d/", "x"), ("a", "ㄅ"), ("a", "〇")] {
+        assert!(phrase(Method::Dayi, &[("a", "天"), (key, ch)]).is_some(), "{key} {ch}");
+    }
+    assert_eq!((phrase(Method::Dayi, &[("a", "x"), ("a", "y")]), phrase(Method::Dayi, &[("a", "@"), ("a", "天")])), (None, None));
     for (count, good) in [(0, false), (1, false), (2, true), (8, true), (9, false)] {
         assert_eq!(phrase(Method::Dayi, &vec![("a", "天"); count]).is_some(), good, "{count}");
     }
@@ -54,7 +58,7 @@ fn the_graph_uses_the_same_characters() {
     for ch in (0..=0x10ffff).filter_map(char::from_u32) {
         let mut buffer = [0; 2];
         let text = ch.encode_utf16(&mut buffer);
-        assert_eq!(ideograph(ch), crate::selection::tail(text, 1) == text, "{ch:?}");
+        assert_eq!(crate::chinese::is(ch as u32), crate::selection::tail(text, 1) == text, "{ch:?}");
     }
 }
 

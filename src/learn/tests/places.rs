@@ -13,7 +13,7 @@ fn places(path: &str) -> Vec<String> {
 /// The user takes a character in the keyboard, not the first one.
 fn pick(path: &str, table: &str, word: &str) {
     let generation = common::generation(&mut open_file(path)).unwrap();
-    let one = Use { context: uses::order(table, &wide("a")), word: wide(word), generation, known: true, rejected: None };
+    let one = Use { context: uses::order(table, &wide("a")), word: wide(word), generation, known: true, ..Use::default() };
     assert_eq!(apply(path, &[one], true, Switches::ON), Ok(true));
 }
 

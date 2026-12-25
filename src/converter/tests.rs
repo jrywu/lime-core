@@ -43,7 +43,7 @@ fn fixed_cases() {
     for name in ["cj", "cj4"] {
         run(&lime, &format!("CREATE TABLE {name}_user AS SELECT * FROM cj")).unwrap();
     }
-    // LD and QP rows of one phrase, supplied rows, one character, and phrases of up to nine characters
+    // LD and QP rows of one phrase, supplied rows, one character, and phrases of up to ten characters
     add(&lime, "phonetic", &[("su3cl3", "你好", 5), ("sc", "你好", 7), ("wj", "台灣", 0), ("su3", "你", 90)]);
     add(&lime, "dayi", &[("abcd", "你好", 3)]);
     add(&lime, "custom", &[("zz", "今天天氣很好", 9)]);
@@ -57,17 +57,17 @@ fn fixed_cases() {
     add(&lime, "scj", &[("zxaa", "2000", 500), ("zxqe", "2000", 502), ("ab", "快速", 500)]);
     run(&lime, "INSERT INTO cj(code,word,score) VALUES('x','文字','many'),('x',NULL,3),(NULL,'無碼',3),('x','a'||char(0)||'b',3)").unwrap();
     run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',3),('你','好',8),('我','們',0),('*','號',4),
-        ('說','@',4),('','空',4),('舊',NULL,30),('今天','的天氣很好',2)").unwrap();
+        ('說','@',4),('','空',4),('舊',NULL,30),('今天','的天氣很好',2),('3C店','家',4),('買3C','家',5)").unwrap();
     run(&lime, "INSERT INTO ngram VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
     let before = rows(&lime, "cj");
 
     let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
     // One row of the model has a larger number already.
     assert_eq!(added as usize + changed as usize, counts.phrases + counts.pairs - 1);
-    assert_eq!(counts, Counts { phrases: 12, pairs: 2, characters: 2, long: 2, signs: 3, own: 0, deleted: 0 });
+    assert_eq!(counts, Counts { phrases: 12, pairs: 4, characters: 2, long: 2, signs: 3, own: 0, deleted: 0 });
     let wanted = [
         "|一二三四|1", "|一二三四五|1", "|2000|2", "|𠀀𠀁|2", "|無碼|3", "|一二三四五六七八|6", "|後天|6", "|你好|7", "|今天天氣很好|9", "|明天|50", "|快速|500", "|很多|1000000",
-        "今天|的天氣很好|2", "你|好|8",
+        "今天|的天氣很好|2", "你|好|8", "店|家|4", "買3C|家|5",
     ];
     assert_eq!(rows(&lime, LEARNED), wanted);
     let kept = "SELECT basescore,customorder FROM ngram WHERE context='' AND word='你好'";

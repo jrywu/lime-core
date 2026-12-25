@@ -6,7 +6,8 @@ struct Seen(Vec<String>);
 
 unsafe extern "C" fn on_phrase(context: *mut c_void, table: Utf8, state: i32, units: *const Unit, count: usize) {
     let units = unsafe { std::slice::from_raw_parts(units, count) };
-    let text: Vec<_> = units.iter().map(|u| format!("{}={}", u.key.text("").unwrap(), u.character.text("").unwrap())).collect();
+    let key = |unit: &Unit| if unit.key.is_empty() { String::new() } else { unit.key.text("").unwrap().to_string() };
+    let text: Vec<_> = units.iter().map(|u| format!("{}={}", key(u), u.character.text("").unwrap())).collect();
     let table = if table.is_empty() { "?" } else { table.text("").unwrap() };
     unsafe { &mut *context.cast::<Seen>() }.0.push(format!("{table} {state} {}", text.join(" ")));
 }
@@ -78,6 +79,42 @@ fn the_functions_of_the_c_interface() {
         let missing = folder.path("missing.db");
         assert_eq!(lime_phrase_add(Utf8::view(&missing), Utf8::view("dayi"), two.as_ptr(), 2, 0, -1, &mut state), FileResult { code: 12, sqlite: 14 });
         assert!(!std::path::Path::new(&missing).exists());
+    }
+}
+
+/// A phrase of a table can have letters and digits. The user can also remove what a pick taught, in both files of iOS.
+#[test]
+fn a_phrase_with_letters_can_be_added_and_removed() {
+    use crate::learn_ffi::tests::{take_copy, transfer};
+    let folder = Fixture::new();
+    let (keyboard, app) = (folder.database("keyboard.db"), folder.database("app.db"));
+    let (file, mut state) = (Utf8::view(&keyboard), 9);
+    let without = units(&[("", "3"), ("", "C"), ("", "店")]);
+    let with = units(&[("", "3"), ("", "C"), ("2u04", "店")]);
+    let table = Utf8::view("phonetic");
+    unsafe {
+        // Only an add needs the key of the Chinese character.
+        assert_eq!(lime_phrase_add(file, table, without.as_ptr(), 3, 0, -1, &mut state).code, 18);
+        assert_eq!(lime_phrase_add(file, table, with.as_ptr(), 3, 2, -1, &mut state), OK);
+        assert_eq!((lime_phrase_state(file, table, with.as_ptr(), 3, &mut state), state), (OK, 1));
+        let mut seen = Seen::default();
+        assert_eq!(lime_phrase_list(file, Some(on_phrase), (&mut seen as *mut Seen).cast()), OK);
+        assert_eq!(seen.0, ["phonetic 1 =3 =C 2u04=店"]);
+        transfer(&keyboard, &app);
+        assert_eq!(rows(&open_file(&app), "SELECT context,word,customorder FROM ngram WHERE customorder<0"), ["@  2u04|3C店|-1"]);
+        for (block, list) in [(true, &without), (false, &with), (true, &without)] {
+            let change = if block { lime_phrase_block } else { lime_phrase_add };
+            assert_eq!(change(Utf8::view(&app), table, list.as_ptr(), 3, 4, -1, &mut state), OK);
+            take_copy(&folder, &app, &keyboard);
+            for path in [&app, &keyboard] {
+                assert_eq!(crate::phrases::blocked(&mut open_file(path), &"3C店".encode_utf16().collect::<Vec<_>>()), Ok(block), "{path}");
+            }
+        }
+        assert_eq!((lime_phrase_state(file, table, without.as_ptr(), 3, &mut state), state), (OK, 2));
+        // Two characters in one unit, and no Chinese character
+        for wrong in [units(&[("", "3C"), ("", "店")]), units(&[("", "3"), ("", "C")])] {
+            assert_eq!(lime_phrase_block(file, table, wrong.as_ptr(), 2, 0, -1, &mut state).code, 18);
+        }
     }
 }
 
@@ -201,7 +238,7 @@ fn a_removal_needs_no_keys() {
         }
     }
     // The other rules for the units stay.
-    for wrong in [units(&[("", "你")]), units(&[("", "你"), ("", "好嗎")]), units(&[("", "你"), ("", "，")]), units(&[("", "你"), (" ", "好")])] {
+    for wrong in [units(&[("", "你")]), units(&[("", "你"), ("", "好嗎")]), units(&[("", "，"), ("", "a")]), units(&[("", "你"), (" ", "好")])] {
         assert_eq!(unsafe { lime_phrase_block(file, Utf8::view("phonetic"), wrong.as_ptr(), wrong.len(), 0, -1, &mut state) }.code, Code::Argument as i32);
     }
 }

@@ -5,7 +5,7 @@ use crate::codes::Word;
 use crate::ld::{Found, LEARNED, MODEL, TABLE};
 use std::collections::{HashSet, VecDeque};
 
-/// Learning keeps a phrase with this number of characters at most.
+/// The learning keeps a phrase from several picks with this number of characters at most.
 pub const LONGEST_LEARNED: usize = 4;
 /// An input that ends early keeps the open phrase if it has this number of picks. A smaller phrase has no effect.
 pub const EARLY_PICKS: usize = 2;
@@ -24,6 +24,18 @@ pub struct Part {
     pub flags: u32,
     /// It was the first result of the list.
     pub first: bool,
+}
+
+impl Part {
+    /// The table, the model, or the words of the user have the text.
+    pub fn known(&self) -> bool {
+        self.source & (TABLE | MODEL | LEARNED) != 0
+    }
+
+    /// The pick teaches the text. The first result only confirms the order if it is known.
+    pub fn teaches(&self) -> bool {
+        !self.known() || !self.first
+    }
 }
 
 /// The picks of one input
@@ -207,7 +219,7 @@ impl Typing {
         }
         self.generation = generation;
         let known = results.iter().filter(|one| one.source & (TABLE | MODEL | LEARNED) != 0);
-        self.seen.extend(known.map(|one| &one.text).filter(|text| (2..=2 * LONGEST_LEARNED).contains(&text.len())).cloned());
+        self.seen.extend(known.map(|one| &one.text).filter(|text| crate::chinese::is_phrase(text)).cloned());
         self.list = Some(List { revision, table, results });
         Ok(())
     }

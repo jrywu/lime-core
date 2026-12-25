@@ -31,9 +31,6 @@ pub const ANY_MARK: &str = "(substr(context,1,1)='@' AND customorder IS NOT NULL
 
 /// SQLite uses this error for a wrong call.
 pub const MISUSE: i32 = 21;
-/// The number of characters in an added phrase, and in a phrase that the converter takes from LIME. The automatic learning has its
-/// own limit.
-pub const LENGTH: std::ops::RangeInclusive<usize> = 2..=8;
 
 /// The state of a phrase. The values are a part of the C interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,24 +189,16 @@ pub struct Listed {
     pub units: Vec<(String, String)>,
 }
 
-/// The same characters as in the graph.
-pub(crate) fn ideograph(ch: char) -> bool {
-    matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
-}
-
-/// A key and one Chinese character for each unit. `code` gives the key without its prefix.
+/// The units of a phrase, see `fits`. Each Chinese character has a key. `code` gives the key without its prefix.
 fn valid(units: &[(String, String)], code: impl Fn(&str) -> &str) -> bool {
-    units.iter().all(|(key, _)| !code(key).is_empty()) && fits(units)
+    let chinese = |character: &str| character.chars().any(|ch| crate::chinese::is(ch as u32));
+    units.iter().all(|(key, character)| !code(key).is_empty() || !chinese(character)) && fits(units)
 }
 
-/// As `valid`, but a key can be empty
+/// A key and one character for each unit, and together a text that a pick can teach. A key can be empty.
 fn fits(units: &[(String, String)]) -> bool {
-    LENGTH.contains(&units.len())
-        && units.iter().all(|(key, character)| {
-            let mut chars = character.chars();
-            let single = chars.next().is_some_and(ideograph) && chars.next().is_none();
-            single && !key.chars().any(|c| c.is_whitespace() || c.is_control())
-        })
+    crate::chinese::is_phrase(&text(units))
+        && units.iter().all(|(key, character)| character.chars().count() == 1 && !key.chars().any(|c| c.is_whitespace() || c.is_control()))
 }
 
 fn text(units: &[(String, String)]) -> Vec<u16> {
@@ -237,7 +226,7 @@ fn join(method: Method, units: &[(String, String)]) -> Vec<u16> {
 }
 
 impl Phrase {
-    /// A new phrase: a key and one Chinese character for each unit. Return None if the units cannot be a phrase.
+    /// A new phrase. Return None if the units cannot be a phrase, see `valid`.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn new(method: Method, units: &[(String, String)]) -> Option<Self> {
         valid(units, Method::code).then(|| Self { contexts: vec![join(method, units)], word: text(units) })

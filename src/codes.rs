@@ -107,11 +107,6 @@ fn syllables() -> impl Iterator<Item = &'static str> {
     SYLLABLES.split(' ')
 }
 
-/// Only Chinese characters
-pub fn ideographs(text: &[u16]) -> bool {
-    char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(crate::phrases::ideograph))
-}
-
 fn is_syllable(keys: &[u16]) -> bool {
     static ALL: std::sync::OnceLock<std::collections::HashSet<Word>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| syllables().map(|code| code.encode_utf16().collect()).collect()).contains(keys)

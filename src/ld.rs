@@ -2,6 +2,7 @@
 //!
 //! A row of `ngram` has the score of the model in `basescore`, and the data of the user in `userscore` and `customorder`.
 //! The session only reads. All connections of the process to this file must be from the same copy of SQLite.
+use crate::chinese;
 use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word};
 use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
@@ -534,7 +535,7 @@ impl Session {
         for two in self.search.parts(text).windows(2) {
             let start = two[0].len() - if matches!(two[0].last(), Some(0xdc00..=0xdfff)) { 2 } else { 1 };
             let (last, first) = (&two[0][start..], character(&two[1]));
-            if !codes::ideographs(last) || !codes::ideographs(first) {
+            if !chinese::all(last) || !chinese::all(first) {
                 continue;
             }
             let texts = [&b"~".map(u16::from)[..], last].concat();

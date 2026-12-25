@@ -10,6 +10,7 @@ Date: 2026-12-25. Status: accepted by LIME with six points. This version has the
 |---|---|
 | Correction in 智慧選字, or a pick in 連打 or 快拼 that is not the first result | +1 for the phrase, for its keys, and for its place after the previous word. The rejected phrases for the same keys lose their count in the rows with keys, as in DIME 2.0 |
 | Phrase of two to four characters that no model and no table has: from two or more picks, or built by the engine and taken whole | +1, also if it was the first result and one pick (Space, Enter or tap). From then on it is a known phrase |
+| Several picks for a text that is no such phrase, for example with more than four characters | Each pick alone, as one pick: +1 if it was not the first result, or if no source has it |
 | Two words, one after the other, that the model does not have as a pair | +1 for the pair at each commit, see section 6 |
 | Picked suggestion of a next word that was not the first one | +1 for the pair |
 | Pick of the first result (Space or tap) | Nothing. It only confirms the order. Measured, see section 9 |
@@ -74,7 +75,7 @@ The count at each commit stores words that the user only typed. So these conditi
 
 智慧選字 takes each used pair as a strong correction, as in DIME 2.0. So a pair that the user only typed in LIME, and that comes to DIME with a backup, has this effect too. The harm is small, see section 9. A weaker score for all pairs without keys was in a test version. It is not in the rule, because 行列 writes such a pair for a selection with a 簡碼. This is a real correction, and the two kinds look the same in the data. If DIME stores typed pairs one day, they need a mark of their own.
 
-**7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: no new phrases, and no forced learning. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
+**7. The switches of the user are parameters of the call.** 啟動選取排序 off: no count for the order of characters. 自動學習新詞 off: the program makes no new phrase itself. A text from several picks, a result that lime-core built, and a joined pair count only if the table, the model or the words of the user have the text. Each other picked result counts with the switch on and off. A learned phrase stays known when its count goes down to 0. 啟動自建關聯字 off: no new pairs. The marks of added and removed phrases do not depend on the switches.
 
 **8. Condition.** A proposal becomes a rule only if it is not worse than today for 注音, 倉頡 and 行列, in 連打 and in normal typing. One case is a test: the user takes the first character many times and one time the second one by accident. After one correction, the first character is first again. The same test exists for phrases. `src/uses/tests.rs` has the test for normal typing, and `src/ld/user.rs` has the test for 連打.
 

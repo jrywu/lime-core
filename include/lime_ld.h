@@ -108,6 +108,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
+ * Changes in version 0.8.2: the structures stay the same. lime_learn.h, lime_pairs.h, and lime_phrases.h have new rules for the texts
+ * that a user can teach, and lime_learn_phrase has the parameter `picked`.
  * Changes in version 0.8.1:
  * - lime_ld_before is new. Without a call, each list stays as it was.
  * - A call of lime_ld_close in the callback of lime_ld_results is safe now. Before, it could read freed memory. */
@@ -190,8 +192,7 @@ LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
  *   - The learned phrases of group 2 also come before the ten results. After one use of 農藥行, `suc` starts with 農藥行, and 你 is
  *     the second result.
  *   - A row of the table that is a phrase and takes fewer keys leaves the ten places. For `suc`, 農業 (`su`) follows the phrases.
- * A pick teaches only a phrase with two to four characters, see lime_learn.h. A phrase with five to eight characters is a
- * learned phrase only if the learning has it for another reason, for example after lime_phrase_add.
+ * A pick teaches each phrase of this list, see lime_learn.h.
  * A phrase that the user removed is in no group. */
 enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 2 };
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);

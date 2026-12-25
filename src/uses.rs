@@ -14,8 +14,9 @@
 //!   next words read it. 智慧選字 takes each used pair as a strong correction, and typed text is no correction.
 #[cfg(feature = "backup")]
 use crate::common;
+use crate::chinese;
 use crate::pairs;
-use crate::phrases::{blocked, ideograph};
+use crate::phrases::blocked;
 use crate::sqlite::{Connection, Result};
 
 /// The start of the context for the place in a list. The name of the table and the code follow. A pair never has such a
@@ -105,9 +106,9 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
         switches.order
     } else {
         let there = switches.pairs && db.query(c"SELECT 1 FROM main.ngram WHERE context=? AND word=?", &[context, word])?.next()?;
-        // The user typed the two words, so a new pair never has a digit, a sign, or Latin text. A deleted pair stays away until
-        // the user adds it.
-        switches.pairs && !pairs::is_removed(db, context, word)? && (there || chinese(word) || pairs::is_added(db, context, word)?)
+        // A new pair needs a Chinese character in its second text, for example 3C店. So a number or a part of a password never makes a
+        // pair. A deleted pair stays away until the user adds it.
+        switches.pairs && !pairs::is_removed(db, context, word)? && (there || chinese::any(word) || pairs::is_added(db, context, word)?)
     };
     if allowed {
         add(db, context, word, 1)?;
@@ -118,8 +119,7 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
 /// A word from a list, for example 3C店 or 卡拉OK. It needs one Chinese character, so a number, a part of a password, and a mark do
 /// not count.
 fn word_of_list(word: &[u16]) -> bool {
-    let Ok(chars) = char::decode_utf16(word.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
-    chars.len() <= crate::next::LONGEST && chars.iter().any(|&ch| ideograph(ch)) && !chars.iter().any(|ch| ch.is_control()) && !crate::ngram::reserved(word)
+    chinese::any(word) && char::decode_utf16(word.iter().copied()).count() <= crate::next::LONGEST && !crate::ngram::reserved(word)
 }
 
 /// The typed pairs have a first text of one character and one of two characters. The second one makes the list much better.
@@ -131,7 +131,7 @@ pub fn typed(db: &mut Connection, before: &[u16], word: &[u16]) -> Result<bool> 
     let mut counted = false;
     for characters in 1..=TYPED_ENDS {
         let first = crate::next::end(before, characters);
-        if first.is_empty() || !chinese(first) || !word_of_list(word) || pairs::is_removed(db, first, word)? {
+        if first.is_empty() || !chinese::all(first) || !word_of_list(word) || pairs::is_removed(db, first, word)? {
             break;
         }
         add(db, &typed_after(first), word, 1)?;
@@ -169,14 +169,11 @@ pub fn reject(db: &mut Connection, word: &[u16]) -> Result<()> {
     db.query(c"UPDATE main.ngram SET userscore=userscore/2 WHERE context='' AND word=? AND userscore>0", &[word])?.finish()
 }
 
-fn chinese(text: &[u16]) -> bool {
-    char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
-}
-
-/// The database has the phrase: a row of the model, a use, an import, or a mark of the user.
+/// The database has the phrase: a row of the model, a use, an import, or a mark of the user. A word that the user learned stays
+/// known after `reject` took its last use.
 #[cfg(feature = "backup")]
 fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
-    let row = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND (userscore>0 OR customorder>0 OR basescore IS NOT NULL)", &[word])?.next()?;
+    let row = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND (userscore>0 OR customorder IS NULL OR customorder>0 OR basescore IS NOT NULL)", &[word])?.next()?;
     Ok(row || db.query(c"SELECT 1 FROM main.ngram WHERE customorder<0 AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
 }
 

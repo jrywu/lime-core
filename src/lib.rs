@@ -12,6 +12,8 @@ const INTERNAL_ERROR: i32 = 5;
 // The store needs SQLite. Windows and Apple systems have it. The feature `backup` adds it on Android and Linux.
 #[cfg(feature = "backup")]
 mod check;
+#[cfg_attr(not(all(windows, feature = "backup")), allow(dead_code))] // Only the learning uses all functions.
+mod chinese;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod cj;

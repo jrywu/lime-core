@@ -223,15 +223,6 @@ fn new_generation(db: &mut Connection, value: i32) -> Result<()> {
     db.execute(c"INSERT OR REPLACE INTO main.metadata(key,value) VALUES('generation',?)", &[&wide(value)])
 }
 
-/// Two to four Chinese characters. The automatic learning keeps no other text.
-pub fn learnable(text: &[u16]) -> bool {
-    let mut count = 0;
-    char::decode_utf16(text.iter().copied()).all(|ch| {
-        count += 1;
-        ch.is_ok_and(phrases::ideograph)
-    }) && (2..=4).contains(&count)
-}
-
 fn mark(db: &mut Connection, context: &[u16], word: &[u16], order: i32) -> Result<()> {
     db.query(
         c"INSERT INTO main.ngram(context,word,customorder) VALUES(?,?,CAST(? AS INTEGER))
@@ -302,6 +293,8 @@ pub struct Use {
     pub known: bool,
     /// The first result that the user did not want. See `uses::reject`.
     pub rejected: Option<Vec<u16>>,
+    /// The results that the user picked one after the other for `word`. Each one counts alone if `word` does not count.
+    pub parts: Vec<Use>,
 }
 
 /// Write the uses in one transaction. Return false if all of them are from before a restore or a reset.
@@ -315,9 +308,18 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Res
         let generation = common::generation(db)?;
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
-            let counted = uses::count(db, &one.context, &one.word, one.known, switches)?;
-            if waiting && counted {
-                wait(db, Kind::Use, &one.context, &one.word, 1)?;
+            let count = |db: &mut Connection, one: &Use| -> Result<bool> {
+                let counted = uses::count(db, &one.context, &one.word, one.known, switches)?;
+                if waiting && counted {
+                    wait(db, Kind::Use, &one.context, &one.word, 1)?;
+                }
+                Ok(counted)
+            };
+            let counted = count(db, one)?;
+            if !counted {
+                for part in &one.parts {
+                    count(db, part)?;
+                }
             }
             if let Some(rejected) = one.rejected.as_ref().filter(|_| counted && one.context.is_empty()) {
                 uses::reject(db, rejected)?;

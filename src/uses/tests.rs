@@ -54,20 +54,20 @@ fn a_rejected_phrase_keeps_half_of_its_uses() {
 }
 
 #[test]
-fn a_typed_pair_has_only_chinese_characters() {
+fn a_new_pair_needs_a_chinese_character_in_its_second_text() {
     let folder = Fixture::new();
     let mut db = database(&folder);
     let mut one = |first: &str, second: &str| count(&mut db, &wide(first), &wide(second), true, Switches::ON).unwrap();
-    for text in ["1234", "OK", "，", "密碼1", "a", "😀"] {
+    for text in ["1234", "OK", "，", "a", "😀"] {
         assert!(!one("我的", text), "{text}");
     }
-    assert!(one("我的", "密碼") && one("我的", "密碼") && one("天", "氣"));
+    assert!(one("我的", "密碼") && one("我的", "密碼") && one("天", "氣") && one("去", "3C店"));
     // The user added one pair in the settings and deleted another one.
     for (second, removed) in [("OK", false), ("密碼", true)] {
         pairs::decide(&mut db, &wide("我的"), &wide(second), removed, true).unwrap();
         assert_eq!(count(&mut db, &wide("我的"), &wide(second), true, Switches::ON), Ok(!removed), "{second}");
     }
-    assert_eq!(rows(&db, LEARNED), ["天|氣|1", "我的|OK|1", "我的|密碼|2"]);
+    assert_eq!(rows(&db, LEARNED), ["去|3C店|1", "天|氣|1", "我的|OK|1", "我的|密碼|2"]);
 }
 
 /// Normal typing: the list of LIME with the counts of the rows. The user takes the first result many times, then another one by

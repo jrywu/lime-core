@@ -196,7 +196,7 @@ The write can wait one second for another process. A read waits only 30 millisec
 The field `build` of `LimeLdOptions` is this setting.
 
 - **0:** the list has only phrases that the table, the model, or the learning file has.
-- **1:** lime-core also joins words with the same scores as in section 4. The list has at most ten such results for all keys, after the known phrases. They have the source `LIME_LD_BUILT`. A pick can teach the phrase, if it has two to four characters.
+- **1:** lime-core also joins words with the same scores as in section 4. The list has at most ten such results for all keys, after the known phrases. They have the source `LIME_LD_BUILT`. A pick can teach the phrase.
 
 ## 6. Forced learning and blocked phrases
 

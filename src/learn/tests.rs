@@ -278,17 +278,6 @@ fn a_copy_is_known_by_its_time_and_size() {
 }
 
 #[test]
-fn only_two_to_four_chinese_characters_are_learned() {
-    for (text, good) in [
-        ("天氣", true), ("天氣你好", true), ("𠮷好", true), ("天", false), ("天氣你好嗎", false), ("天a", false), ("天，", false),
-        ("天😀", false), ("", false), ("天 氣", false), ("ㄋㄧ", false),
-    ] {
-        assert_eq!(learnable(&wide(text)), good, "{text}");
-    }
-    assert!(!learnable(&[0x5929, 0xd842]));
-}
-
-#[test]
 fn a_busy_file_gives_an_error_soon_and_the_second_try_counts_one_time() {
     let folder = Fixture::new();
     let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
@@ -335,7 +324,7 @@ fn busy_keyboard(folder: &Fixture) -> Vec<String> {
         let one = PairChange { first: &first, second: &second, removed, added: !removed, side: Side::Keyboard, generation: common::ANY_GENERATION };
         one.write(&keyboard).unwrap();
     }
-    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true, rejected: None };
+    let one = Use { context: wide("天"), word: wide("空"), generation: 0, known: true, ..Use::default() };
     assert_eq!(apply(&keyboard, &[one], true, Switches::ON), Ok(true));
     vec![keyboard, app]
 }
@@ -1109,7 +1098,7 @@ fn a_decision_during_a_take_is_later_than_the_copy() {
 fn a_stop_while_the_keyboard_follows_an_empty_list() {
     let pair = |path: &str, word: &str| {
         let generation = common::generation(&mut open_file(path)).unwrap();
-        apply(path, &[Use { context: wide("天"), word: wide(word), generation, known: true, rejected: None }], true, Switches::ON).unwrap();
+        apply(path, &[Use { context: wide("天"), word: wide(word), generation, known: true, ..Use::default() }], true, Switches::ON).unwrap();
     };
     let prepare = |folder: &Fixture| {
         let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
@@ -1144,7 +1133,7 @@ fn a_stop_while_the_keyboard_follows_an_empty_list() {
 /// One use of a pair in the keyboard (`waiting`) or in the app
 fn pair(path: &str, first: &str, word: &str, waiting: bool) {
     let generation = common::generation(&mut open_file(path)).unwrap();
-    let one = Use { context: wide(first), word: wide(word), generation, known: true, rejected: None };
+    let one = Use { context: wide(first), word: wide(word), generation, known: true, ..Use::default() };
     apply(path, &[one], waiting, Switches::ON).unwrap();
 }
 
@@ -1635,7 +1624,7 @@ fn no_pair_leaves_a_full_file() {
     let second = |n: u32| wide(char::from_u32(0x4e00 + n).unwrap());
     for part in 0..6 {
         let uses: Vec<_> = (0..200)
-            .map(|n| Use { context: wide("新的"), word: second(part * 200 + n), generation, known: true, rejected: None })
+            .map(|n| Use { context: wide("新的"), word: second(part * 200 + n), generation, known: true, ..Use::default() })
             .collect();
         apply(&keyboard, &uses, true, Switches::ON).unwrap();
     }

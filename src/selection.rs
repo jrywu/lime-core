@@ -124,23 +124,19 @@ impl Unit<'_> {
     }
 }
 
+/// The last Chinese characters, at most `limit`
 pub(crate) fn tail(s: &[u16], limit: usize) -> &[u16] {
     let mut start = s.len();
     for _ in 0..limit {
-        if start == 0 {
+        let (code, units) = match s[..start] {
+            [.., high @ 0xd800..=0xdbff, low @ 0xdc00..=0xdfff] => (0x10000 + ((u32::from(high) - 0xd800) << 10) + (u32::from(low) - 0xdc00), 2),
+            [.., one] => (u32::from(one), 1),
+            [] => break,
+        };
+        if !crate::chinese::is(code) {
             break;
         }
-        match s[start - 1] {
-            0x3400..=0x4dbf | 0x4e00..=0x9fff => start -= 1,
-            low @ 0xdc00..=0xdfff if start >= 2 && (0xd800..=0xdbff).contains(&s[start - 2]) => {
-                let cp = 0x10000 + ((s[start - 2] as u32 - 0xd800) << 10) + (low as u32 - 0xdc00);
-                if !(0x20000..=0x323af).contains(&cp) {
-                    break;
-                }
-                start -= 2;
-            }
-            _ => break,
-        }
+        start -= units;
     }
     &s[start..]
 }

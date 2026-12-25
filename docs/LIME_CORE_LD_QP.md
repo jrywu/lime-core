@@ -1362,7 +1362,7 @@ Section 7 has the first proposal. This section replaces it for LIME. All three p
 
 - LIME makes the first call at the score of 21. Each later commit of the pair makes one more call, as today.
 - LIME calls `lime_learn_phrase` only for separate inputs. The session already counts the phrases of one input. The header says this.
-- `lime_learn_phrase` accepts two to four Chinese characters. It refuses an emoji, a Latin letter, and a longer text.
+- `lime_learn_phrase` has the parameter `picked` since version 0.8.2. A picked text has two to eight characters and at least one Chinese character. A text that LIME joined has two to four Chinese characters. Another text has no effect.
 - A phrase has no code. The search and 快拼 get the codes from the characters. So the phrase is found in one input, with and without tones, and with its short code, also if the model does not know the pair.
 - A learned pair alone is not enough. Its score after one use is about -4.5, and a common second word has a better score without the pair.
 - A blocked phrase (-2) stays blocked. A use never unblocks it. The search does not build a blocked text from its parts.
@@ -1592,7 +1592,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 - On iOS, the model has a cache of 512 KB and no memory map.
 - The learned phrases use the first keys of their characters, so a new phrase is available at once.
 - One limit: 56 of the 258,496 pairs never become learned phrases for their code. Their code comes from a reading that the model has and the table does not have. For example, after a pick of 主耶穌 for `5uj`, the learning file has the use, but the phrase keeps its place in the list. All these phrases are rare.
-- The learning takes phrases with two to four characters. A pick of a phrase with five to eight characters does not teach it.
+- Since version 0.8.2, a pick teaches each phrase of the list, with two to eight characters. A text from several picks has at most four.
 - Hsu and ETEN26 have no 快拼 in lime-core at first. LIME keeps its present search for them.
 
 **Measurement of the short codes with two characters.** `phoneticcomplete` has 22,714 different rows of this kind for 811 codes, so one code has 28 phrases on average. The model `36a4ebf5` finds 22,081 of them (97.2%). The place is the place among the phrases of the model, without the results before them. The second column has the plain scores. The third one has the lower score for another reading. The fourth one also has the score as joined words, and the index uses it.

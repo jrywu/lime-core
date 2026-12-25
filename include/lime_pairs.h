@@ -15,8 +15,9 @@
  *   pair, and it stays away as after lime_pair_remove. This is done only if the list of the file is certain: all rows come from one
  *   released list, and each missing pair left a gap in `_id`. After an update of `related` in LIME 6, nothing counts as deleted.
  * - The paths have the rules of lime_learn.h. Call these functions in a worker.
- * - `first` has 1 to 8 Chinese characters, or it is a commit of 1 to 64 characters that does not end with a Chinese character, for
- *   example 3C or LINE, with the rules of `second`. `second` has 1 to 64 characters and no control character. A `second` that starts with a
+ * - `first` is the text that the user committed before, with 1 to 64 characters. LIME gives the complete text. If it ends with a
+ *   Chinese character, lime-core takes only the Chinese characters at its end, at most 8: 3C店 and 家 are the pair 店 and 家, as
+ *   lime_next_words looks for it. Each other text stays complete, for example 3C or LINE, with the rules of `second`. `second` has 1 to 64 characters and no control character. A `second` that starts with a
  *   sign that `ngram` uses for other data gives LIME_ARGUMENT, as each other wrong text.
  * - `generation` is the number from lime_phrase_generation, or -1 for each generation. After a restore, an older number gives
  *   LIME_OUTDATED. */

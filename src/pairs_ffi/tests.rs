@@ -107,6 +107,26 @@ fn a_pair_after_another_commit_is_learned_shown_and_deleted() {
     assert_eq!(next(2), ["賣場"]);
 }
 
+/// The host gives the complete text. The library takes the Chinese characters at its end, as the search does.
+#[test]
+fn a_pair_before_and_after_a_word_with_letters() {
+    let (_folder, database) = model();
+    learn_pair(&database, "我去", "3C店", false);
+    learn_pair(&database, "3C店", "家", false);
+    learn_pair(&database, "一二三四五六七八九", "家", false);
+    learn_pair(&database, "我去", "3C", false); // No Chinese character
+    assert_eq!(list(&database), ["二三四五六七八九|家|1|0", "店|家|1|0", "我去|3C店|1|0"]);
+    assert_eq!(next_words(&database, "我去")[0], "3C店");
+    for text in ["3C店", "我去3C店", "店"] {
+        assert_eq!(next_words(&database, text)[0], "家", "{text}");
+    }
+    assert_eq!(remove(&database, "3C店", "家", 0), OK);
+    learn_pair(&database, "3C店", "家", false);
+    assert_eq!(list(&database)[1], "店|家|1|2");
+    assert_eq!(allow(&database, "3C店", "家", ADDED), OK);
+    assert_eq!(next_words(&database, "3C店")[0], "家");
+}
+
 #[test]
 fn wrong_input_has_stable_codes() {
     let (_folder, database) = model();

@@ -2,11 +2,13 @@
 //!
 //! Safety: the host keeps each input alive until the call returns. It uses a batch in one thread at a time.
 use crate::check::text;
+use crate::chinese;
 use crate::failure::{Code, Result, fail};
 use crate::ld_ffi::{Ld, lock, run, session};
 use crate::learn::{self, Use};
 use crate::lime_files::{FileResult, Utf8};
 use crate::sqlite::Connection;
+use crate::typing::Ended;
 use crate::uses::{self, Switches};
 use std::path::PathBuf;
 
@@ -32,6 +34,20 @@ pub struct Batch {
     done: bool,
 }
 
+/// The uses for one input. One pick for all keys can teach each phrase of the list. From several picks, only a short text can become a
+/// phrase. If it does not count, each pick counts alone.
+fn uses_of(ended: &Ended) -> Vec<Use> {
+    let generation = ended.generation;
+    let (word, rejected) = (ended.text(), ended.rejected.clone());
+    if ended.phrase.0.len() == 1 {
+        let one = Use { word, generation, known: ended.known, rejected, ..Use::default() };
+        return if ended.teaches() && chinese::is_phrase(&one.word) { vec![one] } else { Vec::new() };
+    }
+    let parts = ended.phrase.0.iter().filter(|part| part.teaches() && chinese::is_phrase(&part.text));
+    let parts = parts.map(|part| Use { word: part.text.clone(), generation, known: part.known(), ..Use::default() }).collect();
+    if chinese::is_joined(&word) { vec![Use { word, generation, known: ended.known, rejected, parts, ..Use::default() }] } else { parts }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_ld_finish(ld: *const Ld, options: i32, output: *mut *mut Batch, dropped: *mut usize) -> FileResult {
     run(|| {
@@ -45,14 +61,7 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, options: i32, output: *mut *m
             let (ended, lost) = typing.take_ended();
             (ended, lost, typing.generation())
         };
-        let uses = ended.into_iter().filter(|one| one.teaches()).map(|one| Use {
-            word: one.text(),
-            rejected: one.rejected.clone(),
-            generation: one.generation,
-            known: one.known,
-            ..Use::default()
-        });
-        let uses = uses.filter(|one| learn::learnable(&one.word)).collect();
+        let uses = ended.iter().flat_map(uses_of).collect();
         let batch = Batch { uses, switches, generation, done: false };
         unsafe { output.write(Box::into_raw(Box::new(batch))) };
         if !dropped.is_null() {
@@ -82,14 +91,18 @@ unsafe fn open_batch<'a>(batch: *mut Batch) -> Result<&'a mut Batch> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8) -> FileResult {
+unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8, picked: i32) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
-        let word: Vec<u16> = phrase.text("phrase")?.encode_utf16().collect();
-        if batch.done || !learn::learnable(&word) {
+        let word: Vec<u16> = if phrase.is_empty() { Vec::new() } else { phrase.text("phrase")?.encode_utf16().collect() };
+        if batch.done || !matches!(picked, 0 | 1) {
             return fail(Code::Argument, "phrase");
         }
-        batch.uses.push(Use { word, generation: batch.generation, ..Use::default() });
+        // A list of the host has no joined text, so a source has each picked one.
+        let known = picked != 0;
+        if if known { chinese::is_phrase(&word) } else { chinese::is_joined(&word) } {
+            batch.uses.push(Use { word, generation: batch.generation, known, ..Use::default() });
+        }
         Ok(())
     })
 }
@@ -102,7 +115,7 @@ unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf
         if batch.done {
             return fail(Code::Argument, "batch");
         }
-        batch.uses.push(Use { context, word, generation: batch.generation, known: true, rejected: None });
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true, ..Use::default() });
         Ok(())
     })
 }
@@ -116,7 +129,7 @@ unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8
             return fail(Code::Argument, "place");
         }
         let context = uses::order(&table, &code);
-        batch.uses.push(Use { context, word, generation: batch.generation, known: true, rejected: None });
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true, ..Use::default() });
         Ok(())
     })
 }
@@ -137,6 +150,7 @@ fn place(table: Utf8, code: Utf8, word: Utf8) -> Result<(String, Vec<u16>, Vec<u
 pub(crate) fn pair(first: Utf8, second: Utf8) -> Result<(Vec<u16>, Vec<u16>)> {
     let wide = |text: Utf8| Ok::<Vec<u16>, crate::failure::Failure>(text.text("pair")?.encode_utf16().collect());
     let (first, second) = (wide(first)?, wide(second)?);
+    let first = crate::pairs::first(&first).to_vec();
     if crate::pairs::valid(&first, &second) { Ok((first, second)) } else { fail(Code::Argument, "pair") }
 }
 

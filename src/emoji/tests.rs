@@ -12,6 +12,10 @@ fn error(code: i32) -> FileResult {
     FileResult { code, sqlite: 0 }
 }
 
+fn is_chinese(ch: char) -> bool {
+    crate::chinese::is(ch as u32)
+}
+
 /// One row of `txt/emoji_rows.txt`, which has the names and tags as emojibase has them
 struct Source {
     emoji: String,
