@@ -274,7 +274,7 @@ The input is a row of positions. Between two positions there are pieces, and eac
 - 智慧選字 keeps each last word, from each start, with the best way to it. This gives the exact best text, and the menu needs each word.
 - 連打 keeps the 30 best different texts, because the list shows several results.
 
-Both are one rule with two numbers: how many ways for each last word and start, and how many ways together. The search has this as a parameter, so no result changes.
+Both are one rule with two numbers: how many ways for each last word and start, and how many ways together. Each search still has its own code for this rule, see section 8.3.
 
 **The views**
 
@@ -303,9 +303,9 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 | Step | Work | Changes a result? |
 |---|---|---|
 | 7a | One `Following`: the rows after a word, their score, and the rest. Both searches read it from the same code | No. Difference E goes away, and it has no effect with the present model |
-| 7b | One way and one function that joins a word to the ways before it. The number of ways that stay is a parameter | No |
+| 7b | One type for a way, and one walk back to its start | No |
 | 7c | One type for a piece. The units of 智慧選字 and the codes of 連打 both give it. One code finds the phrases that fit the pieces | No |
-| 7d | One loop over the positions. The two old loops go away | No |
+| 7d | One loop that finds the words of a position. The two old loops go away | No |
 | 7e | The differences of section 8.4, each one behind a switch in the tests | Only after a decision, one commit for each |
 
 **State, 2026-12-25.** The steps 7a to 7d are done on `jrywu/one-search`. `src/ways.rs` has the common parts: `Piece`, `Partial`, `Following`, `Way`, `back`, and the loop `extend`. Against the version before step 7:
@@ -317,7 +317,7 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 
 **The loop of step 7d.** `ways::extend` finds all words for a new position from the pieces that end there: first the characters of a piece, then the phrases that the piece completes or continues. Each search gives it the four functions of the trait `Rules`. `UnitWords` in `selection.rs` is for 智慧選字, and `KeyWords` in `continuous.rs` is for 連打.
 
-These parts still have their own code in each search, because the rules are different: the join of a word with the ways before it, and the choice of the ways that stay. 智慧選字 looks for the best pair of all ways at the same time, also for the rows with keys. 連打 joins each way alone. Step 7e decides if one of them takes the rules of the other one.
+These parts still have their own code in each search, because the rules are different: the join of a word with the ways before it, and the choice of the ways that stay. 智慧選字 looks for the best pair of all ways at the same time, also for the rows with keys. 連打 joins each way alone. The first plan had one function for both parts. It is open until the decisions of step 7e, because numbers 1, 2, 3, and 5 of section 8.4 change these rules in 連打.
 
 Each of the steps 7a to 7d can go into a release alone. If a step makes a search slower by more than 10 % at the median, we first find the reason.
 
