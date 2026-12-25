@@ -360,7 +360,7 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 
 - One call sets the text for the input. It is no parameter of each search. LIME calls it again when the cursor moves or the field changes. An empty text clears it.
 - The text can be missing, short, or late at any time. A password field, a private field, and an app without text give an empty text. iPhone and Mac cannot always tell that a field is private.
-- With an empty text, each list is the same as today. A test keeps the first candidates that the owner confirmed: `56j4` gives 植物, 職務, 直, 植, 職.
+- With an empty text, each list is the same as today. A test keeps the first candidates that the owner confirmed: `56j4` gives 植物, 職務, 直, 植, 職. This is the list without 智慧組詞 (`build` = 0). With it, the joined result 直物 is in the third place, also today.
 - Only the search uses the text. The library never stores it in a file and never learns from it, also not in a batch that waits. The text goes away with the session.
 - A text that arrives late changes the ways, so the search must join its words again. The pieces and the phrases of the input stay.
 
