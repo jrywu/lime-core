@@ -13,8 +13,8 @@ The user commits 中華, and the list offers 民國. Today, LIME has a table for
 | Part | State |
 |---|---|
 | The list for LIME (`lime_next.h`) | Released in `v0.7.0` |
-| The list for DIME (`lime_model_next` in `model.h`) | The same |
-| Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
+| The list for DIME (`lime_model_next` in `model.h`) | In DIME 2.0, with its own pairs, its own order, and its own learning since `v0.8.2` (section 6) |
+| Use in LIME 7 | Not built. LIME does not call these functions yet. |
 | Removal of the supplied rows of `related` from LIME | Open decision of the owner |
 | A mark for a deleted pair | Design for `v0.8.0` (section 10) |
 
@@ -138,10 +138,12 @@ LimeResult lime_next_words(LimeNext *next, LimeUtf8 text, int32_t last, const Li
 void lime_next_close(LimeNext *next);
 ```
 
-**DIME.** `lime_model_next` uses the open model. One database has the model and the learning, so there is no other handle. DIME has no own pairs: `lime_model_sync` already wrote `Phrase.cin` into the database.
+**DIME.** `lime_model_next` uses the open model. One database has the model and the learning, so there is no other handle. DIME gives its own pairs, for example from `Phrase.cin`, in `own`.
 
 ```cpp
-int lime_model_next(Model*, Text text, int last, int limit, NextVisit, void* context);
+int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
+int lime_model_next_typed(Model*, Text before, Text word, int generation);
+int lime_model_next_picked(Model*, Text before, int characters, Text word, int kind, int generation);
 ```
 
 Each result has:
@@ -159,7 +161,7 @@ Each result has:
 | 民國 | 2 | Completion | One word: 中華民國 |
 | 電信 | 2 | Next word | A pair: 中華 and 電信 |
 
-DIME writes this with `lime_model_learn`. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
+DIME calls `lime_model_next_picked`, except for the first result. It calls `lime_model_next_typed` for a word that the user typed directly after another text. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
 
 **With the 繁簡 conversion.** The model has 繁體 words. So the host gives the original text, before the conversion for the application. It learns the original text of a pick, and it converts only the output ([DESIGN_HAN.md](DESIGN_HAN.md)). If the application gives back a 簡體 text before the cursor, the host uses its own last commits.
 
@@ -277,6 +279,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 
 - The rules for the file, the wait, and `generation` are the same as in `lime_phrases.h`.
 - `lime_model_next` in `model.h` reads the same table. DIME has no function to change it, because DIME has no action for the deletion.
+- The words that `lime_model_next_typed` counts have the contexts `@>` and one or two characters. `lime_pair_clear` does not remove them yet. This is open.
 
 **The move from LIME 6.** The conversion moves the uses of `related` into `ngram`. A user can also have pairs without a use: the user added them, or moved a supplied pair up. The conversion compares the table with the known supplied tables and finds these pairs. Each of them gets a row with `removed` 0 and the time 0, so each later decision wins. The report has their number as "own-pairs".
 
