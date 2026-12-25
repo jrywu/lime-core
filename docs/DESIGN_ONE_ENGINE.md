@@ -336,6 +336,26 @@ DIME keeps its texts and its menus in all steps, except for number 6 if the owne
 
 DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if DIME shows it.
 
+**A first trial, 2026-12-25.** The trial is on a local branch and is not in the code. It used 注音, mostly texts of random words, and only 12 real sentences. So the numbers show a direction only.
+
+| | Texts | Right first result, before and after | Better / worse |
+|---|---|---|---|
+| Number 1: a phrase loses its bonus of 0.75 if the model does not list the typed tones | 500 texts of words with a listed reading | 403 and 424 | 21 / 0 |
+| | 400 texts, each with a word without a listed reading | 321 and 316 | 8 / 13 |
+| Number 5: after one selection of a pair | 125 texts with the taught pair and with tones | 111 and 121 | 10 / 0 |
+| | The same without tones | 102 and 114 | 12 / 0 |
+
+- Number 1: 10,860 of the 60,000 most frequent words with 2 to 4 characters have no listed reading, for example 文創. The rule must not make them weaker.
+- Number 5: another word with the same sound after the same first word gets hard to reach. With tones, it is in the first five results in 115 of 125 texts before and in 61 after. Without tones, it is 80 before and 15 after.
+
+**The decisions of the coordinator, 2026-12-25**
+
+1. Numbers 1 and 2 come first, together, and with real texts. LIME sees the examples before the change.
+2. Number 3 is next, with the next model (candidate 4). It has the rows for the start and the end of a sentence.
+3. Number 4 waits for the answer of LIME: can its programs give the text before the input on Android, iPhone, and Mac?
+4. Number 5: LIME keeps its present strength.
+5. Number 6: both products keep their order.
+
 ### 8.5 The comparison
 
 Each step compares the libraries before and after it, with the real model:
