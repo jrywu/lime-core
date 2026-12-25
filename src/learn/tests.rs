@@ -1619,3 +1619,31 @@ fn a_reset_of_the_app_counts_for_the_tables_of_the_keyboard() {
     crate::converter::update(&mut open_file(&keyboard)).unwrap();
     assert_eq!(uses(&keyboard, "舊詞"), 1);
 }
+
+/// The owner decided that the number of pairs has no limit. Many pairs with one use, rows with keys, and new pairs: nothing is lost,
+/// also not in the exchange.
+#[test]
+fn no_pair_leaves_a_full_file() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let db = open_file(&keyboard);
+    let numbers = "WITH RECURSIVE c(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM c WHERE n+1<";
+    run(&db, &format!("INSERT INTO ngram(context,word,userscore) {numbers}25000) SELECT char(20000+n%5000)||'一',char(26000+n),1 FROM c")).unwrap();
+    run(&db, &format!("INSERT INTO ngram(context,word,userscore) {numbers}300) SELECT char(20000+n)||'一','@#e/k'||n||':丙',1 FROM c")).unwrap();
+    drop(db);
+    let generation = common::generation(&mut open_file(&keyboard)).unwrap();
+    let second = |n: u32| wide(char::from_u32(0x4e00 + n).unwrap());
+    for part in 0..6 {
+        let uses: Vec<_> = (0..200)
+            .map(|n| Use { context: wide("新的"), word: second(part * 200 + n), generation, known: true, rejected: None })
+            .collect();
+        apply(&keyboard, &uses, true, Switches::ON).unwrap();
+    }
+    let pairs = "SELECT count(*),sum(userscore) FROM ngram WHERE context>='一' AND userscore>0 AND basescore IS NULL";
+    assert_eq!(read(&open_file(&keyboard), pairs), ["26500|26500"]);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    for path in [&keyboard, &app] {
+        assert_eq!(read(&open_file(path), pairs), ["26500|26500"], "{path}");
+    }
+}
