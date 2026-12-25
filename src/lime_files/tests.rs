@@ -535,6 +535,44 @@ fn a_package_from_after_the_change_has_the_new_count() {
     assert_eq!(other.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='詞語'"), 3);
 }
 
+/// DIME 2.0 orders a list by the score in the table. The package has the numbers of the user there, also the larger ones, and the
+/// other rows of the same code keep their place.
+#[test]
+fn a_package_has_the_order_of_the_places() {
+    let f = Fixture::new();
+    sql_run(&f.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('a','零',0),('a','別',4),('a','多',8),('a','無',0),('b','遠',6)").unwrap();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    let set = |code: &str, word: &str, count| crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+    // The user selected 別 five times and 遠 one time. The table does not know it.
+    sql_run(&f.open("lime.db"), "UPDATE ngram SET userscore=userscore+CASE word WHEN '別' THEN 5 ELSE 1 END WHERE context GLOB '@#ez/*' AND word IN ('別','遠')").unwrap();
+    assert_eq!([set("a", "字", 12), set("a", "零", 5), set("ab", "詞語", 40)], [5, 0, 3]);
+    let rows = |name: &str, sql: &str| crate::fixture::rows(&f.open(name), sql);
+    let copy = |name: &str| super::copy_of_user(Path::new(&f.path("lime.db")), Path::new(&f.path(name))).unwrap();
+    copy("copy.db");
+    let list = "SELECT word FROM ez AS t WHERE code='a' ORDER BY";
+    let place = "coalesce((SELECT userscore FROM ngram WHERE context='@#ez/'||t.code AND word=t.word),0)";
+    let wanted = ["字", "別", "多", "零", "無"];
+    assert_eq!(rows("lime.db", &format!("{list} {place} DESC,_id")), wanted);
+    assert_eq!(rows("copy.db", &format!("{list} {place} DESC,_id")), wanted);
+    assert_eq!(rows("copy.db", &format!("{list} score DESC,_id")), wanted);
+    let scores = "SELECT word,score FROM ez ORDER BY _id";
+    assert_eq!(rows("copy.db", scores), ["字|12", "詞語|40", "零|5", "別|9", "多|8", "無|0", "遠|6"]);
+    // The live file keeps its scores.
+    assert_eq!(rows("lime.db", scores), ["字|5", "詞語|3", "零|0", "別|4", "多|8", "無|0", "遠|6"]);
+    // A restore of the copy changes no count. The number is only for the place, so the common count of the phrase stays.
+    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word";
+    let before = rows("copy.db", learned);
+    assert!(before.contains(&"|詞語|3".to_string()) && before.contains(&"@#ez/ab|詞語|40".to_string()), "{before:?}");
+    crate::converter::update(&mut f.open("copy.db")).unwrap();
+    assert_eq!(rows("copy.db", learned), before);
+    // After a deletion, the old scores do not count. A word of the user needs a score, so the smallest one is 1.
+    crate::learn::forget_table(&f.path("lime.db"), "ez").unwrap();
+    set("a", "多", 3);
+    copy("second.db");
+    assert_eq!(rows("second.db", scores), ["字|1", "詞語|3", "零|0", "別|1", "多|3", "無|0", "遠|6"]);
+}
+
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {
