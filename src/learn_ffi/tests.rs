@@ -381,7 +381,7 @@ fn area_learning() {
 
     fn pick(typing: &mut Typing, text: &str, keys: usize, source: u32) {
         let revision = typing.revision();
-        let one = Found { text: text.encode_utf16().collect(), keys, cuts: vec![], source, flags: 0 };
+        let one = Found { text: text.encode_utf16().collect(), keys, cuts: vec![], source, flags: 0, code: Vec::new() };
         typing.show(revision, 1, 0, vec![one]).unwrap();
         let edit = typing.pick(revision, 1, 0).unwrap();
         typing.confirm(edit.action, true).unwrap();
