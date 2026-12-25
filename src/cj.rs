@@ -7,6 +7,7 @@ use crate::common;
 use crate::model::Model;
 use crate::ngram;
 use crate::reader::{self, Order, Source};
+use crate::selection::single;
 use crate::sqlite::{Connection, Result};
 use crate::{maintenance, uses};
 use std::path::Path;
@@ -108,21 +109,25 @@ impl Model {
         Ok(())
     }
 
-    /// 智慧選字 selects with the language model. It can prefer an added row only if the model knows the word. Such a row is
-    /// left out, except if the code has no other row, or if the user selected the word with this code.
+    /// 智慧選字 selects with the language model. It can prefer an added row only if the model knows the word. Also, a phrase
+    /// ends at a code that has only marks, such as 、, or characters that `selection` does not know. A Chinese character in
+    /// this list would join the text on both sides. Such rows are left out, except if the code has no other row, or if the
+    /// user selected the word with this code.
     fn cj_supplied(&mut self, source: &Source, text: &[u16], mut visit: impl FnMut(i32, &[u16], &[u16])) -> Result<()> {
-        let (mut others, mut added) = (false, Vec::new());
+        let (mut others, mut chinese, mut added) = (false, false, Vec::new());
         reader::one(&mut self.db, source, reader::Search::Exact, text, &mut |row| {
             if row.base < 0 {
                 added.push((row.id, row.score, row.code.to_vec(), row.word.to_vec()));
             } else {
                 others = true;
+                chinese |= single(row.word);
                 visit(row.id, row.code, row.word);
             }
             true
         })?;
         for (id, score, code, word) in added {
-            if !others || score > 0 || ngram::exact(&mut self.db, &[], &word)?.base <= -100.0 {
+            let joins = !chinese && single(&word);
+            if !others || score > 0 || !joins && ngram::exact(&mut self.db, &[], &word)?.base <= -100.0 {
                 visit(id, &code, &word);
             }
         }
