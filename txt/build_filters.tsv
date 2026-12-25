@@ -1,15 +1,32 @@
 ﻿# Place: lime-core
-file	SHA-256	filters
-scripts/build_artificial_model.py	b2b6de9e7997a2ae5e72adc2d9a59e9c3448a143b40405f3c1c2afb28796ef90	
-scripts/build_common_seed.py	156d485a1e33182461ac0f687c95f1a2cf3f2e306d9c1303544b1b73a3d7d621	
-scripts/build_emoji_data.py	4df5a0c5b50bba95321bec9181e5f07b3cb173fcac3d134177466caff1eb97ea	E-01, E-02
-scripts/build_han_table.py	2b0f71ea31dba66c9d6cb4d19b65b6073141d36fdf940e24a783f7b7965f8cca	H-01, H-02
-scripts/build_han_words.py	a92f01498df30382e386f4c822a586fe455e4d0ae1bd3e56d9e9a8b2e00ce258	H-01, H-02, H-03
-scripts/build_hanconvert_text.py	bcca63ff61a053182f56aefba43f90c944cc89c7d81c839bf0bf18ab7f325943	B-01, H-01
-scripts/build_quick_index.py	96bc62ade49c1538433a6506f947ade06438d3acc69f8db20960970d52530623	Q-01
-scripts/build_related_base.py	2771abee5e1d1d26b3d1a6d612364bc4947b72537815f0c62010f740aa230d46	
-scripts/build_scj_scores.py	8460fce247f0853e4408fd6ffec907134a0cc7db05de612d21673c2a271a9cd6	
-scripts/download_file.py	da80f86a264d44052536e6e66573d9a4cdd0d87227c94b68fb5e3d5968701fa6	
-scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01
-src/han/corrections.txt	7526cbc8f837ab1de477413ab8af28c3e4453684be6782ddc27f1b35652b1910	
-src/han/words.txt	83de819f15329fb39f5b6691ed4644238fe9fe8d50b3df532df535a312e396e2	
+file	SHA-256	filters	reason
+scripts/build_artificial_model.py	b2b6de9e7997a2ae5e72adc2d9a59e9c3448a143b40405f3c1c2afb28796ef90		invented data for the tests
+scripts/build_common_seed.py	156d485a1e33182461ac0f687c95f1a2cf3f2e306d9c1303544b1b73a3d7d621		it joins the tables and leaves out no row
+scripts/build_emoji_data.py	4df5a0c5b50bba95321bec9181e5f07b3cb173fcac3d134177466caff1eb97ea	E-01, E-02	
+scripts/build_han_table.py	2b0f71ea31dba66c9d6cb4d19b65b6073141d36fdf940e24a783f7b7965f8cca	H-01, H-02	
+scripts/build_han_words.py	a92f01498df30382e386f4c822a586fe455e4d0ae1bd3e56d9e9a8b2e00ce258	H-01, H-02, H-03	
+scripts/build_hanconvert_text.py	bcca63ff61a053182f56aefba43f90c944cc89c7d81c839bf0bf18ab7f325943	B-01, H-01	
+scripts/build_quick_index.py	96bc62ade49c1538433a6506f947ade06438d3acc69f8db20960970d52530623	Q-01	
+scripts/build_related_base.py	2771abee5e1d1d26b3d1a6d612364bc4947b72537815f0c62010f740aa230d46		it makes a list of all rows and leaves out none
+scripts/build_scj_scores.py	8460fce247f0853e4408fd6ffec907134a0cc7db05de612d21673c2a271a9cd6		it calculates scores from the table and leaves out no row
+scripts/download_file.py	da80f86a264d44052536e6e66573d9a4cdd0d87227c94b68fb5e3d5968701fa6		it only downloads a file
+scripts/evaluate_ld_core.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/evaluate_lime_ld.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/evaluate_next_words.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/ld_qp_prototype/run_ld_qp_prototype.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/ld_qp_prototype/run_lime_baseline.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/ld_qp_prototype/run_sqlite_layout.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01	
+scripts/measure_qp_codes.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/restore_safety_test.py	-		it checks, measures, or draws. It makes no supplied data.
+scripts/run_ld_qp_reference.py	-		it checks, measures, or draws. It makes no supplied data.
+src/common/schema.sql	e577ea4d70483b16d47b72eb0c676daa7c46e41ef7a1ae1ff9182b195ada7754		the definitions of the tables
+src/emoji/emoji.bin	4a6f8188a53622c4d888247f2bda1df550b38e1b9132b328198b9f212685acda		an output of the script
+src/han/corrections.txt	7526cbc8f837ab1de477413ab8af28c3e4453684be6782ddc27f1b35652b1910		the corrections of H-02
+src/han/words.bin	9e290b5a0f8aaa062598e5444ce6ae6158c530296c8b5aa0b9fdf493508386a3		an output of the script
+src/han/words.txt	83de819f15329fb39f5b6691ed4644238fe9fe8d50b3df532df535a312e396e2		an output, the rules that H-03 keeps
+src/merge/related_base.bin	913c31b988641a4499cc8d917edc1d1eea016020ddaefe58ebceb15c00e05b89		an output of the script
+src/merge/related_d9466e7.bin	a092ae772b49169722ee34d924a1bf09513cb14e4b0469d3f6088a8dcdd6a625		an output of the script
+src/merge/scj_scores.bin	134f480a50737d0ef9e2d6a5b57c5474cce797c64f5993dd83776b0d6322eea2		an output of the script
+txt/emoji_country_names.txt	5540a64e818fa5f9eaffed97ad952415e2b8d649b370761235d6e9bcafeef3c7		more names of flags for the search. The library reads the file. It leaves out nothing.
+txt/emoji_rows.txt	5c1e945863563de2fd6ce1a7677da696a983affec0484cce7420a162592d5f8f		an output of the script
