@@ -21,6 +21,13 @@ impl Default for Entry {
     }
 }
 
+impl Entry {
+    /// The user imported, learned, or selected this word.
+    pub fn personal(&self) -> bool {
+        self.uses != 0 || self.order != 0
+    }
+}
+
 pub type Rows = Vec<(Vec<u16>, Entry)>;
 
 /// This character in a pattern accepts each character.

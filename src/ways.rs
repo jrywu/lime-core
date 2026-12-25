@@ -1,9 +1,57 @@
 ﻿//! The common parts of the two searches: the ways through a text and the words after a word.
 //! docs/DESIGN_ONE_ENGINE.md, section 8, has the plan. This module does not depend on a platform or on an input method.
-use crate::entry::{Result, Rows};
+use crate::entry::{Entry, Result, Rows};
 use crate::rank::rest;
 use crate::selection::{Dictionary, character};
 use std::rc::Rc;
+
+/// The number of characters of the longest phrase
+pub const LONGEST_PHRASE: usize = 8;
+
+/// The number of keys of each character of a word
+pub type Cuts = [u8; LONGEST_PHRASE];
+
+/// A phrase whose first characters fit the input
+#[derive(Clone)]
+pub struct Partial {
+    pub start: usize,
+    pub word: Rc<[u16]>,
+    pub entry: Entry,
+    /// The number of UTF-16 units and of characters that the input contains
+    pub offset: usize,
+    pub count: usize,
+    pub cuts: Cuts,
+}
+
+impl Partial {
+    /// A phrase that starts with a character of `length` units and of `keys` keys
+    pub fn new(start: usize, word: Rc<[u16]>, entry: Entry, length: usize, keys: u8) -> Self {
+        let mut cuts = Cuts::default();
+        cuts[0] = keys;
+        Self { start, word, entry, offset: length, count: 1, cuts }
+    }
+
+    /// The first character that the input does not contain yet
+    pub fn next(&self) -> &[u16] {
+        character(&self.word[self.offset..])
+    }
+
+    /// The input contains all characters.
+    pub fn complete(&self) -> bool {
+        self.offset == self.word.len()
+    }
+
+    /// The same phrase with its next character, if the next piece has this character. The piece has `keys` keys.
+    /// The phrase must not be complete, and it must have fewer than `LONGEST_PHRASE` characters now.
+    pub fn advance(&self, keys: u8, has: impl Fn(&[u16]) -> bool) -> Option<Self> {
+        let next = self.next();
+        has(next).then(|| {
+            let mut cuts = self.cuts;
+            cuts[self.count] = keys;
+            Self { offset: self.offset + next.len(), count: self.count + 1, cuts, ..self.clone() }
+        })
+    }
+}
 
 /// The rows of the model after one word
 pub struct Following {
@@ -80,6 +128,18 @@ mod tests {
             // The pairs of characters have no part in the rest.
             assert_eq!(found.rest, 0.9f64.log10());
         }
+    }
+
+    #[test]
+    fn a_phrase_takes_one_character_of_each_piece() {
+        let word = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let first = Partial::new(3, word("今𠮷天").into(), Entry::default(), 1, 2);
+        assert!(first.advance(1, |next| *next == *word("天")).is_none());
+        let second = first.advance(4, |next| *next == *word("𠮷")).unwrap();
+        assert!(!second.complete());
+        let third = second.advance(1, |next| *next == *word("天")).unwrap();
+        assert!(third.complete());
+        assert_eq!((third.start, third.count, third.offset, third.cuts), (3, 3, 4, [2, 4, 1, 0, 0, 0, 0, 0]));
     }
 
     #[test]

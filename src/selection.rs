@@ -34,7 +34,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
-use crate::ways::{Following, Way, back};
+use crate::ways::{Following, LONGEST_PHRASE, Partial, Way, back};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -243,12 +243,6 @@ struct Known {
     /// The user imported, learned, or selected this word. The end of a sentence does not lower its score.
     chosen: bool,
 }
-struct Partial {
-    word: Word,
-    entry: Entry,
-    start: usize,
-    offset: usize,
-}
 #[derive(Default)]
 pub struct Layer {
     choices: BTreeMap<Word, u32>,
@@ -387,8 +381,8 @@ impl Graph {
             prior: 0,
             more: Known {
                 linked: false,
-                personal: e.order != 0 || e.uses != 0,
-                chosen: cost.chosen || e.order != 0 || e.uses != 0,
+                personal: e.personal(),
+                chosen: cost.chosen || e.personal(),
             },
         };
         if start != 0 {
@@ -515,46 +509,35 @@ impl Graph {
         if let Some(prev) = self.layers.last() {
             // Keep unfinished words on their original layer for reuse by the graph.
             let mut matches = Vec::new();
-            let mut advance = |word: &[u16], entry: Entry, start: usize, offset: usize| {
-                if offset >= word.len() {
-                    return;
-                }
-                let ch = character(&word[offset..]);
-                if !out.choices.contains_key(ch) {
-                    return;
-                }
-                let offset = offset + ch.len();
-                if offset == word.len() {
-                    matches.push((start, word.to_vec(), entry));
-                } else if end + 1 - start < 8 {
-                    out.longer.push(Partial {
-                        word: word.to_vec(),
-                        entry,
-                        start,
-                        offset,
-                    });
-                }
+            let has = |ch: &[u16]| out.choices.contains_key(ch);
+            let mut advance = |partial: &Partial| match partial.advance(1, has) {
+                Some(p) if p.complete() => matches.push((p.start, p.word, p.entry)),
+                Some(p) if p.count < LONGEST_PHRASE => out.longer.push(p),
+                _ => {}
             };
             if !self.phonetic || !prev.key.is_empty() || end <= self.fixed {
                 for head in prev.choices.keys() {
                     for (word, e) in db.scan(&[], head)? {
-                        advance(&word, e, end - 1, head.len());
+                        // Most of the phrases do not fit, so check this before the copy.
+                        if word.len() > head.len() && has(character(&word[head.len()..])) {
+                            advance(&Partial::new(end - 1, word.into(), e, head.len(), 1));
+                        }
                     }
                 }
             }
             for p in &prev.longer {
-                advance(&p.word, p.entry, p.start, p.offset);
+                advance(p);
             }
             matches.retain(|(_, word, _)| !db.blocked(word));
             for (start, word, mut e) in matches {
-                if let Some(uses) = replaced.get(&(start, word.clone())) {
+                if let Some(uses) = replaced.get(&(start, word.to_vec())) {
                     e.uses = (e.uses - uses).max(0);
                 }
                 // The empty context has no reading. A phrase gets the deductions of its characters.
                 let mut reading = 0.0;
                 let original = e;
                 if e.order == 0 {
-                    let mut rest = word.as_slice();
+                    let mut rest = &word[..];
                     for layer in self.layers[start..].iter().chain([&out]) {
                         let ch = character(rest);
                         rest = &rest[ch.len()..];
@@ -568,7 +551,7 @@ impl Graph {
                 if e.uses != 0 {
                     reading = 0.0;
                 } else if original.uses != 0 {
-                    ignored.insert((start, word.clone()), original);
+                    ignored.insert((start, word.to_vec()), original);
                 }
                 self.add(db, &mut out, start, &word, e, Cost { share: reading, pair: reading, chosen: false })?;
             }

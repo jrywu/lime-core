@@ -6,10 +6,10 @@
 //! keys stays in memory, and it has the same content as a new search for these keys.
 //! This module does not depend on a platform, on a SQLite provider, or on an input method.
 use crate::codes::{Codes, Match, SPACE, Word};
-use crate::entry::Result;
+use crate::entry::{Entry, Result};
 use crate::rank::{UNKNOWN, base, highest, score};
 use crate::selection::{Dictionary, character};
-use crate::ways::{Following, Way, back};
+use crate::ways::{Cuts, Following, LONGEST_PHRASE, Partial, Way, back};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -21,8 +21,6 @@ const SINGLES: usize = 40;
 /// The search uses this number of keys at most. The memory grows with the square of the length.
 /// The number of keys of one character must fit into `Cuts`.
 pub const LONGEST_INPUT: usize = 200;
-/// The number of characters of the longest phrase.
-const LONGEST_PHRASE: usize = 8;
 /// The list starts with this number of phrases at most.
 pub const PHRASES_FIRST: usize = 3;
 /// Then the characters of the first syllable follow, up to this number.
@@ -31,9 +29,6 @@ pub const CHARACTERS_FIRST: usize = 5;
 pub const COMPLETED: usize = 5;
 /// The number of results for the full keys that are not a row of the table or a known phrase.
 pub const FULL_RESULTS: usize = 10;
-
-/// The number of keys of each character of a word.
-type Cuts = [u8; LONGEST_PHRASE];
 
 type Path = Way<Listed>;
 
@@ -56,20 +51,6 @@ struct Edge {
     word: Rc<[u16]>,
     cuts: Cuts,
     base: f64,
-}
-
-/// A phrase with characters that the keys do not contain yet.
-#[derive(Clone)]
-struct Partial {
-    start: usize,
-    word: Rc<[u16]>,
-    base: f64,
-    /// The user selected or added this phrase before.
-    learned: bool,
-    /// The number of UTF-16 units and of characters that the keys contain.
-    offset: usize,
-    count: usize,
-    cuts: Cuts,
 }
 
 /// The characters of the piece from `start` to this position. They can start a phrase.
@@ -159,8 +140,8 @@ struct Completed {
     table: bool,
 }
 
-/// A phrase of the dictionary, its score, and the mark `learned`
-type Known = (Rc<[u16]>, f64, bool);
+/// A phrase of the dictionary
+type Known = (Rc<[u16]>, Entry);
 
 /// The search for one input. Drop it at the end of the input.
 pub struct Search {
@@ -351,7 +332,7 @@ impl Search {
                 continue;
             }
             self.open_heads(db, start)?;
-            let last = |p: &&Partial| p.start == 0 && p.offset + character(&p.word[p.offset..]).len() == p.word.len();
+            let last = |p: &&Partial| p.start == 0 && p.offset + p.next().len() == p.word.len();
             let partials: Vec<_> = self.positions[start].partials.iter().filter(last).cloned().collect();
             if partials.is_empty() {
                 continue;
@@ -363,14 +344,14 @@ impl Search {
                 rows.extend(codes.direct(&[&before[..], code].concat())?.into_iter().map(|(word, _)| word));
             }
             for partial in partials {
-                if pieces.iter().any(|piece| piece.grades.contains_key(&partial.word[partial.offset..])) {
+                if pieces.iter().any(|piece| piece.grades.contains_key(partial.next())) {
                     let front = self.single(db, character(&partial.word))?;
                     let mut keys = partial.cuts;
                     keys[partial.count] = (end - start) as u8;
                     let one = Candidate { text: partial.word.to_vec(), kind: Kind::Completed, keys: end, cuts: cuts(&keys) };
                     let table = rows.contains(&one.text);
-                    let one = Completed { one, learned: partial.learned, table };
-                    found.push((partial.base, front, one));
+                    let one = Completed { one, learned: partial.entry.personal(), table };
+                    found.push((base(partial.entry), front, one));
                 }
             }
         }
@@ -445,23 +426,15 @@ impl Search {
             for first in head.characters {
                 if !self.phrases.contains_key(&first) {
                     let rows = db.scan(&[], &first)?.into_iter().filter(|(word, entry)| {
-                        let known = entry.base > -100.0 || entry.uses != 0 || entry.order != 0;
+                        let known = entry.base > -100.0 || entry.personal();
                         known && count(word) <= LONGEST_PHRASE && !db.blocked(word)
                     });
-                    let rows = rows.map(|(word, entry)| (word.into(), base(entry), entry.uses != 0 || entry.order != 0)).collect();
+                    let rows = rows.map(|(word, entry)| (word.into(), entry)).collect();
                     self.phrases.insert(first.clone(), rows);
                 }
-                let mut cuts = Cuts::default();
-                cuts[0] = (position - head.start) as u8;
-                let partials = self.phrases[&first].iter().map(|(word, base, learned)| Partial {
-                    start: head.start,
-                    word: word.clone(),
-                    base: *base,
-                    learned: *learned,
-                    offset: first.len(),
-                    count: 1,
-                    cuts,
-                });
+                let keys = (position - head.start) as u8;
+                let partials = self.phrases[&first].iter();
+                let partials = partials.map(|(word, entry)| Partial::new(head.start, word.clone(), *entry, first.len(), keys));
                 self.positions[position].partials.extend(partials);
             }
         }
@@ -562,27 +535,13 @@ impl Search {
             }
         }
         self.open_heads(db, start)?;
-        for partial in &self.positions[start].partials {
-            let next = character(&partial.word[partial.offset..]);
-            if !matches!(piece.grades.get(next), Some(Match::Exact | Match::InPhrase)) {
-                continue;
-            }
-            let mut cuts = partial.cuts;
-            cuts[partial.count] = size;
-            if partial.offset + next.len() == partial.word.len() {
-                edges.push(Edge {
-                    start: partial.start,
-                    word: partial.word.clone(),
-                    cuts,
-                    base: partial.base + self.bonus,
-                });
+        let has = |next: &[u16]| matches!(piece.grades.get(next), Some(Match::Exact | Match::InPhrase));
+        for partial in self.positions[start].partials.iter().filter_map(|partial| partial.advance(size, has)) {
+            if partial.complete() {
+                let base = base(partial.entry) + self.bonus;
+                edges.push(Edge { start: partial.start, word: partial.word, cuts: partial.cuts, base });
             } else {
-                out.partials.push(Partial {
-                    offset: partial.offset + next.len(),
-                    count: partial.count + 1,
-                    cuts,
-                    ..partial.clone()
-                });
+                out.partials.push(partial);
             }
         }
         Ok(())
