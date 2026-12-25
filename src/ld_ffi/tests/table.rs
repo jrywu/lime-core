@@ -120,8 +120,14 @@ fn the_rows_of_longer_and_shorter_codes_follow() {
 const VALLEY: &str = "2u,62l4ej32u3";
 const AGAIN: &str = "5 c.4u.4x962l4";
 
+/// The lists that show the order of the table: the first character of each one is usual there.
+const ORDER: [(&str, &str); 9] = [
+    ("2u4", "地第的"), ("m,4", "月說"), ("cji4", "或和"), ("w94", "太大"), ("u4", "意一"), ("294", "代大"), ("cl4", "號好"), ("193", "百把"),
+    ("2j/", "東和"),
+];
+
 /// A file with the scores of the real model for two texts: 倒 has the readings ㄉㄠˇ and ㄉㄠˋ, and 有 has ㄧㄡˇ and ㄧㄡˋ. The table has
-/// the order of the supplier. Without the shares of the readings, 倒 and 有 win.
+/// the order of DIME, but not the lists of `ORDER`. Without the shares of the readings, 倒 and 有 win.
 fn readings_file() -> (Fixture, String) {
     let (folder, database) = common_file();
     let db = open_file(&database);
@@ -147,36 +153,60 @@ fn readings_file() -> (Fixture, String) {
     (folder, database)
 }
 
-/// Another version has other rows for the library, so each test has its own one.
+fn add_order(db: &crate::sqlite::Connection) {
+    for (code, words) in ORDER {
+        for word in words.chars() {
+            add(db, "phonetic", code, &word.to_string(), 0, 1);
+        }
+    }
+}
+
+/// The first results for the two texts
+fn first(ld: Handle) -> (String, String) {
+    (ld.texts(VALLEY)[0].clone(), ld.texts(AGAIN)[0].clone())
+}
+fn both(valley: &str, again: &str) -> (String, String) {
+    (valley.into(), again.into())
+}
+
+/// All results of the table and of the model for some keys, without their order. A phrase from parts is not among them, because its
+/// number has a limit.
+fn known(ld: Handle) -> Vec<Vec<String>> {
+    let list = |keys: &str| {
+        let list = ld.search(keys).unwrap().into_iter().filter(|one| one.source & crate::ld::BUILT == 0);
+        let mut texts: Vec<_> = list.map(|one| one.text).collect();
+        texts.sort();
+        texts
+    };
+    [VALLEY, AGAIN, "2l4", "2l", "u.4", "u.", "2u4", "2u,62l4", "ej32u3", "5c.", "cl4"].into_iter().map(list).collect()
+}
+
 fn set_version(db: &crate::sqlite::Connection, version: &str) {
     sql(db, "DELETE FROM im WHERE code='phonetic' AND title='version'").unwrap();
     sql(db, &format!("INSERT INTO im(code,title,desc) VALUES('phonetic','version','{version}')")).unwrap();
 }
 
 #[test]
-fn a_rare_reading_comes_later_with_the_supplied_table() {
+fn a_rare_reading_comes_later_if_the_table_has_the_order_of_dime() {
     let (_folder, database) = readings_file();
     let db = open_file(&database);
     let ld = open(&database, "phonetic", SETUP).unwrap();
-    let first = || (ld.texts(VALLEY)[0].clone(), ld.texts(AGAIN)[0].clone());
-    let (before, after) = (("跌倒谷底".into(), "之後有來到".into()), ("跌到谷底".into(), "之後又來到".into()));
-    // The table of LIME 6 has no version. A table of the user can have another one, and `-lime` is a supplied table with changes.
-    assert_eq!(first(), before);
-    for version in ["2015", "", "lime-core-phonetic-test-1-lime"] {
-        set_version(&db, version);
-        assert_eq!(first(), before, "{version}");
-    }
-    // An upgrade gives the supplied table. The open session sees it.
-    set_version(&db, "lime-core-phonetic-test-1");
-    assert_eq!(first(), after);
+    // Nothing shows the order of this table.
+    assert_eq!(first(ld), both("跌倒谷底", "之後有來到"));
+    // An upgrade gives the table of DIME. The open session sees it, but only if the table is complete.
+    common::mark_unfinished(&db, "phonetic", true).unwrap();
+    add_order(&db);
+    let host_rows = crate::fixture::rows(&db, "SELECT code,word FROM phonetic ORDER BY _id");
+    let mut desk = Desk::new(&host_rows.iter().map(|row| row.split_once('|').unwrap()).collect::<Vec<_>>());
+    let host = desk.open(&database, true);
+    assert_eq!(first(host), both("跌倒谷底", "之後有來到"));
+    common::mark_unfinished(&db, "phonetic", false).unwrap();
+    assert_eq!(first(ld), both("跌到谷底", "之後又來到"));
     // Without tones, 倒 has all its readings, so its share is 1.
     assert_eq!(ld.texts("2u,2lej2u")[0], "跌倒谷底");
     // The rows of a host get the same shares.
-    let rows = crate::fixture::rows(&db, "SELECT code,word FROM phonetic ORDER BY _id");
-    let mut desk = Desk::new(&rows.iter().map(|row| row.split_once('|').unwrap()).collect::<Vec<_>>());
-    let host = desk.open(&database, true);
     assert_eq!(host.search(VALLEY), ld.search(VALLEY));
-    assert_eq!(host.texts(AGAIN)[0], "之後又來到");
+    assert_eq!(first(host), both("跌到谷底", "之後又來到"));
     host.close();
     ld.close();
     // 許氏 has other keys for the same reading.
@@ -185,11 +215,52 @@ fn a_rare_reading_comes_later_with_the_supplied_table() {
     hsu.close();
 }
 
+/// The version and the scores of the table do not decide. A wrong mark or a damaged score changes no first result here, and no result
+/// goes away.
+#[test]
+fn only_the_order_of_the_table_gives_the_shares() {
+    let (_folder, database) = readings_file();
+    let db = open_file(&database);
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    let versions = ["lime-core-phonetic-8def8e1914d63d71", "lime-core-phonetic-3-8def8e1914d63d71-lime", "2015", ""];
+    // An own table with a mark of the supplier: 的 comes before 地, as in the order of the frequency.
+    add_order(&db);
+    sql(&db, "UPDATE phonetic SET _id=-1 WHERE code='2u4' AND word='的'").unwrap();
+    let all = known(ld);
+    assert!(all.iter().all(|list| !list.is_empty()));
+    for version in versions {
+        set_version(&db, version);
+        assert_eq!(first(ld), both("跌倒谷底", "之後有來到"), "{version}");
+        assert_eq!(known(ld), all, "{version}");
+    }
+    // The table of the update of LIME 6 has the order of DIME in `_id`, and the scores of the model in `basescore`.
+    sql(&db, "UPDATE phonetic SET _id=(SELECT max(_id)+1 FROM phonetic) WHERE _id=-1").unwrap();
+    for version in versions {
+        set_version(&db, version);
+        for score in ["(SELECT 1000+100*basescore FROM ngram WHERE context='' AND ngram.word=phonetic.word)", "NULL", "''", "'x'", "0", "-7", "1e300"] {
+            sql(&db, &format!("UPDATE phonetic SET basescore={score}")).unwrap();
+            assert_eq!(first(ld), both("跌到谷底", "之後又來到"), "{version} {score}");
+            assert_eq!(known(ld), all, "{version} {score}");
+        }
+    }
+    // Rows without a code or a word, and a code that is too long
+    sql(&db, "INSERT INTO phonetic(code,word) VALUES(NULL,'到'),('2l4',NULL),(NULL,NULL),('','有'),('2l42l42l4','倒'),('2l4',''),(X'ff','有')").unwrap();
+    assert_eq!(first(ld), both("跌到谷底", "之後又來到"));
+    assert_eq!(known(ld), all);
+    // An error during the read of the shares takes no result away.
+    sql(&db, "ALTER TABLE phonetic RENAME COLUMN _id TO number").unwrap();
+    let mut desk = Desk::new(&[("2u,6", "跌"), ("2l4", "到"), ("2l4", "倒"), ("ej3", "谷"), ("2u3", "底")]);
+    let host = desk.open(&database, true);
+    assert_eq!(host.texts(VALLEY)[0], "跌倒谷底");
+    host.close();
+    ld.close();
+}
+
 #[test]
 fn a_selection_of_the_user_has_no_deduction_for_the_reading() {
     let (_folder, database) = readings_file();
     let db = open_file(&database);
-    set_version(&db, "lime-core-phonetic-test-2");
+    add_order(&db);
     let ld = open(&database, "phonetic", SETUP).unwrap();
     assert_eq!((&ld.texts(VALLEY)[0][..], &ld.texts(AGAIN)[0][..]), ("跌到谷底", "之後又來到"));
     sql(&db, "UPDATE ngram SET userscore=1 WHERE context='' AND word='跌倒' OR context='之後' AND word='有'").unwrap();

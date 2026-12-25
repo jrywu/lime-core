@@ -361,9 +361,11 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 - The rule is the one of 智慧選字, and both searches use the same function `deduction`. The share is a part of the score of a character. A phrase and a pair get the sum of the deductions of their characters. The deduction for a share below 1/3 counts two times.
 - A character, a phrase, or a pair that the user selected has no deduction. So the learning of LIME has the same strength as before.
 - Without tones, a character has the sum of all readings with these keys.
-- `src/ld/shares.rs` calculates the shares from the order of the table `phonetic`: 1 / place in the list of the reading, divided by the sum for all readings of the character. The table of the supplier has this order in `basescore`, from 97,925 to 1.
+- `src/ld/shares.rs` calculates the shares from the order of the table `phonetic`: 1 / place in the list of the reading, divided by the sum for all readings of the character. The order is the one of `_id`. The scores in `basescore` have no effect.
 - The session reads the table itself from the database, also if the host gives the rows. So the interface has no new call. The shares stay in memory for the next session of the process.
-- **Only the table of the supplier gives shares.** Its row `version` in `im` starts with `lime-core-phonetic-`. LIME must copy this row with the table. Without it, 連打 works as before.
+- **The content of the table decides if it gives shares.** `FACTS` in `src/ld/shares.rs` has 17 pairs, for example 地 before 的 in ㄉㄧˋ. In all texts, the second character of each pair is the more frequent one, but this reading of it is rare. The table must have 9 or more of the pairs, and each of them must be in this order. If not, 連打 works as before.
+- The row `version` in `im` has no effect. A user can change it, and an imported table can bring any text.
+- A share only changes an order. It never removes a result. If the table is damaged, the search works without shares.
 
 The measurement used 1,800 inputs in 注音 for each line: words, parts of two and three words, and complete parts between two marks. The final texts are news and stories of citizens, and no decision used them before. The table is the new one with 97,925 rows. The model is the present one.
 
@@ -389,10 +391,19 @@ The reason is the simple share: the place of 和, 為, 重, or 玩 in one list i
 
 The two special cases:
 
-- **An updated user of LIME 6 whose file still has the old rows.** The old table has the same `basescore` for all readings of a character, so its order says little about a reading. It has no version of the supplier, so the lists stay as they were: 0 differences in the comparison of section 8.5. When LIME 7 replaces the table, an open session sees the new version at the next key.
-- **A user with an own 注音 table.** It has another version, so the lists stay as they were. This rule is necessary: with a table in the order of Unicode, 266 inputs get better and 224 get worse.
+- **An updated user of LIME 6 whose file still has the old rows.** The order of the old table says little about a reading. Its pairs have the wrong order, so the lists stay as they were: 0 differences in the comparison of section 8.5. When LIME 7 replaces the table, an open session sees the new rows at the next key.
+- **A user with an own 注音 table.** An order with another meaning does not have the pairs, so the lists stay as they were. This rule is necessary: with a table in the order of Unicode, 266 inputs get better and 224 get worse.
 
-The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The first session of a process needs 20 ms more on this PC to read the table, and the later ones need no more time. The shares need about 1 MB. The memory for an input of 200 keys goes from 48.0 MB to 44.5 MB, because the characters in the lists have no memory of their own now. 智慧選字 is as fast as before (0.64 ms and 0.68 ms).
+The tests with other tables used the final texts, 1,000 inputs for each line, and complete lists:
+
+| Table | Right first result with tones, before and after | Without tones, before and after | Lost results |
+|---|---|---|---|
+| The last update of LIME 6: the rows of DIME, scores of the model, and the version `lime-core-phonetic-3-...-lime` | 788 and 812 | 634 and 676 | 0 |
+| The rows of DIME with an empty `basescore` | 788 and 812 | 634 and 676 | 0 |
+| A table in the order of Unicode with the version of the supplier | The lists are equal | The lists are equal | 0 |
+| The old table of LIME 6 with the version of the supplier | The lists are equal | The lists are equal | 0 |
+
+The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The first session of a process needs 20 ms more on this PC to check and read the table. Each later one needs about 1 ms more for the check. The shares need about 1 MB. The memory for an input of 200 keys goes from 48.0 MB to 44.5 MB, because the characters in the lists have no memory of their own now. 智慧選字 is as fast as before (0.64 ms and 0.68 ms).
 
 **A fault that this step found.** A mark with two characters, such as …… or ——, stopped the calculation of 智慧選字 with an internal error. The text then had no choices. The fault is older than step 7. No table of DIME has such a mark, but a table of the user can have one. The new type for a character corrects it, and a test covers it.
 

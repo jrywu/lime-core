@@ -374,7 +374,8 @@ pub struct Session {
     table: i32,
     /// The shares of the readings in 注音, and the state of the data that they belong to
     shares: Option<Arc<Shares>>,
-    checked: ([i32; 2], i32),
+    checked: Option<([i32; 2], i32)>,
+    path: String,
     /// The most results of a list
     pub most: usize,
 }
@@ -383,7 +384,7 @@ impl Session {
     pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
         let mut files = Files::open(database, options.quick && options.phonetic)?;
         // The first key must not wait for them.
-        let shares = if options.phonetic { Shares::read(&mut files.model.db)? } else { None };
+        let shares = if options.phonetic { Shares::read(&mut files.model.db, database).unwrap_or(None) } else { None };
         Ok(Self {
             files,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
@@ -391,7 +392,8 @@ impl Session {
             options,
             table: 0,
             shares,
-            checked: ([-1; 2], 0),
+            checked: None,
+            path: database.to_string(),
             most: usize::MAX,
         })
     }
@@ -448,19 +450,23 @@ impl Session {
         if !self.options.phonetic && used.len() == keys.len() {
             self.cache.load_near(host, used)?;
         }
-        let result = self.files.begin().and_then(|()| self.read_shares()).and_then(|()| self.find(host, column, &keys));
+        let result = self.files.begin().and_then(|()| {
+            self.read_shares();
+            self.find(host, column, &keys)
+        });
         self.files.end();
         result
     }
 
-    /// Read the shares again after a change. An upgrade can have replaced the table.
-    fn read_shares(&mut self) -> Result<()> {
-        let now = (self.files.version, self.table);
+    /// Read the shares again after a change. An upgrade can have replaced the table. The search also works without them, so an error
+    /// here takes no result away, and the next search tries it again.
+    fn read_shares(&mut self) {
+        let now = Some((self.files.version, self.table));
         if self.options.phonetic && self.checked != now {
-            self.shares = Shares::read(&mut self.files.model.db)?;
-            self.checked = now;
+            let shares = Shares::read(&mut self.files.model.db, &self.path);
+            self.checked = if shares.is_ok() { now } else { None };
+            self.shares = shares.unwrap_or(None);
         }
-        Ok(())
     }
 
     fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
