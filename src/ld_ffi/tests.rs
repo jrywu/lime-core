@@ -343,7 +343,7 @@ fn a_new_input_frees_the_memory_of_the_last_one() {
     let ld = desk.open(&database, true);
     let size = |keys: &str| {
         ld.search(keys).unwrap();
-        lock(&unsafe { &*ld.0 }.inner).0.size()
+        lock(&unsafe { &*ld.0 }.inner).as_ref().unwrap().0.size()
     };
     let one = size("wu0fu4");
     assert!(size("su3cl3su3cl3") > 0 && size("56j4") > 0);

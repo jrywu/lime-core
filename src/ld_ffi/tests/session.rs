@@ -1,6 +1,7 @@
 ﻿//! The typing session through the C functions, with the session cases of LIME.
 use super::*;
 use crate::typing::Typing;
+use std::sync::Weak;
 
 pub(crate) type Outcome<T> = std::result::Result<T, FileResult>;
 
@@ -54,6 +55,54 @@ impl Handle {
 
 fn code(result: Outcome<impl Sized>) -> i32 {
     result.map_or_else(|error| error.code, |_| 0)
+}
+
+/// The host closes the session when it has the list. The rows stay valid until the callback returns.
+#[test]
+fn the_host_can_close_the_session_in_the_callback() {
+    struct Closing {
+        ld: *mut Ld,
+        database: String,
+        texts: Vec<String>,
+        result: FileResult,
+        removed: bool,
+        memory: Weak<Ld>,
+        owners: usize,
+    }
+    unsafe extern "C" fn close(context: *mut c_void, list: *const View, count: usize) {
+        let closing = unsafe { &mut *context.cast::<Closing>() };
+        closing.result = unsafe { lime_ld_close(closing.ld, std::ptr::null_mut()) };
+        // The function that called this one still uses the session.
+        closing.owners = closing.memory.strong_count();
+        // The connection is closed, so the file can go.
+        closing.removed = std::fs::remove_file(&closing.database).is_ok();
+        let list = unsafe { std::slice::from_raw_parts(list, count) };
+        closing.texts.extend(list.iter().map(|one| one.text.text("text").unwrap().to_string()));
+    }
+    for (text, typed) in [("", true), ("\u{6211}\u{5011}", true), ("\u{6211}\u{5011}", false)] {
+        for _ in 0..3 {
+            let (_folder, database) = files();
+            let mut desk = Desk::new(ROWS);
+            let ld = desk.open(&database, true);
+            ld.before(text).unwrap();
+            ld.key("su3cl3").unwrap();
+            let wanted: Vec<_> = ld.results().unwrap().0.into_iter().map(|one| one.text).collect();
+            let memory = Arc::downgrade(&unsafe { keep(ld.0) }.unwrap());
+            let result = FileResult { code: 1, sqlite: 1 };
+            let mut closing = Closing { ld: ld.0, database, texts: Vec::new(), result, removed: false, memory, owners: 0 };
+            let (context, mut revision) = ((&raw mut closing).cast(), 0);
+            let result = if typed {
+                // With a text before the input, the function also searches without it after the callback.
+                unsafe { lime_ld_results(ld.0, Some(close), context, &mut revision) }
+            } else {
+                unsafe { lime_ld_search(ld.0, Utf8::view("su3cl3"), Some(close), context) }
+            };
+            assert_eq!((result, closing.result, closing.removed), (OK, OK, true));
+            assert_eq!(closing.texts, wanted);
+            // lime_ld_search does not need the session after the callback.
+            assert_eq!((closing.owners, closing.memory.strong_count()), (usize::from(typed), 0));
+        }
+    }
 }
 
 #[test]

@@ -560,12 +560,16 @@ unsafe extern "C" fn lime_model_dayi2_rows(
     visit: Word,
     context: *mut std::ffi::c_void,
 ) -> i32 {
-    call(ptr, false, |m| {
-        let found = m.dayi_two_keys(rule, code.units(), |word| unsafe {
-            visit(context, Text::view(word))
-        })?;
+    // The visits come after the work with the model, so the visitor can use or close it.
+    let mut words = Vec::new();
+    let result = call(ptr, false, |m| {
+        let found = m.dayi_two_keys(rule, code.units(), |word| words.push(word.to_vec()))?;
         if found { Ok(()) } else { Err(1) }
-    })
+    });
+    if result != 0 {
+        words.iter().for_each(|word| unsafe { visit(context, Text::view(word)) });
+    }
+    result
 }
 
 #[cfg_attr(windows, unsafe(no_mangle))]
@@ -590,10 +594,12 @@ unsafe extern "C" fn lime_dayi2_table_rows(
     context: *mut std::ffi::c_void,
 ) {
     boundary((), || {
-        table.find(code.units(), |word| {
-            let mut buffer = [0; 2];
-            unsafe { visit(context, Text::view(word.encode_utf16(&mut buffer))) };
-        });
+        // The visitor can free the table.
+        let mut words = Vec::new();
+        table.find(code.units(), |word| words.push(word));
+        for word in words {
+            unsafe { visit(context, Text::view(word.encode_utf16(&mut [0; 2]))) };
+        }
     });
 }
 
