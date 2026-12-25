@@ -190,6 +190,103 @@ impl Repeats {
     }
 }
 
+/// The user types the text, takes the correct character at `place` from the list, and sends the text.
+fn correct_one(case: &Case, model: &mut Model, place: usize) {
+    let mark = wide(COMMA);
+    let mut cells = vec![Cell::default(); case.units.len()];
+    case.convert(model, &mut cells);
+    let menu = case.menu(model, &cells, place);
+    let wanted = |item: &&MenuItem| item.start == place && item.indices.len() == 1 && case.units[place].1[item.indices[0] as usize] == case.truth[place];
+    let item = menu.iter().find(wanted).expect("the list has each character");
+    let before = case.convert(model, &mut cells.clone());
+    choose(&mut cells, item, case.two_key);
+    let graph = case.convert(model, &mut cells);
+    if case.two_key {
+        let pairs = selection_choices(&case.units(&cells, &mark), place, Some(&before));
+        write(model, &[], &pairs);
+    }
+    let units = case.units(&cells, &mark);
+    let mut pairs = context_choices(&units, case.phonetic, Some(&graph));
+    if case.two_key {
+        pairs.extend(accepted_choices(&units));
+    }
+    write(model, &corrections(&units, case.phonetic), &pairs);
+}
+
+/// What the correction of one character changes. The files are the same as in `a_user_corrects_the_text`. USER_KIND is `PART/PARTS LINES`.
+/// Each error of a line with only one error is one case, and each case starts without learning. The user corrects this character
+/// one time and then three times. After that, the program converts the line again, up to LINES other lines where the same key has the
+/// same character, and up to LINES other lines where the same key has another character. One row of the output has the number of the
+/// line, the place, the corrections (0, 1 or 3), the group (`self`, `same` or `other`), the lines of this group in the text, the converted lines, their characters, the
+/// wrong characters, and the wrong characters at this key.
+#[test]
+#[ignore = "needs a model and the files of the simulation"]
+fn one_corrected_character_in_other_texts() {
+    let case = std::env::var("USER_CASE").unwrap();
+    let [file, table, keys, truth, output, method] = case.split('|').collect::<Vec<_>>()[..] else { panic!("{case}") };
+    let kind = std::env::var("USER_KIND").unwrap();
+    let (part, limit) = kind.split_once(' ').unwrap();
+    let (part, parts) = part.split_once('/').unwrap();
+    let [part, parts, limit] = [part, parts, limit].map(|n| n.parse::<usize>().unwrap());
+    let table = std::fs::read_to_string(table).unwrap();
+    let table = read_table(&table, method == "two-key");
+    let mut model = Model::open(file, "", false, false).unwrap();
+    model.db.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
+    model.db.execute(c"PRAGMA journal_mode=MEMORY", &[]).unwrap();
+    model.db.execute(c"CREATE INDEX IF NOT EXISTS used ON ngram(userscore) WHERE userscore>0", &[]).unwrap();
+    let (keys, truths) = (std::fs::read_to_string(keys).unwrap(), std::fs::read_to_string(truth).unwrap());
+    // The same text two times gives no more information.
+    let mut seen = HashSet::new();
+    let lines: Vec<_> = keys.lines().zip(truths.lines()).filter(|line| seen.insert(line.1)).collect();
+    let cases: Vec<Case> = lines.iter().map(|(keys, truth)| Case {
+        phonetic: method == "phonetic",
+        two_key: method == "two-key",
+        units: keys.split(' ').map(|key| &table[key]).collect(),
+        truth: truth.chars().map(|c| wide(&c.to_string())).collect(),
+    }).collect();
+    let mut places: HashMap<&Word, Vec<(usize, usize)>> = HashMap::new();
+    for (i, case) in cases.iter().enumerate() {
+        for (j, unit) in case.units.iter().enumerate() {
+            places.entry(&unit.0).or_default().push((i, j));
+        }
+    }
+    let errors = |case: &Case, model: &mut Model| {
+        let mut cells = vec![Cell::default(); case.units.len()];
+        case.convert(model, &mut cells);
+        case.wrong(&cells)
+    };
+    let mut rows = String::new();
+    for (i, case) in cases.iter().enumerate().skip(part).step_by(parts) {
+        let [place] = errors(case, &mut model)[..] else { continue };
+        let (key, right) = (&case.units[place].0, &case.truth[place]);
+        // Each line one time. The order depends only on the case, so two versions of the program have the same lines.
+        let mut others: Vec<_> = places[key].iter().filter(|(line, _)| *line != i).copied().collect();
+        others.dedup_by_key(|one| one.0);
+        others.sort_by_key(|(line, _)| (line * 7919 + i * 104_729) % 1_000_003);
+        let (same, other): (Vec<_>, Vec<_>) = others.into_iter().partition(|&(line, at)| cases[line].truth[at] == *right);
+        for corrections in [0, 1, 3] {
+            for _ in 0..[0, 1, 0, 2][corrections] {
+                correct_one(case, &mut model, place);
+            }
+            for (name, group) in [("self", &vec![(i, place)]), ("same", &same), ("other", &other)] {
+                let [mut characters, mut wrong, mut here] = [0; 3];
+                for &(line, _) in group.iter().take(limit) {
+                    let found = errors(&cases[line], &mut model);
+                    characters += cases[line].units.len();
+                    wrong += found.len();
+                    here += found.iter().filter(|&&at| cases[line].units[at].0 == *key).count();
+                }
+                let (all, done) = (group.len(), group.len().min(limit));
+                rows += &format!("{i}\t{place}\t{}\t{corrections}\t{name}\t{all}\t{done}\t{characters}\t{wrong}\t{here}\n", String::from_utf16_lossy(right));
+            }
+        }
+        model.db.execute(c"DELETE FROM ngram WHERE basescore IS NULL AND userscore>0", &[]).unwrap();
+        model.db.execute(c"UPDATE ngram SET userscore=0 WHERE userscore>0", &[]).unwrap();
+        model.cache = Default::default();
+    }
+    std::fs::write(output, rows).unwrap();
+}
+
 /// Type a text, correct each error with the fewest keys, and send each part. USER_CASE has the paths of a copy of the model,
 /// the table, the keys, the correct lines and the output, and the method `phonetic`, `two-key` or `other`, with `|` between
 /// them. USER_KIND has words: `off` (no learning), `single` (the user selects only single characters), and `slip=N` (each Nth

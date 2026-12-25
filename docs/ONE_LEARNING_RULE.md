@@ -15,7 +15,7 @@ Date: 2026-12-25. Status: accepted by LIME with six points. This version has the
 | Picked suggestion of a next word that was not the first one | +1 for the pair |
 | Pick of the first result (Space or tap) | Nothing. It only confirms the order. Measured, see section 9 |
 | Text that goes on without a pick | Nothing. Only 二碼 keeps its separate weak rows (`+`), with at most four uses |
-| Single corrected character | A small count for the character. In 注音, also the two phrases with its neighbors |
+| Single corrected character | One use for the character with its keys. In 注音, the two phrases with its neighbors get the use without keys, and the character alone gets none there. The effect in 注音 and 二碼 is small, see sections 5 and 9 |
 | Added phrase | The mark -1 in `customorder`, no count. The phrase gets the score of the model, and at least -2.5. This is a strong place, but not always the first one. The numbers are below |
 | Removed phrase or pair | A mark, no count. It learns nothing until the user adds it again |
 | Private fields: passwords, incognito and private windows, fields that forbid learning | No write of any kind, also no waiting entry |
@@ -63,7 +63,7 @@ Only `score` moves. `basescore` is supplied and never becomes a count. The move 
 | Another result | One more | Half, rounded down, as without a text | No change, if T is not F |
 
 If the search for F did not end before the pick, no phrase loses uses.
-- A single character in 注音 and 二碼 gets only 0.3 for each use, up to the same limit. This is measured: wrong characters go from 2,355 to 2,071 in 注音, and from 2,108 to 1,976 in 二碼.
+- A single character in 注音 and 二碼 gets only 0.3 for each use, up to the same limit. After the word before it, the character has the score -1.0 for one use, and -0.1 in DIME 2.0. 行列 and 倉頡 keep the rule of DIME 2.0. Section 9 has the measurement and the reason.
 - In the lists of the input tables, LIME on Android and iOS counts as LIME 6, see the exception in section 2. In the list of exactly the typed code, the characters with a count or a supplied number come first. Then the larger count, the larger supplied number, and the number of the row decide. Without the setting 選字排序, and on a desktop, only the number of the row decides.
 - After one accidental pick, one correction is enough. In normal typing this needs no rule of its own: the accident and the usual text have one use each, and then the supplied order decides. 連打 needs the rule above. A phrase that the model does not have gets the score -6, and this is more than the score of a rare phrase of the model. Without the rule, the accidental phrase then stays first. Section 9 has the numbers.
 - In 智慧選字 the rejected phrases for the same keys lose their count in the rows with keys, as in DIME 2.0. One correction is not always enough there. If the accident is a single character and the correction is a phrase with other keys, the row of the character stays. This is the same as in DIME 2.0, and it is open for a later version.
@@ -113,6 +113,40 @@ The next table has the lists where one accidental pick changed the first result.
 
 The rule costs 0.07 points in 注音 without accidents, and it stays better than the count of each pick (87.42 %). In 智慧選字, one correction repairs 87 % of the lists in 注音 (2,313 of 2,664), 91 % in 二碼, 96 % in 倉頡 and 95 % in 行列.
 
+**One corrected character in 智慧選字.** The commit `acf6160` gave this correction a small effect in 注音 and 二碼. DIME 2.0 (`73eed23`) has the full effect. Both rules were measured again on 26 December with the model of DIME 2.0. The texts have 109,019 characters: stories of citizens, news of four agencies, and sentences of Tatoeba. No model and no earlier decision about the learning used them.
+
+In the first test, each error of a line with one error is one case, and each case starts without learning. The user corrects this one character one time, and then three times. After that, the program converts three groups again: the corrected line, other lines where the same keys have the same character (at most 20), and other lines where the same keys have another character (at most 20). The numbers are wrong characters at these keys. The last two columns are the wrong characters in all lines of the texts with these keys, for each case.
+
+| | Lines | No learning | DIME 2.0, one | Small, one | DIME 2.0, three | Small, three |
+|---|---:|---:|---:|---:|---:|---:|
+| 注音, 1,973 cases: the corrected line | 1,973 | 1,973 | **291** | 443 | 240 | **164** |
+| The same character in other lines | 30,550 | 10,404 | **5,175** | 8,726 | **3,973** | 5,559 |
+| Another character in other lines | 35,622 | 5,979 | 10,317 | **6,081** | 15,040 | **8,628** |
+| All wrong characters of all lines, for each case | | 206.7 | 221.2 | **199.9** | 251.2 | **209.1** |
+| 二碼, 1,678 cases: the corrected line | 1,678 | 1,678 | **54** | 168 | **30** | 61 |
+| The same character in other lines | 23,952 | 6,593 | **3,233** | 4,797 | **887** | 3,889 |
+| Another character in other lines | 28,175 | 2,886 | 5,127 | **3,282** | 13,230 | **4,107** |
+| All wrong characters of all lines, for each case | | 120.7 | 123.0 | **119.0** | 181.6 | **121.3** |
+
+The two rules give the same results in 行列 (343 cases) and in 倉頡 (28 cases), because the small effect is only for 注音 and 二碼. The 95 percent range of the difference in the sum is below 0 for both methods and for one and three corrections.
+
+In the second test, the user types all texts in their order and corrects each error. Wrong characters of 109,019, with the 95 percent range of the difference:
+
+| | No learning | DIME 2.0 | Small effect | Difference |
+|---|---:|---:|---:|---:|
+| 注音, only single characters | 5,476 | 6,641 | **4,143** | -2,851 to -2,183 |
+| 注音, also phrases | 5,476 | 4,848 | **3,972** | -1,014 to -747 |
+| 二碼, only single characters | 4,346 | 4,970 | **3,414** | -1,777 to -1,357 |
+| 二碼, also phrases | 4,346 | 3,953 | **3,516** | -534 to -348 |
+| 行列, only single characters / also phrases | 434 | 281 / 259 | 281 / 259 | 0 |
+| 倉頡, only single characters / also phrases | 32 | 34 / 27 | 34 / 27 | 0 |
+
+**Decision: the small effect stays.** With the rule of DIME 2.0, a user who corrects single characters has more errors than a user without learning. With the small effect, the errors go down in both methods. The cost is that a correction needs more time: the same line is wrong again in 22 % of the cases after one correction in 注音, and with the rule of DIME 2.0 in 15 %. In 二碼 it is 10 % and 3 %. After three corrections, 注音 is better with the small effect (8 % and 12 %), and 二碼 is not (4 % and 2 %).
+
+Three corrections of one character are also bad in 行列 and 倉頡 in the first test: 31.3 and not 18.1 wrong characters for each case in 行列, and 4.3 and not 1.8 in 倉頡. A small effect there is not measured, so it is open.
+
+The tests `one_corrected_character_in_other_texts` and `a_user_corrects_the_text` in `src/selection/user.rs` repeat the measurement.
+
 **Typed pairs in 智慧選字.** The user types all texts, and each pair without a place in the model gets a count. Wrong characters of 36,061:
 
 | | 注音 | 二碼 | 行列 |
@@ -126,7 +160,7 @@ The simulated user of 行列 has no 簡碼, so the numbers do not show the loss 
 One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.87 % with the final rule and 86.52 % if each pick counts. News and technical texts gain more than this loss.
 
 **What a user notices**
-- DIME 2.0: a corrected single character changes less in other words, and a corrected phrase comes back sooner. All learned data stay valid, because the types of the rows are the same. DIME 2.0 can read the data of the new rule and can write into it.
+- DIME: a corrected single character in 注音 and 二碼 changes less in other words, so some characters need a second correction. A corrected phrase comes back sooner. DIME 2.0 keeps the old rule (`73eed23`). The rule is the same for LIME where LIME uses 智慧選字. 連打, 快拼 and the lists of the tables do not change. All learned data stay valid, because the types of the rows are the same. DIME 2.0 can read the data of the new rule and can write into it.
 - LIME 6: the lists look the same after the move. Learned phrases and pairs stay. In 連打, the order no longer moves when the user only takes the first result. The lists of the input tables keep the rule of LIME 6. Phrases with very large counts are easier to replace. A learned phrase works in all input methods.
 
 **Risks.** DIME 2.0 does not take a count away from the row with the empty context, so an accident from DIME 2.0 stays until the new version runs. A LIME 6 that gets a database with the new rows does not know `@#table/code`, so it shows its old order of characters.
