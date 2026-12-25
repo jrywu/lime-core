@@ -67,7 +67,13 @@ LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 secon
  * took a result that was not the first one of the list. The first one confirms the usual order and teaches nothing. So one
  * accident is gone after one correction. For a phrase, call lime_learn_phrase too, because 連打 and the next words have their
  * own count.
- * - `table` is the full name of the table, for example "cj". `code` and `word` are the texts of the row in the table.
+ * - In 連打, the list has groups with a different number of `keys`. "The first one" is then the first result with the same `keys` as the
+ *   result that the user took. For example, the list of `su3cl3` starts with 你好 and has 你 later. 你 is the first result with 3 keys,
+ *   so its pick needs no call. A pick of 妳 with 3 keys needs one. Call it only for a result with LIME_LD_TABLE. lime_ld_finish has
+ *   its own rule for phrases, and LIME calls it in each case.
+ * - `table` is the full name of the table, for example "cj". `code` and `word` are the texts of the row in the table. If the user
+ *   typed no tone, `code` of the result has no tone either. Then LIME takes the code from its row, because a place with another code
+ *   has no effect.
  * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
 LimeResult lime_learn_place(LimeLearnBatch *batch, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word);
 

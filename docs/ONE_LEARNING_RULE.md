@@ -123,7 +123,7 @@ One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.
 | Action of the user | 連打 and 快拼, with a session | Normal typing, with the list of the host |
 |---|---|---|
 | Takes the first result | `lime_ld_finish` after each input. The library sees that this pick teaches nothing | No call |
-| Takes another result | `lime_ld_finish`. The library adds the use | `lime_learn_batch`, then `lime_learn_place` with the table, the code and the text. For a phrase also `lime_learn_phrase` |
+| Takes another result | `lime_ld_finish`. The library adds the use of a phrase. For a row of the table also `lime_learn_place`, see below | `lime_learn_batch`, then `lime_learn_place` with the table, the code and the text. For a phrase also `lime_learn_phrase` |
 | Rejects the first result | No call of its own. `lime_ld_finish` finds the first result for the same keys, and `lime_learn_apply` halves its count | No call. The new place of the picked text is enough |
 | Types a phrase that no source has | `lime_ld_finish`. It counts from the first time | `lime_learn_phrase` when the count of its pair is more than 20, as today |
 | Adds an own phrase in the settings | `lime_phrase_add`. It writes the mark, and no count | The same call |
@@ -131,6 +131,10 @@ One text is an exception. In everyday sentences (Tatoeba), 連打 注音 has 85.
 | Commits two words, one after the other | `lime_learn_pair` | `lime_learn_pair` |
 
 After these calls, `lime_learn_apply` writes the batch, and `lime_learn_free` frees it.
+
+**What "the first result" means in 連打.** The list has results that take a different number of keys. There are two questions:
+- Does the phrase get a use? `lime_ld_finish` answers this. It compares with the first result of the complete list, and only for one pick that takes all keys (`src/typing.rs`, `pick` and `teaches`). The rejected phrase is the first result that takes all keys.
+- Does the row go up in the list of its code? The host answers this, and calls `lime_learn_place`. It compares with the first result that takes the same number of keys, because only these results stand in one group. A comparison with the complete list would count the usual first character of each phrase that the user builds from characters. Then one accident would no longer be gone after one correction, see section 8. The search of 連打 reads these places too (`src/ld/table.rs`), so they are not only for normal typing.
 
 **The lists and `lime_learn_place` must come in the same version of the host.** Today the list reads `score` in the table, and LIME writes `score`. In the new version, the list reads the rows `@#table/code`, and LIME writes them with `lime_learn_place`.
 - If only the list changes, a new pick has no effect until the next `lime_learning_update`.
