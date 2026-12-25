@@ -6,8 +6,7 @@ Scripts make the word data and the input tables of DIME and LIME. This document 
 
 ## The rule
 
-<!-- DECISION charset: make rule 1 exact after the decision about the setting. -->
-1. **While the user types, the program screens no word because of its meaning or because it is a name.** The program changes text in only two ways: it maps the keys before the search, and it converts between traditional and simplified characters after the search. DIME also has the setting [字集查詢範圍](#results-in-use), which hides rare characters by their character set.
+1. **While the user types, the program has no filter for words.** It changes text in only two ways: it maps the keys before the search, and it converts between traditional and simplified characters after the search. The user decides with the setting [字集查詢範圍](#字集查詢範圍-the-character-set-of-the-search) which characters the candidate list has.
 2. **The build of a database can use only the filters in this list.** Each entry says what the filter leaves out, how many, why, and why it is necessary.
 3. **A filter without a clear need is removed.**
 4. **A filter that is not in this list does not go into a release.**
@@ -157,7 +156,7 @@ These filters do not look at the meaning of a word.
 
 <!-- SCRIPT DIME model -->
 - **Leaves out:** articles with fewer than 10 Chinese characters, equal articles, and a repeated pair in one article.
-- **Number:** not counted. The script does not record these three numbers.
+- **Number:** not counted.
 - **Reason:** a repeated notice does not make a word more common.
 - **Without it:** a notice that is published many times raises its own pairs.
 - **Judgement: useful.**
@@ -245,7 +244,7 @@ These filters do not look at the meaning of a word.
 
 ## `related`
 
-`related` has 93,393 rows. It uses only the model, and no row of the old next words of LIME. We calculated it again from the model, and each row is equal to DIME 2.0.
+`related` has 93,393 rows. It uses only the model, and no row of the old next words of LIME.
 
 Script: [build_related_table.py](https://github.com/jrywu/lime-core/blob/c2829a4/scripts/build_related_table.py).
 
@@ -470,7 +469,7 @@ The file `hanconvert.txt` for LIME 6 also leaves out characters outside the basi
 
 The fourth model is for a version after DIME 2.0. It is not published. It has 754,093 rows. It uses the filters M-02 to M-14 above, and it adds word pairs from [speeches in the 立法院](https://data.ly.gov.tw) and from [news of 新北市](https://data.ntpc.gov.tw), and the start and end of sentences.
 
-The script is a new version of `build_phrase_db.py` with the option `FAIR`. The lists are in `neutral_words.py`. Both files become public before a release with this model. We calculated the model again for the numbers below, and each row is equal to the file. The file was made before M-01 was removed. It is made again before a release, so the numbers will change.
+The script is a new version of `build_phrase_db.py` with the option `FAIR`. The lists are in `neutral_words.py`. Both files become public before a release with this model. The numbers below are from the model before M-01 was removed. The model is made again before a release, so the numbers will change.
 
 **Scope:** N-02 to N-06 leave out only new data from the 立法院 and 新北市. DIME 2.0 has 156,480 word pairs. 539 of them are not in this model, and 519 of these go because of the limit of 300,000. None of the 539 is a political pair.
 
@@ -591,29 +590,55 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 ## Results in use
 
-This section has only tested results. The tests used the engine of DIME 2.0 before the removal of M-01, and copies of the databases. They did not open a DIME window. All tests used the keys of 注音 and the set 標準字集. 倉頡, 行列, and 大易 were not tested.
+The program has no filter for words. A word that the supplied data does not have can be typed, selected, learned, and added.
 
-| Tested words | Number | First result after one selection | In the list after the user adds it as an own phrase |
+We tested 注音, 倉頡, and 行列 30 with the engine of DIME 2.0, copies of `lime.db`, and the codes that DIME uses. This test did not open a DIME window. The numbers in the table are for 注音, 倉頡, and 行列, in this order.
+
+| Tested words | Number in the test | First result of 智慧選字 after one selection | Then 聯想字 has the rest of the word after its first character |
 |---|---:|---:|---:|
-| Left out by the earlier M-01 (498 of the 508) | 498 | 498 | 498, and 496 of them are first |
-| Public persons: 蔣萬安, 蕭美琴, 盧秀燕, 侯友宜, 鄭麗文, 沈伯洋, 徐巧芯 | 7 | 7 | 7 |
-| Words of the lists for the fourth model | 1,172, and 1,008 of them are already words of DIME 2.0 | 1,172 | Not tested |
+| The 508 words that the earlier M-01 left out | 503, 508, 508 | All | 502, 507, 507 |
+| Public persons: 蔣萬安, 蕭美琴, 盧秀燕, 侯友宜, 鄭麗文, 沈伯洋, 徐巧芯 | 7, 7, 7 | All | All |
+| The 47 words that M-06 and M-14 leave out and that the model does not have | 47, 47, 47 | All | All |
+| 1,000 random words that M-15 leaves out | 996, 1,000, 1,000 | All | All |
+| The 1,176 words in the lists of the fourth model. 165 of them are not words of the model | 1,174, 1,176, 1,176 | All | All |
 
-In the last line, 1,008 words are already in the data. So this line says something only about the other 164 words, which are left out.
+- The test of 注音 has 11 fewer words, because a character is not in the default character set, or the table does not have the reading.
+- 聯想字 shows at most 50 suggestions. After one use, 葛天氏 is not in the first 50 yet.
+- For the first two lines, we also tested an added phrase and an own list of 聯想詞. After that, each word is in the list of 智慧選字.
+- After the user types one of these words after 今天 one time, 聯想字 shows it after 今天. Before the test, none of them was there. So DIME also learns a word pair that the data does not have.
 
-These tests have only words. We did not test the word pairs that the filters leave out.
+Other results:
 
-<!-- DECISION runtime: test the final DIME 2.0, and then correct this list and the table above. The next words show learned words there. The emoji flags, the import of long phrases from LIME, and six rows of 倉頡 are corrected too. -->
-DIME 2.0 learns Chinese text of at most 8 characters. It does not learn in password fields, in private windows, and in Microsoft Store apps.
+- **Learning does not change the order of the candidates.** The characters of the table and the supplied words keep their places. A word that 智慧選字 learned comes at the end of the list. Between learned words, the longer one comes first.
+- **All 1,143 rows that 倉頡 got later are in the candidate list.** For 6 of them, the user must select the character one time before 智慧選字 uses it automatically: `grp` 憙, `iyyj` 䢏, `kdd` 痲, `mogf` 㷳, `xi` 丶, and `xi` 广.
+- **The emoji include the flags of countries.** The setting for the character set has no effect on emoji. Windows draws a flag as two letters. An emoji that the font of the system does not have is not in the list.
+- **After the restore of a LIME backup, words of at most 8 characters keep their learning.** Longer words are not added, and DIME shows their number.
+- 智慧選字 learns Chinese words of 2 to 8 characters. DIME does not learn in password fields, in private windows, and in Microsoft Store apps.
 
-DIME 2.0 has two known limits:
+Not tested: these words in 大易 and 自建, and the password field of a real application.
 
-- **The next words (聯想字) do not show learned words.** In DIME 2.0, they come from the list of the user or from the list of Windows.
-<!-- DECISION charset -->
-- **The setting 字集查詢範圍 hides rare characters.** The default for 注音 is 標準字集. It shows 13,101 of 81,259 characters. For example, 堃 and 喆 do not appear. The value Unicode ExtAB shows all characters. This is a setting at runtime. It has no relation to the build filters. With the set Big5, no emoji appear.
+### 字集查詢範圍 (the character set of the search)
 
-With 行列30 and the setting 打滿四碼自動上字, some candidates also do not appear. This is a choice of the user too.
+This is a setting of the user. It decides by character set and reading which characters the candidate list has. It does not look at words, and it has no relation to the build filters.
+
+| Input method | Choice | Rows in the lists | Characters in the lists |
+|---|---|---:|---:|
+| 注音 | Big5 繁體中文 (default), 手動選字 and 聯想預選 | 14,149 | 13,103 |
+| 注音 | Big5 繁體中文 (default), 智慧選字 | 17,077 | 13,101 |
+| 注音 | Unicode ExtA | 35,564 | 27,256 |
+| 注音 | Unicode ExtAB | 97,925 (all) | 81,259 (all) |
+| 倉頡 | 完整字集 (default) | 119,087 (all) | 102,592 (all) |
+| 倉頡 | Big5 繁體中文 | 16,547 | 13,485 |
+| 大易, table of Windows | 完整字集 (default) | 23,254 (all) | 20,894 (all) |
+| 大易, table of Windows | Big5 繁體中文 | 14,973 | 13,060 |
+| Main table of 行列 30 | Unicode Ext-A (default) | 32,851 (all) | 28,567 (all) |
+| Main table of 行列 30 | Big5 (繁體中文) | 16,299 | 14,079 |
+
+- **In 手動選字 and 聯想預選, the default of 注音 gives exactly the candidate lists of DIME 1.3.** Each code has the same characters in the same order. So it does not show 2,931 readings that 1.3 did not have, for example ㄅㄚˋ for 把. It keeps 彞, 酶, and 鴴, which 1.3 had. 智慧選字 and the other choices use all readings.
+- 堃 and 喆 are not in Big5. To type them with 注音, select Unicode ExtA or Unicode ExtAB.
+- 自建 has 完整字集 (default) and Big5 繁體中文. The table of the user decides the number of characters.
+- 行列 also has choices with larger extensions, and 行列 40. If 打滿四碼自動上字 is on with a Big5 choice, some candidates do not appear.
 
 ## Source of the numbers
 
-The numbers come from the published scripts, fixed copies of the sources, and `lime.db` of DIME 2.0. The date is 2026-12-25. We calculated the model of DIME 2.0, `related`, and the fourth model again, and each row was equal to the files. For the entries M, the numbers in "Without it" come from a new calculation without the filter, compared with the finished model. N-04 has the numbers of its step and of the finished model.
+The numbers come from the scripts, fixed copies of the sources, and `lime.db` of DIME 2.0. The date is 2026-12-26. The model of DIME 2.0, `related`, and the fourth model from a new calculation are equal to the files in each row. For the entries M, the numbers in "Without it" are the differences of a new calculation without the filter.
