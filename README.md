@@ -53,6 +53,7 @@ This repository contains no dictionary and no language model. The library contai
 | [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
 | [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
+| [docs/BUILD_FILTERS.md](docs/BUILD_FILTERS.md), [docs/BUILD_FILTERS_EN.md](docs/BUILD_FILTERS_EN.md) | The rule for filters, and the list of all filters in the build of the databases, with number, reason, and need |
 | [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
 | [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore from before the work, with its state and the result of the restore safety test |
 | [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | 連打 (LD) and 快拼 (QP): the plan, the rules, the decisions, and the parts for LIME |
