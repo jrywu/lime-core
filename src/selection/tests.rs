@@ -951,7 +951,8 @@ fn a_mark_of_a_later_version_hides_a_word_without_keys() {
     }
 }
 
-/// DIME asks for the fixed order. LIME does not, so a selection can move an entry there.
+/// DIME asks for the fixed order. LIME does not, so a selection can move an entry there. A phrase that is only learned
+/// comes at the end, so the menu before the learning is the start of each later menu.
 #[test]
 fn learning_moves_no_entry_of_a_menu_with_a_fixed_order() {
     // The keys, the characters of the table, and if the method is 注音 or the two-key mode
@@ -1001,18 +1002,60 @@ fn learning_moves_no_entry_of_a_menu_with_a_fixed_order() {
                 let found = corrections(&units, phonetic);
                 let rows: Vec<_> = found.iter().map(|w| (&[][..], &w[..])).chain(pairs.iter().map(|(c, w)| (&c[..], &w[..]))).collect();
                 db.model.learn(&rows, found.len(), crate::model::ANY_GENERATION).unwrap();
-                // A phrase that the user made has no supplied score. It comes after the supplied phrases.
                 let now = menus(&mut db, true);
                 for (menu, before) in now.iter().zip(&fixed) {
-                    let known: Vec<_> = menu.iter().filter(|word| before.contains(word)).cloned().collect();
-                    assert_eq!(known, *before);
-                    assert_eq!(menu[..2], before[..2]);
+                    assert_eq!(menu[..before.len()], before[..]);
+                    assert!(menu[before.len()..].iter().all(|word| word.chars().count() == 2));
                 }
             }
         }
         // The default is the order of LIME.
         assert_ne!(menus(&mut db, false), moving);
         assert_eq!(menus(&mut db, false)[0][0], "乙丙");
+    }
+}
+
+/// The user makes one phrase and then two more. The order of the learned phrases is the order of the table, and a second
+/// use changes nothing. An added phrase with uses stays with the phrases.
+#[test]
+fn learned_phrases_come_after_the_characters_of_a_menu_with_a_fixed_order() {
+    for (phonetic, two_key) in [(false, false), (true, false), (false, true)] {
+        let mut db = Learning::new();
+        let choices = ["戊庚乙甲", "己丙丁"];
+        let words: Vec<Vec<Word>> = choices.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
+        let keys = ["k1", "k2"].map(|k| wide(&format!("{}{k}", if two_key { "#e/" } else { "" })));
+        let menu = |db: &mut Learning, cursor: usize| -> Vec<String> {
+            let mut units: Vec<_> = (0..2)
+                .map(|i| Unit { words: words[i].iter().map(|w| &w[..]).collect(), key: &keys[i], value: &words[i][0], two_key, ..Default::default() })
+                .collect();
+            db.model.begin().unwrap();
+            let menu = Graph::menu(Some(&mut db.model), &mut units, cursor, &[], phonetic, true).unwrap();
+            db.model.end().unwrap();
+            menu.iter().map(|item| String::from_utf16(&item.word).unwrap()).collect()
+        };
+        for cursor in 0..2 {
+            let before = menu(&mut db, cursor);
+            assert_eq!(before[..2], ["甲丙", "乙丙"]);
+            let mut learned = Vec::new();
+            for (word, order) in [("庚丁", vec!["庚丁"]), ("庚丁", vec!["庚丁"]), ("庚己", vec!["庚己", "庚丁"]), ("戊丁", vec!["戊丁", "庚己", "庚丁"])] {
+                db.model.learn(&[(&[], &wide(word))], 1, crate::model::ANY_GENERATION).unwrap();
+                learned = [before.clone(), order.iter().map(|w| w.to_string()).collect()].concat();
+                assert_eq!(menu(&mut db, cursor), learned);
+            }
+            // A phrase of the model with uses stays in its place.
+            db.model.learn(&[(&[], &wide("乙丙"))], 1, crate::model::ANY_GENERATION).unwrap();
+            assert_eq!(menu(&mut db, cursor), learned);
+            // The user adds a phrase that is learned. It then has the place of an added phrase.
+            db.model.db.query(c"UPDATE ngram SET customorder=1 WHERE context='' AND word='庚丁'", &[]).unwrap().finish().unwrap();
+            db.model.clear_cache();
+            let mut added = [&before[..2], &["庚丁".to_string()], &before[2..]].concat();
+            added.extend(["戊丁", "庚己"].map(String::from));
+            assert_eq!(menu(&mut db, cursor), added);
+            db.model.db.query(c"DELETE FROM ngram WHERE basescore IS NULL", &[]).unwrap().finish().unwrap();
+            db.model.db.query(c"UPDATE ngram SET userscore=0", &[]).unwrap().finish().unwrap();
+            db.model.clear_cache();
+            assert_eq!(menu(&mut db, cursor), before);
+        }
     }
 }
 

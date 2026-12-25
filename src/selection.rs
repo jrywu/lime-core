@@ -177,6 +177,8 @@ struct Path {
     personal: bool,
     /// The score of the supplied model for the fixed order of a menu. Learning does not change it.
     supplied: f64,
+    /// The supplied model has this phrase, or the user added it. A phrase without this mark is only learned.
+    known: bool,
 }
 /// The supplied score of a word that is not in the model
 const NOT_SUPPLIED: f64 = -100.0;
@@ -214,14 +216,17 @@ pub struct Layer {
 }
 
 impl Layer {
-    /// Give the last path its supplied score. `Graph::add` leaves out a word that crosses a boundary.
-    fn supply(&mut self, start: usize, word: &[u16], base: f64, extra: f64) {
-        if base > NOT_SUPPLIED
-            && let Some(path) = self.paths.last_mut()
+    /// Give the last path its supplied score and the mark of an added phrase. `Graph::add` leaves out a word that
+    /// crosses a boundary.
+    fn supply(&mut self, start: usize, word: &[u16], row: Entry, extra: f64) {
+        if let Some(path) = self.paths.last_mut()
             && path.start == start
             && path.word == word
         {
-            path.supplied = base + extra;
+            if row.base > NOT_SUPPLIED {
+                path.supplied = row.base + extra;
+            }
+            path.known = row.base > NOT_SUPPLIED || row.order != 0;
         }
     }
 
@@ -338,6 +343,7 @@ impl Graph {
             linked: false,
             personal: e.order != 0 || e.uses != 0,
             supplied: NOT_SUPPLIED,
+            known: false,
         };
         if start != 0 {
             self.layers[start - 1].prepare(db)?;
@@ -504,7 +510,7 @@ impl Graph {
                     ignored.insert((start, word.clone()), original);
                 }
                 self.add(db, &mut out, start, &word, e, reading, reading)?;
-                out.supply(start, &word, original.base, deductions);
+                out.supply(start, &word, original, deductions);
             }
         }
         let mut query = Vec::new();
@@ -538,7 +544,7 @@ impl Graph {
                 if let Some(&original) = ignored.get(&(start, word.clone())) {
                     self.add(db, &mut out, start, &word, original, 0.0, 0.0)?;
                 }
-                let supplied = e.base;
+                let row = e;
                 if e.uses != 0 {
                     e.base = (if n == 1 { -2.5 } else { -0.6 }) / f64::from(e.uses);
                     e.uses = 0;
@@ -551,7 +557,7 @@ impl Graph {
                 // This score already has the choice of the user.
                 e.order = 0;
                 self.add(db, &mut out, start, &word, e, 0.0, 0.0)?;
-                out.supply(start, &word, supplied, READING_BONUS);
+                out.supply(start, &word, row, READING_BONUS);
             }
             if !unit.two_key {
                 continue;
@@ -658,6 +664,7 @@ impl Graph {
                     linked: false,
                     personal: false,
                     supplied: NOT_SUPPLIED,
+                    known: false,
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
@@ -751,13 +758,18 @@ impl Graph {
     }
 
     /// `fixed_order`: the phrases have the order of the supplied model, and the characters have the order of the table.
-    /// Learning does not move an entry. A phrase that the model does not have comes after the others with its length.
+    /// A phrase that the user added comes after the supplied phrases with its length. A phrase that is only learned comes at the
+    /// end of the menu, after the characters. So learning does not move an entry, and each selection key stays.
+    /// The model does not keep the time of learning. The learned phrases have a fixed order: the longer one first, then the
+    /// place of the characters in the table. So a phrase that is learned later can come before another learned phrase, and
+    /// only there.
     fn items(&self, units: &[Unit], cursor: usize, fixed_order: bool) -> Vec<MenuItem> {
         let graph = self;
         if units.get(cursor).is_none_or(|u| u.punctuation) {
             return vec![];
         }
         let mut items: Vec<MenuItem> = Vec::new();
+        let mut known = HashSet::new();
         let mut seen = HashSet::new();
         // The words in the list of readings have a bonus. A word of the user gets the same bonus in the menu,
         // so it keeps its place.
@@ -774,6 +786,9 @@ impl Graph {
                 for path in &graph.layers[end].paths {
                     if path.start < graph.fixed || path.start > pos || path.start == end {
                         continue;
+                    }
+                    if path.known {
+                        known.insert(&path.word);
                     }
                     if !seen.insert(&path.word) {
                         // A learned row of the two-key mode or a reading row gives the same phrase a higher score.
@@ -810,6 +825,12 @@ impl Graph {
             // The order of equal phrases does not depend on the row that gave them.
             if fixed_order { order.then_with(|| a.word.cmp(&b.word)) } else { order }
         });
+        let mut learned = Vec::new();
+        if fixed_order {
+            (items, learned) = items.into_iter().partition(|item| known.contains(&item.word));
+            learned.retain(|item| !units[cursor].words.contains(&&item.word[..]));
+            learned.sort_by(|a, b| b.indices.len().cmp(&a.indices.len()).then_with(|| a.indices.cmp(&b.indices)).then(a.start.cmp(&b.start)));
+        }
         let mut singles: Vec<_> = units[cursor]
             .words
             .iter()
@@ -844,6 +865,7 @@ impl Graph {
             singles.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
         items.extend(singles);
+        items.extend(learned);
         items
     }
 }

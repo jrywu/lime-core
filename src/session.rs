@@ -139,8 +139,15 @@ impl State {
             end += 1;
         }
         let mut single = 0;
+        let mut characters = false;
         for (i, item) in menu.iter().enumerate() {
             let indices = item.indices();
+            // A phrase after the characters is a learned phrase of a menu with a fixed order. The highlight stays on the
+            // character, so the menu opens on its usual page.
+            if characters && indices.len() > 1 {
+                break;
+            }
+            characters |= indices.len() == 1;
             if item.start == cursor && indices == [current.selected] {
                 single = i;
             }
@@ -456,6 +463,33 @@ mod tests {
         assert_eq!(edit(1, 0, c, 13, 0).0, 1);
         assert_eq!(edit(1, 2, c, 13, 0).0, 2);
         assert_eq!(edit(0, 1, c, 13, 0).0, 1);
+    }
+
+    /// The text has the phrase of the first characters. In a menu with a fixed order, a learned phrase is after the characters.
+    #[test]
+    fn the_highlight_of_a_learned_phrase_is_on_its_character() {
+        let c = &mut cells(2);
+        c[0].end = 0;
+        c[0].span = 2;
+        let (phrase, first, second) = ([0u32, 0], [0u32], [1u32]);
+        let item = |indices: &[u32]| Item { start: 0, indices: indices.as_ptr(), count: indices.len() };
+        for (menu, wanted) in [
+            ([item(&phrase), item(&second), item(&first)], 0),
+            ([item(&second), item(&first), item(&phrase)], 1),
+        ] {
+            let mut request = Request {
+                state: State { cursor: 0, anchor: NONE, phonetic: 0, reset_graph: 0, clear_menu: 0, front: 0 },
+                cells: c.as_mut_ptr(),
+                count: c.len(),
+                menu: menu.as_ptr(),
+                menu_count: menu.len(),
+            };
+            assert_eq!(unsafe { lime_session_edit(&mut request, 4, 0) }, wanted);
+            // The entry at the end can be selected.
+            let place = menu.iter().position(|item| item.count == 2).unwrap();
+            assert_eq!(unsafe { lime_session_edit(&mut request, 3, place) }, 0);
+            assert_eq!((c[0].span, c[0].locked), (2, 1));
+        }
     }
 
     #[test]
