@@ -2,7 +2,8 @@
 #[cfg(test)]
 pub(crate) use crate::common::{ANY_GENERATION, OUTDATED};
 pub(crate) use crate::common::{current, generation, set_generation};
-use crate::{cj, phrases};
+use crate::next::{self, Next};
+use crate::{cj, phrases, uses};
 use crate::sqlite::{Connection, Result, Statement};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -167,6 +168,27 @@ fn matches(pattern: &[u16], word: &[u16]) -> bool {
 
 fn upper(head: &[u16]) -> Vec<u16> {
     [head, &[0xdbff, 0xdfff]].concat()
+}
+
+/// The model as the source of the next words
+struct Words<'a>(&'a mut Model);
+
+impl crate::selection::Dictionary for Words<'_> {
+    fn lookup(&mut self, word: &[u16]) -> Result<Entry> {
+        self.0.lookup(&[], word)
+    }
+
+    fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
+        self.0.scan(context, head)
+    }
+
+    fn blocked(&self, phrase: &[u16]) -> bool {
+        self.0.blocked(phrase)
+    }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        crate::pairs::after(&mut self.0.db, first)
+    }
 }
 
 impl Model {
@@ -417,6 +439,38 @@ impl Model {
             }
             Ok(())
         })
+    }
+
+    /// The texts that can follow `text`, see `next::find`
+    pub fn next(&mut self, text: &[u16], last: usize, own: &[next::Pair], limit: usize) -> Result<Vec<Next>> {
+        self.read(|model| next::find(&mut Words(model), text, last, own, limit))
+    }
+
+    /// Count a use for the next words, see `uses`. `expected` is the generation that the user saw, or `ANY_GENERATION`. Return
+    /// false if the rules do not count it.
+    pub fn count_next(&mut self, expected: i32, count: impl FnOnce(&mut Connection) -> Result<bool>) -> Result<bool> {
+        if self.read_only {
+            return Err(8);
+        }
+        self.db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        self.clear_cache();
+        let mut counted = false;
+        self.db.write(|db| {
+            current(db, expected)?;
+            counted = count(db)?;
+            Ok(())
+        })?;
+        Ok(counted)
+    }
+
+    /// The user typed `word` directly after `before`.
+    pub fn typed_next(&mut self, before: &[u16], word: &[u16], expected: i32) -> Result<bool> {
+        self.count_next(expected, |db| uses::typed(db, next::end(before, 1), word))
+    }
+
+    /// The user picked `word` from the list after `before`. `characters` and `kind` are the values of the result.
+    pub fn picked_next(&mut self, before: &[u16], characters: usize, word: &[u16], kind: i32, expected: i32) -> Result<bool> {
+        self.count_next(expected, |db| uses::picked(db, next::end(before, characters), word, kind))
     }
 
     pub fn sync(&mut self, head: &[u16], suffixes: &[&[u16]]) -> Result<()> {

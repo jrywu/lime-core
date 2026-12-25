@@ -402,7 +402,10 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
             "Rows Partial ngram partial unknown-mark={number} unknown-column={} only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0",
             number * 2
         );
-        assert_eq!(found, [ngram.as_str(), "Rows Ignored pair_decision unknown-table"], "{place:?}");
+        // The table of the pairs has other columns here.
+        assert_eq!(found, [ngram.as_str()], "{place:?}");
+        let pairs = "Rows Partial pair_decision partial not-usable=1 unknown-column=1";
+        assert_eq!(lines.iter().any(|line| line == pairs), place != Place::File, "{lines:?}");
     }
     // A column in a table of LIME
     let folder = Folder::new();
@@ -503,6 +506,53 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
     sql(&live, "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2)");
     crate::merge::merge_into_lime(&mut open(&phone), &mut open(&model), live.to_str().unwrap()).unwrap();
     assert_eq!(rows(&open(&model), "SELECT word FROM ngram WHERE customorder=-2"), ["天氣"]);
+}
+
+/// The deleted pairs of LIME and the typed pairs of DIME go through a backup of the other program and come back.
+#[test]
+fn pairs_go_from_lime_to_dime_and_back() {
+    let folder = Folder::new();
+    let decisions = [
+        "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(first,second)) WITHOUT ROWID",
+        "INSERT INTO pair_decision VALUES('台','獨',1,50),('台','積電',0,60)",
+        "INSERT INTO ngram VALUES('台','灣',NULL,4,NULL),('@>台','灣',NULL,3,NULL)",
+    ];
+    let file = lime_seven(&folder, Place::Database, &decisions);
+    let computer = upgraded(&[("天氣", 40)]);
+    let live = computer.path("data/lime.db");
+    sql(&live, "INSERT INTO ngram VALUES('@>台','灣',NULL,2,NULL),('@>台','北',NULL,9,NULL)");
+    let pairs = "SELECT context,word,userscore FROM ngram WHERE context IN ('台','@>台') AND userscore>0 ORDER BY context,word";
+    let decided = "SELECT first,second,removed,time FROM pair_decision ORDER BY second";
+    // The larger count stays, and a second restore changes nothing.
+    let wanted = ["@>台|北|9", "@>台|灣|3", "台|灣|4"];
+    for _ in 0..2 {
+        let (result, lines) = computer.restore(&file);
+        result.unwrap();
+        assert!(lines.iter().any(|line| line.starts_with("Rows Done pair_decision")), "{lines:?}");
+        assert_eq!(rows(&open(&live), pairs), wanted);
+        assert_eq!(rows(&open(&live), decided), ["台|獨|1|50", "台|積電|0|60"]);
+    }
+    // DIME counts more uses. A new DIME takes the backup.
+    let mut model = Model::open(live.to_str().unwrap(), "", false, false).unwrap();
+    assert_eq!(model.typed_next(&wide("台"), &wide("灣"), ANY_GENERATION), Ok(true));
+    assert_eq!(model.typed_next(&wide("台"), &wide("獨"), ANY_GENERATION), Ok(false));
+    drop(model);
+    let wanted = ["@>台|北|9", "@>台|灣|4", "台|灣|4"];
+    let copy = folder.join("dime.limedb");
+    computer.backup(&copy).0.unwrap();
+    let second = upgraded(&[("別的", 1)]);
+    second.restore(&copy).0.unwrap();
+    assert_eq!(rows(&open(&second.path("data/lime.db")), pairs), wanted);
+    assert_eq!(rows(&open(&second.path("data/lime.db")), decided), ["台|獨|1|50", "台|積電|0|60"]);
+    // LIME takes the database of DIME. Its pair 台獨 in `related` is not there, and the deletion stays.
+    let (phone, learning) = (folder.join("phone.db"), folder.join("phone-model.db"));
+    lime(&phone);
+    database(&learning, 3, &[("手機", 8)]);
+    sql(&live, "INSERT INTO related(pword,cword,score,basescore) VALUES('台','獨',7,0),('台','語',7,0)");
+    crate::merge::merge_into_lime(&mut open(&phone), &mut open(&learning), live.to_str().unwrap()).unwrap();
+    assert_eq!(rows(&open(&learning), pairs), wanted);
+    assert_eq!(rows(&open(&phone), decided), ["台|獨|1|50", "台|積電|0|60"]);
+    assert_eq!(rows(&open(&phone), "SELECT cword FROM related WHERE pword='台' AND cword IN ('獨','語')"), ["語"]);
 }
 
 #[test]

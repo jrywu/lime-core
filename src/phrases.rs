@@ -108,7 +108,7 @@ pub struct Listed {
 }
 
 /// The same characters as in the graph.
-fn ideograph(ch: char) -> bool {
+pub(crate) fn ideograph(ch: char) -> bool {
     matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
 }
 
@@ -239,7 +239,7 @@ impl Phrase {
 }
 
 /// The user removed this phrase, with these or with other keys.
-fn blocked(db: &mut Connection, word: &[u16]) -> Result<bool> {
+pub(crate) fn blocked(db: &mut Connection, word: &[u16]) -> Result<bool> {
     db.query(c"SELECT 1 FROM main.ngram WHERE customorder=-2 AND substr(context,1,1)='@' AND word=?", &[word])?.next()
 }
 

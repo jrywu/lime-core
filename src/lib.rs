@@ -28,6 +28,8 @@ mod dbserver_ffi;
 mod emoji;
 #[cfg(windows)]
 mod emoji_use;
+#[cfg(windows)]
+mod entry;
 #[cfg(feature = "backup")]
 mod failure;
 mod ffi;
@@ -48,8 +50,14 @@ mod merge;
 mod model;
 #[cfg(windows)]
 mod model_ffi;
+#[cfg(windows)]
+mod next;
+#[cfg(windows)]
+mod ngram;
 #[cfg(feature = "backup")]
 mod package;
+#[cfg(any(windows, feature = "backup"))]
+mod pairs;
 #[cfg(any(windows, feature = "backup"))]
 mod phrases;
 #[cfg(feature = "backup")]
@@ -68,6 +76,8 @@ mod selection_ffi;
 mod session;
 #[cfg(any(windows, feature = "backup"))]
 mod sqlite;
+#[cfg(windows)]
+mod uses;
 
 #[derive(Default)]
 struct Registry {

@@ -314,3 +314,61 @@ fn added_phrases_keep_their_mark() {
     assert_eq!(reader.change_phrase(&phrase, Change::Add, 0, ANY_GENERATION), Err(8));
     assert_eq!(reader.change_phrase(&phrase, Change::Remove, 0, ANY_GENERATION), Err(8));
 }
+
+/// The rows of the usual test, one next word, a phrase that the user removed, and the decisions of LIME
+fn next_file(folder: &Fixture) -> String {
+    let path = folder.database("lime.db");
+    let db = Connection::open(&path, false).unwrap();
+    db.execute(
+        c"INSERT INTO ngram VALUES('','天',-2,0,NULL),('','天空',-3,0,NULL),('','天下',-3.5,0,NULL),('天','的',-0.5,0,NULL),('天','使',-1,0,NULL),
+        ('@ab','天空',NULL,0,-2)",
+        &[],
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn the_next_words_come_from_the_file_and_from_the_host() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", true, false).unwrap();
+    let list = |model: &mut Model, own: &[next::Pair], limit| -> Vec<String> {
+        model.next(&wide("今天"), 1, own, limit).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    // The user removed 天空.
+    assert_eq!(list(&mut model, &[], 10), ["的", "氣", "使", "下"]);
+    assert_eq!(list(&mut model, &[], 2), ["的", "氣"]);
+    let own = [next::Pair { word: wide("晴"), before: 1, uses: 0 }];
+    assert_eq!(list(&mut model, &own, 10), ["晴", "的", "氣", "使", "下"]);
+    // Another program deletes and adds a pair. The next call sees it, also in a file that this program cannot write.
+    let other = Connection::open(&path, false).unwrap();
+    other.execute(c"CREATE TABLE pair_decision(first TEXT, second TEXT, removed INTEGER, time INTEGER, PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
+    other.execute(c"INSERT INTO pair_decision VALUES('天','氣',1,5),('天','😀',0,5)", &[]).unwrap();
+    assert_eq!(list(&mut model, &[], 10), ["😀", "的", "使", "下"]);
+}
+
+/// 智慧選字 reads each row with the keys and the texts of the units. The typed pairs have their own context.
+#[test]
+fn typed_pairs_do_not_change_the_rows_of_smart_selection() {
+    let tmp = Fixture::new();
+    let path = next_file(&tmp);
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let read = |model: &mut Model| {
+        let contexts = ["", "天", "今天", "@wu0", "@ab", "@", "~天", "*wu0", "+wu0", "^", "@>"];
+        let heads = ["", "天", "今"];
+        let rows: Vec<_> = contexts.iter().flat_map(|c| heads.map(|h| (c, h))).map(|(c, h)| model.scan(&wide(c), &wide(h)).unwrap()).collect();
+        let words: Vec<_> = contexts.iter().flat_map(|c| ["氣", "天", "天氣", "使"].map(|w| (c, w))).map(|(c, w)| model.lookup(&wide(c), &wide(w)).unwrap()).collect();
+        (rows, words)
+    };
+    let before = read(&mut model);
+    for _ in 0..50 {
+        for word in ["氣", "使", "天", "天氣"] {
+            assert_eq!(model.typed_next(&wide("今天"), &wide(word), ANY_GENERATION), Ok(true));
+        }
+    }
+    assert_eq!(read(&mut model), before);
+    // A pick is a decision of the user, so 智慧選字 sees it.
+    assert_eq!(model.picked_next(&wide("今天"), 1, &wide("使"), next::FOLLOWING, ANY_GENERATION), Ok(true));
+    assert_ne!(read(&mut model), before);
+}
