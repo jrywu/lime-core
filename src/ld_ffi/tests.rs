@@ -323,12 +323,12 @@ fn a_front_character_with_other_keys_does_not_move() {
     for (word, base) in [("資", -3.0), ("仔", -5.0), ("細", -3.5), ("愛", -3.0), ("資愛細", -2.0), ("仔細", -6.0)] {
         sql(&db, &format!("INSERT INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
     }
-    let mut table = vec![("y", "資"), ("y93", "仔"), ("93", "愛"), ("v", "細")];
+    let mut table = vec![("y", "資"), ("y93", "仔"), ("93", "愛"), ("vu4", "細")];
     table.extend(["茲", "滋", "姿", "諮", "孜", "茲", "咨", "孳", "吱", "仔"].map(|word| ("y", word)));
     let mut desk = Desk::new(&table);
     let ld = desk.open(&database, true);
-    let found = ld.search("y93v").unwrap();
-    assert_eq!(find(&found, "仔細").cuts, [3, 1]);
+    let found = ld.search("y93vu").unwrap();
+    assert_eq!(find(&found, "仔細").cuts, [3, 2]);
     assert_eq!((find(&found, "資愛細").cuts.len(), find(&found, "資").keys), (3, 1));
     let keys = find(&found, "仔").keys;
     ld.close();
