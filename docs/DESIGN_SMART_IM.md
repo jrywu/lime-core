@@ -293,7 +293,7 @@ Keep the `Graph` and the `State` for the next key of the same composition. Relea
 | Text before the input | Up to eight characters count | Does not count |
 | Result | One text, corrected in place | A list, and the user picks from the front |
 | Data | One database | Model, learning file, and rows from LIME |
-| Learns | Corrections | Picked phrases of two to four characters |
+| Learns | Corrections | Picked phrases of two to eight characters. From several picks, two to four |
 | Choices for keys | Yes | No, only for the text |
 | Blocked phrases | A phrase that came with a merge is not offered | Yes |
 

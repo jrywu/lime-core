@@ -545,7 +545,8 @@ pub fn write_scores(db: &mut Connection, places: impl Iterator<Item = Key>) -> R
                 let least = i32::from(score > 0 || changed.contains(&word));
                 let place = (context.clone(), word);
                 let new = count.max(score - base.score(&place).unwrap_or(0)).max(least);
-                if new > score && matches!(characters(&place.1), Some(2..=4)) {
+                // The same limit as in `Learning::row`
+                if new > score && characters(&place.1).is_some_and(|count| PHRASE.contains(&count)) {
                     let Some(state) = &mut state else { continue };
                     state.add([(hash(&(Vec::new(), place.1)), new)].into_iter());
                 }

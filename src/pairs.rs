@@ -7,6 +7,8 @@ use crate::common::{exists, run};
 #[cfg(feature = "backup")]
 use crate::common::{self, LAST_TIME};
 use crate::sqlite::{Connection, Result};
+#[cfg(feature = "backup")]
+use crate::uses::TYPED;
 
 pub const TABLE: &str = "pair_decision";
 /// The largest number of characters of the two texts
@@ -178,13 +180,14 @@ pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
     Ok(changes)
 }
 
-/// The context is the first text of a pair. The other rows of `ngram` have no context or a sign at its start.
+/// The context is the first text of a pair, or of a typed pair, see `uses::typed`. The other rows of `ngram` have no context or another
+/// sign at its start.
 #[cfg(feature = "backup")]
 pub fn is_context(context: &[u16]) -> bool {
-    !context.is_empty() && !crate::ngram::reserved(context) && !crate::ngram::boundary(context)
+    context.starts_with(&TYPED) || !context.is_empty() && !crate::ngram::reserved(context) && !crate::ngram::boundary(context)
 }
 
-/// Forget the uses of all pairs and the pairs that the user added up to this time. A pair that the user deleted stays away, and
+/// Forget the uses of all pairs, also of the typed ones, and the pairs that the user added up to this time. A pair that the user deleted stays away, and
 /// the model does not change. The caller owns the transaction.
 #[cfg(feature = "backup")]
 pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
@@ -207,6 +210,11 @@ pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
         }
         let Some(pair) = found.pop() else { break };
         last = pair;
+    }
+    // The typed pairs. `?` is the character after `>`. No code of an input method starts with `>`, but a mark is always a decision
+    // about a phrase.
+    if exists(db, "main", "ngram")? {
+        run(db, "DELETE FROM main.ngram WHERE context>='@>' AND context<'@?' AND customorder IS NULL")?;
     }
     if exists(db, "main", TABLE)? {
         run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;

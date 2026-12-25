@@ -573,6 +573,50 @@ fn a_package_has_the_order_of_the_places() {
     assert_eq!(rows("second.db", scores), ["字|1", "詞語|3", "零|0", "別|1", "多|3", "無|0", "遠|6"]);
 }
 
+/// The user corrects a phrase, and the complete database comes back from a package. The number of the place in the package is no use of
+/// the phrase, for each length that the converter takes.
+#[test]
+fn a_restored_package_keeps_the_count_of_a_corrected_phrase() {
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    for (wrong, right) in [("甲乙", "甲丙"), ("甲乙丙戊", "甲乙丙丁"), ("甲乙丙丁戌", "甲乙丙丁戊"), ("一二三四五六七入", "一二三四五六七八")] {
+        for score in [0, 3] {
+            let f = Fixture::new();
+            sql_run(&f.open("lime.db"), &format!("INSERT INTO ez(code,word,score) VALUES('abc','{wrong}',{score})")).unwrap();
+            assert_eq!(f.convert(&mut Seen::default()), OK);
+            for (context, uses) in [("@#ez/abc", 9), ("", 2 + score)] {
+                sql_run(&f.open("lime.db"), &format!("INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('{context}','{wrong}',{uses})")).unwrap();
+            }
+            sql_run(&f.open("lime.db"), &format!("UPDATE ez SET word='{right}' WHERE word='{wrong}'")).unwrap();
+            let (code, old, new) = (wide("abc"), wide(wrong), wide(right));
+            let correction = crate::learn::Correction { table: Some("ez"), old: [&code, &old], new: [&code, &new], generation: -1 };
+            correction.write(&f.path("lime.db")).unwrap();
+            super::copy_of_user(Path::new(&f.path("lime.db")), Path::new(&f.path("copy.db"))).unwrap();
+            fs::rename(f.path("copy.db"), f.path("lime.db")).unwrap();
+            for _ in 0..2 {
+                assert_eq!(f.convert(&mut Seen::default()), OK);
+                crate::converter::update(&mut f.open("lime.db")).unwrap();
+                let rows = crate::fixture::rows(&f.open("lime.db"), &format!("SELECT context,userscore FROM ngram WHERE word='{right}' ORDER BY context"));
+                assert_eq!(rows, [format!("|{}", 2 + score), "@#ez/abc|9".into()], "{right} {score}");
+            }
+        }
+    }
+}
+
+/// The user empties the list of the pairs. The next package has no pair, also none that DIME counted for typed text.
+#[test]
+fn a_package_after_an_empty_list_has_no_pair() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    sql_run(&f.open("lime.db"), "INSERT INTO ngram(context,word,userscore) VALUES('@>我','家',3),('@>回我','家',3),('我','家',2),('~我','家',4)").unwrap();
+    let copy = |name: &str| {
+        super::copy_of_user(Path::new(&f.path("lime.db")), Path::new(&f.path(name))).unwrap();
+        f.count(name, "SELECT count(*) FROM ngram WHERE word='家'")
+    };
+    assert_eq!(copy("before.db"), 4);
+    crate::learn::clear_pairs(&f.path("lime.db"), crate::learn::Side::One, -1).unwrap();
+    assert_eq!(copy("after.db"), 1);
+}
+
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {

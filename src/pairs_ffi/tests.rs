@@ -224,6 +224,73 @@ fn an_empty_list_blocks_nothing() {
     assert_eq!(clear(&format!("{database}.none"), 0).code, Code::NoDatabase as i32);
 }
 
+/// DIME counts the texts that the user typed in rows with the context `@>`. They have pairs of the user too, so they also go away. The
+/// corrections of 智慧選字 and the marks of phrases stay.
+#[test]
+fn an_empty_list_has_no_typed_pairs() {
+    let (_folder, database) = model();
+    let db = open(&database);
+    for row in ["'@>我','家',NULL,3,NULL", "'@>回我','家',NULL,3,NULL", "'@>天','氣',NULL,1,NULL"] {
+        crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
+    }
+    for row in ["'@su3','你',NULL,2,NULL", "'@?a','你',NULL,2,NULL", "'@=a','你',NULL,2,NULL", "'@#cj/ab','明',NULL,2,NULL", "'~你','好',NULL,2,NULL", "'+你','好',NULL,2,NULL",
+        "'@>a','們好',NULL,0,-1", "'@>a','們天',NULL,0,-2"] {
+        crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
+    }
+    learn_pair(&database, "你", "天", false);
+    let others = "SELECT * FROM ngram WHERE context NOT GLOB '@>[^a]*' AND context<>'你' ORDER BY context,word";
+    let before = rows(&db, others);
+    assert_eq!(clear(&database, 0), OK);
+    assert_eq!((rows(&db, "SELECT count(*) FROM ngram WHERE context GLOB '@>[^a]*'"), rows(&db, others)), (vec!["0".to_string()], before));
+}
+
+/// The two files of iOS can have typed pairs from a package of DIME.
+#[test]
+fn the_keyboard_forgets_the_typed_pairs_too() {
+    let typed = |path: &str| rows(&open(path), "SELECT context,word,userscore FROM ngram WHERE context GLOB '@>*'");
+    let type_one = |path: &str, waiting: bool| {
+        let text = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        let generation = crate::common::generation(&mut open(path)).unwrap();
+        let one = crate::learn::Use { context: text("@>你"), word: text("天"), generation, known: true, ..Default::default() };
+        crate::learn::apply(path, &[one], waiting, crate::uses::Switches::ON).unwrap();
+    };
+    // The keyboard sends its uses first, it takes the copy first, or the app does not know it.
+    for way in 0..3 {
+        let (folder, app) = model();
+        let keyboard = folder.path("keyboard.db");
+        std::fs::copy(&app, &keyboard).unwrap();
+        type_one(&keyboard, true);
+        transfer(&keyboard, &app);
+        take(&folder, &app, &keyboard);
+        assert_eq!([typed(&app), typed(&keyboard)], [["@>你|天|1"], ["@>你|天|1"]]);
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        // This use waits while the user empties the list.
+        type_one(&keyboard, true);
+        assert_eq!(clear(&app, APP), OK);
+        assert_eq!(typed(&app), [""; 0]);
+        if way == 2 {
+            crate::common::run(&open(&app), "DELETE FROM learn_files").unwrap();
+        }
+        for turn in 0..3 {
+            if way != 1 || turn > 0 {
+                transfer(&keyboard, &app);
+            }
+            take(&folder, &app, &keyboard);
+            assert_eq!([typed(&app), typed(&keyboard)], [[""; 0], [""; 0]], "{way} {turn}");
+        }
+        assert_eq!(rows(&open(&keyboard), "SELECT count(*) FROM learn_waiting"), ["0"]);
+        // An older copy brings nothing back, and a new use counts.
+        take(&folder, &old, &keyboard);
+        assert_eq!(typed(&keyboard), [""; 0]);
+        type_one(&keyboard, true);
+        take(&folder, &app, &keyboard);
+        transfer(&keyboard, &app);
+        take(&folder, &app, &keyboard);
+        assert_eq!([typed(&app), typed(&keyboard)], [["@>你|天|1"], ["@>你|天|1"]], "{way}");
+    }
+}
+
 /// The app empties the list, and the keyboard still has uses and added pairs from before it.
 #[test]
 fn the_keyboard_follows_an_empty_list() {
