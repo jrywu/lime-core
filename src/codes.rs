@@ -331,10 +331,15 @@ impl<T: Table> Codes for Phonetic<T> {
 
     /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some
     /// characters are not in the main blocks of Unicode, for example 〇.
+    /// A table can also have rare characters for a consonant alone, for example 㧍 for ㄅ. They are only in the list of this one
+    /// key, see `direct`. As a syllable, they would come before the phrases of 快拼, for example 㧍是 before 不是 for `1g`.
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
         let Some((body, end)) = syllable(keys) else {
             return Ok(Vec::new());
         };
+        if body.len() == 1 && !is_syllable(body) {
+            return Ok(Vec::new());
+        }
         let rows = self.0.rows(Column::Code3r, body)?.into_iter();
         let characters = rows.filter(|row| single(&row.word) || (body.len() > 1 && one_character(&row.word)));
         Ok(choices(characters.map(|row| {

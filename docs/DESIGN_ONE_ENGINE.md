@@ -333,6 +333,7 @@ DIME keeps its texts and its menus in all steps, except for number 6 if the owne
 | 4 | The text before the input counts in 連打 | LIME | The first result fits the text before it. The program must give the text to the library, so the interface gets a new call | Measurement, then LIME |
 | 5 | A pair that the user taught has the same strength in both searches (difference A) | LIME | After one selection, the pair is nearly always the first result. Today, it is only stronger than before | The rule for learning, then the owner |
 | 6 | The order at equal scores (difference D) | DIME or LIME | Two results with equal scores change their places | We count the cases first. Without a clear gain, both keep their order |
+| 7 | A consonant alone is no syllable | LIME, 注音 with the table of DIME | The initials `gf` give 事情 first. Before, 是啐 was first | Yes, done |
 
 DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if DIME shows it.
 
@@ -431,6 +432,13 @@ Worse, with the present model: 像過去 after 也不能再 becomes 向過去. �
 With 倉頡, 2,000 inputs gave 1 better and 0 worse first results. The time for one key stays the same: the median is 3.06 ms with a text and 3.03 ms without it. The first key of an input needs 0.8 ms at the median and at most 9.3 ms, because it also reads the words before the input.
 
 One effect on the learning: the learning never gets the text, but the text can bring another result to the first place. A pick of the first result only confirms the order, so it teaches nothing. This is the rule for each list, see [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md).
+
+**Number 7: a consonant alone.** It is in the code of `jrywu/one-search`.
+
+- The table of DIME has 17 rows with a rare character for a consonant alone, for example 㧍 for ㄅ. The search used them as syllables. So `1g` gave 㧍是, 㧍時, and 㧍事, and the phrases of 快拼 came later.
+- The search now uses such a row only if this one key, with or without a tone, is the complete input. The rows stay in the table, and the list of the one key is the same as before.
+- With 593 inputs of several keys, the lists are equal to the lists with a table that does not have the 17 rows. 334 of them change. 140 inputs of one consonant with tones and Spaces do not change.
+- With the initials of 900 phrases of the model from real texts, the wanted phrase is in the first ten results 510 times (before: 451), and first 218 times (before: 186). None of them leaves the first ten.
 
 **The call for the text before the input (number 4), with the conditions of LIME**
 

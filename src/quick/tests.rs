@@ -321,6 +321,44 @@ fn a_space_after_the_short_code() {
     ld.close();
 }
 
+/// The table of DIME has 17 rare characters for a consonant alone. Some of them are in the private area of Unicode.
+/// Only the list of this one key has them. They are no part of a longer input, so they do not come before the phrases.
+#[test]
+fn a_consonant_alone_is_no_syllable() {
+    let rare = [
+        ("1", "㧍"), ("1", "\u{fb878}"), ("a", "\u{fbe4d}"), ("d", "\u{fd4ed}"), ("f", "𦚒"), ("f7", "啐"), ("f7", "𠵒"), ("q", "𤧲"),
+        ("r", "\u{fd808}"), ("r", "\u{fd7ff}"), ("s6", "𥎁"), ("v", "\u{fd311}"), ("v", "\u{fb7ca}"), ("w", "𧧫"), ("x", "\u{fc42e}"),
+        ("x", "\u{fbe37}"), ("z", "\u{fcbbe}"),
+    ];
+    let usual = [("1j4", "不"), ("g4", "是"), ("g4", "事"), ("g", "詩"), ("fu/6", "情"), ("1u3", "比")];
+    let (_folder, database) = files();
+    index(&database, &[("1g", "不是 表示"), ("gf", "事情 社區")]);
+    let mut desk = Desk::new(&usual);
+    let ld = start(&mut desk, &database);
+    let typed = ["1g", "gf", "1g4", "1 g4", "f7g4", "g4f7", "g41", "g4f ", "1j4g41", "f7g4f7", "11", "g4s6g4", "zg4z"];
+    let expected: Vec<Vec<String>> = typed.iter().map(|keys| ld.texts(keys)).collect();
+    ld.close();
+    assert_eq!((&expected[0][..2], &expected[1][..2]), (&["不是", "表示"].map(String::from)[..], &["事情", "社區"].map(String::from)[..]));
+
+    let mut desk = Desk::new(&[&rare[..], &usual[..]].concat());
+    let ld = start(&mut desk, &database);
+    for (keys, expected) in typed.iter().zip(&expected) {
+        assert_eq!(ld.texts(keys), *expected, "{keys}");
+    }
+    let mut found = 0;
+    for key in ["1", "a", "d", "f", "q", "r", "s", "v", "w", "x", "z"] {
+        let words: Vec<&str> = rare.iter().filter(|(code, _)| code.starts_with(key)).map(|(_, word)| *word).collect();
+        assert_eq!(ld.texts(key), words, "{key}");
+        found += words.len();
+    }
+    assert_eq!(found, 17);
+    assert_eq!((&ld.texts("f7")[..2], &ld.texts("s6")[..]), (&["啐", "𠵒"].map(String::from)[..], &["𥎁"].map(String::from)[..]));
+    // The user removes the second key again.
+    ld.texts("1g");
+    assert_eq!(ld.texts("1"), ["㧍", "\u{fb878}"]);
+    ld.close();
+}
+
 /// The first results of 連打 keep their places if the user can be in the middle of 連打.
 #[test]
 fn the_first_results_of_ld_stay() {

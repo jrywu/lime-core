@@ -1564,6 +1564,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 - If the keys also have results of 連打, for example `5j`, these results come before number 4.
 - A Space without an effect does not change the list. A Space that is the first tone ends 快拼, for example `5j` and Space.
 - The same rule applies to the other tones. A tone that a character has ends 快拼. A tone that no character has is without an effect, so `wf4` gives the phrases of `wf`. In the same way, `cl637` keeps the list of `cl6`.
+- A consonant alone is no syllable. The table of DIME has 17 rare characters with such a code, for example 㧍 for `1` and 啐 for `f7`. They stay in the list of this one key. They are no part of a longer input, so `gf` gives 事情 first and not 是啐.
 - An unfinished phrase of rule 39 follows the phrases, together with the results that take fewer keys. For example, `gru01` gives 時間 before 時間表. In the exception below, it keeps its place.
 
 **Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, 100 phrases would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
