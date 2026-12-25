@@ -186,7 +186,7 @@ extern "C" fn lime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_fallback(g: &Graph, index: usize) -> f64 {
-    g.layers.get(index).map_or(0.0, |l| l.next.rest)
+    g.layers.get(index).map_or(0.0, |l| l.more.next.rest)
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_build(

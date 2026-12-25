@@ -373,6 +373,23 @@ impl<T> Way<T> {
     }
 }
 
+/// A position in the text: what ends here, and what the next positions need of it
+pub struct Position<T, M> {
+    pub paths: Vec<Way<T>>,
+    /// The phrases that need more text
+    pub longer: Vec<Partial>,
+    /// The pieces that end here, with their start position. A position of 智慧選字 has one.
+    pub pieces: Vec<(usize, Rc<Piece>)>,
+    /// The values that only one of the searches needs
+    pub more: M,
+}
+
+impl<T, M> Position<T, M> {
+    pub fn new(more: M) -> Self {
+        Self { paths: Vec::new(), longer: Vec::new(), pieces: Vec::new(), more }
+    }
+}
+
 /// This way and all ways before it, from the end to the position `first`, each one with its end.
 /// `ways` gives the ways at a position.
 pub fn back<'a, T: 'a>(

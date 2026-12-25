@@ -211,7 +211,7 @@ fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
     let valid = layers.iter().chain([last]).all(|layer| {
         let ch = character(rest);
         rest = &rest[ch.len()..];
-        !ch.is_empty() && layer.piece.get(ch).is_some()
+        !ch.is_empty() && layer.piece().get(ch).is_some()
     });
     valid && rest.is_empty()
 }
@@ -235,7 +235,7 @@ struct Cost {
 type Path = Way<Known>;
 
 /// What a way knows about its last word
-struct Known {
+pub struct Known {
     /// A pair gave the score.
     linked: bool,
     /// The same for the score with the spoken tone
@@ -245,11 +245,13 @@ struct Known {
     /// The user imported, learned, or selected this word. The end of a sentence does not lower its score.
     chosen: bool,
 }
+
+/// The position after one unit
+pub type Layer = ways::Position<Known, State>;
+
+/// What only 智慧選字 needs at a position
 #[derive(Default)]
-pub struct Layer {
-    piece: Rc<Piece>,
-    paths: Vec<Path>,
-    longer: Vec<Partial>,
+pub struct State {
     best: usize,
     evidence: bool,
     /// The words after all paths together. `prepare` sets it.
@@ -272,14 +274,19 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// The unit is the only piece that ends here.
+    fn piece(&self) -> &Piece {
+        &self.pieces[0].1
+    }
+
     /// The choice of a character that a way has here. A mark is one choice, also if it has several characters or none.
     fn choice(&self, ch: &[u16]) -> &ways::Choice {
-        let found = if self.mark { self.piece.list().first() } else { self.piece.get(ch) };
+        let found = if self.more.mark { self.piece().list().first() } else { self.piece().get(ch) };
         found.expect("each character of a way is a choice")
     }
 
     fn prepare(&mut self, db: &mut impl Dictionary, phonetic: bool) -> Result<()> {
-        if self.ready {
+        if self.more.ready {
             return Ok(());
         }
         let mut pairs = Vec::new();
@@ -304,12 +311,12 @@ impl Layer {
                     if let Some(end) = keys {
                         // Only the two-key mode has these keys. The other modes compare the uses.
                         if next[1..].starts_with(&TWO_KEY) {
-                            let words = self.decided.entry((i, next[..=end].to_vec())).or_default();
+                            let words = self.more.decided.entry((i, next[..=end].to_vec())).or_default();
                             words.push(next[end + 1..].to_vec());
                         }
                     } else if !with_keys {
                         let old = node.score + score(Entry { uses: 0, ..pair });
-                        let before = self.unlearned.entry(next.clone()).or_insert(old);
+                        let before = self.more.unlearned.entry(next.clone()).or_insert(old);
                         *before = before.max(old);
                     }
                 }
@@ -318,14 +325,14 @@ impl Layer {
                 }
                 pairs.push((next, Pair { score: node.score + value, way: i as u32, taught }));
             }
-            self.rests.push(rest);
-            self.spoken.extend(spoken.map(|pairs| Next::one(i, rest, pairs)));
+            self.more.rests.push(rest);
+            self.more.spoken.extend(spoken.map(|pairs| Next::one(i, rest, pairs)));
             if i == 0 || node.score + rest > best.1 {
                 best = (i, node.score + rest);
             }
         }
-        self.next = Next::joined(best.0, best.1, pairs);
-        self.ready = true;
+        self.more.next = Next::joined(best.0, best.1, pairs);
+        self.more.ready = true;
         Ok(())
     }
 }
@@ -368,10 +375,10 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
     /// The phrases stay on their layer, so the graph can use them again.
     fn phrases(&mut self, start: usize, piece: &Piece) -> Result<Vec<Partial>> {
         // A mark starts no phrase. It can be a word, and its piece has only the first character of it.
-        let Some(prev) = self.graph.layers[..start].last().filter(|prev| !prev.mark) else { return Ok(Vec::new()) };
+        let Some(prev) = self.graph.layers[..start].last().filter(|prev| !prev.more.mark) else { return Ok(Vec::new()) };
         let mut new = Vec::new();
-        if !self.graph.phonetic || !prev.key.is_empty() || start <= self.graph.fixed {
-            for one in prev.piece.sorted() {
+        if !self.graph.phonetic || !prev.more.key.is_empty() || start <= self.graph.fixed {
+            for one in prev.piece().sorted() {
                 let head = &one.word;
                 for (word, e) in self.db.scan(&[], head)? {
                     // Most of the phrases do not fit, so check this before the copy.
@@ -447,7 +454,7 @@ impl Graph {
         e: Entry,
         cost: Cost,
     ) -> Result<()> {
-        if start < out.barrier {
+        if start < out.more.barrier {
             return Ok(());
         }
         #[cfg(test)]
@@ -473,32 +480,32 @@ impl Graph {
         if start != 0 {
             self.layers[start - 1].prepare(db, self.phonetic)?;
             let prev = &self.layers[start - 1];
-            let mut hit = prev.next.pair(word);
-            if !out.key.is_empty() {
+            let mut hit = prev.more.next.pair(word);
+            if !out.more.key.is_empty() {
                 let mut query = vec![b'@' as u16];
                 for layer in &self.layers[start..] {
-                    query.extend(&layer.key);
+                    query.extend(&layer.more.key);
                     query.push(b' ' as u16);
                 }
-                query.extend(&out.key);
+                query.extend(&out.more.key);
                 query.push(b':' as u16);
                 // In the two-key mode, a learned choice for these keys has priority over a pair that
                 // all modes share. The choice must be possible now.
                 if let Some(pair) = &mut hit
-                    && let Some(&old) = prev.unlearned.get(word)
-                    && let Some(words) = prev.decided.get(&(pair.way as usize, query.clone()))
+                    && let Some(&old) = prev.more.unlearned.get(word)
+                    && let Some(words) = prev.more.decided.get(&(pair.way as usize, query.clone()))
                     && words.iter().any(|w| !db.blocked(w) && fits(&self.layers[start..], out, w))
                 {
                     (pair.score, pair.taught) = (old, false);
                 }
                 query.extend(word);
-                hit = prev.next.pair(&query).or(hit);
+                hit = prev.more.next.pair(&query).or(hit);
             }
-            let joined = prev.next.join(0.0, word, base, hit, cost.pair);
+            let joined = prev.more.next.join(0.0, word, base, hit, cost.pair);
             (path.score, path.prior, path.more.linked) = (joined.score, joined.way, joined.linked);
-            spoken += if joined.linked { prev.paths[joined.way].score + prev.rests[joined.way] } else { prev.next.rest };
+            spoken += if joined.linked { prev.paths[joined.way].score + prev.more.rests[joined.way] } else { prev.more.next.rest };
             if let Some(pair) = hit {
-                out.evidence = true;
+                out.more.evidence = true;
                 let value = if pair.taught { pair.score } else { pair.score + cost.before };
                 if path.prior == pair.way as usize && value > spoken {
                     spoken = value;
@@ -506,13 +513,13 @@ impl Graph {
                 }
             }
             // A way before this word can end in 一 or 不 with the spoken tone.
-            for next in &prev.spoken {
+            for next in &prev.more.spoken {
                 let front = prev.paths[next.way].before(word, cost.first);
                 if front == prev.paths[next.way].score {
                     continue;
                 }
                 let pair = next.pair(word);
-                out.evidence |= pair.is_some();
+                out.more.evidence |= pair.is_some();
                 let joined = next.join(front, word, base, pair, cost.pair);
                 if joined.score > path.score {
                     (path.score, path.prior, path.more.linked) = (joined.score, next.way, joined.linked);
@@ -525,7 +532,7 @@ impl Graph {
             }
         }
         if let Some(limits) = self.limits
-            && (if start == 0 { self.opening } else { self.layers[start - 1].mark })
+            && (if start == 0 { self.opening } else { self.layers[start - 1].more.mark })
         {
             let listed = db.supplied(&START, word)?;
             // A start of a sentence is no evidence, because each sentence has one.
@@ -541,9 +548,9 @@ impl Graph {
             }
         }
         path.spoken = last.filter(|_| spoken > path.score).map(|last| (last, spoken - path.score));
-        out.evidence |= start < self.layers.len() || e.uses != 0;
-        if out.paths.is_empty() || path.score > out.paths[out.best].score {
-            out.best = out.paths.len();
+        out.more.evidence |= start < self.layers.len() || e.uses != 0;
+        if out.paths.is_empty() || path.score > out.paths[out.more.best].score {
+            out.more.best = out.paths.len();
         }
         out.paths.push(path);
         Ok(())
@@ -551,20 +558,20 @@ impl Graph {
 
     pub fn extend(&mut self, db: &mut impl Dictionary, unit: &Unit) -> Result<bool> {
         let end = self.layers.len();
-        let mut out = Layer {
+        let mut out = Layer::new(State {
             key: unit.key.to_vec(),
             boundary: unit.boundary,
             barrier: match self.layers.last() {
-                Some(prev) if prev.boundary => end,
-                Some(prev) => prev.barrier,
+                Some(prev) if prev.more.boundary => end,
+                Some(prev) => prev.more.barrier,
                 None => 0,
             },
-            ..Layer::default()
-        };
+            ..State::default()
+        });
         if unit.two_key || self.phonetic && self.limits.is_some() {
             // The table order of a two-key code has no meaning for the user. With `Limits`, the best score of a
             // 注音 reading is better than the table order.
-            out.evidence = true;
+            out.more.evidence = true;
         }
         let tones = if self.phonetic { Tones::of(unit.key) } else { Tones::default() };
         let (mut choices, mut seen) = (Vec::new(), HashSet::new());
@@ -579,8 +586,8 @@ impl Graph {
             return Ok(false);
         }
         // `add` needs all choices of the unit.
-        out.piece = Rc::new(Piece::new(choices));
-        let pieces = [(end, out.piece.clone())];
+        let pieces = vec![(end, Rc::new(Piece::new(choices)))];
+        out.pieces = pieces.clone();
         // One learned character has a small effect, see `character_bonus`.
         let weak = self.phonetic || unit.two_key;
         let replaced = if unit.two_key { self.replaced(db, unit.key)? } else { HashMap::new() };
@@ -593,7 +600,7 @@ impl Graph {
             let key = if start == end {
                 unit.key
             } else {
-                &self.layers[start].key
+                &self.layers[start].more.key
             };
             if key.is_empty() {
                 break;
@@ -627,7 +634,7 @@ impl Graph {
                         full
                     };
                     e.uses = 0;
-                    out.evidence = true;
+                    out.more.evidence = true;
                 } else if e.order != 0 {
                     e.base = score(db.lookup(&word)?).max(ADDED_SCORE);
                 } else {
@@ -679,10 +686,10 @@ impl Graph {
         let mut result = HashMap::new();
         let mut keys = key.to_vec();
         for (start, layer) in self.layers.iter().enumerate().rev().take(7) {
-            if key.is_empty() || layer.key.is_empty() {
+            if key.is_empty() || layer.more.key.is_empty() {
                 break;
             }
-            keys = [layer.key.as_slice(), &[b' ' as u16], keys.as_slice()].concat();
+            keys = [layer.more.key.as_slice(), &[b' ' as u16], keys.as_slice()].concat();
             for (word, e) in db.scan(&[&[b'!' as u16], keys.as_slice()].concat(), &[])? {
                 result.insert((start, word), e.uses);
             }
@@ -735,12 +742,8 @@ impl Graph {
             if phonetic && unit.punctuation || unit.mark() {
                 let prior = self.last_word(db)?;
                 let choice = ways::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0, tones: Tones::default() };
-                let mut boundary = Layer {
-                    piece: Rc::new(Piece::new(vec![choice])),
-                    evidence: true,
-                    mark: true,
-                    ..Default::default()
-                };
+                let mut boundary = Layer::new(State { evidence: true, mark: true, ..State::default() });
+                boundary.pieces.push((self.layers.len(), Rc::new(Piece::new(vec![choice]))));
                 boundary.paths.push(Path {
                     word: unit.value.into(),
                     score: 0.0,
@@ -768,14 +771,14 @@ impl Graph {
     /// The user can still type a word after the last word of the text, so the end has an effect only here.
     fn last_word(&mut self, db: &mut impl Dictionary) -> Result<usize> {
         let Some(layer) = self.layers.last_mut() else { return Ok(0) };
-        let Some(limits) = self.limits.filter(|_| !layer.mark) else { return Ok(layer.best) };
+        let Some(limits) = self.limits.filter(|_| !layer.more.mark) else { return Ok(layer.more.best) };
         layer.prepare(db, self.phonetic)?;
-        let mut result = (f64::NEG_INFINITY, layer.best);
+        let mut result = (f64::NEG_INFINITY, layer.more.best);
         for (i, path) in layer.paths.iter().enumerate() {
             let end = if path.more.chosen {
                 0.0
             } else {
-                db.supplied(&END, &path.word)?.max(limits.end + layer.rests[i])
+                db.supplied(&END, &path.word)?.max(limits.end + layer.more.rests[i])
             };
             if path.score + end > result.0 {
                 result = (path.score + end, i);
@@ -787,7 +790,7 @@ impl Graph {
     fn best_path(&self) -> impl Iterator<Item = (usize, &Path)> {
         let last = self.layers.last().filter(|_| self.layers.len() > self.fixed);
         last.into_iter().flat_map(|layer| {
-            back(self.layers.len(), &layer.paths[layer.best], self.fixed, |end| &self.layers[end - 1].paths)
+            back(self.layers.len(), &layer.paths[layer.more.best], self.fixed, |end| &self.layers[end - 1].paths)
         })
     }
 
@@ -800,7 +803,7 @@ impl Graph {
             for i in path.start..end {
                 let ch = character(rest);
                 if i >= self.fixed {
-                    let selected = if self.layers[end - 1].evidence || linked {
+                    let selected = if self.layers[end - 1].more.evidence || linked {
                         self.layers[i].choice(ch).place
                     } else {
                         0
