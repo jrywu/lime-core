@@ -524,6 +524,12 @@ pub(crate) fn remove_supplied(db: &mut Connection) -> Result<()> {
             run(db, &if TABLES.contains(&table) { format!("DELETE FROM main.[{table}]") } else { format!("DROP TABLE main.[{table}]") })?;
             run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
         }
+        // The user cannot change the emoji, and each program reads them from its own file.
+        if exists(db, "main", "emoji_data")? {
+            run(db, "DELETE FROM main.emoji_data")?;
+            // A Windows version can lack FTS4. Then no check reads this index.
+            let _ = run(db, "INSERT INTO main.emoji_fts(emoji_fts) VALUES('rebuild')");
+        }
         // A package with the common schema has these tables without rows.
         if is_common(db)? { create_desktop(db) } else { Ok(()) }
     })

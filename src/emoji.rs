@@ -13,6 +13,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod data;
+mod rows;
+
+pub(crate) use rows::{Source, bytes};
 
 const CANDIDATE: i32 = 0;
 const PANEL: i32 = 1;
@@ -65,6 +68,8 @@ struct Host {
 pub struct Session {
     data: Data<'static>,
     host: Mutex<Host>,
+    /// The bytes of `data`, if the host does not keep them. Nothing changes them.
+    _bytes: Vec<u8>,
 }
 
 /// A small letter without its accent. For LIME 7 and DIME, 臺 and 台 are the same character, and also 祕 and 秘. The function
@@ -192,6 +197,18 @@ fn plain(emoji: &str, output: &mut String) {
 }
 
 impl Session {
+    fn new(data: Data<'static>, bytes: Vec<u8>) -> Box<Self> {
+        let host = Host { shown: Rows::new(data.row_count(), true), used: Vec::new() };
+        Box::new(Self { data, host: Mutex::new(host), _bytes: bytes })
+    }
+
+    /// A session that keeps its bytes itself. An error is the number of the C interface.
+    pub(crate) fn owned(bytes: Vec<u8>) -> Result<Box<Self>, i32> {
+        // A move of the vector does not move its bytes, and the session keeps them as long as `data`.
+        let data = Data::open(unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) })?;
+        Ok(Self::new(data, bytes))
+    }
+
     fn host(&self) -> MutexGuard<'_, Host> {
         // No callback runs while this lock is held, so a panic cannot leave a part of a change.
         self.host.lock().unwrap_or_else(PoisonError::into_inner)
@@ -303,8 +320,7 @@ pub(crate) unsafe extern "C" fn lime_emoji_open(data: *const u8, size: usize, ou
             return Err(ARGUMENT);
         }
         let data = Data::open(unsafe { std::slice::from_raw_parts(data, size) })?;
-        let host = Host { shown: Rows::new(data.row_count(), true), used: Vec::new() };
-        unsafe { output.write(Box::into_raw(Box::new(Session { data, host: Mutex::new(host) }))) };
+        unsafe { output.write(Box::into_raw(Session::new(data, Vec::new()))) };
         Ok(())
     })
 }

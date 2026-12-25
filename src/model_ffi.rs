@@ -6,6 +6,7 @@ use crate::cj;
 use crate::common;
 use crate::dayi::{Import, Search, State};
 use crate::dayi2::{self, Action, Key, Table};
+use crate::emoji;
 use crate::model::{Entry, Model, Rows};
 use crate::next::Next;
 use crate::phrases::{self, Change, Method, Phrase};
@@ -531,6 +532,37 @@ unsafe extern "C" fn lime_model_table_rows(
         Ok(())
     });
     result
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_emoji_use(ptr: *mut Model, emoji: Text, seconds: i64) -> i32 {
+    call(ptr, false, |m| m.use_emoji(emoji.units(), seconds))
+}
+
+/// Return a session for the functions of `lime_emoji.h`, or null if the database has no emoji or after an error.
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_emoji_open(ptr: *mut Model) -> *mut emoji::Session {
+    let mut result = std::ptr::null_mut();
+    call(ptr, false, |m| {
+        result = Box::into_raw(m.emoji_session()?);
+        Ok(())
+    });
+    result
+}
+
+#[cfg_attr(windows, unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_emoji_recent(
+    ptr: *mut Model,
+    limit: usize,
+    visit: unsafe extern "C" fn(*mut std::ffi::c_void, Text, i64),
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    call(ptr, false, |m| {
+        for (emoji, seconds) in m.recent_emoji(limit)? {
+            unsafe { visit(context, Text::view(&emoji), seconds) };
+        }
+        Ok(())
+    })
 }
 
 type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
