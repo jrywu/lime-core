@@ -23,7 +23,7 @@ import pack_related_table as pack_related
 import read_moe_dictionaries as dictionaries
 
 # Change these values and RULES together.
-OUTPUT = {'phonetic': (87451, '56dbe9f503d0cee863e1f1cb8f01f79b8b10deffc7118d9b26af48128f62e0bb'), 'phoneticcomplete': (178681, 'f93660fff64553e1df782b3ec299c1cfe9878446c2ba42b82a14752a9eae2aa7')}
+OUTPUT = {'phonetic': (99028, '4f4467dfce064b46d04c3577e9ff560322aa7cd596be994703425b0438d29b1f'), 'phoneticcomplete': (190258, '7e10619e5e3560dae59f742019b678b0d8132ee93c249b8c5e653321cb94955a')}
 PRESENT = {'我': 123003, '个': 22000, '仲': 390, '你': 31000, '妳': 900, '好': 40000, '資': 0, '你好': 0, '更深一層': 0}
 MODEL = [('', '電影', -3), ('', '電腦', -3.5), ('', '電', -4), ('', '看', -3), ('', '看電影', -5), ('看', '電影', -1),
          ('看', '書', -0.5), ('~電', '話', -0.8), ('@su3 cl3', '你好', -1)]
@@ -75,7 +75,7 @@ class Rows(unittest.TestCase):
             for code, code3r, word, unused, score, basescore in rows:
                 self.assertRegex(code, r'\A[0-9a-z,./;-]+\Z')
                 self.assertEqual(code3r, phonetic.TONES.sub('', code))
-                self.assertFalse(any(map(cangjie.private, word)) or word.isspace())
+                self.assertFalse(word.isspace() or len(word) > 1 and any(map(cangjie.private, word)))
                 self.assertEqual((unused, score, type(basescore)), (None, 0, int))
                 self.assertTrue(len(word) == 1 or basescore > 0 and code == code3r and table == 'phoneticcomplete')
         self.assertEqual(self.tables['phoneticcomplete'][:len(self.tables['phonetic'])], self.tables['phonetic'])

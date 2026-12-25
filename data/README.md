@@ -39,7 +39,6 @@ Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf
 |---|---:|---:|
 | Rows in the source | 116,455 | 132,441 |
 | Duplicate rows, merged | 0 | 0 |
-| Rows with private-use characters, removed | 0 | 0 |
 | Rows with a code that starts with z (symbols), removed | 497 | 1,496 |
 | Second codes with a z inside, removed | 2 | 1 |
 | Rows with an x code, removed | Kept | 18,716 |
@@ -213,9 +212,9 @@ The second rule changes 99 codes. It helps with rare characters and does not cha
 
 ## Rules for `phonetic` and `phoneticcomplete`
 
-`phonetic` has 87,451 rows and 70,670 characters. `phoneticcomplete` has the same rows and then 91,230 rows with phrases.
+`phonetic` has 99,028 rows and 81,454 characters. `phoneticcomplete` has the same rows and then 91,230 rows with phrases.
 
-- **Characters:** all pairs of `bpmf-ext.cin` and `BPMFBase.txt`, without private-use characters. DIME 2.0 uses the same pairs of `bpmf-ext.cin`.
+- **Characters:** all pairs of `bpmf-ext.cin` and `BPMFBase.txt`, also the private-use characters. DIME 2.0 uses the same pairs of `bpmf-ext.cin`.
 - **Phrases:** the readings of `BPMFMappings.txt`. A phrase has two to four characters and a count of 10 or more in `phrase.occ`. A lower limit makes the table larger than each present LIME table.
 - **Two codes for each reading of a phrase:** all keys without tones (你好 `sucl`), and the first key of each character (`sc`). LIME removes the tones before it looks for a phrase.
 - **`code`:** the keys of the standard keyboard with the tone. **`code3r`:** the same keys without the tone. For a phrase, both columns have the same value.

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as common
 
 # Increase this number after a change of the rules or the counts.
-RULES = 1
+RULES = 2
 CHARACTERS = ('openvanilla/bpmf-ext.cin', '5242c6e813cf42710c82378376aa59df14047db2f13fd446ffe2e64f636dae1f')
 MORE_CHARACTERS = ('mcbopomofo/BPMFBase.txt', '0acea11158afb2d4bf6e81729b427c3807c377c9656f6438221ac510ccae29bd')
 PHRASES = ('mcbopomofo/BPMFMappings.txt', '3343217d7ee9a679d59455d67408fd6a7eb60dbdb70e115f07591c7979fe43d4')
@@ -47,7 +47,7 @@ def keys_and_characters():
     for code, word in pairs:
         if len(word) != 1 or not set(code) <= set(keys.values()):
             raise ValueError(f'unknown character row: {code!r} {word!r}')
-    return keys, {(code, word) for code, word in pairs if not common.private(word)}  # FILTER C-07
+    return keys, pairs
 
 
 @functools.cache

@@ -43,9 +43,9 @@ LIME_SCALE = 0.467
 CANGJIE_RULES = 6
 # These files have their own number, because some changes were only in their rows.
 FILE_RULES = {('cj', 'big5'): 7, ('cj', 'hkscs'): 8}
-PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 6}
+PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 7}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
-FREQUENCY_RULES = 3
+FREQUENCY_RULES = 4
 HIGHEST = 1_000_000
 # The share of the language model in the order of the phrases, next to our three kinds of text with the share 1/3 each.
 MODEL_SHARE = 0.1

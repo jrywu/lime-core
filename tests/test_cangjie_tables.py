@@ -63,7 +63,7 @@ class CangjieTables(unittest.TestCase):
 
     def test_counts(self):
         reports = {table: list(report.values()) for table, (_, report) in self.tables.items()}
-        self.assertEqual(reports, {'cj': [116455, 0, 0, 497, 2, 166, 1822, 117944], 'cj5': [132441, 0, 0, 1496, 1, 18716, 14, 0, 112242]})
+        self.assertEqual(reports, {'cj': [116455, 0, 497, 2, 166, 1822, 117944], 'cj5': [132441, 0, 1496, 1, 18716, 14, 0, 112242]})
         for table, (rows, _) in self.tables.items():
             found = Counter(cangjie.block_name(word) for word in {row[2] for row in rows})
             self.assertEqual(found, {**CHARACTERS, 'Extension D': 222 if table == 'cj' else 223})

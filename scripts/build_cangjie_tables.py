@@ -212,7 +212,6 @@ def build(table, characters='full', value=None, symbols=False, more=frozenset())
         pairs.difference_update([pair for pair in pairs if unwanted(*pair)])
         report[name] = before - len(pairs)
 
-    remove('private-use characters', lambda code, word: private(word))  # FILTER C-07
     remove('codes that start with z', lambda code, word: code[0] == 'z' and not (symbols and block(word) == len(BLOCKS)))  # FILTER C-01
     # A few rare characters have only a code with a z inside. Keep such a code only for them.
     without_z = {word for code, word in pairs if 'z' not in code}
