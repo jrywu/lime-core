@@ -9,7 +9,7 @@ use crate::codes::{Codes, Match, SPACE, Word};
 use crate::entry::Result;
 use crate::rank::{UNKNOWN, base, highest, score};
 use crate::selection::{Dictionary, character};
-use crate::ways::Following;
+use crate::ways::{Following, Way, back};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -35,15 +35,16 @@ pub const FULL_RESULTS: usize = 10;
 /// The number of keys of each character of a word.
 type Cuts = [u8; LONGEST_PHRASE];
 
+type Path = Way<Listed>;
+
+/// What the list needs from a way
 #[derive(Clone)]
-struct Path {
-    score: f64,
+struct Listed {
     /// The score of the front character. It decides between equal scores.
     front: f64,
-    word: Rc<[u16]>,
+    /// The keys of the last word
     cuts: Cuts,
-    start: usize,
-    prior: usize,
+    /// The text of the whole way
     text: Rc<[u16]>,
     /// The user removed this text. It can still be the start of a longer result.
     blocked: bool,
@@ -198,6 +199,12 @@ fn longer(mut keys: Cuts) -> Cuts {
     keys
 }
 
+fn with_longer_end(path: &Path) -> Path {
+    let mut path = path.clone();
+    path.more.cuts = longer(path.more.cuts);
+    path
+}
+
 impl Completed {
     /// The phrase is from the user or from the table of the user.
     fn own(&self) -> bool {
@@ -213,7 +220,7 @@ impl Position {
             toned: self.toned,
             idle: true,
             boundaries: self.boundaries.clone(),
-            paths: self.paths.iter().map(|path| Path { cuts: longer(path.cuts), ..path.clone() }).collect(),
+            paths: self.paths.iter().map(with_longer_end).collect(),
             partials: self.partials.iter().map(|p| Partial { cuts: longer(p.cuts), ..p.clone() }).collect(),
             heads: self.heads.clone(),
             words: self.words.iter().map(|(word, cuts, base)| (word.clone(), longer(*cuts), *base)).collect(),
@@ -620,13 +627,13 @@ impl Search {
             for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
                 let pair = next.pair(&edge.word).map_or(f64::MIN, |pair| path.score + pair);
                 let score = highest(path.score + edge.base, pair, next.fallback);
-                found.push(Joined { score, front: path.front, edge: i, prior });
+                found.push(Joined { score, front: path.more.front, edge: i, prior });
             }
         }
         let text = |joined: &Joined| -> Word {
             let edge = &edges[joined.edge];
             let before = self.positions[edge.start].paths.get(joined.prior).filter(|_| edge.start > 0);
-            [before.map_or(&[][..], |path| &path.text), &edge.word].concat()
+            [before.map_or(&[][..], |path| &path.more.text), &edge.word].concat()
         };
         let order = |a: &Joined, b: &Joined| -> Ordering {
             b.score.total_cmp(&a.score).then_with(|| b.front.total_cmp(&a.front)).then_with(|| text(a).cmp(&text(b)))
@@ -647,14 +654,11 @@ impl Search {
                 if paths.len() < PATHS && seen.insert(whole.clone()) {
                     let edge = &edges[joined.edge];
                     paths.push(Path {
-                        score: joined.score,
-                        front: joined.front,
                         word: edge.word.clone(),
-                        cuts: edge.cuts,
+                        score: joined.score,
                         start: edge.start,
                         prior: joined.prior,
-                        blocked: db.blocked(&whole),
-                        text: whole,
+                        more: Listed { front: joined.front, cuts: edge.cuts, blocked: db.blocked(&whole), text: whole },
                     });
                 }
             }
@@ -697,14 +701,8 @@ impl Search {
 
     /// The number of keys of each character of a path.
     fn path_cuts(&self, end: usize, path: &Path) -> Vec<usize> {
-        let mut parts = vec![cuts(&path.cuts)];
-        let (mut start, mut prior) = (path.start, path.prior);
-        debug_assert!(start < end);
-        while start > 0 {
-            let path = &self.positions[start].paths[prior];
-            parts.push(cuts(&path.cuts));
-            (start, prior) = (path.start, path.prior);
-        }
+        let ways = back(end, path, 0, |position| &self.positions[position].paths);
+        let parts: Vec<_> = ways.map(|(_, path)| cuts(&path.more.cuts)).collect();
         parts.into_iter().rev().flatten().collect()
     }
 
@@ -713,7 +711,7 @@ impl Search {
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
         let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
         let end = end.unwrap_or(0);
-        (end, self.positions[end].paths.iter().map(|path| (&path.text[..], path.score)))
+        (end, self.positions[end].paths.iter().map(|path| (&path.more.text[..], path.score)))
     }
 
     /// The list for the user. Each text appears one time.
@@ -764,9 +762,9 @@ impl Search {
             phrases.extend(words.into_iter().map(|(word, keys, _)| phrase(word, cuts(keys))));
             // A phrase that the model knows as a whole is before each phrase from parts.
             if position == end {
-                let joined = here.paths.iter().filter(|path| count(&path.text) > 1 && !path.blocked && !known(&path.text));
+                let joined = here.paths.iter().filter(|path| count(&path.more.text) > 1 && !path.more.blocked && !known(&path.more.text));
                 let joined = joined.take(full_results);
-                phrases.extend(joined.map(|path| phrase(&path.text, self.path_cuts(position, path))));
+                phrases.extend(joined.map(|path| phrase(&path.more.text, self.path_cuts(position, path))));
             }
         }
 

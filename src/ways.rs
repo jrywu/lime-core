@@ -3,6 +3,7 @@
 use crate::entry::{Result, Rows};
 use crate::rank::rest;
 use crate::selection::{Dictionary, character};
+use std::rc::Rc;
 
 /// The rows of the model after one word
 pub struct Following {
@@ -22,6 +23,34 @@ impl Following {
         }
         Ok(Self { rest, rows })
     }
+}
+
+/// A way from the start of the text to one position: the last word, and the way before it
+#[derive(Clone)]
+pub struct Way<T> {
+    pub word: Rc<[u16]>,
+    /// The score of all words of the way
+    pub score: f64,
+    /// The position before the last word
+    pub start: usize,
+    /// The number of the way before the last word, at the position `start`
+    pub prior: usize,
+    /// The values that only one of the searches needs
+    pub more: T,
+}
+
+/// This way and all ways before it, from the end to the position `first`, each one with its end.
+/// `ways` gives the ways at a position.
+pub fn back<'a, T: 'a>(
+    end: usize,
+    way: &'a Way<T>,
+    first: usize,
+    ways: impl Fn(usize) -> &'a [Way<T>],
+) -> impl Iterator<Item = (usize, &'a Way<T>)> {
+    std::iter::successors(Some((end, way)), move |(end, way)| {
+        debug_assert!(way.start < *end);
+        (way.start > first).then(|| (way.start, &ways(way.start)[way.prior]))
+    })
 }
 
 #[cfg(test)]
@@ -51,5 +80,17 @@ mod tests {
             // The pairs of characters have no part in the rest.
             assert_eq!(found.rest, 0.9f64.log10());
         }
+    }
+
+    #[test]
+    fn a_way_goes_back_to_the_first_position() {
+        let way = |word: &str, start, prior| Way { word: word.encode_utf16().collect(), score: 0.0, start, prior, more: () };
+        let ways = [vec![], vec![way("今", 0, 0)], vec![way("天", 1, 0), way("今天", 0, 0)], vec![way("氣", 2, 1), way("天氣", 1, 0)]];
+        let text = |way: &Way<()>, first| -> Vec<_> {
+            back(3, way, first, |position| &ways[position]).map(|(end, way)| (end, String::from_utf16(&way.word).unwrap())).collect()
+        };
+        assert_eq!(text(&ways[3][0], 0), [(3, "氣".into()), (2, "今天".into())]);
+        assert_eq!(text(&ways[3][1], 0), [(3, "天氣".into()), (1, "今".into())]);
+        assert_eq!(text(&ways[3][1], 1), [(3, "天氣".into())]);
     }
 }

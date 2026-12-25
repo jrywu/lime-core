@@ -294,7 +294,7 @@ fn a_user_corrects_the_text() {
         let show = |cells: &[Cell]| String::from_utf16(&case.text(cells).into_iter().flatten().copied().collect::<Word>()).unwrap();
         let start = [show(&before), show(&cells)];
         // The phrases that the program offered: the first unit, the unit after the last one, and the text
-        let offered: Vec<_> = graph.best_path().map(|(end, p)| (p.start, end, p.word.clone())).filter(|(first, end, _)| end - first > 1 && *end <= cells.len()).collect();
+        let offered: Vec<_> = graph.best_path().map(|(end, p)| (p.start, end, p.word.to_vec())).filter(|(first, end, _)| end - first > 1 && *end <= cells.len()).collect();
         if !wrong.is_empty() {
             corrected += 1;
             let slip = learn && slip > 0 && corrected % slip == 0;

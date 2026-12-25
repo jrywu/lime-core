@@ -34,7 +34,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
-use crate::ways::Following;
+use crate::ways::{Following, Way, back};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -232,11 +232,11 @@ struct Cost {
     chosen: bool,
 }
 
-struct Path {
-    word: Word,
-    score: f64,
-    start: usize,
-    prior: usize,
+type Path = Way<Known>;
+
+/// What a way knows about its last word
+struct Known {
+    /// A pair gave the score.
     linked: bool,
     /// The user imported or learned this word.
     personal: bool,
@@ -381,13 +381,15 @@ impl Graph {
         let e = limited(word, e);
         let base = if unknown(e) { UNKNOWN } else { score(e) + cost.share };
         let mut path = Path {
-            word: word.to_vec(),
+            word: word.into(),
             score: base,
             start,
             prior: 0,
-            linked: false,
-            personal: e.order != 0 || e.uses != 0,
-            chosen: cost.chosen || e.order != 0 || e.uses != 0,
+            more: Known {
+                linked: false,
+                personal: e.order != 0 || e.uses != 0,
+                chosen: cost.chosen || e.order != 0 || e.uses != 0,
+            },
         };
         if start != 0 {
             self.layers[start - 1].prepare(db, self.phonetic)?;
@@ -429,7 +431,7 @@ impl Graph {
                 if best > path.score {
                     path.score = best;
                     path.prior = index;
-                    path.linked = true;
+                    path.more.linked = true;
                 }
             }
         }
@@ -438,7 +440,7 @@ impl Graph {
         {
             let listed = db.supplied(&START, word)?;
             // A start of a sentence is no evidence, because each sentence has one.
-            if path.chosen {
+            if path.more.chosen {
                 // The choice of the user has no deduction, and it gets the same advantage as the other words.
                 let usual = db.supplied(&[], word)?;
                 if usual > -100.0 {
@@ -725,13 +727,11 @@ impl Graph {
                 };
                 boundary.choices.insert(unit.value.to_vec(), unit.selected);
                 boundary.paths.push(Path {
-                    word: unit.value.to_vec(),
+                    word: unit.value.into(),
                     score: 0.0,
                     start: self.layers.len(),
                     prior,
-                    linked: false,
-                    personal: false,
-                    chosen: false,
+                    more: Known { linked: false, personal: false, chosen: false },
                 });
                 self.layers.push(boundary);
             } else if !self.extend(db, unit)? {
@@ -756,7 +756,7 @@ impl Graph {
         layer.prepare(db, self.phonetic)?;
         let mut result = (f64::NEG_INFINITY, layer.best);
         for (i, path) in layer.paths.iter().enumerate() {
-            let end = if path.chosen {
+            let end = if path.more.chosen {
                 0.0
             } else {
                 db.supplied(&END, &path.word)?.max(limits.end + layer.rests[i])
@@ -769,17 +769,9 @@ impl Graph {
     }
 
     fn best_path(&self) -> impl Iterator<Item = (usize, &Path)> {
-        let mut end = self.layers.len();
-        let mut index = self.layers.last().map_or(0, |l| l.best);
-        std::iter::from_fn(move || {
-            if end <= self.fixed {
-                return None;
-            }
-            let path = &self.layers[end - 1].paths[index];
-            let result = (end, path);
-            index = path.prior;
-            end = path.start;
-            Some(result)
+        let last = self.layers.last().filter(|_| self.layers.len() > self.fixed);
+        last.into_iter().flat_map(|layer| {
+            back(self.layers.len(), &layer.paths[layer.best], self.fixed, |end| &self.layers[end - 1].paths)
         })
     }
 
@@ -787,7 +779,7 @@ impl Graph {
         let mut linked = false;
         let mut result = Vec::new();
         for (end, path) in self.best_path() {
-            let mut rest = path.word.as_slice();
+            let mut rest = &path.word[..];
             for i in path.start..end {
                 let ch = character(rest);
                 if i >= self.fixed {
@@ -804,7 +796,7 @@ impl Graph {
                 }
                 rest = &rest[ch.len()..];
             }
-            linked = path.linked;
+            linked = path.more.linked;
         }
         result
     }
@@ -858,7 +850,7 @@ impl Graph {
         let mut seen = HashSet::new();
         // The words in the list of readings have a bonus. A word of the user gets the same bonus in the menu,
         // so it keeps its place.
-        let list_score = |path: &Path| path.score + if graph.phonetic && path.personal { graph.reading_bonus() } else { 0.0 };
+        let list_score = |path: &Path| path.score + if graph.phonetic && path.more.personal { graph.reading_bonus() } else { 0.0 };
         if cursor >= graph.skipped {
             let pos = graph.fixed + cursor - graph.skipped;
             for end in pos..graph.layers.len().min(pos + 8) {
@@ -870,13 +862,13 @@ impl Graph {
                         // A learned row of the two-key mode or a reading row gives the same phrase a higher score.
                         let start = graph.skipped + path.start - graph.fixed;
                         if (units[cursor].two_key || graph.phonetic)
-                            && let Some(item) = items.iter_mut().find(|i| i.word == path.word && i.start == start)
+                            && let Some(item) = items.iter_mut().find(|i| *i.word == *path.word && i.start == start)
                         {
                             item.score = item.score.max(list_score(path));
                         }
                         continue;
                     }
-                    let mut rest = path.word.as_slice();
+                    let mut rest = &path.word[..];
                     let mut indices = Vec::new();
                     for layer in &graph.layers[path.start..=end] {
                         let ch = character(rest);
@@ -884,7 +876,7 @@ impl Graph {
                         rest = &rest[ch.len()..];
                     }
                     items.push(MenuItem {
-                        word: path.word.clone(),
+                        word: path.word.to_vec(),
                         start: graph.skipped + path.start - graph.fixed,
                         indices,
                         score: list_score(path),
@@ -917,7 +909,7 @@ impl Graph {
             let pos = graph.fixed + cursor - graph.skipped;
             let mut scores = HashMap::new();
             for path in layer.paths.iter().filter(|p| p.start == pos) {
-                let value = scores.entry(path.word.as_slice()).or_insert(path.score);
+                let value = scores.entry(&path.word[..]).or_insert(path.score);
                 *value = value.max(path.score);
             }
             for item in &mut singles {
@@ -1162,7 +1154,7 @@ pub fn selection_choices(units: &[Unit], start: usize, before: Option<&Graph>) -
             if part.len() < 2 || first >= end || last < start || !part.iter().all(two_key_choice) {
                 continue;
             }
-            let mut rest = path.word.as_slice();
+            let mut rest = &path.word[..];
             let mut different = false;
             for (i, u) in part.iter().enumerate() {
                 let ch = character(rest);
@@ -1170,7 +1162,7 @@ pub fn selection_choices(units: &[Unit], start: usize, before: Option<&Graph>) -
                 different |= (start..end).contains(&(first + i)) && ch != u.value;
             }
             if different && seen.insert((first, &path.word)) {
-                result.push((keys(b'!', part), path.word.clone()));
+                result.push((keys(b'!', part), path.word.to_vec()));
             }
         }
     }
