@@ -68,6 +68,7 @@ struct Place {
     base: f64,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 impl Known {
     fn add(&mut self, kind: i32, entry: Entry) {
         self.kind |= kind;
@@ -178,7 +179,12 @@ fn probability(entry: &Entry) -> f64 {
     if entry.base > -100.0 { 10f64.powf(entry.base) } else { 0.0 }
 }
 
+pub mod weighed;
+
+/// The order of LIME. DIME uses `weighed::find`.
+///
 /// Find at most `limit` texts after `text`. `last` is the number of characters in the last commit, or 0.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair], limit: usize) -> Result<Vec<Next>> {
     let mut ends = ends(text);
     // Without a Chinese character at the end, exactly the last commit counts, and only for the pairs of the user.

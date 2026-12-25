@@ -441,9 +441,9 @@ impl Model {
         })
     }
 
-    /// The texts that can follow `text`, see `next::find`
+    /// The texts that can follow `text`, see `next::weighed`
     pub fn next(&mut self, text: &[u16], last: usize, own: &[next::Pair], limit: usize) -> Result<Vec<Next>> {
-        self.read(|model| next::find(&mut Words(model), text, last, own, limit))
+        self.read(|model| next::weighed::find(&mut Words(model), text, last, own, limit))
     }
 
     /// Count a use for the next words, see `uses`. `expected` is the generation that the user saw, or `ANY_GENERATION`. Return
@@ -465,7 +465,7 @@ impl Model {
 
     /// The user typed `word` directly after `before`.
     pub fn typed_next(&mut self, before: &[u16], word: &[u16], expected: i32) -> Result<bool> {
-        self.count_next(expected, |db| uses::typed(db, next::end(before, 1), word))
+        self.count_next(expected, |db| uses::typed(db, before, word))
     }
 
     /// The user picked `word` from the list after `before`. `characters` and `kind` are the values of the result.

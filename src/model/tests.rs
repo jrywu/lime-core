@@ -340,12 +340,13 @@ fn the_next_words_come_from_the_file_and_from_the_host() {
     assert_eq!(list(&mut model, &[], 10), ["的", "氣", "使", "下"]);
     assert_eq!(list(&mut model, &[], 2), ["的", "氣"]);
     let own = [next::Pair { word: wide("晴"), before: 1, uses: 0 }];
-    assert_eq!(list(&mut model, &own, 10), ["晴", "的", "氣", "使", "下"]);
+    // The model does not know 晴. It has the value of the last text here, because the list is short.
+    assert_eq!(list(&mut model, &own, 10), ["的", "氣", "使", "晴", "下"]);
     // Another program deletes and adds a pair. The next call sees it, also in a file that this program cannot write.
     let other = Connection::open(&path, false).unwrap();
     other.execute(c"CREATE TABLE pair_decision(first TEXT, second TEXT, removed INTEGER, time INTEGER, PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
     other.execute(c"INSERT INTO pair_decision VALUES('天','氣',1,5),('天','😀',0,5)", &[]).unwrap();
-    assert_eq!(list(&mut model, &[], 10), ["😀", "的", "使", "下"]);
+    assert_eq!(list(&mut model, &[], 10), ["的", "使", "😀", "下"]);
 }
 
 /// 智慧選字 reads each row with the keys and the texts of the units. The typed pairs have their own context.

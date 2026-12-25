@@ -4,15 +4,17 @@ use std::cell::RefCell;
 
 /// The rows of `ngram` in memory: context, word, and entry
 #[derive(Default)]
-struct Memory {
-    rows: Vec<(String, String, Entry)>,
-    blocked: Vec<String>,
+pub(super) struct Memory {
+    pub(super) rows: Vec<(String, String, Entry)>,
+    pub(super) blocked: Vec<String>,
+    /// The decisions of the user: the first text, the second text, and true for a deleted pair
+    pub(super) decided: Vec<(String, String, bool)>,
     /// The order of the rows must have no effect.
-    reverse: bool,
+    pub(super) reverse: bool,
     scans: RefCell<usize>,
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(super) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
@@ -21,7 +23,7 @@ fn narrow(text: &[u16]) -> String {
 }
 
 impl Memory {
-    fn row(&mut self, context: &str, word: &str, base: f64, uses: i32, order: i32) {
+    pub(super) fn row(&mut self, context: &str, word: &str, base: f64, uses: i32, order: i32) {
         self.rows.push((context.into(), word.into(), Entry { base, uses, order }));
     }
 }
@@ -46,9 +48,14 @@ impl Dictionary for Memory {
     fn blocked(&self, phrase: &[u16]) -> bool {
         self.blocked.contains(&narrow(phrase))
     }
+
+    fn decisions(&mut self, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>> {
+        let first = narrow(first);
+        Ok(self.decided.iter().filter(|one| one.0 == first).map(|one| (wide(&one.1), one.2)).collect())
+    }
 }
 
-fn model() -> Memory {
+pub(super) fn model() -> Memory {
     let mut db = Memory::default();
     for (context, word, base) in [
         ("", "電", -4.0), ("", "電話", -3.0), ("", "電腦", -3.2), ("", "電影院", -4.0),
@@ -73,7 +80,7 @@ fn texts(db: &mut Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String
     list(db, text, last, pairs).into_iter().map(|one| one.0).collect()
 }
 
-fn pair(word: &str, before: usize, uses: i32) -> Pair {
+pub(super) fn pair(word: &str, before: usize, uses: i32) -> Pair {
     Pair { word: wide(word), before, uses }
 }
 

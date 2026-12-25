@@ -17,7 +17,7 @@ fn a_typed_text_counts_after_the_last_character_only_for_the_next_words() {
         assert_eq!(model.typed_next(&wide(before), &wide(word), ANY_GENERATION), Ok(true), "{before} {word}");
     }
     // A second text after the same one takes no use from the first text, as a correction with keys does.
-    assert_eq!(rows(&open(&path), LEARNED), ["@>台|北|1", "@>台|灣|2", "@>𠀀|中華民國|1"]);
+    assert_eq!(rows(&open(&path), LEARNED), ["@>台|北|1", "@>台|灣|2", "@>在台|灣|1", "@>𠀀|中華民國|1"]);
     // 智慧選字 reads the word and the pair, and it finds no use.
     assert_eq!(model.lookup(&wide("台"), &wide("灣")).unwrap().uses, 0);
     assert_eq!(model.lookup(&[], &wide("台灣")).unwrap().uses, 0);

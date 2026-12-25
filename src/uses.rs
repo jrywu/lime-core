@@ -32,14 +32,22 @@ fn chinese(text: &[u16]) -> bool {
     !text.is_empty() && char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
 }
 
-/// Count one use of `word` directly after `first`. A pair that the user deleted counts nothing. Other text than Chinese characters
+/// The typed pairs have a first text of one character and one of two characters. The second one makes the list much better.
+const TYPED_ENDS: usize = 2;
+
+/// Count one use of `word` directly after `before`. A pair that the user deleted counts nothing. Other text than Chinese characters
 /// counts nothing too: it can be a number or a part of a password. The caller owns the transaction.
-pub fn typed(db: &mut Connection, first: &[u16], word: &[u16]) -> Result<bool> {
-    let allowed = chinese(first) && chinese(word) && word.len() <= crate::next::LONGEST && !pairs::is_removed(db, first, word)?;
-    if allowed {
+pub fn typed(db: &mut Connection, before: &[u16], word: &[u16]) -> Result<bool> {
+    let mut counted = false;
+    for characters in 1..=TYPED_ENDS {
+        let first = crate::next::end(before, characters);
+        if !chinese(first) || !chinese(word) || word.len() > crate::next::LONGEST || pairs::is_removed(db, first, word)? {
+            break;
+        }
         add(db, &typed_after(first), word, 1)?;
+        counted = true;
     }
-    Ok(allowed)
+    Ok(counted)
 }
 
 /// Count the pick of a next word with this kind, see `next::Next`. `first` is the end of the text that the result continues. The
