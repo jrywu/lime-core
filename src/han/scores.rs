@@ -22,15 +22,8 @@ const MOST_COMMON: char = '的';
 const SEVERAL: i32 = 1;
 pub(crate) const WORDS: &CStr = c"SELECT word,basescore FROM ngram WHERE context='' AND basescore IS NOT NULL";
 
-/// `amount` decides between two rare characters with the same score. It is 0 for a character that the model does not have.
-#[derive(Clone, Copy, Default)]
-struct Score {
-    score: i32,
-    amount: f64,
-}
-
 /// Only the scores above 0. Nothing changes them after the open, so each thread can read them.
-pub struct Scores(HashMap<char, Score>);
+pub struct Scores(HashMap<char, i32>);
 
 impl Scores {
     /// Read the rows of `WORDS`. The result is None if they do not have 的.
@@ -52,20 +45,19 @@ impl Scores {
             _ if amount == 0.0 => 0,
             value => LOWEST.saturating_add(value),
         };
-        let mut scores: HashMap<char, Score> =
-            amounts.into_iter().map(|(character, amount)| (character, Score { score: score(amount), amount })).collect();
+        let mut scores: HashMap<char, i32> = amounts.into_iter().map(|(character, amount)| (character, score(amount))).collect();
         // R3: a character that the model does not have stays below all others. The largest score of its partners counts.
         let mut partners: HashMap<char, i32> = HashMap::new();
         for &(key, result) in TO_SIMPLIFIED.iter().chain(&TO_TRADITIONAL) {
             for (character, partner) in [(key, result), (result, key)] {
                 if let (None, Some(partner)) = (scores.get(&character), scores.get(&partner)) {
                     let largest = partners.entry(character).or_default();
-                    *largest = partner.score.max(*largest);
+                    *largest = (*partner).max(*largest);
                 }
             }
         }
         scores.extend(partners.into_iter().filter_map(|(character, score)| {
-            Some((character, Score { score: (2 + score.checked_ilog2()? as i32).min(LOWEST - 1), amount: 0.0 }))
+            Some((character, (2 + score.checked_ilog2()? as i32).min(LOWEST - 1)))
         }));
         Ok(Some(Self(scores)))
     }
@@ -79,23 +71,23 @@ impl Scores {
         Self::read(words)?.map_or_else(|| fail(Code::OtherSchema, "ngram"), Ok)
     }
 
-    fn get(&self, character: char) -> Score {
+    fn get(&self, character: char) -> i32 {
         self.0.get(&character).copied().unwrap_or_default()
     }
 
-    fn of_text(&self, text: &str) -> Score {
+    fn of_text(&self, text: &str) -> i32 {
         let mut characters = text.chars();
         match (characters.next(), characters.next()) {
             (Some(character), None) => self.get(character),
-            (Some(_), Some(_)) => Score { score: SEVERAL, amount: 0.0 },
-            _ => Score::default(),
+            (Some(_), Some(_)) => SEVERAL,
+            _ => 0,
         }
     }
 
     /// The places of the texts, the most common text first. Texts with equal scores keep their order.
     fn order<'a>(&self, texts: impl Iterator<Item = &'a str>) -> Vec<usize> {
         let mut places: Vec<_> = texts.map(|text| self.of_text(text)).enumerate().collect();
-        places.sort_by(|(_, a), (_, b)| b.score.cmp(&a.score).then(b.amount.total_cmp(&a.amount)));
+        places.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
         places.into_iter().map(|(place, _)| place).collect()
     }
 }
@@ -135,7 +127,7 @@ unsafe extern "C" fn lime_scores_get(scores: *const Scores, character: Utf8, sco
         let (Some(scores), Some(character), None) = (unsafe { scores.as_ref() }, characters.next(), characters.next()) else {
             return None;
         };
-        unsafe { score.write(scores.get(character).score) };
+        unsafe { score.write(scores.get(character)) };
         Some(())
     })
 }

@@ -215,8 +215,7 @@ LimeResult lime_scores_get(const LimeScores *scores, LimeUtf8 character, int32_t
 /* The order of the candidates of a search with * or ?, the most common character first. `texts` has the `count` candidates in the
  * order of the table. `order` has space for `count` numbers. The function writes the place in `texts` of the first candidate, of
  * the second one, and so on, from 0. After an error, `order` does not change.
- * - A character of the model comes first, then a character that only its 繁 or 簡 partner has in the model. Between two rare
- *   characters with the same score, the more common one comes first.
+ * - A character of the model comes first, then a character that only its 繁 or 簡 partner has in the model.
  * - A text with several characters has the score 1. An unknown character, an empty text, and wrong UTF-8 come last.
  * - Candidates with the same score keep their order.
  * Each build has this function, also a build without the feature `backup`. DIME opens the scores with lime_model_scores_open of
