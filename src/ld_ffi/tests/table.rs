@@ -7,13 +7,14 @@ struct Setup {
     keyboard: i32,
     quick: i32,
     sort: i32,
+    near: i32,
 }
 
-const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1 };
+const SETUP: Setup = Setup { keyboard: 0, quick: 0, sort: 1, near: 1 };
 
 fn open(database: &str, table: &str, setup: Setup) -> std::result::Result<Handle, FileResult> {
-    let Setup { keyboard, quick, sort } = setup;
-    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort };
+    let Setup { keyboard, quick, sort, near } = setup;
+    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard, build: 1, quick, sort, near };
     let mut ld = std::ptr::dangling_mut();
     let result = unsafe { lime_ld_open_table(&options, &mut ld) };
     assert_eq!(result == OK, !ld.is_null());
@@ -25,6 +26,7 @@ fn common_file() -> (Fixture, String) {
     let (folder, database) = files();
     let db = open_file(&database);
     common::create(&db, |_| Ok(())).unwrap();
+    sql(&db, "INSERT OR REPLACE INTO metadata(key,value) VALUES('ngram_data','1')").unwrap();
     for (code, word) in ROWS {
         add(&db, "phonetic", code, word, 0, 0);
     }
@@ -50,14 +52,14 @@ fn both_calls_give_the_same_lists() {
     let db = open_file(&database);
     let code = ROWS.iter().find(|row| row.1 == "天").unwrap().0;
     select(&db, "phonetic", code, "天", 2);
-    for (code, word) in [("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] {
+    for (code, word) in [("ab", "明"), ("ab", "你好"), ("a", "日"), ("b", "月")] {
         add(&db, "cj", code, word, 0, 0);
     }
     for (name, phonetic, inputs) in [
         ("phonetic", true, &["s", "su", "su3", "su3cl3", "su3cl", "56j4", "5j", "wu0fu4", "SU3", "su3 cl3", "zzz", ""][..]),
         ("cj", false, &["a", "ab", "aba", "abab", "x"]),
     ] {
-        let mut desk = Desk::new(if phonetic { ROWS } else { &[("a", "日"), ("ab", "明"), ("ab", "你好"), ("b", "月")] });
+        let mut desk = Desk::new(if phonetic { ROWS } else { &[("ab", "明"), ("ab", "你好"), ("a", "日"), ("b", "月")] });
         if phonetic {
             desk.rows[5].3 = 2;
         }
@@ -87,6 +89,144 @@ fn the_order_follows_the_setting_and_empty_rows_have_no_effect() {
     }
 }
 
+/// The rows of the full code, then the longer codes, and then the shorter ones with at most five keys, as in LIME 6.
+#[test]
+fn the_rows_of_longer_and_shorter_codes_follow() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word, score, base) in [
+        ("abc", "明", 0, 1), ("abc", "日月", 0, 5), ("abcd", "林", 0, 3), ("abcde", "森", 1, 0), ("ab", "木", 0, 9),
+        ("a", "一", 0, 9), ("a", "人", 4, 0), ("b", "水", 9, 9), ("abd", "火", 9, 9),
+    ] {
+        add(&db, "custom", code, word, score, base);
+    }
+    let texts = |setup: Setup, keys: &str| {
+        let ld = open(&database, "custom", Setup { keyboard: 3, ..setup }).unwrap();
+        let found = ld.texts(keys);
+        ld.close();
+        found
+    };
+    assert_eq!(texts(SETUP, "abc"), ["日月", "明", "森", "林", "人", "木", "一"]);
+    assert_eq!(texts(Setup { sort: 0, ..SETUP }, "abc"), ["明", "日月", "林", "森", "木", "一", "人"]);
+    let without = texts(Setup { near: 0, ..SETUP }, "abc");
+    assert!(without.starts_with(&["日月".into(), "明".into()]) && !without.contains(&"森".into()), "{without:?}");
+    // LIME 6 has no shorter code with more than five keys.
+    add(&db, "custom", "abcdef", "六", 0, 0);
+    let long = texts(SETUP, "abcdefg");
+    assert!(long.contains(&"森".into()), "{long:?}");
+}
+
+/// 許氏 and 倚天 26 keys: the rows of all readings are one list in the order of the table.
+#[test]
+fn a_keyboard_with_two_meanings_reads_the_table_itself() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (keyboard, keys, one_key) in [(4, "nefhwf", "nef"), (5, "nejhzj", "nej")] {
+        let mut desk = Desk::new(ROWS);
+        let mut options = desk.options(&database, true);
+        options.keyboard = keyboard;
+        let old = open_session(&options).unwrap();
+        let new = open(&database, "phonetic", Setup { keyboard, quick: 1, sort: 0, near: 0 }).unwrap();
+        for keys in [keys, one_key, "n", "ne", "zzz"] {
+            assert_eq!(new.search(keys), old.search(keys), "{keyboard} {keys}");
+        }
+        assert_eq!((&new.texts(keys)[0][..], &new.code(keys, "你好")[..]), ("你好", "su3cl3"));
+        let mut state = 9;
+        assert_eq!((unsafe { lime_ld_quick(new.0, &mut state) }, state), (OK, 0), "no 快拼");
+        old.close();
+        new.close();
+        // The word that the user selected comes first.
+        select(&db, "phonetic", "su3", "妳", 5);
+        let ld = open(&database, "phonetic", Setup { keyboard, ..SETUP }).unwrap();
+        assert_eq!(ld.texts(one_key)[0], "妳");
+        ld.close();
+        sql(&db, "DELETE FROM ngram WHERE context='@#phonetic/su3'").unwrap();
+    }
+    assert!(open(&database, "cj", Setup { keyboard: 4, ..SETUP }).is_err());
+}
+
+#[test]
+fn a_short_list_is_the_start_of_the_complete_one() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("ab", "明"), ("ab", "朋"), ("abc", "日"), ("abd", "月"), ("a", "木")] {
+        add(&db, "cj", code, word, 0, 0);
+    }
+    for (name, keys, quick) in [("phonetic", "su3cl3", 0), ("phonetic", "su", 1), ("cj", "ab", 0)] {
+        let ld = open(&database, name, Setup { quick, ..SETUP }).unwrap();
+        let limit = |most| unsafe { lime_ld_limit(ld.0, most) };
+        let all = ld.search(keys).unwrap();
+        assert!(all.len() > 2, "{name} {keys}");
+        // A larger number for the same keys gives the rest.
+        for most in [1, 2, all.len(), all.len() + 1] {
+            assert_eq!(limit(most as i32), OK);
+            assert_eq!(ld.search(keys).unwrap(), all[..most.min(all.len())], "{name} {keys} {most}");
+        }
+        assert_eq!(limit(-1).code, Code::Argument as i32);
+        assert_eq!((limit(0), ld.search(keys).unwrap()), (OK, all));
+        ld.close();
+    }
+}
+
+/// The user updates from LIME 6 and types at once. The same session has the phrases as soon as the model is complete.
+#[test]
+fn the_rows_are_there_before_the_model() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for step in ["ALTER TABLE ngram RENAME TO later", "DROP TABLE metadata"] {
+        sql(&db, step).unwrap();
+    }
+    let ld = open(&database, "phonetic", Setup { quick: 1, ..SETUP }).unwrap();
+    let from_model = |ld: Handle| ld.search("su3cl3").unwrap().iter().filter(|one| one.source & 2 != 0).count();
+    assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0));
+    // No joined phrase, because nothing tells which characters fit together.
+    let built = |keys: &str| ld.search(keys).unwrap().iter().filter(|one| one.source & 8 != 0).count();
+    assert_eq!((&ld.texts("su3cl3")[0][..], built("su3cl3"), built("56j4"), &ld.texts("56j4")[0][..]), ("你", 0, 0, "植物"));
+    sql(&db, "ALTER TABLE later RENAME TO ngram").unwrap();
+    sql(&db, "CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT)").unwrap();
+    sql(&db, "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','0')").unwrap();
+    assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0), "the first start still works");
+    sql(&db, "UPDATE metadata SET value='1' WHERE key='ngram_data'").unwrap();
+    assert!(from_model(ld) > 0);
+    assert_eq!(ld.texts("su3cl3")[0], "你好");
+    assert!(built("su3wu0") > 0);
+    ld.close();
+}
+
+/// 12345 must not become 七山十戶 (issue 235 of LIME). LIME gives the typed keys if the phrase from parts is weak.
+#[test]
+fn a_phrase_with_an_unknown_step_is_loose() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    // A phrase from parts uses only the rows with one character.
+    for (code, word) in ["a七", "b山", "c使", "i用", "j者", "d都", "e很", "k好", "f天", "l氣", "g，", "h𠀀"].map(|row| row.split_at(1)) {
+        add(&db, "custom", code, word, 0, 0);
+    }
+    for word in ["七", "山", "都", "𠀀", "，", "使用者", "很好", "天氣"] {
+        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
+    }
+    // The three ways to know a step: the pair of words, the pair of characters, and the word of the two characters
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('者','都',-2),('~氣','很',-3),('','都七',-6)").unwrap();
+    let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
+    let flag = |keys: &str, text: &str| {
+        let list = ld.search(keys).unwrap();
+        let one = find(&list, text);
+        (one.source & 8 != 0, one.flags & 16 != 0)
+    };
+    for (keys, text, loose) in [
+        ("ab", "七山", true), ("cijd", "使用者都", false), ("flek", "天氣很好", false), ("cijda", "使用者都七", false),
+        ("cijdab", "使用者都七山", true),
+        ("dg", "都，", false), ("abg", "七山，", true), ("ha", "𠀀七", true),
+    ] {
+        assert_eq!(flag(keys, text), (true, loose), "{text}");
+    }
+    assert!(ld.search("c").unwrap().iter().all(|one| one.flags & 16 == 0));
+    // The user knows a step too.
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('七','山',1)").unwrap();
+    assert_eq!(flag("ab", "七山"), (true, false));
+    ld.close();
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();
@@ -94,7 +234,7 @@ fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     for name in ["", "ngram", "related", "keyboard", "Phonetic", "cj]", "cj;", "imtable11"] {
         assert_eq!(open(&database, name, SETUP).map(|_| ()), argument, "{name}");
     }
-    assert_eq!(open(&database, "cj", Setup { keyboard: 3, ..SETUP }).map(|_| ()), argument);
+    assert_eq!(open(&database, "cj", Setup { keyboard: 9, ..SETUP }).map(|_| ()), argument);
     // LIME has no table array40. The table wb has no rows.
     for name in ["array40", "wb"] {
         let ld = open(&database, name, SETUP).unwrap();
@@ -126,6 +266,31 @@ fn a_change_of_the_table_needs_no_call() {
     assert_eq!(ld.texts("abcdefgh"), ["乙", "甲"]);
     sql(&db, "DROP TABLE cj").unwrap();
     assert_eq!(ld.search("abcdef"), Ok(vec![]));
+    ld.close();
+}
+
+/// A pick that was not the first result: the next list of the open session has it first. The code is the one of the row. A user who
+/// types no tone gets a result with the typed keys as its code, and a place for these keys has no effect.
+#[test]
+fn a_pick_moves_its_row_up_in_the_next_list() {
+    use crate::learn_ffi::tests::learn_place;
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for word in ["明", "盟"] {
+        add(&db, "cj", "ab", word, 0, 0);
+    }
+    let first = |ld: &Handle, keys: &str| ld.search(keys).unwrap()[0].text.clone();
+    let ld = open(&database, "cj", SETUP).unwrap();
+    assert_eq!(first(&ld, "ab"), "明");
+    learn_place(&database, "cj", "ab", "盟");
+    assert_eq!(first(&ld, "ab"), "盟");
+    ld.close();
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("你".into(), "你".into()));
+    learn_place(&database, "phonetic", "su", "妳");
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("你".into(), "你".into()));
+    learn_place(&database, "phonetic", "su3", "妳");
+    assert_eq!((first(&ld, "su"), first(&ld, "su3")), ("妳".into(), "妳".into()));
     ld.close();
 }
 
@@ -164,7 +329,7 @@ fn the_longer_codes_have_each_word_one_time() {
         add(&db, "array", code, word, score, base);
     }
     let texts = |sort, limit| {
-        let mut table = Tables::open(&database, "array", sort).unwrap().unwrap();
+        let mut table = Tables::open(&database, "array", sort, true).unwrap().unwrap();
         let rows = table.longer(&[u16::from(b'a')], limit).unwrap();
         rows.iter().map(|row| String::from_utf16(&row.row.word).unwrap()).collect::<Vec<_>>()
     };

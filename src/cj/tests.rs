@@ -84,6 +84,10 @@ fn an_added_row_never_takes_the_place_of_another_row() {
     assert_eq!(find(&mut model, Search::Supplied, "zx"), "23zx丶");
     assert_eq!(find(&mut model, Search::Word, "明"), "4ab明 8cb明");
     assert_eq!(find(&mut model, Search::Word, "！"), "25!！");
+    // A phrase ends at a mark. A Chinese character in the same list would change this, but another mark does not.
+    run(&model, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(26,'xi','、',0,0),(27,'xi','广',0,-1),(28,'xi','‧',0,-1)");
+    assert_eq!(find(&mut model, Search::Supplied, "xi"), "26xi、 28xi‧");
+    assert_eq!(find(&mut model, Search::Exact, "xi"), "26xi、 27xi广 28xi‧");
     // A selection of the user gives the row its usual place.
     pick(&mut model, "ab", "丶").unwrap();
     assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 21ab丶 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 22ab门");

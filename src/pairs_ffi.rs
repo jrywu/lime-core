@@ -4,7 +4,7 @@
 use crate::check::text;
 use crate::failure::{Code, fail};
 use crate::ld_ffi::run;
-use crate::learn::{PairChange, Side};
+use crate::learn::{PairChange, Side, clear_pairs};
 use crate::learn_ffi::{file, pair};
 use crate::lime_files::{FileResult, Utf8};
 use crate::pairs;
@@ -52,6 +52,19 @@ unsafe extern "C" fn lime_pair_remove(database: Utf8, first: Utf8, second: Utf8,
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_pair_allow(database: Utf8, first: Utf8, second: Utf8, options: i32, generation: i32) -> FileResult {
     change(database, first, second, options, generation, false)
+}
+
+/// The keyboard has no list to empty, so `KEYBOARD` is an error.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_pair_clear(database: Utf8, options: i32, generation: i32) -> FileResult {
+    run(|| {
+        let side = match options {
+            0 => Side::One,
+            APP => Side::App,
+            _ => return fail(Code::Argument, "options"),
+        };
+        Ok(clear_pairs(text(&file(database)?)?, side, generation)?)
+    })
 }
 
 #[unsafe(no_mangle)]

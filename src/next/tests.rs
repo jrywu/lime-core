@@ -215,6 +215,18 @@ fn rows_without_a_score_have_no_effect() {
     assert_eq!(list(&mut db, "電", 1, &[]), before);
 }
 
+/// LIME 6 has the pairs 今天 + 🌞 and 今天 + OK after their first use. A correction and a comma are no next words.
+#[test]
+fn a_used_pair_can_have_an_emoji_or_a_word_with_letters() {
+    let mut db = model();
+    for (word, uses) in [("🌞", 9), ("❤️", 8), ("OK", 7), ("5G網路", 6), ("好！", 5), ("Ａ", 4), ("，", 99), ("……", 99), ("!?", 99), ("@2u04:墊", 99), ("OFF", 0)] {
+        db.row("電", word, -100.0, uses, 0);
+    }
+    let found = find(&mut db, &wide("電"), 1, &[], 1000).unwrap();
+    let own: Vec<_> = found.iter().filter(|one| one.kind & LEARNED != 0 && !chinese(&one.text)).map(|one| narrow(&one.text)).collect();
+    assert_eq!(own, ["🌞", "❤️", "OK", "5G網路", "好！", "Ａ"]);
+}
+
 /// A slow search with the text of the rules only. It has no structure of the real one.
 fn simple(db: &Memory, text: &str, last: usize, pairs: &[Pair]) -> Vec<String> {
     let text: Vec<char> = text.chars().collect();

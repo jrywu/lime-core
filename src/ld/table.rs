@@ -4,17 +4,25 @@ use crate::codes::{Column, Row, Word};
 use crate::entry::Result;
 use crate::reader::{self, Order, Search, Source};
 use crate::sqlite::Connection;
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ffi::CString;
 
 /// The longest code of one character that a session accepts
 const LONGEST: usize = 64;
+/// The number of rows with a longer code or a shorter one
+const MOST_NEAR: usize = 210;
+/// A shorter code has at most this number of keys, as in LIME 6.
+const SHORTER: usize = 5;
 
 pub struct Tables {
     /// The connection has no open transaction between two calls, so it never stops a write.
     db: Connection,
     source: Source,
     phonetic: bool,
+    sort: bool,
+    /// The list has the rows of longer and shorter codes.
+    near: bool,
     /// The state of the table: the version of the schema, the last `_id`, and the number of rows
     state: CString,
     found: [i32; 3],
@@ -27,14 +35,14 @@ pub struct Tables {
 
 impl Tables {
     /// The result is `None` for an unknown name. A known table can be empty, and it can be missing in an older file.
-    pub fn open(database: &str, name: &str, sort: bool) -> Result<Option<Self>> {
+    pub fn open(database: &str, name: &str, sort: bool, near: bool) -> Result<Option<Self>> {
         let Some(source) = Source::new(name, if sort { Order::Selected } else { Order::Entered }, false) else { return Ok(None) };
         let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
         // The name is in the list, so it is safe here.
         let state = format!("SELECT max(_id),count(*) FROM main.[{name}]");
         let state = CString::new(state).map_err(|_| 1)?;
-        let mut table = Self { db, source, phonetic: name == "phonetic", state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
+        let mut table = Self { db, source, phonetic: name == "phonetic", sort, near, state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
         table.seen[0] = table.version()?;
         table.look(true)?;
         Ok(Some(table))
@@ -77,6 +85,39 @@ impl Tables {
         let _ = self.db.execute(c"ROLLBACK", &[]);
         result.map(|_| ())
     }
+
+    /// The rows with a longer code that starts with these keys, in the order of the table. Each word is there one time.
+    pub fn longer(&mut self, keys: &[u16], limit: usize) -> Result<Vec<HostRow>> {
+        let (mut rows, mut words) = (Vec::new(), HashSet::new());
+        if limit > 0 && !keys.is_empty() {
+            self.visit(Search::Beginning, &[keys], |one| {
+                if words.insert(one.word.to_vec()) {
+                    rows.push(row(one));
+                }
+                rows.len() < limit
+            })?;
+        }
+        Ok(rows)
+    }
+
+    /// The rows whose shorter code is a start of these keys. The words that the user selects often come first, and then the
+    /// longer codes, as in LIME 6.
+    fn shorter(&mut self, keys: &[u16]) -> Result<Vec<HostRow>> {
+        let codes: Vec<&[u16]> = (1..keys.len().min(SHORTER + 1)).map(|size| &keys[..size]).collect();
+        self.merged(Search::Exact, &codes, |one| one.code.len())
+    }
+
+    /// The rows of all these codes as one list in the order of the table. `then` decides between two rows with the same scores.
+    fn merged(&mut self, search: Search, codes: &[&[u16]], then: impl Fn(&reader::Row) -> usize) -> Result<Vec<HostRow>> {
+        let (mut rows, sort) = (Vec::new(), self.sort);
+        self.visit(search, codes, |one| {
+            let scores = if sort { (one.score, one.base) } else { (0, 0) };
+            rows.push((Reverse((scores, then(one))), one.id, row(one)));
+            true
+        })?;
+        rows.sort_by_key(|(place, id, _)| (*place, *id));
+        Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+    }
 }
 
 fn row(row: &reader::Row) -> HostRow {
@@ -85,7 +126,19 @@ fn row(row: &reader::Row) -> HostRow {
 
 impl Host for Tables {
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>> {
+        if column == Column::Near {
+            let (true, Some(keys)) = (self.near, codes.first()) else { return Ok(Vec::new()) };
+            let mut rows = self.longer(keys, MOST_NEAR)?;
+            if rows.len() < MOST_NEAR {
+                rows.extend(self.shorter(keys)?);
+                rows.truncate(MOST_NEAR);
+            }
+            return Ok(rows);
+        }
         let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        if column == Column::Readings {
+            return self.merged(Search::Toneless, &codes, |_| 0);
+        }
         let mut rows = Vec::new();
         self.visit(if column == Column::Code { Search::Exact } else { Search::Toneless }, &codes, |one| {
             rows.push(row(one));
@@ -102,18 +155,5 @@ impl Host for Tables {
             self.changes = self.changes.wrapping_add(1);
         }
         Ok((self.changes, self.longest))
-    }
-
-    fn longer(&mut self, keys: &[u16], limit: usize) -> Result<Vec<HostRow>> {
-        let (mut rows, mut words) = (Vec::new(), HashSet::new());
-        if limit > 0 && !keys.is_empty() {
-            self.visit(Search::Beginning, &[keys], |one| {
-                if words.insert(one.word.to_vec()) {
-                    rows.push(row(one));
-                }
-                rows.len() < limit
-            })?;
-        }
-        Ok(rows)
     }
 }

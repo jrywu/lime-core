@@ -27,17 +27,17 @@ fn wide(number: i32) -> Vec<u16> {
     number.to_string().encode_utf16().collect()
 }
 
-/// The first text has 1 to 8 Chinese characters, and the second one has 1 to 64 characters. `ngram` uses some signs at the
+/// The first text has 1 to 8 Chinese characters, or 1 to 64 characters without a Chinese one at the end, for example 3C, and the second one has 1 to 64 characters. `ngram` uses some signs at the
 /// start of a word for other data.
 #[cfg(feature = "backup")]
 pub fn valid(first: &[u16], second: &[u16]) -> bool {
     let read = |text: &[u16]| char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>().ok();
-    let (Some(first), Some(word)) = (read(first), read(second)) else { return false };
-    (1..=LONGEST[0]).contains(&first.len())
-        && first.into_iter().all(crate::phrases::ideograph)
+    let (Some(chars), Some(word)) = (read(first), read(second)) else { return false };
+    let chinese = (1..=LONGEST[0]).contains(&chars.len()) && chars.into_iter().all(crate::phrases::ideograph);
+    (chinese || crate::next::other(first))
         && (1..=LONGEST[1]).contains(&word.len())
         && !word.iter().any(|ch| ch.is_control())
-        && !crate::converter::reserved(second)
+        && !crate::ngram::reserved(second)
 }
 
 /// Create the table. The caller owns the transaction.
@@ -168,6 +168,40 @@ pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
         }
     }
     Ok(changes)
+}
+
+/// The context is the first text of a pair. The other rows of `ngram` have no context or a sign at its start.
+#[cfg(feature = "backup")]
+pub fn is_context(context: &[u16]) -> bool {
+    !context.is_empty() && !crate::ngram::reserved(context) && !crate::ngram::boundary(context)
+}
+
+/// Forget the uses of all pairs and the pairs that the user added up to this time. A pair that the user deleted stays away, and
+/// the model does not change. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
+    let mut found = Vec::new();
+    if exists(db, "main", "ngram")? {
+        let mut stmt = db.query(
+            c"SELECT context,word FROM main.ngram WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-')
+            AND (userscore<>0 OR customorder>=-1 OR customorder=-3)",
+            &[],
+        )?;
+        while stmt.next()? {
+            let pair = [stmt.text(0)?, stmt.text(1)?];
+            if valid(&pair[0], &pair[1]) {
+                found.push(pair);
+            }
+        }
+    }
+    for [first, second] in &found {
+        db.query(c"DELETE FROM main.ngram WHERE context=? AND word=? AND basescore IS NULL", &[first, second])?.finish()?;
+        db.query(c"UPDATE main.ngram SET userscore=0,customorder=NULL WHERE context=? AND word=?", &[first, second])?.finish()?;
+    }
+    if exists(db, "main", TABLE)? {
+        run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;
+    }
+    Ok(())
 }
 
 /// The result of `merge`

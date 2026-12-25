@@ -1,6 +1,7 @@
 ﻿//! The part of the 連打 search that depends on the input method: the characters for one piece of
 //! the keys, and the rows of the table for the full keys. Everything else is in continuous.rs.
 use crate::entry::Result;
+use crate::keys::Keyboard;
 use crate::selection::single;
 
 pub type Word = Vec<u16>;
@@ -17,6 +18,10 @@ pub enum Column {
     Code,
     /// The code without tones.
     Code3r,
+    /// The longer codes that start with a code, and the shorter codes that it starts with. For a table without tones.
+    Near,
+    /// The code without tones, and all codes of the request are one list. For a keyboard whose keys have two meanings.
+    Readings,
 }
 
 /// The table of an input method. The rows come in the order of the table.
@@ -24,6 +29,11 @@ pub trait Table {
     /// The number of keys of the longest code of one character in this column.
     fn longest(&self, column: Column) -> usize;
     fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>>;
+    /// The rows for these codes without tones, as one list in the order of the table.
+    fn readings(&mut self, codes: &[Word]) -> Result<Vec<Row>> {
+        let rows = codes.iter().map(|code| self.rows(Column::Code3r, code)).collect::<Result<Vec<_>>>()?;
+        Ok(rows.concat())
+    }
 }
 
 /// The codes of the table that the search for these keys reads, in one list. A host can then read them
@@ -89,6 +99,16 @@ const SYLLABLES: &str = ", - . / 0 1/ 10 18 19 1; 1i 1j 1l 1o 1p 1u 1u, 1u/ 1u0 
 
 fn syllables() -> impl Iterator<Item = &'static str> {
     SYLLABLES.split(' ')
+}
+
+/// Only Chinese characters
+pub fn ideographs(text: &[u16]) -> bool {
+    char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(crate::phrases::ideograph))
+}
+
+fn is_syllable(keys: &[u16]) -> bool {
+    static ALL: std::sync::OnceLock<std::collections::HashSet<Word>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| syllables().map(|code| code.encode_utf16().collect()).collect()).contains(keys)
 }
 
 /// The longer syllables that start with these keys
@@ -324,5 +344,200 @@ impl<T: Table> Codes for Phonetic<T> {
             };
             Some((row.word, grade))
         })))
+    }
+}
+
+/// The phonetic table with a keyboard whose keys have two or three meanings. The keys are the typed ones. A syllable shows
+/// which meaning is right, and a phrase shows it if two syllables are possible.
+pub struct Dual<T> {
+    pub table: T,
+    pub keyboard: Keyboard,
+}
+
+/// The best reading of each character for some typed keys, with its tone
+pub type Known = std::collections::HashMap<Word, std::collections::HashMap<Word, (Match, Word)>>;
+
+/// A code without tones, and the tone
+type Reading = (Word, Option<u16>);
+
+/// The longest input for a phrase of the table, and the most codes that one request has for it. A row of the table with more
+/// keys is no candidate for it, but the search still builds the phrase from its characters.
+const LONGEST_DUAL: usize = 16;
+const MOST_CODES: usize = 64;
+
+impl<T: Table> Dual<T> {
+    /// The syllables that these keys can be. Only the last key can be a tone.
+    pub fn readings(&self, keys: &[u16]) -> Vec<Reading> {
+        if keys.is_empty() || keys.len() > LONGEST_SYLLABLE + 1 {
+            return Vec::new();
+        }
+        let mut found: Vec<Word> = vec![Word::new()];
+        for &key in keys {
+            let meanings = self.keyboard.meanings(key);
+            found = found.iter().flat_map(|front| meanings.iter().map(move |&key| [&front[..], &[key]].concat())).collect();
+        }
+        let split = |code: Word| syllable(&code).map(|(body, end)| (body.to_vec(), end));
+        found.into_iter().filter_map(split).filter(|(body, _)| is_syllable(body)).collect()
+    }
+
+    /// The rows of these syllables, and how they agree with their tones
+    fn graded(&mut self, readings: &[Reading]) -> Result<Vec<(Row, Match)>> {
+        let mut codes: Vec<Word> = Vec::new();
+        for (body, _) in readings {
+            if !codes.contains(body) {
+                codes.push(body.clone());
+            }
+        }
+        let rows = if codes.is_empty() { Vec::new() } else { self.table.readings(&codes)? };
+        let grades = rows.into_iter().filter_map(|row| {
+            let same = readings.iter().filter(|(body, _)| *body == bare(&row.code));
+            let grade = same.map(|(body, end)| grade(&row, body, *end)).min()?;
+            Some((row, grade))
+        });
+        Ok(grades.collect())
+    }
+
+    /// Do these keys have complete syllables only, each one with its tone?
+    fn toned(&mut self, keys: &[u16]) -> Result<Vec<bool>> {
+        let mut ends = vec![true];
+        for end in 1..=keys.len() {
+            let mut complete = false;
+            for start in (end.saturating_sub(LONGEST_SYLLABLE + 1)..end).filter(|&start| ends[start]) {
+                let toned: Vec<_> = self.readings(&keys[start..end]).into_iter().filter(|(_, tone)| tone.is_some()).collect();
+                complete = complete || self.graded(&toned)?.iter().any(|(_, grade)| *grade == Match::Exact);
+            }
+            ends.push(complete);
+        }
+        Ok(ends)
+    }
+
+    /// The codes of the phrases that all these keys can be, without tones, and if no key was a tone
+    fn sequences(&self, keys: &[u16]) -> Vec<(Word, bool)> {
+        if keys.len() > LONGEST_DUAL {
+            return Vec::new();
+        }
+        let mut ends: Vec<Vec<(Word, bool)>> = vec![vec![(Word::new(), true)]];
+        for end in 1..=keys.len() {
+            let mut here: Vec<(Word, bool)> = Vec::new();
+            for start in end.saturating_sub(LONGEST_SYLLABLE + 1)..end {
+                for (body, tone) in if ends[start].is_empty() { Vec::new() } else { self.readings(&keys[start..end]) } {
+                    for (front, plain) in &ends[start] {
+                        let one = ([&front[..], &body[..]].concat(), *plain && tone.is_none());
+                        if let Some(other) = here.iter_mut().find(|other| other.0 == one.0) {
+                            other.1 |= one.1;
+                        } else if here.len() < MOST_CODES {
+                            here.push(one);
+                        }
+                    }
+                }
+            }
+            ends.push(here);
+        }
+        ends.pop().unwrap()
+    }
+
+    /// The best reading of each character for these keys
+    fn known(&mut self, keys: &[u16]) -> Result<std::collections::HashMap<Word, (Match, Word)>> {
+        let mut found = std::collections::HashMap::new();
+        for reading in self.readings(keys) {
+            let rows = self.graded(std::slice::from_ref(&reading))?;
+            let code: Word = reading.0.into_iter().chain(reading.1).collect();
+            for (row, grade) in rows.into_iter().filter(|(row, _)| one_character(&row.word)) {
+                let best = found.entry(row.word).or_insert_with(|| (grade, code.clone()));
+                if grade < best.0 {
+                    *best = (grade, code.clone());
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The standard keys for these typed keys of a result, with the tones. It is none if the table has another reading.
+    pub fn code(&mut self, known: &mut Known, word: &[u16], keys: &[u16], cuts: &[usize]) -> Result<Option<Word>> {
+        let units = |word: &[u16]| char::decode_utf16(word.iter().copied()).map(|c| c.map_or(1, char::len_utf16)).collect::<Vec<_>>();
+        let sizes = units(word);
+        if sizes.len() == cuts.len() && cuts.iter().sum::<usize>() == keys.len() {
+            let (mut code, mut key, mut at) = (Word::new(), 0, 0);
+            for (size, cut) in sizes.iter().zip(cuts) {
+                let (character, part) = (&word[at..at + size], &keys[key..key + cut]);
+                if !known.contains_key(part) {
+                    known.insert(part.to_vec(), self.known(part)?);
+                }
+                let Some((_, one)) = known[part].get(character) else { break };
+                code.extend(one);
+                (key, at) = (key + cut, at + size);
+            }
+            if at == word.len() {
+                return Ok(Some(code));
+            }
+        }
+        // A symbol, or a phrase of the table whose characters have other codes
+        let codes: Vec<Word> = match keys {
+            [key] => self.keyboard.meanings(*key).into_iter().map(|key| vec![key]).collect(),
+            _ => self.sequences(keys).into_iter().map(|one| one.0).collect(),
+        };
+        for code in codes {
+            if self.table.rows(Column::Code3r, &code)?.iter().any(|row| row.word == word) {
+                return Ok(Some(code));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl<T: Table> Codes for Dual<T> {
+    fn longest(&self) -> usize {
+        LONGEST_SYLLABLE + 1
+    }
+
+    fn starts(&self, key: u16) -> bool {
+        key != SPACE
+    }
+
+    /// Space is the first tone of the syllable before it if each earlier syllable has a tone, as in `Phonetic`.
+    fn idle(&mut self, keys: &[u16]) -> Result<bool> {
+        let Some((&SPACE, before)) = keys.split_last() else {
+            return Ok(false);
+        };
+        if before.last().is_none_or(|&key| key == SPACE) {
+            return Ok(true);
+        }
+        let ends = self.toned(before)?;
+        for start in (before.len().saturating_sub(LONGEST_SYLLABLE)..before.len()).filter(|&start| ends[start]) {
+            if self.piece(&keys[start..])?.iter().any(|(_, grade)| *grade == Match::Exact) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
+        let readings = self.readings(keys);
+        let rows = self.graded(&readings)?.into_iter();
+        let characters = rows.filter(|(row, _)| single(&row.word) || (bare(&row.code).len() > 1 && one_character(&row.word)));
+        Ok(distinct(characters.map(|(row, grade)| (row.word, grade))))
+    }
+
+    fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
+        if let [key] = keys {
+            // The first meaning comes first, and it can be a symbol.
+            let mut found = Vec::new();
+            for key in self.keyboard.meanings(*key).into_iter().filter(|&key| !tone(key)) {
+                found.extend(self.table.rows(Column::Code3r, &[key])?.into_iter().map(|row| (row.word, Match::Exact)));
+            }
+            return Ok(distinct(found.into_iter()));
+        }
+        let characters = self.graded(&self.readings(keys))?.into_iter().filter(|(row, _)| one_character(&row.word));
+        let mut found: Vec<_> = characters.map(|(row, grade)| (row.word, grade)).collect();
+        let sequences = self.sequences(keys);
+        if !sequences.is_empty() {
+            let codes: Vec<Word> = sequences.iter().map(|one| one.0.clone()).collect();
+            let rows = self.table.readings(&codes)?.into_iter().filter(|row| !one_character(&row.word));
+            found.extend(rows.map(|row| {
+                let plain = sequences.iter().any(|(code, plain)| *plain && *code == bare(&row.code));
+                (row.word, if plain { Match::Exact } else { Match::Contrary })
+            }));
+        }
+        Ok(distinct(found.into_iter()))
     }
 }
