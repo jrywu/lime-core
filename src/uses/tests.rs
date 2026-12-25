@@ -24,16 +24,24 @@ fn a_typed_text_counts_after_the_last_character_only_for_the_next_words() {
 }
 
 #[test]
-fn a_typed_text_needs_a_chinese_character() {
+fn a_text_without_a_word_counts_nothing() {
     let folder = Fixture::new();
     let path = folder.database("lime.db");
     let mut model = Model::open(&path, "", false, false).unwrap();
     let long = "字".repeat(65);
     for (before, word) in [
-        ("", "天"), ("天", ""), ("天", "，"), ("，", "天"), ("天1", "天"), ("天", "1"), ("天", "abc"), ("a", "b"), ("天", "😀"), ("天", "ㄅ"),
-        ("天", "天\n"), ("天", "2025"), ("天", " "), ("天\n", "天"), ("天", "@天"), ("天", &long),
+        ("", "天"), ("天", ""), ("天", "，"), ("，", "天"), ("天", "……"), ("天", "!?"), ("天", " "), ("天", "\u{3000}、"), ("天", "天\n"),
+        ("天\n", "天"), ("天", "@天"), ("天", &long),
     ] {
         assert_eq!(model.typed_next(&wide(before), &wide(word), ANY_GENERATION), Ok(false), "{before} {word}");
+        // The host knows the last commit, and the result is the same.
+        assert_eq!(model.picked_next(&wide(before), 1, &wide(word), 0, ANY_GENERATION), Ok(false), "{before} {word}");
+    }
+    // The host does not know the last commit, so the text can be one that the user typed letter by letter.
+    for before in ["天1", "a", "my secret", "天氣OK", "😀"] {
+        assert_eq!(model.typed_next(&wide(before), &wide("店"), ANY_GENERATION), Ok(false), "{before}");
+        assert_eq!(model.picked_next(&wide(before), 0, &wide("店"), 0, ANY_GENERATION), Ok(false), "{before}");
+        assert_eq!(model.picked_next(&wide(before), 99, &wide("店"), 0, ANY_GENERATION), Ok(false), "{before}");
     }
     assert_eq!(model.typed_next(&[0x5929, 0xd840], &wide("天"), ANY_GENERATION), Ok(false));
     assert_eq!(rows(&open(&path), LEARNED), [""; 0]);
@@ -53,6 +61,45 @@ fn a_selected_word_with_letters_and_digits_counts() {
     assert_eq!(list.iter().map(|one| String::from_utf16(&one.text).unwrap()).collect::<Vec<_>>(), ["3C店"]);
 }
 
+/// The user picks texts from the lists of the input methods, one after the other. Each one counts after the one before it, whatever its
+/// characters are, and then it has its place in the list. Only punctuation starts and ends no pair.
+#[test]
+fn each_picked_text_counts_after_the_last_commit() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let mut text = String::new();
+    let mut last = 0;
+    for (word, counted) in [
+        ("天氣", false), ("OK", true), ("店", true), ("😀", true), ("👨‍👩‍👧", true), ("1234", true), ("卡拉", true), ("OK", true), ("好", true),
+        ("，", false), ("3C", false), ("3C店", true), ("家", true),
+    ] {
+        assert_eq!(model.picked_next(&wide(&text), last, &wide(word), 0, ANY_GENERATION), Ok(counted), "{text} {word}");
+        text += word;
+        last = word.chars().count();
+    }
+    let mut wanted = [
+        "@>氣|OK|1", "@>天氣|OK|1", "@>OK|店|1", "@>店|😀|1", "@>😀|👨‍👩‍👧|1", "@>👨‍👩‍👧|1234|1", "@>1234|卡拉|1", "@>拉|OK|1",
+        "@>卡拉|OK|1", "@>OK|好|1", "@>3C|3C店|1", "@>店|家|1",
+    ].map(String::from).to_vec();
+    let mut found = rows(&open(&path), LEARNED);
+    wanted.sort();
+    found.sort();
+    assert_eq!(found, wanted);
+
+    let list = |model: &mut Model, text: &str, last| -> Vec<String> {
+        model.next(&wide(text), last, &[], 10).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    assert_eq!(list(&mut model, "今天天氣", 2), ["OK"]);
+    assert_eq!(list(&mut model, "去卡拉", 2), ["OK"]);
+    assert_eq!(list(&mut model, "天氣OK", 2), ["好", "店"]);
+    assert_eq!(list(&mut model, "好😀", 1), ["👨‍👩‍👧"]);
+    assert_eq!(list(&mut model, "好👨‍👩‍👧", 5), ["1234"]);
+    // 店 has a pair of its own, also at the end of 3C店.
+    assert_eq!(list(&mut model, "去3C店", 3), ["家", "😀"]);
+    assert_eq!(list(&mut model, "，", 1), [""; 0]);
+}
+
 #[test]
 fn a_pick_counts_as_a_word_or_as_a_pair() {
     let folder = Fixture::new();
@@ -68,7 +115,6 @@ fn a_pick_counts_as_a_word_or_as_a_pair() {
     assert!(pick(&mut model, "3C", 2, "產品", FOLLOWING));
     // The list does not give such results.
     assert!(!pick(&mut model, "中", 2, "華", FOLLOWING));
-    assert!(!pick(&mut model, "中", 1, "華", 0));
     assert!(!pick(&mut model, "中", 1, "@華", FOLLOWING));
     assert!(!pick(&mut model, "@a", 2, "華", FOLLOWING));
     assert!(!pick(&mut model, "", 0, "華", FOLLOWING));
@@ -81,13 +127,20 @@ fn a_text_that_the_user_removed_counts_nothing() {
     let path = folder.database("lime.db");
     let db = open(&path);
     db.execute(c"CREATE TABLE pair_decision(first TEXT, second TEXT, removed INTEGER, time INTEGER, PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
-    db.execute(c"INSERT INTO pair_decision VALUES('台','獨',1,5),('台','灣',0,5)", &[]).unwrap();
+    db.execute(c"INSERT INTO pair_decision VALUES('台','獨',1,5),('台','灣',0,5),('台','OK',1,5),('OK','店',1,5),('OK','😀',0,5)", &[]).unwrap();
     db.execute(c"INSERT INTO ngram VALUES('@ab','天空',NULL,0,-2)", &[]).unwrap();
     let mut model = Model::open(&path, "", false, false).unwrap();
     assert_eq!(model.typed_next(&wide("台"), &wide("獨"), ANY_GENERATION), Ok(false));
     assert_eq!(model.picked_next(&wide("台"), 1, &wide("獨"), FOLLOWING, ANY_GENERATION), Ok(false));
     assert_eq!(model.picked_next(&wide("台"), 1, &wide("獨"), COMPLETION, ANY_GENERATION), Ok(false));
     assert_eq!(model.picked_next(&wide("天"), 1, &wide("空"), COMPLETION, ANY_GENERATION), Ok(false));
+    assert_eq!(model.typed_next(&wide("台"), &wide("OK"), ANY_GENERATION), Ok(false));
+    assert_eq!(model.picked_next(&wide("台OK"), 2, &wide("店"), 0, ANY_GENERATION), Ok(false));
+    assert_eq!(rows(&db, LEARNED), [""; 0]);
+    let list = |model: &mut Model, text: &str, last| -> Vec<String> {
+        model.next(&wide(text), last, &[], 10).unwrap().iter().map(|one| String::from_utf16(&one.text).unwrap()).collect()
+    };
+    assert_eq!((list(&mut model, "台", 1), list(&mut model, "台OK", 2)), (vec!["灣".into()], vec!["😀".into()]));
     assert_eq!(model.typed_next(&wide("台"), &wide("灣"), ANY_GENERATION), Ok(true));
     assert_eq!(rows(&db, LEARNED), ["@>台|灣|1"]);
 }

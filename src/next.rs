@@ -135,7 +135,7 @@ pub fn end(text: &[u16], characters: usize) -> &[u16] {
 
 /// The last commit, if it can be the first text of a pair without a Chinese character at its end, for example 3C. `last` is its
 /// number of characters. The model has no word after it, so only the user knows such a pair.
-fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
+pub fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
     let sizes: Vec<_> = char::decode_utf16(text.iter().copied()).map(|ch| ch.map_or(1, char::len_utf16)).collect();
     let first = &text[sizes[..sizes.len().checked_sub(last)?].iter().sum()..];
     other(first).then_some(first)
@@ -151,28 +151,27 @@ pub fn other(first: &[u16]) -> bool {
         && !crate::ngram::boundary(first)
 }
 
-fn chinese(word: &[u16]) -> bool {
-    char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(ideograph))
-}
-
-/// Only punctuation and spaces, for example a comma. The learning can have such a row, but it is no useful next word.
-fn punctuation(word: &[u16]) -> bool {
+/// Is this text a word that the learning of pairs can count? A text of punctuation and spaces only is no word. It starts and ends no
+/// pair. Each other text of a list is one, for example OK, 3C, 1234, or an emoji.
+pub fn is_word(text: &[u16]) -> bool {
     let sign = |ch: char| {
         ch.is_whitespace() || ch.is_ascii_punctuation()
             || !ch.is_alphanumeric() && matches!(ch, '\u{a1}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe6f}' | '\u{ff00}'..='\u{ff65}')
     };
-    char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(sign))
+    let Ok(chars) = char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
+    chars.len() <= LONGEST && !chars.iter().all(|&ch| sign(ch)) && is_text(text)
 }
 
-/// The user committed this text after the other one. It can be an emoji or an English word, as in LIME 6. The rows with the
-/// corrections of 智慧選字 are in the same table, and their texts start with a sign.
-fn committed(word: &[u16], entry: &Entry) -> bool {
-    entry.uses > 0 && !crate::ngram::reserved(word) && !punctuation(word)
+/// The program shows each text that the user used or added, with each character and each meaning. Only the internal data of `ngram` is
+/// no text: a correction of 智慧選字 and the other rows with a reserved sign, and a wrong row with a control character.
+fn is_text(word: &[u16]) -> bool {
+    !crate::ngram::reserved(word) && char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(|ch| !ch.is_control()))
 }
 
-/// The model or the user knows this row. The rows of the user can have other signs.
+/// The model or the user knows this row. The model can have marks for the start and the end of a sentence. The user can also commit the
+/// signs of such a mark, and then they are a text.
 fn useful(word: &[u16], entry: &Entry) -> bool {
-    entry.order != 0 || (entry.base > -100.0 || entry.uses > 0) && chinese(word)
+    is_text(word) && (entry.order != 0 || entry.uses > 0 || entry.base > -100.0 && !crate::ngram::boundary(word))
 }
 
 fn probability(entry: &Entry) -> f64 {
@@ -222,7 +221,7 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
                 one.completion = Some((probability(entry) / all, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry) || committed(word, entry)) {
+        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
             let one = known.entry(word.clone()).or_default();
             one.add(FOLLOWING, *entry);
             if entry.base > -100.0 {

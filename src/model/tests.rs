@@ -384,16 +384,18 @@ fn typed_pairs_do_not_change_the_rows_of_smart_selection() {
     let path = next_file(&tmp);
     let mut model = Model::open(&path, "", false, false).unwrap();
     let read = |model: &mut Model| {
-        let contexts = ["", "天", "今天", "@wu0", "@ab", "@", "~天", "*wu0", "+wu0", "^", "@>"];
-        let heads = ["", "天", "今"];
+        let contexts = ["", "天", "今天", "OK", "😀", "@wu0", "@ab", "@", "~天", "*wu0", "+wu0", "^", "@>"];
+        let heads = ["", "天", "今", "O", "😀"];
         let rows: Vec<_> = contexts.iter().flat_map(|c| heads.map(|h| (c, h))).map(|(c, h)| model.scan(&wide(c), &wide(h)).unwrap()).collect();
-        let words: Vec<_> = contexts.iter().flat_map(|c| ["氣", "天", "天氣", "使"].map(|w| (c, w))).map(|(c, w)| model.lookup(&wide(c), &wide(w)).unwrap()).collect();
+        let words: Vec<_> = contexts.iter().flat_map(|c| ["氣", "天", "天氣", "使", "OK", "😀"].map(|w| (c, w))).map(|(c, w)| model.lookup(&wide(c), &wide(w)).unwrap()).collect();
         (rows, words)
     };
     let before = read(&mut model);
     for _ in 0..50 {
-        for word in ["氣", "使", "天", "天氣"] {
+        for word in ["氣", "使", "天", "天氣", "OK", "😀"] {
             assert_eq!(model.typed_next(&wide("今天"), &wide(word), ANY_GENERATION), Ok(true));
+            assert_eq!(model.picked_next(&wide("今天OK"), 2, &wide(word), 0, ANY_GENERATION), Ok(true));
+            assert_eq!(model.picked_next(&wide("今天😀"), 1, &wide(word), 0, ANY_GENERATION), Ok(true));
         }
     }
     assert_eq!(read(&mut model), before);

@@ -217,21 +217,62 @@ fn rows_without_a_score_have_no_effect() {
     // A row with the mark -3, and a row whose uses were set to 0
     db.row("", "電燈", -100.0, 0, 0);
     db.row("電", "燈", -100.0, 0, 0);
-    // A learned row with another sign
-    db.row("電", "，", -100.0, 3, 0);
     assert_eq!(list(&mut db, "電", 1, &[]), before);
 }
 
-/// LIME 6 has the pairs 今天 + 🌞 and 今天 + OK after their first use. A correction and a comma are no next words.
+/// The texts that the user used after 電: no character and no meaning keeps one out. The last ones are no text of the user: a
+/// correction, wrong rows, and rows without a use.
+const USED: [(&str, i32); 16] = [
+    ("，", 12), ("……", 11), ("!?", 10), ("🌞", 9), ("❤️", 8), ("OK", 7), ("5G網路", 6), ("好！", 5), ("Ａ", 4), ("$$", 3), (" ", 2),
+    ("@2u04:墊", 99), ("+墊", 99), ("墊\n", 99), ("OFF", 0), ("。", 0),
+];
+
+/// Each search shows each text that the user used, in the kinds of a pair and of a phrase.
 #[test]
-fn a_used_pair_can_have_an_emoji_or_a_word_with_letters() {
-    let mut db = model();
-    for (word, uses) in [("🌞", 9), ("❤️", 8), ("OK", 7), ("5G網路", 6), ("好！", 5), ("Ａ", 4), ("，", 99), ("……", 99), ("!?", 99), ("@2u04:墊", 99), ("OFF", 0)] {
-        db.row("電", word, -100.0, uses, 0);
+fn a_used_text_can_have_each_character() {
+    let search: [fn(&mut Memory, &[u16], usize, &[Pair], usize) -> Result<Vec<Next>>; 2] = [find, weighed::find];
+    let wanted: Vec<_> = USED[..11].iter().map(|(word, _)| *word).collect();
+    for find in search {
+        let own = |db: &mut Memory, text: &str| -> Vec<String> {
+            let found = find(db, &wide(text), 1, &[], 1000).unwrap();
+            found.iter().filter(|one| one.kind & LEARNED != 0).map(|one| narrow(&one.text)).collect()
+        };
+        let mut db = model();
+        for (word, uses) in USED {
+            db.row("電", word, -100.0, uses, 0);
+        }
+        assert_eq!(own(&mut db, "電"), wanted);
+        // The user deleted a pair, and a phrase that a result would make.
+        db.decided = vec![("電".into(), "，".into(), true)];
+        db.blocked = vec!["電OK".into()];
+        let rest: Vec<_> = wanted[1..].iter().filter(|word| **word != "OK").copied().collect();
+        assert_eq!(own(&mut db, "電"), rest);
+
+        // Phrases: 卡拉OK after 卡拉. A reserved sign inside a phrase has no meaning.
+        let mut db = model();
+        for (word, uses) in [("卡拉OK", 5), ("卡拉，", 4), ("卡拉-好", 3), ("卡拉\u{7}", 9), ("卡拉B", 0)] {
+            db.row("", word, -100.0, uses, 0);
+        }
+        db.row("", "卡拉C", -100.0, 0, -1);
+        assert_eq!(own(&mut db, "卡拉"), ["OK", "，", "-好"]);
+        assert!(find(&mut db, &wide("卡拉"), 2, &[], 1000).unwrap().iter().any(|one| narrow(&one.text) == "C" && one.kind & OWN != 0));
+        db.blocked = vec!["卡拉OK".into()];
+        assert_eq!(own(&mut db, "卡拉"), ["，", "-好"]);
     }
-    let found = find(&mut db, &wide("電"), 1, &[], 1000).unwrap();
-    let own: Vec<_> = found.iter().filter(|one| one.kind & LEARNED != 0 && !chinese(&one.text)).map(|one| narrow(&one.text)).collect();
-    assert_eq!(own, ["🌞", "❤️", "OK", "5G網路", "好！", "Ａ"]);
+}
+
+/// A model can have rows for the start and the end of a sentence. They are no text, but a text of the model can have each character.
+#[test]
+fn a_row_of_the_model_can_have_each_character() {
+    let mut db = model();
+    for (context, word) in [("天", "$$"), ("天", "^^"), ("天", "^#a"), ("天", "3C店"), ("", "天B")] {
+        db.row(context, word, -1.0, 0, 0);
+    }
+    for found in [find(&mut db, &wide("天"), 1, &[], 10).unwrap(), weighed::find(&mut db, &wide("天"), 1, &[], 10).unwrap()] {
+        let mut found: Vec<_> = found.iter().map(|one| narrow(&one.text)).collect();
+        found.sort();
+        assert_eq!(found, ["3C店", "B"]);
+    }
 }
 
 /// A slow search with the text of the rules only. It has no structure of the real one.

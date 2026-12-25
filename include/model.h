@@ -79,15 +79,24 @@ struct NextWord { Text text; int before, kind; };
 // are valid until it returns. It must not throw.
 typedef void (*NextVisit)(void* context, const NextWord*, size_t count);
 // text is the text before the cursor, in 繁體. The search uses at most 8 Chinese characters at its end. last is the number of
-// characters of the last commit, or 0. limit is 1 to 1,000. Returns 0 after a failure. Then use another list, and try again later.
+// characters of the last commit, or 0. Each text that the user used or added can come, for example a comma or OK after 卡拉.
+// limit is 1 to 1,000. Returns 0 after a failure. Then use another list, and try again later.
 int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
 // The learning of the next words. The library has the rules, and a call that they do not count succeeds too. The host checks
 // first if the field permits learning. Do not write these rows with lime_model_learn.
+// The duty of the host: word and the last commit are texts that the user picked from a list of the host. Never give a text that the user
+// typed letter by letter, and nothing from a password field. The library cannot see the difference.
 // Typed: the user committed the word directly after the text before. The word gets one use after the last character, and one use
-// after the last two characters. Only a word of a list with a Chinese character counts, for example 3C店. 智慧選字 does not use it.
+// after the last two characters. Each text of a list counts, for example OK, 3C, 1234, or an emoji. A text of punctuation and spaces
+// only starts and ends no pair. 智慧選字 does not use these pairs. This function does not know the last commit, so it counts nothing if
+// before has no Chinese character at its end.
 int lime_model_next_typed(Model*, Text before, Text word, int generation);
 // Picked: the user picked a result from the list. Do not call it for the first result. characters and kind are the values before
 // and kind of the result.
+// With the kind 0, the word comes from another list, for example the one of an input method. It then counts as with
+// lime_model_next_typed, and characters is the number of characters of the last commit, or 0 if the host does not know it. If before has
+// no Chinese character at its end, the complete last commit is the first text of the pair, for example OK. lime_model_next with the
+// same last finds this pair.
 int lime_model_next_picked(Model*, Text before, int characters, Text word, int kind, int generation);
 int lime_model_sync(Model*, Text head, const Text*, size_t count);
 // The Dayi table. Each Pair holds the lowercase code and the word. The first "native" rows are the
