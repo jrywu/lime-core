@@ -165,7 +165,7 @@ struct State {
 }
 impl State {
     fn update(&mut self, g: &Graph) {
-        self.count = g.layers.len();
+        self.count = g.layers.end();
         self.fixed = g.fixed;
         self.skipped = g.skipped;
     }
@@ -186,7 +186,7 @@ extern "C" fn lime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_fallback(g: &Graph, index: usize) -> f64 {
-    g.layers.get(index).map_or(0.0, |l| l.more.next.rest)
+    g.layers.get(index + 1).map_or(0.0, |l| l.more.next.rest)
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_build(

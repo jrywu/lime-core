@@ -10,7 +10,7 @@ use crate::entry::{Entry, Result};
 use crate::rank::{UNKNOWN, base, deduction, score};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
-use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Rules, Way, back};
+use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Positions, Rules, Way};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -133,7 +133,7 @@ pub struct Search {
     /// The number of typed keys for each number of keys that count. Only the results have it.
     typed: Vec<usize>,
     /// The position after each key. The first position is before the first key.
-    positions: Vec<Position>,
+    positions: Positions<Listed, Typed>,
     /// The version of the data. Another version starts the search again.
     version: Vec<i32>,
     /// The addition to the score of each known phrase. It depends on the input method.
@@ -280,7 +280,7 @@ impl Search {
         Self {
             keys: Word::new(),
             typed: vec![0],
-            positions: vec![Position::new(Typed::default())],
+            positions: Positions::default(),
             version: Vec::new(),
             bonus,
             phrases: HashMap::new(),
@@ -304,7 +304,7 @@ impl Search {
         }
         self.before = text.to_vec();
         self.keys.clear();
-        self.positions = vec![Position::new(Typed::default())];
+        self.positions.restart(Typed::default());
         self.completed.clear();
     }
 
@@ -333,10 +333,10 @@ impl Search {
             }
             self.positions.push(here);
         }
-        let mut last = self.positions.split_off(ends.len() - 1);
-        let best = last[0].paths.iter().map(|path| path.score).fold(f64::MIN, f64::max);
-        last[0].paths.iter_mut().for_each(|path| path.score -= best);
-        self.positions = last;
+        self.positions.begin();
+        let last = &mut self.positions[0].paths;
+        let best = last.iter().map(|path| path.score).fold(f64::MIN, f64::max);
+        last.iter_mut().for_each(|path| path.score -= best);
         Ok(())
     }
 
@@ -368,7 +368,7 @@ impl Search {
         let keys: Word = counting.iter().map(|&key| keys[key]).collect();
         let same = self.keys.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
-        self.positions.truncate(same + 1);
+        self.positions.keep(same);
         let result = self.add_keys(db, codes, &keys[same..]);
         if result.is_err() {
             self.clear();
@@ -742,7 +742,7 @@ impl Search {
 
     /// The number of keys of each character of a path.
     fn path_cuts(&self, end: usize, path: &Path) -> Vec<usize> {
-        let ways = back(end, path, 0, |position| &self.positions[position].paths);
+        let ways = self.positions.back(end, path, 0);
         let parts: Vec<_> = ways.map(|(_, path)| cuts(&path.more.cuts)).collect();
         parts.into_iter().rev().flatten().collect()
     }
@@ -751,7 +751,7 @@ impl Search {
     pub fn parts(&self, text: &[u16]) -> Vec<Word> {
         let end = self.results().0;
         let Some(path) = self.positions[end].paths.iter().find(|path| end > 0 && *path.more.text == *text) else { return Vec::new() };
-        let ways = back(end, path, 0, |position| &self.positions[position].paths);
+        let ways = self.positions.back(end, path, 0);
         let mut parts: Vec<_> = ways.map(|(_, path)| path.word.to_vec()).collect();
         parts.reverse();
         parts
@@ -760,7 +760,7 @@ impl Search {
     /// The results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
     pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
-        let end = (1..self.positions.len()).rev().find(|&end| !self.positions[end].paths.is_empty());
+        let end = (1..=self.positions.end()).rev().find(|&end| !self.positions[end].paths.is_empty());
         let end = end.unwrap_or(0);
         // The first position has only the text before the input.
         let paths = if end == 0 { &[][..] } else { &self.positions[end].paths };
@@ -797,7 +797,7 @@ impl Search {
     ///   known phrase can be there, because the user has probably only begun this code.
     /// - Then `near` and the other results follow.
     pub fn table_candidates(&self, rest: Vec<Candidate>, near: impl Iterator<Item = (Word, Word)>) -> Vec<Candidate> {
-        let last = self.positions.len() - 1;
+        let last = self.positions.end();
         let row = |word: Word, keys: usize| {
             let one = count(&word) == 1;
             let cuts = if one { Some(vec![keys]) } else { self.align(&word, keys, &mut HashSet::new()) };
@@ -837,7 +837,7 @@ impl Search {
 
     /// The same list with other limits
     pub(crate) fn list(&self, phrases_first: usize, characters_first: usize, full_results: usize) -> Vec<Candidate> {
-        let last = self.positions.len() - 1;
+        let last = self.positions.end();
         let (end, _) = self.results();
         let ends = || (1..=last).rev().filter(|&end| end == last || self.positions[end + 1].more.starts);
         let mut phrases = Vec::new();

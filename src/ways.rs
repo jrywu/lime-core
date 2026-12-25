@@ -5,6 +5,7 @@ use crate::rank::{RARE_READING, deduction, highest, rest};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 /// How a character or a row agrees with the typed keys.
@@ -390,18 +391,63 @@ impl<T, M> Position<T, M> {
     }
 }
 
-/// This way and all ways before it, from the end to the position `first`, each one with its end.
-/// `ways` gives the ways at a position.
-pub fn back<'a, T: 'a>(
-    end: usize,
-    way: &'a Way<T>,
-    first: usize,
-    ways: impl Fn(usize) -> &'a [Way<T>],
-) -> impl Iterator<Item = (usize, &'a Way<T>)> {
-    std::iter::successors(Some((end, way)), move |(end, way)| {
-        debug_assert!(way.start < *end);
-        (way.start > first).then(|| (way.start, &ways(way.start)[way.prior]))
-    })
+/// The positions of one text. The first one is before the text, and each part of the input adds one. The work for the parts that stay the
+/// same stays.
+pub struct Positions<T, M>(Vec<Position<T, M>>);
+
+impl<T, M: Default> Default for Positions<T, M> {
+    fn default() -> Self {
+        Self(vec![Position::new(M::default())])
+    }
+}
+
+impl<T, M> Deref for Positions<T, M> {
+    type Target = [Position<T, M>];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T, M> DerefMut for Positions<T, M> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<T, M: Default> Positions<T, M> {
+    /// The number of the last position. It is also the number of the parts of the input.
+    pub fn end(&self) -> usize {
+        self.0.len() - 1
+    }
+
+    pub fn push(&mut self, position: Position<T, M>) {
+        self.0.push(position);
+    }
+
+    /// Keep the work for this number of parts.
+    #[cfg(feature = "continuous")]
+    pub fn keep(&mut self, end: usize) {
+        self.0.truncate(end + 1);
+    }
+
+    /// Forget the text. `first` is the state in front of the next one.
+    pub fn restart(&mut self, first: M) {
+        *self = Self(vec![Position::new(first)]);
+    }
+
+    /// The input starts at the last position, so this one becomes the first one.
+    #[cfg(feature = "continuous")]
+    pub fn begin(&mut self) {
+        self.0.drain(..self.0.len() - 1);
+    }
+
+    /// This way and all ways before it, from the position `end` to the position `first`, each one with its end
+    pub fn back<'a>(&'a self, end: usize, way: &'a Way<T>, first: usize) -> impl Iterator<Item = (usize, &'a Way<T>)> {
+        std::iter::successors(Some((end, way)), move |(end, way)| {
+            debug_assert!(way.start < *end);
+            (way.start > first).then(|| (way.start, &self.0[way.start].paths[way.prior]))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -519,14 +565,36 @@ mod tests {
     }
 
     #[test]
+    fn a_text_keeps_its_first_position() {
+        let part = |n: u8| Position::<(), u8>::new(n);
+        let mut positions = Positions::<(), u8>::default();
+        assert_eq!((positions.end(), positions[0].more), (0, 0));
+        positions.restart(7);
+        (1..=3).for_each(|n| positions.push(part(n)));
+        assert_eq!((positions.end(), positions[0].more, positions[3].more), (3, 7, 3));
+        #[cfg(feature = "continuous")]
+        {
+            positions.keep(2);
+            assert_eq!((positions.end(), positions[2].more), (2, 2));
+            positions.begin();
+            assert_eq!((positions.end(), positions[0].more), (0, 2));
+            positions.keep(0);
+        }
+        positions.restart(9);
+        assert_eq!((positions.end(), positions[0].more), (0, 9));
+    }
+
+    #[test]
     fn a_way_goes_back_to_the_first_position() {
         let way = |word: &str, start, prior| Way { word: word.encode_utf16().collect(), score: 0.0, start, prior, spoken: None, more: () };
-        let ways = [vec![], vec![way("今", 0, 0)], vec![way("天", 1, 0), way("今天", 0, 0)], vec![way("氣", 2, 1), way("天氣", 1, 0)]];
-        let text = |way: &Way<()>, first| -> Vec<_> {
-            back(3, way, first, |position| &ways[position]).map(|(end, way)| (end, String::from_utf16(&way.word).unwrap())).collect()
+        let mut positions = Positions::<(), ()>::default();
+        let ways = [vec![way("今", 0, 0)], vec![way("天", 1, 0), way("今天", 0, 0)], vec![way("氣", 2, 1), way("天氣", 1, 0)]];
+        ways.into_iter().for_each(|paths| positions.push(Position { paths, ..Position::new(()) }));
+        let text = |i: usize, first| -> Vec<_> {
+            positions.back(3, &positions[3].paths[i], first).map(|(end, way)| (end, String::from_utf16(&way.word).unwrap())).collect()
         };
-        assert_eq!(text(&ways[3][0], 0), [(3, "氣".into()), (2, "今天".into())]);
-        assert_eq!(text(&ways[3][1], 0), [(3, "天氣".into()), (1, "今".into())]);
-        assert_eq!(text(&ways[3][1], 1), [(3, "天氣".into())]);
+        assert_eq!(text(0, 0), [(3, "氣".into()), (2, "今天".into())]);
+        assert_eq!(text(1, 0), [(3, "天氣".into()), (1, "今".into())]);
+        assert_eq!(text(1, 1), [(3, "天氣".into())]);
     }
 }
