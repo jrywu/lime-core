@@ -127,7 +127,8 @@ def main():
                   f'slowest {times[-1]:.3f} ms')
 
 
-if sys.argv[1:2] == ['--one']:
-    run(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]))
-else:
-    main()
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--one']:
+        run(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]))
+    else:
+        main()
