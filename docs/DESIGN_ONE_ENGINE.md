@@ -554,14 +554,14 @@ LIME decided on 2026-12-25 that this step is not in the first LIME 7.
 | 7i | One search that owns the positions: a new position, the work for the earlier keys that stays, a new start after a change of the data, and the state after an error | The loops of `Graph::build` and `Search::update` |
 | 7j | The files get their final form: `search.rs` has the search, `selection.rs` has the rules and the views of 智慧選字, and `continuous.rs` has the ones of 連打 | The rest of the double code |
 
-**The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary.
+**The order of the sums.** The two searches add the same numbers in another order today. A trial gave 連打 the order of 智慧選字: 注音 and 快拼 had 0 different lists. In 倉頡 with random keys, 20 of about 3,700 lists changed the place of two texts, because their scores differ only in the last digit. The function `join` can keep both orders: it gets the score of the way as a value of its own, and 智慧選字 gives 0 there. So this difference is not necessary. This is an open point: one order for both would be simpler, and we can decide it later with examples.
 
 **A place that needs attention.** In step 7h, a word that ends in 一 or 不 takes its second score from the best way before it. Today it takes the best one of all ways. If a list changes, we show the examples before the step goes on.
 
 **The checks of each step**
 
 - `scripts/compare_selection.py`: 注音, `cj`, 二碼, and 行列, with each kind of data of a user, with new seeds.
-- `scripts/compare_searches.py`: complete lists with and without tones, `cj`, and 快拼. Before step 7f, the script also gets lists after a text in the application and texts with the spoken tones of 一 and 不, because it does not have them today.
+- `scripts/compare_searches.py`: complete lists with and without tones, `cj`, and 快拼. The script also has lists after a text in the application and texts with the spoken tones of 一 and 不. With `lime.db` of DIME as the file for `phonetic`, the shares of the readings count.
 - `scripts/measure_search.py`: the median time for one key and the memory stay within 10 %.
 - The tests of the searches after each step. The complete suites and GitHub come after 7f, 7h, and 7j.
 
