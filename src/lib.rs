@@ -67,7 +67,8 @@ mod dbserver_ffi;
 #[cfg(feature = "backup")]
 mod failure;
 mod emoji;
-#[cfg(windows)]
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+#[cfg_attr(not(windows), allow(dead_code))] // The C functions of DIME. The other systems have only their tests.
 mod emoji_use;
 mod ffi;
 #[cfg(all(windows, feature = "backup"))]

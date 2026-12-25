@@ -121,7 +121,7 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
 /// contexts and the numbers that they got. The caller owns the transaction.
 ///
 /// Only LIME on the phones uses it. On a desktop, the learning never moves a row of an input table.
-#[cfg(all(feature = "backup", feature = "continuous"))]
+#[cfg(feature = "backup")]
 pub fn count_word(db: &mut Connection, context: &[u16], word: &[u16], switches: Switches) -> Result<Vec<(Vec<u16>, i32)>> {
     let Some((table, _)) = place(context).filter(|_| switches.order) else { return Ok(Vec::new()) };
     if !common::exists(db, "main", &table)? {
@@ -151,7 +151,7 @@ pub fn count_word(db: &mut Connection, context: &[u16], word: &[u16], switches: 
 }
 
 /// The number of uses in a row
-#[cfg(all(feature = "backup", feature = "continuous"))]
+#[cfg(feature = "backup")]
 fn uses_of(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<i32> {
     let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[context, word])?;
     Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })

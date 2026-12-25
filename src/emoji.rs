@@ -13,8 +13,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod data;
+#[cfg_attr(not(windows), allow(dead_code))] // Only the model gives the rows.
 mod rows;
 
+#[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use rows::{Source, bytes};
 
 const CANDIDATE: i32 = 0;
@@ -198,6 +200,7 @@ impl Session {
     }
 
     /// A session that keeps its bytes itself. An error is the number of the C interface.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn owned(bytes: Vec<u8>) -> Result<Box<Self>, i32> {
         // A move of the vector does not move its bytes, and the session keeps them as long as `data`.
         let data = Data::open(unsafe { std::slice::from_raw_parts(bytes.as_ptr(), bytes.len()) })?;

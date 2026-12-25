@@ -83,6 +83,7 @@ fn the_functions_of_the_c_interface() {
 }
 
 /// A phrase of a table can have letters and digits. The user can also remove what a pick taught, in both files of iOS.
+#[cfg(feature = "continuous")] // For the functions of learn_ffi
 #[test]
 fn a_phrase_with_letters_can_be_added_and_removed() {
     use crate::learn_ffi::tests::{take_copy, transfer};

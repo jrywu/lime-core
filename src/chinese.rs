@@ -29,6 +29,7 @@ pub fn any(text: &[u16]) -> bool {
 }
 
 /// One pick can teach this text. `ngram` uses some signs at the start for other data.
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))] // As `ngram`
 pub fn is_phrase(text: &[u16]) -> bool {
     any(text) && !crate::ngram::reserved(text) && PHRASE.contains(&char::decode_utf16(text.iter().copied()).count())
 }
@@ -38,7 +39,7 @@ pub fn is_joined(text: &[u16]) -> bool {
     all(text) && JOINED.contains(&char::decode_utf16(text.iter().copied()).count())
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(windows, target_vendor = "apple", feature = "backup")))]
 mod tests {
     use super::*;
 
