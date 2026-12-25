@@ -57,6 +57,39 @@ impl Piece {
         let found = self.sorted.binary_search_by(|&i| self.list[i as usize].word.as_slice().cmp(word));
         found.ok().map(|i| &self.list[self.sorted[i] as usize])
     }
+
+    /// The phrases that have a character of this piece next, each one with this character. The piece has `keys` keys.
+    pub fn continued<'a>(&'a self, phrases: impl Iterator<Item = &'a Partial>, keys: u8) -> impl Iterator<Item = Partial> {
+        let has = |next: &[u16]| self.get(next).is_some_and(|one| one.grade != Match::Contrary);
+        phrases.filter_map(move |phrase| phrase.advance(keys, has))
+    }
+}
+
+/// The part of a search that depends on its purpose: 智慧選字 or 連打
+pub trait Rules {
+    /// Add the characters of a piece as words. The piece starts at the position `start`.
+    fn characters(&mut self, start: usize, piece: &Piece) -> Result<()>;
+    /// The phrases at the position `start` that the piece continues, see `Piece::continued`
+    fn phrases(&mut self, start: usize, piece: &Piece) -> Result<Vec<Partial>>;
+    /// Add a phrase that is complete now.
+    fn complete(&mut self, phrase: Partial) -> Result<()>;
+    /// Keep a phrase for the pieces after this one.
+    fn keep(&mut self, phrase: Partial);
+}
+
+/// Find all words for a new position. `pieces` are the pieces that end there, with their start.
+pub fn extend(rules: &mut impl Rules, pieces: &[(usize, Rc<Piece>)]) -> Result<()> {
+    for (start, piece) in pieces {
+        rules.characters(*start, piece)?;
+        for phrase in rules.phrases(*start, piece)? {
+            if phrase.complete() {
+                rules.complete(phrase)?;
+            } else if phrase.count < LONGEST_PHRASE {
+                rules.keep(phrase);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The number of characters of the longest phrase

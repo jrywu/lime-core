@@ -9,7 +9,7 @@ use crate::codes::{Codes, SPACE, Word};
 use crate::entry::{Entry, Result};
 use crate::rank::{UNKNOWN, base, highest, score};
 use crate::selection::{Dictionary, character};
-use crate::ways::{Choice, Cuts, Following, LONGEST_PHRASE, Match, Partial, Piece, Way, back};
+use crate::ways::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Partial, Piece, Rules, Way, back};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -201,6 +201,55 @@ impl Position {
             pieces: self.pieces.clone(),
             rows: self.rows.clone(),
         }
+    }
+}
+
+/// The words of 連打 that end after the last key
+struct KeyWords<'a, D> {
+    search: &'a mut Search,
+    db: &'a mut D,
+    end: usize,
+    edges: Vec<Edge>,
+    heads: Vec<Head>,
+    partials: Vec<Partial>,
+}
+
+impl<D: Dictionary> Rules for KeyWords<'_, D> {
+    fn characters(&mut self, start: usize, piece: &Piece) -> Result<()> {
+        if start > 0 && self.search.positions[start].paths.is_empty() {
+            return Ok(());
+        }
+        let exact = || piece.list().iter().filter(|one| one.grade == Match::Exact).map(|one| &one.word);
+        let mut singles = Vec::new();
+        for word in exact() {
+            singles.push((self.search.single(self.db, word)?, word));
+        }
+        // The sort is stable, so equal scores keep the order of the table.
+        singles.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut cuts = Cuts::default();
+        cuts[0] = (self.end - start) as u8;
+        let singles = singles.iter().take(SINGLES);
+        self.edges.extend(singles.map(|&(base, word)| Edge { start, word: word.as_slice().into(), cuts, base }));
+        let characters: Vec<_> = exact().cloned().collect();
+        if !characters.is_empty() {
+            self.heads.push(Head { start, characters });
+        }
+        Ok(())
+    }
+
+    fn phrases(&mut self, start: usize, piece: &Piece) -> Result<Vec<Partial>> {
+        self.search.open_heads(self.db, start)?;
+        Ok(piece.continued(self.search.positions[start].partials.iter(), (self.end - start) as u8).collect())
+    }
+
+    fn complete(&mut self, phrase: Partial) -> Result<()> {
+        let base = base(phrase.entry) + self.search.bonus;
+        self.edges.push(Edge { start: phrase.start, word: phrase.word, cuts: phrase.cuts, base });
+        Ok(())
+    }
+
+    fn keep(&mut self, phrase: Partial) {
+        self.partials.push(phrase);
     }
 }
 
@@ -444,7 +493,6 @@ impl Search {
         let boundaries = self.positions[end - 1].boundaries.clone();
         let starts = codes.starts(self.keys[end - 1]);
         let mut out = Position { starts, toned: !starts, boundaries, ..Position::default() };
-        let mut edges = Vec::new();
         let longest = codes.longest().min(usize::from(u8::MAX));
         let (mut first, mut count) = (end, 0);
         while first > 0 && count < longest {
@@ -469,10 +517,13 @@ impl Search {
                     }
                     continue;
                 }
-                self.join(db, start, end, &piece, &mut edges, &mut out)?;
                 out.pieces.push((start, piece));
             }
         }
+        let mut words = KeyWords { search: self, db, end, edges: Vec::new(), heads: Vec::new(), partials: Vec::new() };
+        ways::extend(&mut words, &out.pieces)?;
+        let KeyWords { edges, heads, partials, .. } = words;
+        (out.heads, out.partials) = (heads, partials);
         let keys = self.active(0..end, &out.boundaries);
         out.rows = codes.direct(&keys)?;
         out.rows.retain(|(word, _)| !db.blocked(word));
@@ -492,51 +543,6 @@ impl Search {
             return Ok(self.positions[end - 1].with_idle_key());
         }
         Ok(out)
-    }
-
-    /// Add the words that end with this piece, and keep the phrases that continue after it.
-    fn join(
-        &mut self,
-        db: &mut impl Dictionary,
-        start: usize,
-        end: usize,
-        piece: &Piece,
-        edges: &mut Vec<Edge>,
-        out: &mut Position,
-    ) -> Result<()> {
-        let exact = || piece.list().iter().filter(|one| one.grade == Match::Exact).map(|one| &one.word);
-        let size = (end - start) as u8;
-        if start == 0 || !self.positions[start].paths.is_empty() {
-            let mut singles = Vec::new();
-            for word in exact() {
-                singles.push((self.single(db, word)?, word));
-            }
-            // The sort is stable, so equal scores keep the order of the table.
-            singles.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let mut cuts = Cuts::default();
-            cuts[0] = size;
-            edges.extend(singles.iter().take(SINGLES).map(|&(base, word)| Edge {
-                start,
-                word: word.as_slice().into(),
-                cuts,
-                base,
-            }));
-            let characters: Vec<_> = exact().cloned().collect();
-            if !characters.is_empty() {
-                out.heads.push(Head { start, characters });
-            }
-        }
-        self.open_heads(db, start)?;
-        let has = |next: &[u16]| piece.get(next).is_some_and(|one| one.grade != Match::Contrary);
-        for partial in self.positions[start].partials.iter().filter_map(|partial| partial.advance(size, has)) {
-            if partial.complete() {
-                let base = base(partial.entry) + self.bonus;
-                edges.push(Edge { start: partial.start, word: partial.word, cuts: partial.cuts, base });
-            } else {
-                out.partials.push(partial);
-            }
-        }
-        Ok(())
     }
 
     fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Transitions>> {

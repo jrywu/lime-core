@@ -34,9 +34,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
 use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
-use crate::ways::{self, Following, LONGEST_PHRASE, Match, Partial, Piece, Way, back};
+use crate::ways::{self, Following, Match, Partial, Piece, Rules, Way, back};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 pub type Word = Vec<u16>;
 pub trait Dictionary {
@@ -245,7 +246,7 @@ struct Known {
 }
 #[derive(Default)]
 pub struct Layer {
-    piece: Piece,
+    piece: Rc<Piece>,
     paths: Vec<Path>,
     longer: Vec<Partial>,
     best: usize,
@@ -333,6 +334,93 @@ impl Layer {
         }
         self.ready = true;
         Ok(())
+    }
+}
+
+/// The words of 智慧選字 that end with one unit
+struct UnitWords<'a, D> {
+    graph: &'a mut Graph,
+    db: &'a mut D,
+    out: Layer,
+    /// One learned character has a small effect.
+    weak: bool,
+    /// See `Graph::replaced`.
+    replaced: HashMap<(usize, Word), i32>,
+    /// The words with uses that do not count, see `ignore_other_readings`.
+    ignored: HashMap<(usize, Word), Entry>,
+}
+
+impl<D: Dictionary> Rules for UnitWords<'_, D> {
+    fn characters(&mut self, start: usize, piece: &Piece) -> Result<()> {
+        for one in piece.list() {
+            let (word, mut share) = (&one.word, one.share);
+            let mut e = self.db.lookup(word)?;
+            if share < RARE_READING {
+                ignore_other_readings(&mut e);
+            }
+            if e.base <= -100.0 || e.personal() {
+                share = 0.0;
+            }
+            let chosen = self.weak && e.uses != 0;
+            if chosen {
+                e.base = known(e) + character_bonus(e.uses);
+                e.uses = 0;
+            }
+            self.graph.add(self.db, &mut self.out, start, word, e, Cost { share, pair: deduction(share), chosen })?;
+        }
+        Ok(())
+    }
+
+    /// The phrases stay on their layer, so the graph can use them again.
+    fn phrases(&mut self, start: usize, piece: &Piece) -> Result<Vec<Partial>> {
+        let Some(prev) = self.graph.layers[..start].last() else { return Ok(Vec::new()) };
+        let mut new = Vec::new();
+        if !self.graph.phonetic || !prev.key.is_empty() || start <= self.graph.fixed {
+            for head in prev.piece.sorted().map(|one| &one.word) {
+                for (word, e) in self.db.scan(&[], head)? {
+                    // Most of the phrases do not fit, so check this before the copy.
+                    if word.len() > head.len() && piece.get(character(&word[head.len()..])).is_some() {
+                        new.push(Partial::new(start - 1, word.into(), e, head.len(), 1));
+                    }
+                }
+            }
+        }
+        Ok(piece.continued(new.iter().chain(&prev.longer), 1).collect())
+    }
+
+    fn complete(&mut self, phrase: Partial) -> Result<()> {
+        let Partial { start, word, entry: mut e, .. } = phrase;
+        if self.db.blocked(&word) {
+            return Ok(());
+        }
+        if let Some(uses) = self.replaced.get(&(start, word.to_vec())) {
+            e.uses = (e.uses - uses).max(0);
+        }
+        // The empty context has no reading. A phrase gets the deductions of its characters.
+        let mut reading = 0.0;
+        let original = e;
+        if e.order == 0 {
+            let mut rest = &word[..];
+            for layer in self.graph.layers[start..].iter().chain([&self.out]) {
+                let ch = character(rest);
+                rest = &rest[ch.len()..];
+                let share = layer.choice(ch).share;
+                reading += deduction(share);
+                if share < RARE_READING {
+                    ignore_other_readings(&mut e);
+                }
+            }
+        }
+        if e.uses != 0 {
+            reading = 0.0;
+        } else if original.uses != 0 {
+            self.ignored.insert((start, word.to_vec()), original);
+        }
+        self.graph.add(self.db, &mut self.out, start, &word, e, Cost { share: reading, pair: reading, chosen: false })
+    }
+
+    fn keep(&mut self, phrase: Partial) {
+        self.out.longer.push(phrase);
     }
 }
 
@@ -472,90 +560,26 @@ impl Graph {
             // 注音 reading is better than the table order.
             out.evidence = true;
         }
-        // One learned character has a small effect, see `character_bonus`.
-        let weak = self.phonetic || unit.two_key;
-        // `add` needs all choices of the unit.
-        let (mut singles, mut choices, mut seen) = (Vec::new(), Vec::new(), HashSet::new());
+        let (mut choices, mut seen) = (Vec::new(), HashSet::new());
         for (i, &word) in unit.words.iter().enumerate() {
             if (unit.locked && i != unit.selected as usize) || !single(word) || !seen.insert(word) {
                 continue;
             }
             let share = if unit.locked { 0.0 } else { unit.scores.get(i).copied().unwrap_or(0.0) };
             choices.push(ways::Choice { word: word.to_vec(), grade: Match::Exact, place: i as u32, share });
-            singles.push((word, share));
         }
-        out.piece = Piece::new(choices);
-        for (word, mut share) in singles {
-            let mut e = db.lookup(word)?;
-            if share < RARE_READING {
-                ignore_other_readings(&mut e);
-            }
-            if e.base <= -100.0 || e.uses != 0 || e.order != 0 {
-                share = 0.0;
-            }
-            let chosen = weak && e.uses != 0;
-            if chosen {
-                e.base = known(e) + character_bonus(e.uses);
-                e.uses = 0;
-            }
-            self.add(db, &mut out, end, word, e, Cost { share, pair: deduction(share), chosen })?;
-        }
-        if out.paths.is_empty() {
+        if choices.is_empty() {
             return Ok(false);
         }
-        // The words with uses that do not count, see `ignore_other_readings`.
-        let mut ignored: HashMap<(usize, Word), Entry> = HashMap::new();
+        // `add` needs all choices of the unit.
+        out.piece = Rc::new(Piece::new(choices));
+        let pieces = [(end, out.piece.clone())];
+        // One learned character has a small effect, see `character_bonus`.
+        let weak = self.phonetic || unit.two_key;
         let replaced = if unit.two_key { self.replaced(db, unit.key)? } else { HashMap::new() };
-        if let Some(prev) = self.layers.last() {
-            // Keep unfinished words on their original layer for reuse by the graph.
-            let mut matches = Vec::new();
-            let has = |ch: &[u16]| out.piece.get(ch).is_some();
-            let mut advance = |partial: &Partial| match partial.advance(1, has) {
-                Some(p) if p.complete() => matches.push((p.start, p.word, p.entry)),
-                Some(p) if p.count < LONGEST_PHRASE => out.longer.push(p),
-                _ => {}
-            };
-            if !self.phonetic || !prev.key.is_empty() || end <= self.fixed {
-                for head in prev.piece.sorted().map(|one| &one.word) {
-                    for (word, e) in db.scan(&[], head)? {
-                        // Most of the phrases do not fit, so check this before the copy.
-                        if word.len() > head.len() && has(character(&word[head.len()..])) {
-                            advance(&Partial::new(end - 1, word.into(), e, head.len(), 1));
-                        }
-                    }
-                }
-            }
-            for p in &prev.longer {
-                advance(p);
-            }
-            matches.retain(|(_, word, _)| !db.blocked(word));
-            for (start, word, mut e) in matches {
-                if let Some(uses) = replaced.get(&(start, word.to_vec())) {
-                    e.uses = (e.uses - uses).max(0);
-                }
-                // The empty context has no reading. A phrase gets the deductions of its characters.
-                let mut reading = 0.0;
-                let original = e;
-                if e.order == 0 {
-                    let mut rest = &word[..];
-                    for layer in self.layers[start..].iter().chain([&out]) {
-                        let ch = character(rest);
-                        rest = &rest[ch.len()..];
-                        let share = layer.choice(ch).share;
-                        reading += deduction(share);
-                        if share < RARE_READING {
-                            ignore_other_readings(&mut e);
-                        }
-                    }
-                }
-                if e.uses != 0 {
-                    reading = 0.0;
-                } else if original.uses != 0 {
-                    ignored.insert((start, word.to_vec()), original);
-                }
-                self.add(db, &mut out, start, &word, e, Cost { share: reading, pair: reading, chosen: false })?;
-            }
-        }
+        let mut words = UnitWords { graph: self, db, out, weak, replaced, ignored: HashMap::new() };
+        ways::extend(&mut words, &pieces)?;
+        let UnitWords { mut out, replaced, ignored, .. } = words;
         let mut query = Vec::new();
         for n in 1..=8.min(end + 1) {
             let start = end + 1 - n;
@@ -705,7 +729,7 @@ impl Graph {
                 let prior = self.last_word(db)?;
                 let choice = ways::Choice { word: unit.value.to_vec(), grade: Match::Exact, place: unit.selected, share: 0.0 };
                 let mut boundary = Layer {
-                    piece: Piece::new(vec![choice]),
+                    piece: Rc::new(Piece::new(vec![choice])),
                     evidence: true,
                     mark: true,
                     ..Default::default()
