@@ -164,6 +164,8 @@ Preserve vocabulary rows with empty context, ordinary transitions, `@` reading k
 
 Start with the constants and formulas in [SmartSelection.h](https://github.com/jrywu/DIME/blob/3a40d546b6a0f1417b2bd1f7f9dfbb917e81845c/src/SmartSelection.h). Preserve logarithmic scores, missing-score handling, reading bonuses, learned weights, tie order, graph pruning, and correction replacement rules. Compare selected paths and complete candidate order. A small numerical difference never excuses a changed selection.
 
+The next words (聯想字) of DIME have their own learned rows with the context `@>` and the text before. 智慧選字 does not read these rows. See [weighed.rs](../src/next/weighed.rs) and [uses.rs](../src/uses.rs).
+
 Keep explicit phrase addition separate from automatic learning. Automatic learning follows confirmed corrections and context choices. Never learn from a preview, cancellation, key test, rejected edit, or protected field. Compare committed prefixes and the final buffer separately so one correction cannot count twice.
 
 Today, `Smart::remember` schedules a Windows thread-pool callback and keeps the input DLL loaded until the callback returns. Initially keep scheduling and module lifetime in the Windows adapter. Transfer an owned learning request to the worker. Rust opens the connection and performs the transaction. The worker must never borrow session data or call unloaded code.

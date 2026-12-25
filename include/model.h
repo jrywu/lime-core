@@ -83,7 +83,8 @@ typedef void (*NextVisit)(void* context, const NextWord*, size_t count);
 int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
 // The learning of the next words. The library has the rules, and a call that they do not count succeeds too. The host checks
 // first if the field permits learning. Do not write these rows with lime_model_learn.
-// Typed: the user committed the word directly after the text before. Only Chinese characters count. 智慧選字 does not use it.
+// Typed: the user committed the word directly after the text before. The word gets one use after the last character, and one use
+// after the last two characters. Only Chinese characters count. 智慧選字 does not use it.
 int lime_model_next_typed(Model*, Text before, Text word, int generation);
 // Picked: the user picked a result from the list. Do not call it for the first result. characters and kind are the values before
 // and kind of the result.
