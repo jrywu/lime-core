@@ -313,7 +313,7 @@ So the limit of 30 stays. The computer had other work at the same time, so the s
 - 智慧選字 with 注音, `cj`, and 二碼 with `cj`, with each kind of data of a user: 0 differences. Each step had 40 texts for each kind and its own seed. 行列 has 0 differences after 7c with two seeds, and after 7d with one seed.
 - 連打, 快拼, and the next words: 0 differences in about 2,600 lists for each step.
 - Time for one key at the median after 7d: 1.42 ms and 1.40 ms in 連打, and 0.53 ms and 0.52 ms in 智慧選字 (new and old). This is the same within the error of the measurement.
-- The tests of the search parts pass on Windows. The complete suites and the other systems are open.
+- The complete tests pass on all systems for commit 3d914ad, which also has step 7e. Section 8.7 has the later steps and their state.
 
 **The loop of step 7d.** `search::extend` finds all words for a new position from the pieces that end there: first the characters of a piece, then the phrases that the piece completes or continues. Each search gives it the four functions of the trait `Rules`. `UnitWords` in `selection.rs` is for 智慧選字, and `KeyWords` in `continuous.rs` is for 連打.
 
