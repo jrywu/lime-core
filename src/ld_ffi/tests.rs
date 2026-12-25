@@ -758,7 +758,7 @@ fn a_callback_gets_no_request_that_the_host_did_not_choose() {
 #[test]
 fn another_form_of_a_structure_needs_a_new_version() {
     let sizes = [size_of::<Options>(), size_of::<TableOptions>(), size_of::<View>(), size_of::<HostRowView>()];
-    assert_eq!((crate::version::lime_core_version(), sizes), (800, [64, 56, 64, 48]));
+    assert_eq!((crate::version::lime_core_version(), sizes), (801, [64, 56, 64, 48]));
 }
 
 /// A key that another table has only with Shift

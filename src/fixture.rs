@@ -77,10 +77,22 @@ pub(crate) fn rows(db: &Connection, sql: &str) -> Vec<String> {
     result
 }
 
+/// Prepare the data of a test in one transaction. Each transaction waits for the disk, and many small ones make a test slow.
+/// Use this only before the work that the test checks.
+pub(crate) fn prepare(db: &Connection, work: impl FnOnce()) {
+    run(db, "BEGIN IMMEDIATE").unwrap();
+    work();
+    run(db, "COMMIT").unwrap();
+}
+
 /// Add the common tables and a few supplied rows to a database with a model.
 pub(crate) fn make_common(path: &str) {
     let db = open(path);
-    create(&db, |_| Ok(())).unwrap();
+    prepare(&db, || fill_common(&db));
+}
+
+fn fill_common(db: &Connection) {
+    create(db, |_| Ok(())).unwrap();
     for sql in [
         "INSERT INTO related(pword,cword,basescore) VALUES('你','好',90),('我','們',80)",
         "INSERT INTO keyboard(_id,code,name) VALUES(8,'dayisym','大易字根'),(10,'cj','倉頡')",
@@ -89,6 +101,6 @@ pub(crate) fn make_common(path: &str) {
         "INSERT INTO metadata VALUES('ngram_schema','3'),('ngram_data','2'),('related_rows','2')",
         "PRAGMA user_version=105",
     ] {
-        run(&db, sql).unwrap();
+        run(db, sql).unwrap();
     }
 }

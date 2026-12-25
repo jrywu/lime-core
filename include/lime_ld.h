@@ -108,7 +108,9 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
- * - lime_ld_before is new. Without a call, each list stays as it was. */
+ * Changes in version 0.8.1:
+ * - lime_ld_before is new. Without a call, each list stays as it was.
+ * - A call of lime_ld_close in the callback of lime_ld_results is safe now. Before, it could read freed memory. */
 typedef struct {
     LimeUtf8 database;       /* The path of lime.db */
     int32_t phonetic;        /* 1 for the table "phonetic" (tones, code3r), 0 for each other table */
