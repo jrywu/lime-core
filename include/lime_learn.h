@@ -141,13 +141,34 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  * deletion must be one transaction, LIME runs these statements in it. Here the table is `array`. `0` is the character after `/`.
  *   CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
  *   DELETE FROM ngram WHERE context>='@#array/' AND context<'@#array0';
- *   DELETE FROM lime_core WHERE key='lime_forgotten_scores/array';
+ *   DELETE FROM lime_core WHERE key='lime_forgotten_scores/array' OR key>='lime_place/@#array/' AND key<'lime_place/@#array0';
  *   INSERT OR REPLACE INTO lime_core(key,value) VALUES('lime_forgotten/array',
  *     max(coalesce((SELECT CAST(value AS INTEGER)+1 FROM lime_core WHERE key='lime_forgotten/array'),1),
  *     CAST(strftime('%s','now') AS INTEGER)-1577836800));
  * The old rows of the table and of its copy `array_user` must leave in the same transaction, and the new rows have no `score`.
  * Otherwise lime_learning_update takes their scores. */
 LimeResult lime_learning_forget_table(LimeUtf8 database, LimeUtf8 table);
+
+/* Set the count of one place: the user edits the score of a record. This number gives the order in the list of the code, see
+ * lime_learn_place. It can be smaller than before, also 0.
+ * - `table`, `code` and `word` are the texts of the row, as for lime_learn_place. `count` is 0 to 1,000,000. Another value gives
+ *   LIME_ARGUMENT.
+ * - `generation` is the number from lime_phrase_generation when LIME read the list, or -1 for each generation. After a restore or a
+ *   reset, an older number gives LIME_OUTDATED.
+ * - `before` gets the old count of this file. It can be null. The undo is the same call with this count.
+ * - The number is only for this place. The count of the phrase, the pairs, and the row of the table do not change, so 0 takes no word
+ *   away. To remove a word, use lime_phrase_block or delete the row.
+ * - Do not write the number into the column `score` of the table. The function keeps the old score there as a base, so
+ *   lime_learning_update counts only a larger one.
+ * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take. Then it has
+ *   this number, and its uses of this place from before that call do not count. So call lime_learn_transfer until `more` is 0
+ *   before you show the list. The later change wins, and no older copy brings the old number back.
+ * - A lime_learning_forget_table after this call takes the number away.
+ * - A merge of an older backup can bring back the larger count of the backup. A restore gives all counts of the backup.
+ * - Call lime_learning_update first if LIME still writes `score`. Write or free the older batches first: their uses count on top.
+ * - Errors: as for the other functions here. LIME_DATABASE_BUSY: nothing changed, and a second call is safe. */
+LimeResult lime_learning_set_place(LimeUtf8 database, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word, int32_t count,
+                                   int32_t generation, int32_t *before);
 
 /* Restore: call it for the restored copy of lime.db, before the copy replaces the live file. Older batches and
  * waiting changes have no effect then. `live` is the present file. It can be missing. Without this call, changes from

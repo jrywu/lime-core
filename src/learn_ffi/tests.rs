@@ -364,6 +364,8 @@ fn wrong_inputs_have_stable_codes() {
             lime_learn_transfer(path, none, &mut more), lime_learn_transfer(none, path, &mut more),
             lime_learn_take(none, path, &mut more), lime_learn_take(path, none, &mut more),
             lime_learning_reset(none), lime_learning_restored(none, path), lime_learning_adopt(none),
+            lime_learning_forget_table(none, Utf8::view("cj")),
+            lime_learning_set_place(none, Utf8::view("cj"), Utf8::view("a"), Utf8::view("日"), 1, -1, null_mut()),
         ] {
             assert_eq!(result.code, wanted);
         }
@@ -376,6 +378,29 @@ fn wrong_inputs_have_stable_codes() {
     }
     assert_eq!(batch.apply(&database, false), OK);
     ld.close();
+}
+
+#[test]
+fn the_count_of_a_record() {
+    let (_folder, database) = files();
+    let set = |table: &str, code: &str, word: &str, count, generation, before: *mut i32| unsafe {
+        lime_learning_set_place(Utf8::view(&database), Utf8::view(table), Utf8::view(code), Utf8::view(word), count, generation, before)
+    };
+    let argument = Code::Argument as i32;
+    for (table, code, word, count) in [("", "a", "日", 1), ("CJ", "a", "日", 1), ("cj", "", "日", 1), ("cj", "a", "", 1), ("cj", "a\tb", "日", 1), ("cj", "a", "日\n", 1), ("cj", "a", "日", -1), ("cj", "a", "日", 1_000_001)] {
+        assert_eq!(set(table, code, word, count, -1, null_mut()).code, argument, "{table} {code} {word} {count}");
+    }
+    assert_eq!(unsafe { lime_learning_forget_table(Utf8::view(&database), Utf8::view("cj/")) }.code, argument);
+    learn_place(&database, "cj", "a", "日");
+    let mut before = -1;
+    assert_eq!((set("cj", "a", "日", 7, -1, &mut before), before), (OK, 1));
+    assert_eq!((set("cj", "a", "日", 0, -1, &mut before), before), (OK, 7));
+    assert_eq!(rows(&open(&database), "SELECT * FROM ngram WHERE context='@#cj/a'"), [""; 0]);
+    // The next use counts from the new number.
+    assert_eq!(set("cj", "a", "日", 3, -1, null_mut()), OK);
+    learn_place(&database, "cj", "a", "日");
+    assert_eq!((set("cj", "a", "日", 4, 12345, &mut before).code, before), (Code::Outdated as i32, 7));
+    assert_eq!(rows(&open(&database), "SELECT userscore FROM ngram WHERE context='@#cj/a'"), ["4"]);
 }
 
 /// The learning cases of LIME. LIME saves a phrase with a code from its table. The learning file needs no code, so it also

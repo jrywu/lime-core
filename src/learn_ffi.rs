@@ -112,18 +112,27 @@ unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf
 unsafe extern "C" fn lime_learn_place(batch: *mut Batch, table: Utf8, code: Utf8, word: Utf8) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
-        let (table, code, word) = (table.text("table")?, code.text("code")?, word.text("word")?);
-        let wrong = |text: &str| text.is_empty() || text.contains(char::is_control);
-        if batch.done || !forget::is_name(&table) || wrong(&code) || wrong(&word) {
+        let (table, code, word) = place(table, code, word)?;
+        if batch.done {
             return fail(Code::Argument, "place");
         }
-        let context = uses::order(&table, &code.encode_utf16().collect::<Vec<_>>());
-        batch.uses.push(Use { context, word: word.encode_utf16().collect(), generation: batch.generation, known: true, rejected: None });
+        let context = uses::order(&table, &code);
+        batch.uses.push(Use { context, word, generation: batch.generation, known: true, rejected: None });
         Ok(())
     })
 }
 
 /// The two texts of a pair
+/// The table, the code, and the text of a row
+fn place(table: Utf8, code: Utf8, word: Utf8) -> Result<(String, Vec<u16>, Vec<u16>)> {
+    let (table, code, word) = (table.text("table")?, code.text("code")?, word.text("word")?);
+    let wrong = |text: &str| text.is_empty() || text.contains(char::is_control);
+    if !forget::is_name(&table) || wrong(&code) || wrong(&word) {
+        return fail(Code::Argument, "place");
+    }
+    Ok((table.to_string(), code.encode_utf16().collect(), word.encode_utf16().collect()))
+}
+
 pub(crate) fn pair(first: Utf8, second: Utf8) -> Result<(Vec<u16>, Vec<u16>)> {
     let wide = |text: Utf8| Ok::<Vec<u16>, crate::failure::Failure>(text.text("pair")?.encode_utf16().collect());
     let (first, second) = (wide(first)?, wide(second)?);
@@ -196,6 +205,23 @@ unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> 
             return fail(Code::Argument, "table");
         }
         Ok(learn::forget_table(text(&file(database)?)?, &table)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_learning_set_place(
+    database: Utf8, table: Utf8, code: Utf8, word: Utf8, count: i32, generation: i32, before: *mut i32,
+) -> FileResult {
+    run(|| {
+        let (table, code, word) = place(table, code, word)?;
+        if !(0..=1_000_000).contains(&count) {
+            return fail(Code::Argument, "count");
+        }
+        let last = learn::set_place(text(&file(database)?)?, &table, &code, &word, count, generation)?;
+        if !before.is_null() {
+            unsafe { before.write(last) };
+        }
+        Ok(())
     })
 }
 

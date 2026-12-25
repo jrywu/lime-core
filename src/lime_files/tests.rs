@@ -480,6 +480,61 @@ fn a_package_brings_deleted_places_back() {
     assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/a'"), 9);
 }
 
+/// The user set the count of a place. The old score in the own table does not bring the larger count back, also not in a merge of a
+/// package that has other scores in this table. A package that has this place can bring its count.
+#[test]
+fn only_the_score_of_a_package_brings_an_old_count_back() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let set = |code: &str, word: &str, count| {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap()
+    };
+    let of = |code: &str| f.count("lime.db", &format!("SELECT total(userscore) FROM ngram WHERE context='@#ez/{code}'"));
+    assert_eq!((of("a"), of("ab")), (5, 3));
+    assert_eq!((set("a", "字", 1), set("ab", "詞語", 0)), (5, 3));
+    crate::converter::update(&mut f.open("lime.db")).unwrap();
+    assert_eq!((of("a"), of("ab")), (1, 0));
+    // The common count of the phrase and the row of the table stay.
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='詞語'"), 3);
+    assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE word='詞語'"), 3);
+    // The package has the score 9 for `a` and nothing for `ab`.
+    f.package();
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!((of("a"), of("ab")), (9, 0));
+    crate::converter::update(&mut f.open("lime.db")).unwrap();
+    assert_eq!((of("a"), of("ab")), (9, 0));
+}
+
+/// A package from after the change. The other LIME does not get the old score, and DIME 2.0 reads the new number in the table.
+#[test]
+fn a_package_from_after_the_change_has_the_new_count() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    for (code, word, count) in [("a", "字", 2), ("ab", "詞語", 0)] {
+        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+    }
+    let none = Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), none, p("out.limedb"), None, None, c) });
+    assert_eq!(result, OK);
+    // The live file keeps its scores.
+    assert_eq!(f.count("lime.db", "SELECT sum(score) FROM ez"), 8);
+    let other = Fixture::new();
+    sql_run(&other.open("lime.db"), "DELETE FROM ez").unwrap();
+    sql_run(&other.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('a','字',0),('b','別',7)").unwrap();
+    assert_eq!(other.convert(&mut Seen::default()), OK);
+    fs::copy(f.path("out.limedb"), other.path("backup.limedb")).unwrap();
+    assert_eq!(other.merge(&mut Seen::default()), OK);
+    crate::converter::update(&mut other.open("lime.db")).unwrap();
+    let of = |code: &str| other.count("lime.db", &format!("SELECT total(userscore) FROM ngram WHERE context='@#ez/{code}'"));
+    assert_eq!((of("a"), of("ab"), of("b")), (2, 0, 7));
+    // The word is there, with the smallest score.
+    assert_eq!(other.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 2);
+    assert_eq!(other.count("lime.db", "SELECT score FROM ez WHERE code='ab' AND word='詞語'"), 1);
+    assert_eq!(other.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='詞語'"), 3);
+}
+
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {

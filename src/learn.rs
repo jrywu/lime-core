@@ -808,7 +808,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     Ok(left)
 }
 
-/// If the user deletes the places of a table in the app during a transfer, the rows of the keyboard are from before it. The
+/// If the user deletes the places of a table or sets a count in the app during a transfer, the rows of the keyboard are from before it. The
 /// transfer then stops as for a busy file, and the next one begins with the new marker.
 fn same_markers(db: &Connection, own: &Markers) -> Result<()> {
     if forget::markers(db, "main")? == *own { Ok(()) } else { Err(BUSY) }
@@ -1078,8 +1078,8 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         let part = rows(db, if second { "main" } else { "app" }, &place)?;
         for row in part.iter().filter(|row| !old_pairs || !pairs::is_context(&row.context)) {
-            // The copy is from before a deletion of the places of this table, so it says nothing about them.
-            if forget::is_old(&row.context, &theirs, &own) {
+            // The copy is from before a deletion or a change of this place by the user, so it says nothing about it.
+            if forget::is_old(&row.context, &row.word, &theirs, &own) {
                 continue;
             }
             if second { drop_old(db, row)? } else { merge(db, row, reset, revision)? }
@@ -1236,6 +1236,23 @@ pub fn forget_table(path: &str, table: &str) -> Result<()> {
         forget::forget(db, table)?;
         step("forget table")
     })
+}
+
+/// Set the count of one place, see src/forget.rs. Return the count from before.
+pub fn set_place(path: &str, table: &str, code: &[u16], word: &[u16], count: i32, generation: i32) -> Result<i32> {
+    let mut db = open(path)?;
+    let mut before = 0;
+    db.write(|db| {
+        // As in `forget_table`
+        if !exists(db, "main", "ngram")? {
+            return Err(1);
+        }
+        common::current(db, generation)?;
+        prepare(db, &[CORE])?;
+        before = forget::set_place(db, table, code, word, count)?;
+        step("set place")
+    })?;
+    Ok(before)
 }
 
 /// Prepare a restored copy before it takes the place of the live file.
