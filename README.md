@@ -68,6 +68,7 @@ A row with a `basescore` below 0 is an **added row**. The supplied table uses th
 - In a list for one code or for a pattern, the order of `basescore` puts it last.
 - In the list `Codes`, which has the order of the codes, all added rows come after the other rows.
 - `Supplied` leaves out an added row if the language model has its word and the code has another row. 智慧選字 could prefer this word.
+- `Supplied` also leaves out an added Chinese character if the other rows of the code have none. For example, the code `xi` has 、. A phrase ends at this mark, and 广 in the same list would change this.
 
 If the user selected the row, it has its usual place.
 
