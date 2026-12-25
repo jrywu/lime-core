@@ -334,6 +334,8 @@ DIME keeps its texts and its menus in all steps, except for number 6 if the owne
 | 5 | A pair that the user taught has the same strength in both searches (difference A) | LIME | After one selection, the pair is nearly always the first result. Today, it is only stronger than before | The rule for learning, then the owner |
 | 6 | The order at equal scores (difference D) | DIME or LIME | Two results with equal scores change their places | We count the cases first. Without a clear gain, both keep their order |
 | 7 | A consonant alone is no syllable | LIME, 注音 with the table of DIME | The initials `gf` give 事情 first. Before, 是啐 was first | Yes, done |
+| 8 | The index of 快拼 uses the better score of one word and of joined words | LIME, 快拼 | 不是 is first for `1g`, and 很好 is first for `cc`. Before, the list did not have them | Yes, done. See section 15.5 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) |
+| 9 | The index of 快拼 has texts of two words | LIME, 快拼 | 有很多 and 真的嗎 have initials. Parts of sentences come too | Later. Not in the first LIME 7, see section 8.6 |
 
 DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if DIME shows it.
 
@@ -462,6 +464,40 @@ Each step compares the libraries before and after it, with the real model:
 | All tests, with all features and without features, on each system | `cargo test` and GitHub | All pass |
 
 A difference of section 8.4 also needs a measurement of the quality: `scripts/evaluate_ld_core.py` with texts that were not used for the model, first result and first five results, before and after the switch. A switch with a loss in one kind of input does not go in without a decision of LIME.
+
+### 8.6 Later: texts of two words in the index of 快拼 (number 9)
+
+LIME decided on 2026-12-25 that this step is not in the first LIME 7.
+
+**The reason for it.** The model has some usual texts only as two words, for example 有很多, 真的嗎, 過程中, 是什麼, and 孩子們. The index has only the phrases of the model, so these texts never come with their initials.
+
+**The rule**
+
+- The script of the index adds each text with 2 to 4 characters that the model has only as two words. Its score is the score of the first word plus the score of the pair.
+- The limit is -5. A text with a lower score does not go in.
+- The score of such a text gets a deduction of 1, so the phrases of the model stay before it in most cases.
+
+**What the limit lets in.** [quick_index_two_words.txt](../txt/quick_index_two_words.txt) has all 5,018 texts of the model `36a4ebf5`. The list also shows the problem: many of the texts with the highest scores are parts of sentences, for example 是一, 了一, 的人, and 上的. Another model needs a new list.
+
+**The measurement.** It used the initials of real texts with numbers 7 and 8 in place, 900 inputs for each line, and complete lists.
+
+| Wanted text | Limit | In the first ten | First | More data |
+|---|---|---:|---:|---:|
+| Phrases of the model | Without this step | 517 | 248 | |
+| | -5 | 516 | 245 | 0.09 MB |
+| | -6 | 515 | 244 | 0.78 MB |
+| Two words that are no phrase of the model | Without this step | 2 | 0 | |
+| | -5 | 57 | 28 | 0.09 MB |
+| | -6 | 125 | 59 | 0.78 MB |
+
+- The time for one key does not change.
+- Some phrases of the model lose a place: 日本國 and 受害者 go from 1 to 2, 多年來 from 1 to 3, and 農耕機 from 1 to 4.
+
+**Before the work starts**
+
+1. Measure the final model again, and make a new list.
+2. LIME reads the list and decides about the parts of sentences. A rule for them is necessary, for example no text that starts or ends with 的 or 了. No measurement of such a rule exists.
+3. The learning needs a rule for a pick of such a text. The pick must count as a joined phrase, because the model does not have the text as one word. See [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md).
 
 ## 9. Risks
 
