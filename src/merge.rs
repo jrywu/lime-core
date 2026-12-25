@@ -1216,6 +1216,7 @@ fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> 
         tests::step("model");
         let before = Learning::read(db)?;
         lines.extend(merge_tables(db, target)?);
+        converter::merge_places(db, &before, "pack")?;
         converter::State::after_merge(&before, db)?;
         Ok(lines)
     })?;

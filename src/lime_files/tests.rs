@@ -462,6 +462,117 @@ fn a_merge_and_a_conversion_give_the_same_result_in_each_order() {
     assert_eq!(results[0].len(), 7, "{:?}", results[0]);
 }
 
+/// The user merges a package after the deletion of the learned places. The package can bring them back.
+#[test]
+fn a_package_brings_deleted_places_back() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let places = "SELECT count(*) FROM ngram WHERE context LIKE '@#ez/%' AND userscore>0";
+    assert_eq!(f.count("lime.db", places), 2);
+    crate::learn::forget_table(&f.path("lime.db"), "ez").unwrap();
+    assert_eq!(f.count("lime.db", places), 0);
+    f.package();
+    sql_run(&f.open("dime.db"), "INSERT INTO ngram(context,word,userscore) VALUES('@#ez/zz','回來',6)").unwrap();
+    f.write_package("dime.db", "DIME");
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/zz' AND word='回來'"), 6);
+    // The package also has scores in the table.
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='@#ez/a'"), 9);
+}
+
+/// The user set the count of a place. The old score in the own table does not bring the larger count back, also not in a merge of a
+/// package that has other scores in this table. A package that has this place can bring its count.
+#[test]
+fn only_the_score_of_a_package_brings_an_old_count_back() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let set = |code: &str, word: &str, count| {
+        let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap()
+    };
+    let of = |code: &str| f.count("lime.db", &format!("SELECT total(userscore) FROM ngram WHERE context='@#ez/{code}'"));
+    assert_eq!((of("a"), of("ab")), (5, 3));
+    assert_eq!((set("a", "字", 1), set("ab", "詞語", 0)), (5, 3));
+    crate::converter::update(&mut f.open("lime.db")).unwrap();
+    assert_eq!((of("a"), of("ab")), (1, 0));
+    // The common count of the phrase and the row of the table stay.
+    assert_eq!(f.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='詞語'"), 3);
+    assert_eq!(f.count("lime.db", "SELECT score FROM ez WHERE word='詞語'"), 3);
+    // The package has the score 9 for `a` and nothing for `ab`.
+    f.package();
+    assert_eq!(f.merge(&mut Seen::default()), OK);
+    assert_eq!((of("a"), of("ab")), (9, 0));
+    crate::converter::update(&mut f.open("lime.db")).unwrap();
+    assert_eq!((of("a"), of("ab")), (9, 0));
+}
+
+/// A package from after the change. The other LIME does not get the old score, and DIME 2.0 reads the new number in the table.
+#[test]
+fn a_package_from_after_the_change_has_the_new_count() {
+    let f = Fixture::new();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    for (code, word, count) in [("a", "字", 2), ("ab", "詞語", 0)] {
+        crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+    }
+    let none = Utf8 { data: std::ptr::null(), size: 0 };
+    let result = f.call(&mut Seen::default(), |p, c| unsafe { lime_package_write(p("lime.db"), none, p("out.limedb"), None, None, c) });
+    assert_eq!(result, OK);
+    // The live file keeps its scores.
+    assert_eq!(f.count("lime.db", "SELECT sum(score) FROM ez"), 8);
+    let other = Fixture::new();
+    sql_run(&other.open("lime.db"), "DELETE FROM ez").unwrap();
+    sql_run(&other.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('a','字',0),('b','別',7)").unwrap();
+    assert_eq!(other.convert(&mut Seen::default()), OK);
+    fs::copy(f.path("out.limedb"), other.path("backup.limedb")).unwrap();
+    assert_eq!(other.merge(&mut Seen::default()), OK);
+    crate::converter::update(&mut other.open("lime.db")).unwrap();
+    let of = |code: &str| other.count("lime.db", &format!("SELECT total(userscore) FROM ngram WHERE context='@#ez/{code}'"));
+    assert_eq!((of("a"), of("ab"), of("b")), (2, 0, 7));
+    // The word is there, with the smallest score.
+    assert_eq!(other.count("lime.db", "SELECT score FROM ez WHERE code='a'"), 2);
+    assert_eq!(other.count("lime.db", "SELECT score FROM ez WHERE code='ab' AND word='詞語'"), 1);
+    assert_eq!(other.count("lime.db", "SELECT userscore FROM ngram WHERE context='' AND word='詞語'"), 3);
+}
+
+/// DIME 2.0 orders a list by the score in the table. The package has the numbers of the user there, also the larger ones, and the
+/// other rows of the same code keep their place.
+#[test]
+fn a_package_has_the_order_of_the_places() {
+    let f = Fixture::new();
+    sql_run(&f.open("lime.db"), "INSERT INTO ez(code,word,score) VALUES('a','零',0),('a','別',4),('a','多',8),('a','無',0),('b','遠',6)").unwrap();
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    let wide = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    let set = |code: &str, word: &str, count| crate::learn::set_place(&f.path("lime.db"), "ez", &wide(code), &wide(word), count, -1).unwrap();
+    // The user selected 別 five times and 遠 one time. The table does not know it.
+    sql_run(&f.open("lime.db"), "UPDATE ngram SET userscore=userscore+CASE word WHEN '別' THEN 5 ELSE 1 END WHERE context GLOB '@#ez/*' AND word IN ('別','遠')").unwrap();
+    assert_eq!([set("a", "字", 12), set("a", "零", 5), set("ab", "詞語", 40)], [5, 0, 3]);
+    let rows = |name: &str, sql: &str| crate::fixture::rows(&f.open(name), sql);
+    let copy = |name: &str| super::copy_of_user(Path::new(&f.path("lime.db")), Path::new(&f.path(name))).unwrap();
+    copy("copy.db");
+    let list = "SELECT word FROM ez AS t WHERE code='a' ORDER BY";
+    let place = "coalesce((SELECT userscore FROM ngram WHERE context='@#ez/'||t.code AND word=t.word),0)";
+    let wanted = ["字", "別", "多", "零", "無"];
+    assert_eq!(rows("lime.db", &format!("{list} {place} DESC,_id")), wanted);
+    assert_eq!(rows("copy.db", &format!("{list} {place} DESC,_id")), wanted);
+    assert_eq!(rows("copy.db", &format!("{list} score DESC,_id")), wanted);
+    let scores = "SELECT word,score FROM ez ORDER BY _id";
+    assert_eq!(rows("copy.db", scores), ["字|12", "詞語|40", "零|5", "別|9", "多|8", "無|0", "遠|6"]);
+    // The live file keeps its scores.
+    assert_eq!(rows("lime.db", scores), ["字|5", "詞語|3", "零|0", "別|4", "多|8", "無|0", "遠|6"]);
+    // A restore of the copy changes no count. The number is only for the place, so the common count of the phrase stays.
+    let learned = "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word";
+    let before = rows("copy.db", learned);
+    assert!(before.contains(&"|詞語|3".to_string()) && before.contains(&"@#ez/ab|詞語|40".to_string()), "{before:?}");
+    crate::converter::update(&mut f.open("copy.db")).unwrap();
+    assert_eq!(rows("copy.db", learned), before);
+    // After a deletion, the old scores do not count. A word of the user needs a score, so the smallest one is 1.
+    crate::learn::forget_table(&f.path("lime.db"), "ez").unwrap();
+    set("a", "多", 3);
+    copy("second.db");
+    assert_eq!(rows("second.db", scores), ["字|1", "詞語|3", "零|0", "別|1", "多|3", "無|0", "遠|6"]);
+}
+
 /// The words of a DIME backup are in the tables and in `ngram`, so they are not new later.
 #[test]
 fn learned_words_of_the_tables_after_the_conversion() {
@@ -1814,6 +1925,9 @@ fn the_order_rows_come_back_from_dime() {
             .iter()
             .flat_map(|t| [format!("@#{t}/a|月|~|1000000|~"), format!("@#{t}/ab|日|~|2|~"), format!("@#{t}/ab|明|~|300|~")])
             .chain(["@#ez/a|字|~|5|~", "@#ez/ab|詞語|~|3|~"].map(String::from)) // The learning of this phone
+            // The scores in the tables of the package
+            .chain(["@#cj/a|日|~|4|~", "@#cj/xx|日|~|2|~", "@#dayi/1f|詩|~|3|~"].map(String::from))
+            .chain(["@#phonetic/su3|你|~|9|~", "@#phonetic/su3cl3|你好|~|5|~"].map(String::from))
             .collect();
         wanted.sort();
         let mut found = crate::fixture::rows(&f.open("lime.db"), "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context LIKE '@#%'");

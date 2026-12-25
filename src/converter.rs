@@ -128,10 +128,20 @@ impl Learning {
     pub fn read(db: &Connection) -> Result<Self> {
         let mut result = Self::read_all(db)?;
         if let Some(base) = State::read_key(db, BASE)? {
+            result.own.retain(|key| base.score(key).is_none());
             result.rows.retain(|key, score| {
                 *score -= base.score(key).unwrap_or(0);
                 *score > 0
             });
+        }
+        // The key has the context, so the base of a table fits only its own places.
+        for table in TABLES {
+            if let Some(base) = State::read_key(db, &places_key(table))? {
+                result.places.retain(|key, score| {
+                    *score -= base.score(key).unwrap_or(0);
+                    *score > 0
+                });
+            }
         }
         Ok(result)
     }
@@ -143,7 +153,7 @@ impl Learning {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
             let user = format!("{table}_user");
             let name = if common::filled(db, "main", table)? { table } else { &user };
-            result.read_table(db, name, table)?;
+            result.read_table(db, "main", name, table)?;
         }
         if let Some([score, _]) = common::pair_scores(db, "main")? {
             let sql = format!(
@@ -166,14 +176,14 @@ impl Learning {
         Ok(result)
     }
 
-    /// Read the scores of `table`. The rows get the name `name`.
-    fn read_table(&mut self, db: &Connection, table: &str, name: &str) -> Result<()> {
-        if common::columns(db, "main", table, &["code", "word", "score"])?.len() < 3 {
+    /// Read the scores of `table` in the database `schema`. The rows get the name `name`.
+    fn read_table(&mut self, db: &Connection, schema: &str, table: &str, name: &str) -> Result<()> {
+        if common::columns(db, schema, table, &["code", "word", "score"])?.len() < 3 {
             return Ok(());
         }
         // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
         let sql = format!(
-            "SELECT coalesce(code,''),word,min(score,2000000) FROM main.[{table}]
+            "SELECT coalesce(code,''),word,min(score,2000000) FROM {schema}.[{table}]
             WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'"
         );
         let sql = CString::new(sql).map_err(|_| 1)?;
@@ -418,6 +428,159 @@ pub fn forget(db: &mut Connection) -> Result<()> {
     if converted(db)? { Ok(()) } else { write_identity(db) }
 }
 
+/// The user emptied the list of the pairs. The rows of `related` stay, so their present scores become the base, as in `forget`. A
+/// pair without a use has the base 0. The phrases do not change, and a file from before the conversion still needs it. The caller
+/// owns the transaction.
+pub fn forget_pairs(db: &mut Connection) -> Result<()> {
+    let rows = Learning::read_all(db)?;
+    let pairs = rows.rows.iter().filter(|(key, _)| !key.0.is_empty()).map(|(key, score)| (hash(key), *score));
+    let pairs: Vec<_> = pairs.chain(rows.own.iter().map(|key| (hash(key), 0))).collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, BASE)?.unwrap_or_default();
+    base.add(pairs.iter().copied());
+    base.write_key(db, BASE)?;
+    // The state has the scores after the subtraction of the base.
+    let Some(mut state) = State::read(db)? else { return Ok(()) };
+    state.0.extend(pairs.into_iter().map(|(hash, _)| (hash, 0)));
+    state.write(db)
+}
+
+/// The key of the scores of a table at the last deletion of its places, in the form of `State`
+fn places_key(table: &str) -> String {
+    format!("lime_forgotten_scores/{table}")
+}
+
+/// The user deleted the places of one table, see `crate::forget`. If the table still has scores, they become the base, so that only
+/// a larger score counts later. The phrases have another base (`BASE`), because their count is for all tables. The caller owns the
+/// transaction.
+pub fn forget_places(db: &mut Connection, table: &str) -> Result<()> {
+    let mut rows = Learning::default();
+    for source in [table, &format!("{table}_user")] {
+        rows.read_table(db, "main", source, table)?;
+    }
+    // An empty table needs no base. Scores that come later are from an import.
+    if rows.places.is_empty() {
+        return drop_base(db, table);
+    }
+    State(rows.places.iter().map(|(place, score)| (hash(place), *score)).collect()).write_key(db, &places_key(table))
+}
+
+fn drop_base(db: &Connection, table: &str) -> Result<()> {
+    db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&places_key(table).encode_utf16().collect::<Vec<_>>()])
+}
+
+/// The user set the count of one place, see `crate::forget`. Its old score in the table becomes the base, so that only a larger one
+/// counts later. The base never gets smaller. The caller owns the transaction.
+pub fn forget_place(db: &mut Connection, table: &str, code: &[u16], word: &[u16]) -> Result<()> {
+    let mut rows = Learning::default();
+    for source in [table, &format!("{table}_user")] {
+        if common::columns(db, "main", source, &["code", "word", "score"])?.len() == 3 {
+            let sql = format!("SELECT min(max(score),2000000) FROM main.[{source}] WHERE code=? AND word=? AND typeof(score)='integer'");
+            let mut stmt = db.query(&CString::new(sql).map_err(|_| 1)?, &[code, word])?;
+            if stmt.next()? {
+                rows.row(table, code, word, stmt.int(0));
+            }
+        }
+    }
+    if rows.places.is_empty() {
+        return Ok(());
+    }
+    let mut base = State::read_key(db, &places_key(table))?.unwrap_or_default();
+    base.add(rows.places.iter().map(|(place, score)| (hash(place), *score)));
+    base.write_key(db, &places_key(table))
+}
+
+/// DIME 2.0 orders a list by the score in the table. So the copy for a package gets the counts of these places as scores, larger or
+/// smaller. The other rows of the same codes get their present count too. Otherwise the new number of one row would change the order
+/// of rows that the user did not change, because their later uses are only in `ngram`.
+///
+/// - A row that the user changed, or that had a score, keeps at least 1: DIME and LIME take a word of the user from a package only if it
+///   has a score.
+/// - A score that is larger than the base has a use that `ngram` does not know yet, see `update`. It counts.
+/// - The number is only for the place. For a phrase, the state gets the new score, so no later `update` takes it as uses of the
+///   phrase. Without a state, the score of a phrase does not get larger.
+///
+/// The caller owns the transaction.
+pub fn write_scores(db: &mut Connection, places: impl Iterator<Item = Key>) -> Result<()> {
+    let mut codes: BTreeMap<(String, Vec<u16>), HashSet<Vec<u16>>> = BTreeMap::new();
+    for (context, word) in places {
+        if let Some(place) = uses::place(&context) {
+            codes.entry(place).or_default().insert(word);
+        }
+    }
+    let old = if converted(db)? { State::read(db)? } else { None };
+    let mut state = old.clone();
+    for ((table, code), changed) in &codes {
+        let base = State::read_key(db, &places_key(table))?.unwrap_or_default();
+        let context = uses::order(table, code);
+        for source in [table.clone(), format!("{table}_user")] {
+            if common::columns(db, "main", &source, &["code", "word", "score"])?.len() < 3 {
+                continue;
+            }
+            let sql = format!(
+                "SELECT rowid,word,CASE WHEN typeof(score)='integer' THEN max(0,min(score,2000000)) ELSE 0 END,
+                coalesce((SELECT userscore FROM main.ngram WHERE context=?2 AND word=t.word),0) FROM main.[{source}] AS t WHERE code=?1 AND typeof(word)='text'"
+            );
+            let mut stmt = db.query(&CString::new(sql).map_err(|_| 1)?, &[code, &context])?;
+            let mut rows = Vec::new();
+            while stmt.next()? {
+                rows.push((stmt.int(0), stmt.text(1)?, stmt.int(2), stmt.int(3)));
+            }
+            drop(stmt);
+            for (row, word, score, count) in rows {
+                let least = i32::from(score > 0 || changed.contains(&word));
+                let place = (context.clone(), word);
+                let new = count.max(score - base.score(&place).unwrap_or(0)).max(least);
+                if new > score && matches!(characters(&place.1), Some(2..=4)) {
+                    let Some(state) = &mut state else { continue };
+                    state.add([(hash(&(Vec::new(), place.1)), new)].into_iter());
+                }
+                if new != score {
+                    common::run(db, &format!("UPDATE main.[{source}] SET score={new} WHERE rowid={row}"))?;
+                }
+            }
+        }
+    }
+    match state {
+        Some(state) if Some(&state) != old.as_ref() => state.write(db),
+        _ => Ok(()),
+    }
+}
+
+/// The user merges the package in `schema` on purpose. Its scores count, also after a deletion or a change of a place here. The old
+/// scores in the own tables do not. If the package has a base, its scores up to the base do not count here either. `before` is the
+/// learning before the merge of the tables. The caller owns the transaction.
+pub fn merge_places(db: &mut Connection, before: &Learning, schema: &str) -> Result<()> {
+    write_rows(db, &before.places)?;
+    for table in TABLES {
+        let key = places_key(table);
+        let (own, other) = (State::read_key(db, &key)?, State::read_key_in(db, schema, &key)?);
+        if own.is_none() && other.is_none() {
+            continue;
+        }
+        let (mut base, other) = (own.unwrap_or_default(), other.unwrap_or_default());
+        let mut rows = Learning::default();
+        // DIME keeps the table of a LIME user with the start `lime_`.
+        for source in [table.to_string(), format!("lime_{table}")] {
+            let copy = format!("{source}_user");
+            rows.read_table(db, schema, if common::filled(db, schema, &source)? { &source } else { &copy }, table)?;
+        }
+        // `State::after_merge` writes the places without a base.
+        rows.places.retain(|place, score| {
+            *score -= other.score(place).unwrap_or(0);
+            *score > 0 && base.score(place).is_some()
+        });
+        write_rows(db, &rows.places)?;
+        if !other.0.is_empty() {
+            base.add(other.0.into_iter());
+            base.write_key(db, &key)?;
+        }
+    }
+    Ok(())
+}
+
 /// The scores of the learned rows of the tables at the last run of a function here. A row with a larger score is new.
 /// Without this state, a word that the user removed from the learning file looks like a new word.
 ///
@@ -447,10 +610,14 @@ impl State {
     }
 
     fn read_key(lime: &Connection, key: &str) -> Result<Option<Self>> {
-        if !common::exists(lime, "main", LIME_TABLE)? {
+        Self::read_key_in(lime, "main", key)
+    }
+
+    fn read_key_in(lime: &Connection, schema: &str, key: &str) -> Result<Option<Self>> {
+        if !common::exists(lime, schema, LIME_TABLE)? {
             return Ok(None);
         }
-        let sql = format!("SELECT value FROM main.lime_core WHERE key='{key}' AND typeof(value)='text'");
+        let sql = format!("SELECT value FROM {schema}.lime_core WHERE key='{key}' AND typeof(value)='text'");
         let sql = CString::new(sql).map_err(|_| 1)?;
         let mut stmt = lime.once(&sql)?;
         Ok(if stmt.next()? { Self::parse(&String::from_utf16_lossy(&stmt.text(0)?)) } else { None })
@@ -507,6 +674,14 @@ impl State {
 
     fn score(&self, key: &Key) -> Option<i32> {
         self.0.get(&hash(key)).copied()
+    }
+
+    /// Keep the larger score of each row.
+    fn add(&mut self, scores: impl Iterator<Item = (u64, i32)>) {
+        for (hash, score) in scores {
+            let value = self.0.entry(hash).or_default();
+            *value = (*value).max(score);
+        }
     }
 
     fn raise(&mut self, rows: &Learning) {

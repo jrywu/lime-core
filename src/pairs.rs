@@ -180,23 +180,25 @@ pub fn is_context(context: &[u16]) -> bool {
 /// the model does not change. The caller owns the transaction.
 #[cfg(feature = "backup")]
 pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
-    let mut found = Vec::new();
-    if exists(db, "main", "ngram")? {
+    // The number of pairs has no limit, and the keyboard of iOS has little memory. So read them in parts.
+    let mut last = [Vec::new(), Vec::new()];
+    while exists(db, "main", "ngram")? {
+        let mut found = Vec::new();
         let mut stmt = db.query(
-            c"SELECT context,word FROM main.ngram WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-')
-            AND (userscore<>0 OR customorder>=-1 OR customorder=-3)",
-            &[],
+            c"SELECT context,word FROM main.ngram WHERE (context,word)>(?,?) AND context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-')
+            AND (userscore<>0 OR customorder>=-1 OR customorder=-3) ORDER BY context,word LIMIT 4000",
+            &[&last[0], &last[1]],
         )?;
         while stmt.next()? {
-            let pair = [stmt.text(0)?, stmt.text(1)?];
-            if valid(&pair[0], &pair[1]) {
-                found.push(pair);
-            }
+            found.push([stmt.text(0)?, stmt.text(1)?]);
         }
-    }
-    for [first, second] in &found {
-        db.query(c"DELETE FROM main.ngram WHERE context=? AND word=? AND basescore IS NULL", &[first, second])?.finish()?;
-        db.query(c"UPDATE main.ngram SET userscore=0,customorder=NULL WHERE context=? AND word=?", &[first, second])?.finish()?;
+        drop(stmt);
+        for [first, second] in found.iter().filter(|pair| valid(&pair[0], &pair[1])) {
+            db.query(c"DELETE FROM main.ngram WHERE context=? AND word=? AND basescore IS NULL", &[first, second])?.finish()?;
+            db.query(c"UPDATE main.ngram SET userscore=0,customorder=NULL WHERE context=? AND word=?", &[first, second])?.finish()?;
+        }
+        let Some(pair) = found.pop() else { break };
+        last = pair;
     }
     if exists(db, "main", TABLE)? {
         run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;

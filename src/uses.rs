@@ -7,6 +7,8 @@
 //! The caller knows if the user made a decision. The first result of a list confirms the usual text and teaches nothing, so the
 //! caller does not report it. The search in 智慧選字 has more rows with keys, see `Model::learn`.
 #[cfg(feature = "backup")]
+use crate::common;
+#[cfg(feature = "backup")]
 use crate::pairs;
 #[cfg(feature = "backup")]
 use crate::phrases::{blocked, ideograph};
@@ -15,22 +17,42 @@ use crate::sqlite::{Connection, Result};
 /// The start of the context for the place in a list. The name of the table and the code follow. A pair never has such a
 /// context, because `ngram::reserved` refuses it.
 pub const ORDER: &str = "@#";
-/// The largest number of pairs that only the user has. If there are more, the pairs with the fewest uses leave first.
-#[cfg(feature = "backup")]
-pub const PAIRS: i32 = 20_000;
-
 /// The context for the places in the list of this code
 pub fn order(table: &str, code: &[u16]) -> Vec<u16> {
     format!("{ORDER}{table}/").encode_utf16().chain(code.iter().copied()).collect()
 }
 
-pub fn is_order(context: &[u16]) -> bool {
-    context.starts_with(&[b'@' as u16, b'#' as u16])
+/// Can this be the full name of a table? A shorter name is a prefix of 智慧選字, for example `@#c/ab`, see `phrases::PREFIXES`.
+#[cfg(feature = "backup")]
+pub fn is_name(table: &str) -> bool {
+    table.len() > 1 && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
 }
 
-/// SQL: a row for the place in a list. A reset keeps it, as it always kept the scores in the tables, because it is the order that
-/// the user made. `@#c/` with one letter is a correction in 智慧選字 of DIME.
-pub const IS_ORDER: &str = "context GLOB '@#[a-z][a-z0-9_]*/*'";
+/// A table that this version knows. The host can change only the places of these tables.
+#[cfg(feature = "backup")]
+pub fn is_table(name: &str) -> bool {
+    common::TABLES.contains(&name) || name == common::ARRAY40
+}
+
+/// The table and the code of a place, or None for another context. This function and `IS_PLACE` are the only test for it.
+///
+/// A phrase with its keys in a table without a short prefix starts in the same way: `@#cj5/ab #cj5/cd`. It has a second key with
+/// the prefix of the table, and a place has not. A space alone says nothing, because a code of 注音 can have one. In a row, the
+/// place has only `userscore`. A mark in `customorder` is always a decision about a phrase, also with one key.
+#[cfg(feature = "backup")]
+pub fn place(context: &[u16]) -> Option<(String, Vec<u16>)> {
+    let text = context.strip_prefix(&[b'@' as u16, b'#' as u16])?;
+    let end = text.iter().position(|&ch| ch == u16::from(b'/'))?;
+    let table = String::from_utf16(&text[..end]).ok()?;
+    let second: Vec<u16> = format!(" #{table}/").encode_utf16().collect();
+    let good = is_name(&table) && !text.windows(second.len()).any(|part| part == second);
+    good.then(|| (table, text[end + 1..].to_vec()))
+}
+
+/// The same test in SQL, for the column `context`
+#[cfg(feature = "backup")]
+pub const IS_PLACE: &str = "(substr(context,1,2)='@#' AND instr(context,'/')>4 AND substr(context,3,instr(context,'/')-3) NOT GLOB '*[^a-z0-9_]*'
+    AND instr(context,' '||substr(context,2,instr(context,'/')-1))=0)";
 
 /// The switches of the user. A switch that is off keeps the learned rows, but nothing new counts. The added and removed phrases
 /// do not depend on the switches.
@@ -60,39 +82,24 @@ pub fn add(db: &mut Connection, context: &[u16], word: &[u16], uses: i32) -> Res
     .finish()
 }
 
-/// What `count` did
-#[cfg(feature = "backup")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Done {
-    Nothing,
-    Counted,
-    /// The file has a new pair, so `limit` can be necessary.
-    NewPair,
-}
-
-/// Count one use if the rules allow it. `known` is true if the host found the phrase in its table or in the model. The caller
+/// Count one use if the rules allow it, and return true. The number of pairs has no limit. `known` is true if the host found the phrase in its table or in the model. The caller
 /// owns the transaction.
 #[cfg(feature = "backup")]
-pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, switches: Switches) -> Result<Done> {
-    let mut done = Done::Counted;
+pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, switches: Switches) -> Result<bool> {
     let allowed = if context.is_empty() {
         !blocked(db, word)? && (switches.phrases || known || is_known(db, word)?)
-    } else if is_order(context) {
+    } else if place(context).is_some() {
         switches.order
     } else {
         let there = switches.pairs && db.query(c"SELECT 1 FROM main.ngram WHERE context=? AND word=?", &[context, word])?.next()?;
-        if !there {
-            done = Done::NewPair;
-        }
         // The user typed the two words, so a new pair never has a digit, a sign, or Latin text. A deleted pair stays away until
         // the user adds it.
         switches.pairs && !pairs::is_removed(db, context, word)? && (there || chinese(word) || pairs::is_added(db, context, word)?)
     };
-    if !allowed {
-        return Ok(Done::Nothing);
+    if allowed {
+        add(db, context, word, 1)?;
     }
-    add(db, context, word, 1)?;
-    Ok(done)
+    Ok(allowed)
 }
 
 /// The user did not want this phrase, although it was the first result for the keys. It keeps half of its uses, rounded down.
@@ -114,21 +121,6 @@ fn chinese(text: &[u16]) -> bool {
 fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
     let row = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND (userscore>0 OR customorder>0 OR basescore IS NOT NULL)", &[word])?.next()?;
     Ok(row || db.query(c"SELECT 1 FROM main.ngram WHERE customorder<0 AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
-}
-
-/// Keep only this number of pairs that the model does not have. The function reads the complete table, so call it only after many
-/// new pairs. The caller owns the transaction.
-#[cfg(feature = "backup")]
-pub fn limit(db: &mut Connection, pairs: i32) -> Result<()> {
-    let pairs: Vec<_> = pairs.to_string().encode_utf16().collect();
-    // The first word of a pair can also be LINE or 3C. Each other kind of row has one of these signs, see `pairs::is_context`.
-    db.execute(
-        c"DELETE FROM main.ngram WHERE (context,word) IN (SELECT context,word FROM main.ngram
-            WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-') AND context NOT GLOB '!#e/*'
-            AND context NOT IN ('^^','$$') AND context NOT GLOB '^#*' AND basescore IS NULL AND customorder IS NULL AND userscore>0
-            ORDER BY userscore DESC,context,word LIMIT -1 OFFSET CAST(? AS INTEGER))",
-        &[&pairs],
-    )
 }
 
 #[cfg(all(test, feature = "backup"))]

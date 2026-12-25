@@ -428,6 +428,7 @@ fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
     let mut db = open(copy)?;
     db.write(|db| {
         if common::exists(db, "main", "ngram")? {
+            crate::forget::write_scores(db)?;
             common::run(db, "DELETE FROM main.ngram WHERE userscore=0 AND customorder IS NULL")?;
             common::run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
         }

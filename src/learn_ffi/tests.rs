@@ -364,6 +364,8 @@ fn wrong_inputs_have_stable_codes() {
             lime_learn_transfer(path, none, &mut more), lime_learn_transfer(none, path, &mut more),
             lime_learn_take(none, path, &mut more), lime_learn_take(path, none, &mut more),
             lime_learning_reset(none), lime_learning_restored(none, path), lime_learning_adopt(none),
+            lime_learning_forget_table(none, Utf8::view("cj")),
+            lime_learning_set_place(none, Utf8::view("cj"), Utf8::view("a"), Utf8::view("日"), 1, -1, null_mut()),
         ] {
             assert_eq!(result.code, wanted);
         }
@@ -376,6 +378,29 @@ fn wrong_inputs_have_stable_codes() {
     }
     assert_eq!(batch.apply(&database, false), OK);
     ld.close();
+}
+
+#[test]
+fn the_count_of_a_record() {
+    let (_folder, database) = files();
+    let set = |table: &str, code: &str, word: &str, count, generation, before: *mut i32| unsafe {
+        lime_learning_set_place(Utf8::view(&database), Utf8::view(table), Utf8::view(code), Utf8::view(word), count, generation, before)
+    };
+    let argument = Code::Argument as i32;
+    for (table, code, word, count) in [("", "a", "日", 1), ("CJ", "a", "日", 1), ("cj", "", "日", 1), ("cj", "a", "", 1), ("cj", "a\tb", "日", 1), ("cj", "a", "日\n", 1), ("cj", "a", "日", -1), ("cj", "a", "日", 1_000_001)] {
+        assert_eq!(set(table, code, word, count, -1, null_mut()).code, argument, "{table} {code} {word} {count}");
+    }
+    assert_eq!(unsafe { lime_learning_forget_table(Utf8::view(&database), Utf8::view("cj/")) }.code, argument);
+    learn_place(&database, "cj", "a", "日");
+    let mut before = -1;
+    assert_eq!((set("cj", "a", "日", 7, -1, &mut before), before), (OK, 1));
+    assert_eq!((set("cj", "a", "日", 0, -1, &mut before), before), (OK, 7));
+    assert_eq!(rows(&open(&database), "SELECT * FROM ngram WHERE context='@#cj/a'"), [""; 0]);
+    // The next use counts from the new number.
+    assert_eq!(set("cj", "a", "日", 3, -1, null_mut()), OK);
+    learn_place(&database, "cj", "a", "日");
+    assert_eq!((set("cj", "a", "日", 4, 12345, &mut before).code, before), (Code::Outdated as i32, 7));
+    assert_eq!(rows(&open(&database), "SELECT userscore FROM ngram WHERE context='@#cj/a'"), ["4"]);
 }
 
 /// The learning cases of LIME. LIME saves a phrase with a code from its table. The learning file needs no code, so it also
@@ -469,4 +494,155 @@ fn area_learning() {
         ("learn-unknown-first-character-skips-rest", "孩好"),
     ];
     assert_eq!((used, more), (25, wanted.map(|(id, text)| (id.to_string(), text.to_string())).to_vec()));
+}
+
+/// The tables of LIME, and the one that only the desktop programs fill
+fn tables() -> impl Iterator<Item = &'static str> {
+    crate::common::TABLES.into_iter().chain([crate::common::ARRAY40])
+}
+
+const KEYS: [&str; 2] = ["ab", "cd"];
+const KEYBOARD: i32 = 2;
+const APP: i32 = 4;
+
+fn phrase<T>(text: &str, work: impl FnOnce(&[crate::phrases_ffi::Unit]) -> T) -> T {
+    let words: Vec<String> = text.chars().map(String::from).collect();
+    let units: Vec<_> = KEYS.iter().zip(&words).map(|(key, word)| crate::phrases_ffi::Unit { key: Utf8::view(key), character: Utf8::view(word) }).collect();
+    work(&units)
+}
+
+/// The user adds or removes a phrase with its keys in this table.
+fn decide(path: &str, table: &str, text: &str, block: bool, side: i32) {
+    use crate::phrases_ffi::{lime_phrase_add, lime_phrase_block};
+    let work = if block { lime_phrase_block } else { lime_phrase_add };
+    assert_eq!(phrase(text, |units| unsafe { work(Utf8::view(path), Utf8::view(table), units.as_ptr(), 2, side, -1, null_mut()) }), OK, "{table}");
+}
+
+/// 1: the user added the phrase. 2: the user removed it.
+fn decision(path: &str, table: &str, text: &str) -> i32 {
+    let mut state = -1;
+    assert_eq!(phrase(text, |units| unsafe { crate::phrases_ffi::lime_phrase_state(Utf8::view(path), Utf8::view(table), units.as_ptr(), 2, &mut state) }), OK);
+    state
+}
+
+fn places(path: &str, table: &str) -> Vec<String> {
+    rows(&open(path), &format!("SELECT word,userscore FROM ngram WHERE context='@#{table}/ab' AND userscore>0 ORDER BY word"))
+}
+
+fn forget(path: &str, table: &str) -> FileResult {
+    unsafe { lime_learning_forget_table(Utf8::view(path), Utf8::view(table)) }
+}
+
+/// A phrase of a table without a short prefix has the context `@#cj5/ab #cj5/cd`. This is no place.
+#[test]
+fn a_deletion_of_the_places_keeps_the_phrases_of_each_table() {
+    let header = include_str!("../../include/lime_learn.h").replace('\r', "").replace("\n *", "\n");
+    let start = header.find("  CREATE TABLE IF NOT EXISTS lime_core").unwrap();
+    let end = start + header[start..].find("1577836800));").unwrap();
+    let statements = format!("{}1577836800))", &header[start..end]);
+    for table in tables() {
+        for host in [false, true] {
+            let folder = Fixture::new();
+            let path = folder.database("lime.db");
+            decide(&path, table, "測詞", false, 0);
+            decide(&path, table, "刪除", true, 0);
+            learn_place(&path, table, "ab", "日");
+            // A place can have a mark too, and other tables have the same start.
+            let other = format!("{table}0");
+            crate::common::run(&open(&path), &format!("INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#{table}/ab','單字',3,-2),('@#{other}/ab','日',4,NULL)")).unwrap();
+            if host {
+                open(&path).write(|db| statements.replace("array", table).split(';').try_for_each(|sql| crate::common::run(db, sql))).unwrap();
+            } else {
+                assert_eq!(forget(&path, table), OK);
+            }
+            assert_eq!((decision(&path, table, "測詞"), decision(&path, table, "刪除")), (1, 2), "{table} {host}");
+            assert_eq!((places(&path, table), places(&path, &other)), (vec![], vec!["日|4".to_string()]), "{table} {host}");
+            assert_eq!(rows(&open(&path), "SELECT userscore,customorder FROM ngram WHERE word='單字'"), ["0|-2"], "{table} {host}");
+        }
+    }
+}
+
+/// The same on iOS, with phrases and uses that wait in the keyboard
+#[test]
+fn a_deletion_of_the_places_keeps_the_phrases_in_both_files() {
+    for table in tables() {
+        let folder = Fixture::new();
+        let [app, keyboard] = ["app.db", "keyboard.db"].map(|name| folder.database(name));
+        decide(&app, table, "測詞", false, APP);
+        decide(&app, table, "刪除", true, APP);
+        learn_place(&app, table, "ab", "日");
+        transfer(&keyboard, &app);
+        take_copy(&folder, &app, &keyboard);
+        let check = |path: &str, wanted: &[(&str, i32)], places_left: &[&str]| {
+            for (text, state) in wanted {
+                assert_eq!(decision(path, table, text), *state, "{table} {text} {path}");
+            }
+            assert_eq!(places(path, table), places_left, "{table} {path}");
+        };
+        check(&keyboard, &[("測詞", 1), ("刪除", 2)], &["日|1"]);
+        // These wait in the keyboard.
+        decide(&keyboard, table, "等待", false, KEYBOARD);
+        decide(&keyboard, table, "不要", true, KEYBOARD);
+        let place = Use { context: uses::order(table, &wide("ab")), word: wide("月"), generation: 0, known: true, rejected: None };
+        assert_eq!(learn::apply(&keyboard, &[place], true, crate::uses::Switches::ON), Ok(true));
+        assert_eq!(forget(&app, table), OK);
+        let all = [("測詞", 1), ("刪除", 2), ("等待", 1), ("不要", 2)];
+        // The copy comes first, as without full access.
+        take_copy(&folder, &app, &keyboard);
+        check(&keyboard, &all, &[]);
+        transfer(&keyboard, &app);
+        take_copy(&folder, &app, &keyboard);
+        check(&keyboard, &all, &[]);
+        check(&app, &all, &[]);
+        // The keyboard has a later deletion than the copy. The new phrases of the copy still come.
+        decide(&app, table, "新的", false, APP);
+        decide(&app, table, "舊的", true, APP);
+        learn_place(&app, table, "ab", "火");
+        assert_eq!(forget(&keyboard, table), OK);
+        take_copy(&folder, &app, &keyboard);
+        check(&keyboard, &[&all[..], &[("新的", 1), ("舊的", 2)]].concat(), &[]);
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+#[test]
+fn a_reset_removes_the_phrases_of_each_table_and_keeps_the_places() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    for table in tables() {
+        decide(&path, table, "測詞", false, 0);
+        decide(&path, table, "刪除", true, 0);
+        learn_place(&path, table, "ab", "日");
+        assert_eq!(unsafe { lime_learning_reset(Utf8::view(&path)) }, OK);
+        assert_eq!((decision(&path, table, "測詞"), decision(&path, table, "刪除")), (0, 0), "{table}");
+        assert_eq!(places(&path, table), ["日|1"], "{table}");
+        assert_eq!(rows(&open(&path), "SELECT count(*) FROM ngram WHERE customorder IS NOT NULL"), ["0"], "{table}");
+    }
+}
+
+/// `e` and `c` are the prefixes of 智慧選字.
+#[test]
+fn a_wrong_name_is_no_table() {
+    let (_folder, path) = files();
+    crate::common::run(&open(&path), "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#e/k1 #e/k2','乙丁',3,NULL),('@#e/k1','乙',2,NULL),('@#c/a','日',2,NULL)").unwrap();
+    let before = rows(&open(&path), "ngram");
+    let argument = Code::Argument as i32;
+    for table in ["", "e", "c", "a", "d", "g", "arry", "cj6", "CJ5", "array_user", "lime_cj", "dayi_two_key", "imtable1", "imtable11", "related", "cj/"] {
+        assert_eq!(forget(&path, table).code, argument, "{table}");
+        let mut batch = null_mut();
+        assert_eq!(unsafe { lime_learn_batch(Utf8::view(&path), 0, &mut batch) }, OK);
+        assert_eq!(Held(batch).place(table, "a", "日"), argument, "{table}");
+        let set = unsafe { lime_learning_set_place(Utf8::view(&path), Utf8::view(table), Utf8::view("a"), Utf8::view("日"), 1, -1, null_mut()) };
+        assert_eq!(set.code, argument, "{table}");
+    }
+    // The keys of a phrase are no code.
+    let set = unsafe { lime_learning_set_place(Utf8::view(&path), Utf8::view("cj5"), Utf8::view("ab #cj5/cd"), Utf8::view("測詞"), 1, -1, null_mut()) };
+    assert_eq!(set.code, argument);
+    for table in tables() {
+        assert_eq!(forget(&path, table), OK, "{table}");
+    }
+    assert_eq!(rows(&open(&path), "ngram"), before);
 }

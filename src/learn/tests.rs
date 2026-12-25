@@ -15,6 +15,7 @@ thread_local! {
     static LIMITS: Cell<Option<(usize, i32, i32)>> = const { Cell::new(None) };
 }
 
+mod places;
 mod random;
 
 pub fn small_limits() -> Option<(usize, i32, i32)> {
@@ -1140,6 +1141,74 @@ fn a_stop_while_the_keyboard_follows_an_empty_list() {
     }
 }
 
+/// One use of a pair in the keyboard (`waiting`) or in the app
+fn pair(path: &str, first: &str, word: &str, waiting: bool) {
+    let generation = common::generation(&mut open_file(path)).unwrap();
+    let one = Use { context: wide(first), word: wide(word), generation, known: true, rejected: None };
+    apply(path, &[one], waiting, Switches::ON).unwrap();
+}
+
+/// The keyboard followed an empty list. Then the app has an older state of its file, for example on a restored phone without
+/// lime_learning_restored. The pairs of the app still come to the keyboard.
+#[test]
+fn an_older_file_of_the_app_still_gives_its_pairs() {
+    for emptied_before in [true, false] {
+        let folder = Fixture::new();
+        let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+        learn(&keyboard, &["天氣"]);
+        send(&keyboard, &app);
+        if emptied_before {
+            clear_pairs(&app, Side::App, -1).unwrap();
+            bring(&folder, &app, &keyboard);
+        }
+        (0..3).for_each(|_| pair(&app, "天", "下", false));
+        let old = folder.path("old.db");
+        std::fs::copy(&app, &old).unwrap();
+        clear_pairs(&app, Side::App, -1).unwrap();
+        bring(&folder, &app, &keyboard);
+        assert_eq!(state(&keyboard), ["|天氣|1|~"]);
+        // The keyboard learns a pair after it.
+        pair(&keyboard, "地", "方", true);
+        std::fs::copy(&old, &app).unwrap();
+        pair(&app, "後", "來", false);
+        for _ in 0..2 {
+            send(&keyboard, &app);
+            bring(&folder, &app, &keyboard);
+            assert_eq!(state(&keyboard), ["|天氣|1|~", "地|方|1|~", "天|下|3|~", "後|來|1|~"], "{emptied_before}");
+            assert_eq!(state(&app), state(&keyboard));
+        }
+        // The next empty list works as before.
+        clear_pairs(&app, Side::App, -1).unwrap();
+        bring(&folder, &app, &keyboard);
+        send(&keyboard, &app);
+        assert_eq!((state(&keyboard), state(&app)), (vec!["|天氣|1|~".to_string()], vec!["|天氣|1|~".to_string()]));
+    }
+}
+
+/// A file of the app has no name before its first exchange. A copy from that time is older than the empty list.
+#[test]
+fn a_copy_without_a_name_brings_no_pair_back() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    (0..3).for_each(|_| pair(&app, "天", "下", false));
+    bring(&folder, &app, &keyboard);
+    let old = folder.path("old.db");
+    std::fs::copy(&app, &old).unwrap();
+    clear_pairs(&app, Side::App, -1).unwrap();
+    bring(&folder, &app, &keyboard);
+    assert!(state(&keyboard).is_empty());
+    for _ in 0..2 {
+        all(|| take(&old, &keyboard)).unwrap();
+        assert!(state(&keyboard).is_empty(), "{:?}", state(&keyboard));
+        send(&keyboard, &app);
+        assert!(state(&app).is_empty());
+    }
+    // The next pair of the app comes.
+    pair(&app, "天", "下", false);
+    bring(&folder, &app, &keyboard);
+    assert_eq!(state(&keyboard), ["天|下|1|~"]);
+}
+
 /// Finding 7: a restored phone has an older file of the app than of the keyboard.
 #[test]
 fn an_older_file_of_the_app_gets_the_missing_uses() {
@@ -1549,4 +1618,32 @@ fn a_reset_of_the_app_counts_for_the_tables_of_the_keyboard() {
     sql(&keyboard, "UPDATE cj SET score=901");
     crate::converter::update(&mut open_file(&keyboard)).unwrap();
     assert_eq!(uses(&keyboard, "舊詞"), 1);
+}
+
+/// The owner decided that the number of pairs has no limit. Many pairs with one use, rows with keys, and new pairs: nothing is lost,
+/// also not in the exchange.
+#[test]
+fn no_pair_leaves_a_full_file() {
+    let folder = Fixture::new();
+    let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
+    let db = open_file(&keyboard);
+    let numbers = "WITH RECURSIVE c(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM c WHERE n+1<";
+    run(&db, &format!("INSERT INTO ngram(context,word,userscore) {numbers}25000) SELECT char(20000+n%5000)||'一',char(26000+n),1 FROM c")).unwrap();
+    run(&db, &format!("INSERT INTO ngram(context,word,userscore) {numbers}300) SELECT char(20000+n)||'一','@#e/k'||n||':丙',1 FROM c")).unwrap();
+    drop(db);
+    let generation = common::generation(&mut open_file(&keyboard)).unwrap();
+    let second = |n: u32| wide(char::from_u32(0x4e00 + n).unwrap());
+    for part in 0..6 {
+        let uses: Vec<_> = (0..200)
+            .map(|n| Use { context: wide("新的"), word: second(part * 200 + n), generation, known: true, rejected: None })
+            .collect();
+        apply(&keyboard, &uses, true, Switches::ON).unwrap();
+    }
+    let pairs = "SELECT count(*),sum(userscore) FROM ngram WHERE context>='一' AND userscore>0 AND basescore IS NULL";
+    assert_eq!(read(&open_file(&keyboard), pairs), ["26500|26500"]);
+    send(&keyboard, &app);
+    bring(&folder, &app, &keyboard);
+    for path in [&keyboard, &app] {
+        assert_eq!(read(&open_file(path), pairs), ["26500|26500"], "{path}");
+    }
 }

@@ -437,7 +437,7 @@ impl Statement<'_> {
     }
 
     /// Start the statement again with other values. The caller reads the rows.
-    #[cfg(all(test, windows, feature = "backup", feature = "continuous"))]
+    #[cfg(all(test, feature = "backup", feature = "continuous"))]
     pub fn start(&mut self, values: &[&[u16]]) -> Result<()> {
         unsafe { (self.api.reset)(self.raw) };
         self.bind(values)
