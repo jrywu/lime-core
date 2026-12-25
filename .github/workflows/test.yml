@@ -81,6 +81,8 @@ jobs:
         run: python tests/test_artificial_model.py
       - name: Test the list of the supplied pairs
         run: python tests/test_related_list.py
+      - name: Check that docs/BUILD_FILTERS.md has each filter of the build scripts
+        run: python tests/test_build_filters.py
       # The test reads three files of OpenCC from GitHub and checks their SHA-256.
       - name: Test the 繁簡 table with another converter
         run: python tests/test_han_table.py

@@ -8,3 +8,4 @@
 - A filter that is not in the list does not go into a release.
 - If you add, change, or remove a filter, change `docs/BUILD_FILTERS.md` and `docs/BUILD_FILTERS_EN.md` in the same commit. Count the numbers again.
 - A list that a filter uses is public together with its script. For names of private persons, give only the rule and the number.
+- In a build script, name each filter in a comment, for example `# FILTER M-01`. After a change of a build script, read the change and run `python tests/test_build_filters.py --accept`. The test fails until then.

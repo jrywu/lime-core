@@ -6,7 +6,8 @@ Scripts make the word data and the input tables of DIME and LIME. This document 
 
 ## The rule
 
-1. **While the user types, there is no screening and no filtering of words.** The program does only two things: it maps the keys before the search, and it converts between traditional and simplified characters after the search.
+<!-- DECISION charset: make rule 1 exact after the decision about the setting. -->
+1. **While the user types, the program screens no word because of its meaning or because it is a name.** The program changes text in only two ways: it maps the keys before the search, and it converts between traditional and simplified characters after the search. DIME also has the setting [字集查詢範圍](#results-in-use), which hides rare characters by their character set.
 2. **The build of a database can use only the filters in this list.** Each entry says what the filter leaves out, how many, why, and why it is necessary.
 3. **A filter without a clear need is removed.**
 4. **A filter that is not in this list does not go into a release.**
@@ -18,7 +19,7 @@ Scripts make the word data and the input tables of DIME and LIME. This document 
 - You can still type, select, and learn a word that the supplied data does not have. [Results in use](#results-in-use) has the tests.
 - The model of DIME 2.0 has six filters by name, news, or content (M-01 to M-06). It has no filter by party, political position, or attack words.
 - The fourth model, for the next version, has filters for politics and attack words. See [The fourth model](#the-fourth-model).
-- In our judgement, M-01, M-04, M-06, R-01, C-01, C-02, N-04, N-05, and N-08 are not necessary. N-03 is not necessary for public persons. Each entry has the reason.
+- In our judgement, M-01, M-04, M-06, R-01, C-01, C-02, N-04, and N-05 are not necessary. N-03 is not necessary for public persons. Each entry has the reason. By rule 3, M-06, C-01, and C-02 go away in the next version of the data.<!-- DECISION M-04: add M-04 to this sentence, if the check agrees. -->
 
 ### The three judgements
 
@@ -54,8 +55,10 @@ M-01 leaves out words of three characters that start with a surname, because mos
 | 沈伯洋, 徐巧芯 | No | Only a reading | The same. The source has no count. |
 | 鄭麗文 | No | Nothing | The same. The sources do not have this name. |
 
-<!-- DECISION M-01: keep one of the two sentences. -->
-**State:** the present files of DIME 2.0 use M-01. We recommend its removal. The owner has not decided yet.
+<!-- DECISION M-01: before the publication, keep one of the two sentences and delete the other one. -->
+DIME 2.0 uses M-01. It is not necessary, so the next model does not use it.
+
+DIME 2.0 does not use M-01. Earlier test versions used it.
 
 ---
 
@@ -74,10 +77,12 @@ LIME uses the same model.
 
 Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/build_phrase_db.py). It also contains all lists that these filters use. The line numbers are for this version.
 
+<!-- RELEASE: change the links to the DIME commit 53b95eb and to the lime-core commit 259a265 into links to the tags of the release. Check the line numbers. -->
 ### Filters by name, news, or content
 
 #### M-01 Names of three characters
 
+<!-- SCRIPT DIME model -->
 <!-- DECISION M-01: if the rule goes, move this part to a list of removed rules. -->
 - **Leaves out:** the count of a word of three characters that starts with a surname, for example 林 and a given name of two characters. The reading of the word stays, with the lowest score. A word of the 國教院 list is not affected.
 - **Number:** 508 words with a count in McBopomofo that the 國教院 list does not have. 36,807 stay. 121 of the 508 have the lowest score anyway. With the words that have no count, 765 words of this form have only a reading.
@@ -89,6 +94,7 @@ Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/
 
 #### M-02 Names of persons in news
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** names in the news of agencies. A name beside a title, and a surname with two single characters, become the end of a sentence. For example, a text "name + 局長表示" gives only 局長表示.
 - **Number:** 3,916 places in news with 1.25 million words: 2,141 by the list and 1,775 by the form. The script finds the list in the news. It has 595 names. They can belong to private persons, so this document gives only the number.
 - **Reason:** the news has names of staff, citizens, and persons in interviews.
@@ -99,6 +105,7 @@ Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/
 
 #### M-03 News pairs that start with a surname
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** word pairs and character pairs that are only in news and start with a surname of one character, for example 林→俊秀.
 - **Number:** 57 word pairs and 3,124 character pairs.
 - **Reason:** the word after a surname is often a given name.
@@ -109,6 +116,7 @@ Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/
 
 #### M-04 Contact data in news
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** lines with fewer than 80 Chinese characters and with a telephone number or words such as 聯絡, 電話, 分機, 信箱, 撰稿, or 攝影. Example: 聯絡電話：02-1234-5678.
 - **Number:** 440 of 23,989 lines, about 0.5% of the characters.
 - **Reason:** these lines are no usual text, and they often have the name and the number of a person.
@@ -119,6 +127,7 @@ Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/
 
 #### M-05 湯姆 and 瑪麗
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** the names Tom (湯姆) and Mary (瑪麗, 瑪莉, 瑪麗亞, 瑪莉亞) in the sentences of Tatoeba. They become the end of a sentence.
 - **Number:** 2,532 places in 2,252 of 31,572 sentences.
 - **Reason:** the examples of [Tatoeba](https://tatoeba.org) repeat these two names.
@@ -129,6 +138,7 @@ Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/53b95eb/scripts/
 
 #### M-06 New words for events, places, and offices
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** new words from the news with a typhoon, an office of a county or city, a township or district, or a surname with an office.
 - **Number:** 28 of 1,410 new words: 丹娜絲颱風, 卓院長, 南投縣政府, 唐部長, 嘉義市政府, 宜蘭縣政府, 屏東縣政府, 彰化縣警察局, 新北市政府, 林部長, 桃園市政府, 業務專區, 溪湖鎮, 澎湖縣政府, 總統賴清德, 臺中市政府, 臺南市政府, 苗栗縣三義鄉, 蔡總統, 蔡英文總統, 賴清德總統, 賴總統, 跨縣市, 鄭副院長, 青年返鄉, 高雄市政府, 高雄市美濃區, 麟洛鄉.
 - **Reason:** words of the news become old.
@@ -143,6 +153,7 @@ These filters do not look at the meaning of a word.
 
 #### M-07 Limit for each news source
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** the articles of a news source after the first 250,000 Chinese characters. A hash gives the order of the articles, so the content has no influence.
 - **Number:** 5,916 of 11,224 articles are used.
 - **Reason:** some large agencies have very many articles.
@@ -153,6 +164,7 @@ These filters do not look at the meaning of a word.
 
 #### M-08 Short and repeated articles
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** articles with fewer than 10 Chinese characters, equal articles, and a repeated pair in one article.
 - **Number:** not counted. The script does not record these three numbers.
 - **Reason:** a repeated notice does not make a word more common.
@@ -163,6 +175,7 @@ These filters do not look at the meaning of a word.
 
 #### M-09 Sentences of Tatoeba
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** sentences without a traditional form, and sentences that are reserved for tests.
 - **Number:** 31,572 of 89,484 different sentences are used. 8,062 are for tests and for the choice of the settings. The others have a character that Big5 (cp950) does not have, or no character that shows that the sentence is traditional.
 - **Reason:** the model is for traditional characters. A test sentence must not be in the model, because the test result would be too good.
@@ -173,6 +186,7 @@ These filters do not look at the meaning of a word.
 
 #### M-10 Length and smallest count of a word
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** words with more than 8 characters or with other than Chinese characters, and words that only news or Tatoeba has, one or two times.
 - **Number:** 2 of 163,700 words of the 國教院 list and 9 of 147,284 readings of McBopomofo. 116 of 47,741 words in the texts have a count that is too small.
 - **Reason:** a word with one or two places is often an error of the division into words.
@@ -183,6 +197,7 @@ These filters do not look at the meaning of a word.
 
 #### M-11 Smallest number of sources for a word pair
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** a word pair that is only in news and has fewer than 3 sources. A pair of [MozTW](https://github.com/moztw/cc0-sentences) or Tatoeba stays if it occurs one time.
 - **Number:** 368,680 of 525,223 word pairs.
 - **Reason:** the articles of one agency must not decide the usual language.
@@ -193,6 +208,7 @@ These filters do not look at the meaning of a word.
 
 #### M-12 Smallest number of sources for a character pair
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** a character pair with only one source. In MozTW or Tatoeba, it must occur two times.
 - **Number:** 190,017 of 319,152 character pairs.
 - **Reason:** the same as for M-11.
@@ -203,6 +219,7 @@ These filters do not look at the meaning of a word.
 
 #### M-13 Conditions for a new word
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** texts of neighbour words that are not enough like a word, for example 進行檢查. A new word needs 12 places, 3 sources, 2 to 6 characters, a strong connection, and different texts before and after it. A text that starts or ends with a word such as 的, 是, 在, or 進行 is left out too.
 - **Number:** 1,410 texts pass. We did not count the others, because each group of neighbour words is a possible word.
 - **Reason:** most neighbour words do not make one word.
@@ -213,6 +230,7 @@ These filters do not look at the meaning of a word.
 
 #### M-14 Words in simplified or old forms
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** a word with a simplified character that Big5 also has, for example 關系. The correct form must be at least 10 times more common. The script also changes 57 old forms into the usual forms of Taiwan before it counts, for example 够 into 夠.
 - **Number:** 26 words, and 6 word pairs with them: 之后, 余杭, 余生, 制作, 制劑, 制成, 制法, 制造, 午后, 后宮, 后座, 客制化, 對于, 強征, 征收, 御制, 燒制, 由于, 系數, 聯系, 肢体, 訂制, 長于, 關系, 餅干, 魚干. In the news, 784 characters get the usual form.
 - **Reason:** to give no suggestion with a wrong form.
@@ -223,6 +241,7 @@ These filters do not look at the meaning of a word.
 
 #### M-15 Rare words only for 注音
 
+<!-- SCRIPT DIME model -->
 - **Leaves out:** the row for the other input methods of a McBopomofo word with the lowest score. The row for 注音 stays. Example: 掃碼.
 - **Number:** 46,345 words have only a row for 注音. This number includes the 765 words of M-01. Without M-01, it is 45,958.
 - **Reason:** 倉頡, 行列, and 大易 look for words by the first character. Too many rare words would fill the list.
@@ -241,6 +260,7 @@ Script: [build_related_table.py](https://github.com/jrywu/lime-core/blob/259a265
 
 #### R-01 Missing names from the model
 
+<!-- SCRIPT lime-core, tables -->
 <!-- DECISION M-01: this part goes together with M-01. -->
 This entry exists only together with M-01.
 
@@ -255,6 +275,7 @@ This entry exists only together with M-01.
 
 #### R-02 Limits for the number of suggestions
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** suggestions with a low score.
 - **Number:** the model can give 481,523 rows. These are the limits:
 
@@ -273,6 +294,7 @@ This entry exists only together with M-01.
 
 #### R-03 Lower scores for texts that are no phrase
 
+<!-- SCRIPT lime-core, tables -->
 - **Lowers:** if a character and its suggestion make no phrase, the score is multiplied by 0.25. Example: 個 + 國. The first 15 suggestions of each character keep their order.
 - **Number:** 6,962 of the 68,301 rows after a character are no phrase.
 - **Reason:** LIME compares texts with the same reading by this score. 個國 must not come before 各國.
@@ -289,6 +311,7 @@ Scripts: [lime_values.py](../scripts/lime_values.py), [build_hanconvert_text.py]
 
 #### B-01 Characters that the model does not have
 
+<!-- SCRIPT lime-core -->
 - **Lowers:** characters that no word of the model contains. Their score is 0 or a small value below 20. Example: the rare character 𠀀.
 - **Number:** `cj` of DIME 2.0 has 119,087 rows. 106,427 have the score 0, 3,582 have 1 to 19, and 1,143 have -1. The value -1 is the sign of a code that was added later. Such a row is always last in its code.
 - **Reason:** without a count, there is no good score.
@@ -301,12 +324,13 @@ Scripts: [lime_values.py](../scripts/lime_values.py), [build_hanconvert_text.py]
 
 ## Input tables
 
-The tables of 行列 and 注音 in DIME 2.0 have each row of their `.cin` source files. There is no filter. The table of 大易 is not supplied, because we have no license to distribute it. DIME uses the file of Windows.
+The tables of 行列 and 注音 in DIME 2.0 have each row of their `.cin` source files. There is no filter. The table of 大易 is not supplied. DIME uses the file of Windows.
 
 Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/blob/259a265/scripts/build_cangjie_tables.py). The source for version 3 (`cj`) has 116,455 rows, and the source for version 5 (`cj5`) has 132,441 rows.
 
 #### C-01 Codes that start with z
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** the codes of the source that start with z. Most of them are symbols, for example ‘ with `za`.
 - **Number:** 497 rows of `cj` and 1,496 rows of `cj5`.
 - **Reason:** these are codes for symbols that the source made. They are not 倉頡 codes of characters.
@@ -317,6 +341,7 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
 #### C-02 Second codes with a z inside
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** a code with a z inside, if the character has another code without z.
 - **Number:** 2 rows of `cj` and 1 row of `cj5`, for example `viyuz` of 𢇖.
 - **Reason:** the source does not explain this z.
@@ -327,6 +352,7 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
 #### C-03 Repeated x codes of version 5
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** an x code of `cj5` that repeats a plain code. 已 has `su` and `xsu`, and `xsu` is left out.
 - **Number:** 18,716 rows. 〇 is the only character that has only an x code, and it keeps this code.
 - **Reason:** the plain code already gives the character.
@@ -337,6 +363,7 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
 #### C-04 Old codes without a license
 
+<!-- SCRIPT DIME -->
 - **Leaves out:** codes that are only in the old edition 94.2 of CNS11643, for example `apku` of 晓.
 - **Number:** 269 of 1,412 old codes. The other 1,143 are in the table. The [complete list](https://github.com/jrywu/DIME/blob/53b95eb/txt/cangjie-codes-not-selected.tsv) is public.
 - **Reason:** we found no license for the old edition. The present edition of the agency does not have these codes.
@@ -347,6 +374,7 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
 #### C-05 Character sets of 倉頡 (only for the download files of LIME)
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** some rare characters, for example 𠀀, in the smaller files. The user selects the file.
 - **Rule and number:** the table has the numbers of the lime-core tables. DIME uses the full set. The download files of LIME also keep all earlier codes of LIME, so LIME publishes the number for each file.
 
@@ -365,6 +393,7 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
 #### C-06 Phrases in the 注音 table of LIME
 
+<!-- SCRIPT lime-core, tables -->
 - **Leaves out:** phrases with more than 4 characters or with a count below 10 in the table `phoneticcomplete`.
 - **Number:** of 142,645 phrases, 3,619 are longer than 4 characters, and 93,502 have a small count. 45,524 stay. The limit does not apply to a phrase that LIME already has.
 - **Reason:** the size of the file.
@@ -373,7 +402,16 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 - **Place:** lines 29, 30, and 73 of [build_phonetic_tables.py](https://github.com/jrywu/lime-core/blob/259a265/scripts/build_phonetic_tables.py).
 - **For the user:** the characters can be typed one by one.
 
-The scripts for 倉頡 and 注音 also leave out private-use characters, because each font shows them in another way. The 倉頡 sources have none. The 注音 table of DIME 2.0 does not use this rule.
+#### C-07 Private-use characters
+
+<!-- SCRIPT lime-core, tables -->
+- **Leaves out:** characters that have no fixed meaning in Unicode. Each font can show another picture for them.
+- **Number:** none in the sources of 倉頡. In the 注音 tables that lime-core makes, 11,577 of 99,028 pairs. The 注音 file that LIME downloads and the 注音 table of DIME 2.0 keep them.
+- **Reason:** the user sees an empty box or a wrong character without the right font.
+- **Without it:** these characters are in the list of candidates.
+- **Judgement: useful.**
+- **Place:** line 214 of `build_cangjie_tables.py`; line 50 of `build_phonetic_tables.py`.
+- **For the user:** a table without them cannot give these characters.
 
 ---
 
@@ -383,6 +421,7 @@ Script: [build_emoji_data.py](../scripts/build_emoji_data.py). The source is `em
 
 #### E-01 Skin tones
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** the emoji with a skin tone, for example 👍🏽. The emoji without a tone, 👍, stays.
 - **Number:** 2,030 complete emoji, and 875 incomplete forms of them.
 - **Reason:** a search for 讚 would show the same hand six times.
@@ -393,6 +432,7 @@ Script: [build_emoji_data.py](../scripts/build_emoji_data.py). The source is `em
 
 #### E-02 Repeated forms and parts
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** incomplete forms of the same emoji, and the parts for skin and hair.
 - **Number:** 397 forms and 9 parts.
 - **Reason:** Unicode recommends the complete form.
@@ -409,6 +449,7 @@ The source is [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2. The conversion c
 
 #### H-01 Characters without a font
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** a conversion with a result outside the basic plane of Unicode, for example 㗲→𠵾. The table of words leaves out such words too.
 - **Number:** 190 characters from 繁 to 簡, and 28 from 簡 to 繁.
 - **Reason:** many systems have no font for these characters.
@@ -419,6 +460,7 @@ The source is [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2. The conversion c
 
 #### H-02 One result for each character
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** the second result and all later results of a character. For example, 发 can be 發 or 髮.
 - **Number:** 996 characters from 繁 to 簡 and 276 from 簡 to 繁 have several results. There are also 87 corrections, all in [corrections.txt](../src/han/corrections.txt).
 - **Reason:** a conversion of single characters cannot ask the user.
@@ -429,6 +471,7 @@ The source is [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2. The conversion c
 
 #### H-03 Words that do not change the result
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** a word rule, if the result without it is the same.
 - **Number:** 1,950 of 89,003 rules stay from 繁 to 簡, and 28,713 of 96,094 rules from 簡 to 繁.
 - **Reason:** the size of the file.
@@ -445,6 +488,7 @@ The file `hanconvert.txt` for LIME 6 also leaves out characters outside the basi
 
 #### Q-01 Length of a word and number of codes
 
+<!-- SCRIPT lime-core -->
 - **Leaves out:** single characters and words with more than 8 characters. A word has at most 64 short codes.
 - **Number:** no word has more than 8 characters. Of 182,369 words, only 凹凹凸凸 has more than 64 codes. It keeps the first 64.
 - **Reason:** characters with several readings give very many codes.
@@ -478,6 +522,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-01 Counts, single characters, and the limit
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** rare word pairs, pairs of two single characters, pairs that only speeches have, and pairs above the limit.
 - **Number:** see the table.
 - **Reason:** speeches have spoken language and the habits of single members. The file must also stay small.
@@ -488,6 +533,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-02 Names of speakers and persons in the texts
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** names of members, officials, and persons in the news, and word pairs that can be a part of a name, for example 市長→林.
 - **Number:** 12,174 word pairs in the first step. The rules of M-02 also apply to the two sources.
 - **Reason:** each part of a record starts with the name of the speaker. The news has names of private persons.
@@ -498,6 +544,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-03 Lists of names
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** new word pairs, starts, and ends with a name of the lists. The names, the parties, and a surname with a title also get no higher score.
 - **Number:** 1,005 word pairs, and 1,239 of 58,739 words at the start or end of a sentence. 1,080 of the 1,239 are names, parties, or a surname with a title.
 - **Lists:** `PEOPLE` has 218 public persons. `GIVEN_NAMES` has 199 given names. The 2,894 surnames are from the statistics of the 內政部. The list of candidates in the elections of 2022 has 18,397 names, and this document gives only their number.
@@ -509,6 +556,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-04 Attack words and disputed topics
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** new word pairs with an attack word, a disputed topic, or an accusation. The rule is the same for each party. Example: a position such as 支持→核電.
 - **Number:** N-04 to N-07 together have 615 word pairs. About 560 of them belong to N-04.
 - **Lists:** `ATTACKS` 74, `DISPUTED` 54, `MORE_DISPUTED` 119, `STANCES` 12, `TOPICS` 15, `ACCUSATIONS` 124, `MORE_ACCUSATIONS` 93, `BLAMED` 66, `POLITICAL` 162, `COMPANIES` 34, `DISPUTED_PAIRS` 44.
@@ -520,6 +568,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-05 Parties
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** new word pairs with the name of a party or a usual slogan of a party. The name of a party gets no higher score. Example: a party name→主席.
 - **Number:** 713 in the first step and 4 later.
 - **Lists:** `PARTIES` has 22 parts, `PARTY_NAMES` 62, `PARTY_PAIRS` 17.
@@ -531,6 +580,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-06 Groups of people beside insults
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** new word pairs of an insult and a group by origin, sex, nationality, or disability.
 - **Number:** 40.
 - **Lists:** `GROUPS` 185, `INSULTS` 181.
@@ -542,6 +592,7 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 
 #### N-07 Old terms for people
 
+<!-- SCRIPT DIME, fourth model -->
 - **Leaves out:** new word pairs, starts, and ends with an old or insulting term for people.
 - **Number:** 8 word pairs.
 - **List:** `OLD_TERMS` 98.
@@ -550,16 +601,6 @@ Then the script joins them with the earlier word pairs, and it keeps the 300,000
 - **Judgement: useful.** The number is very small.
 - **Place:** `Fair.attack`, `Fair.hides`.
 - **For the user:** the text can be typed, selected, and learned.
-
-#### N-08 Removal of earlier political pairs (not used)
-
-- **Leaves out:** 205 political word pairs of DIME 2.0.
-- **Number:** 0. No model used this option.
-- **Reason:** it was a proposal. The decision was to keep the pairs.
-- **Without it:** this is the present state.
-- **Judgement: not necessary.**
-- **Place:** option `old_pairs`, `old_political_pairs`.
-- **For the user:** no effect.
 
 ---
 
@@ -573,9 +614,11 @@ This section has only tested results. The tests used the engine of DIME 2.0 and 
 | Public persons: 蔣萬安, 蕭美琴, 盧秀燕, 侯友宜, 鄭麗文, 沈伯洋, 徐巧芯 | 7 | 7 | 7 |
 | Words of the lists for the fourth model | 1,172 | 1,172 | Not tested |
 
+<!-- DECISION runtime: test the final DIME 2.0, and then correct this list and the table above. The next words show learned words there. The emoji flags, the import of long phrases from LIME, and six rows of 倉頡 are corrected too. -->
 DIME 2.0 has two known limits:
 
 - **The next words (聯想字) do not show learned words.** In DIME 2.0, they come from the list of the user or from the list of Windows.
+<!-- DECISION charset -->
 - **The setting 字集查詢範圍 hides rare characters.** The default for 注音 is 標準字集. It shows 13,101 of 81,259 characters. For example, 堃 and 喆 do not appear. The value Unicode ExtAB shows all characters. This is a setting at runtime. It has no relation to the build filters.
 
 ## Source of the numbers

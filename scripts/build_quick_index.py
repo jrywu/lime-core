@@ -17,9 +17,9 @@ from itertools import islice, product
 from pathlib import Path
 
 VERSION = 1
-LONGEST = 8
+LONGEST = 8  # FILTER Q-01
 # A phrase with many characters that have several readings has at most this number of codes.
-CODES = 64
+CODES = 64  # FILTER Q-01
 # The deduction for a code that no reading of the model has, for example ㄉㄑ for 大氣 from the reading ㄉㄞˋ of 大.
 OTHER_READING = 0.5
 
