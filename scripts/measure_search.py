@@ -3,14 +3,15 @@
 Purpose: a step of docs/DESIGN_ONE_ENGINE.md, section 8, must not make a search slower. The script types the same random texts key
 by key into 連打 (注音 without tones, and one input of about 200 keys) and into 智慧選字 (注音). Each library runs in its own
 process, one after the other and several times. It prints the median, the 95 % value and the slowest time for one key, and the
-memory that the process has more after the long input. A computer with other work gives larger times, so compare only the
+memory that the process has more after the long input. It also prints the time to open a session of 連打, the first time and the
+second time, and the memory for it. A computer with other work gives larger times, so compare only the
 two libraries of one run.
 
 Use, on Windows only:
   python -I scripts/measure_search.py OLD.dll NEW.dll MODEL.db PHONETIC.db [ROUNDS]
 
 Build both libraries with the features `backup` and `continuous`. MODEL.db has the table ngram, and PHONETIC.db has the table
-phonetic. ROUNDS is 3 if it is not given. The script works with a copy in %TEMP% and removes it.
+phonetic. If PHONETIC.db has the table im, the version of the supplied table is there, and 連打 uses the shares of the readings. ROUNDS is 3 if it is not given. The script works with a copy in %TEMP% and removes it.
 """
 import ctypes as c
 import json
@@ -56,9 +57,15 @@ def run(library, database, texts):
     dll.lime_ld_close.argtypes = [c.c_void_p, c.c_void_p]
     names = text(database), text('phonetic')  # A structure has only the address, so the texts must stay here.
     search, table = c.c_void_p(), compare_searches.Table(*names, 0, 1, 0, 1, 0)
-    assert dll.lime_ld_open_table(c.byref(table), c.byref(search)) == 0
+    result, before = {}, private()
+    for kind in ('open the first session', 'open the second session'):
+        if search:
+            dll.lime_ld_close(search, None)
+        start = time.perf_counter()
+        assert dll.lime_ld_open_table(c.byref(table), c.byref(search)) == 0
+        result[kind] = [(time.perf_counter() - start) * 1000]
+    result['memory of a session'] = (private() - before) / 1024
     nothing = compare_searches.VISIT(lambda *_: None)
-    result = {}
 
     def type_keys(kind, keys):
         times = result.setdefault(kind, [])
@@ -74,7 +81,7 @@ def run(library, database, texts):
         dll.lime_ld_end_input(search)
     before = private()
     type_keys('連打, 200 keys', ''.join(keys)[:200])
-    result['memory'] = (private() - before) / 1024
+    result['memory of 200 keys'] = (private() - before) / 1024
     dll.lime_ld_end_input(search)
     dll.lime_ld_close(search, None)
 
@@ -97,6 +104,8 @@ def main():
         db.execute('ATTACH ? AS source', (phonetic,))
         db.execute(db.execute("SELECT sql FROM source.sqlite_master WHERE name='phonetic'").fetchone()[0])
         db.execute('INSERT INTO main.phonetic SELECT * FROM source.phonetic')
+        if db.execute("SELECT 1 FROM source.sqlite_master WHERE name='im'").fetchone():
+            db.execute('CREATE TABLE IF NOT EXISTS im AS SELECT * FROM source.im')
         db.execute('CREATE INDEX phonetic_code ON phonetic(code)')
         db.execute('CREATE INDEX phonetic_code3r ON phonetic(code3r)')
         known = {word for word, in db.execute('SELECT word FROM phonetic WHERE length(word)=1')}
@@ -114,8 +123,8 @@ def main():
     for library in (old, new):
         print(Path(library).name)
         for kind in found[library][0]:
-            if kind == 'memory':
-                print(f'  memory of 200 keys: {statistics.median(one[kind] for one in found[library]):.0f} KB')
+            if kind.startswith('memory'):
+                print(f'  {kind}: {statistics.median(one[kind] for one in found[library]):.0f} KB')
                 continue
             # The best time of each key in all rounds. The other work of the computer makes a key slower only.
             times = sorted(map(min, zip(*(one[kind] for one in found[library]))))

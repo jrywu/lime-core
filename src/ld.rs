@@ -13,6 +13,7 @@ use crate::phrases::ADDED;
 use crate::quick;
 use crate::selection::{Dictionary, character};
 use crate::sqlite::Connection;
+use shares::Shares;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -304,6 +305,7 @@ impl Cache {
 struct Source<'a, H> {
     cache: &'a mut Cache,
     host: &'a mut H,
+    shares: Option<&'a Shares>,
 }
 
 impl<H: Host> Table for Source<'_, H> {
@@ -322,6 +324,10 @@ impl<H: Host> Table for Source<'_, H> {
         }
         self.cache.load_readings(self.host, codes)?;
         Ok(self.cache.readings[codes].clone())
+    }
+
+    fn share(&self, row: &Row) -> f64 {
+        self.shares.map_or(1.0, |shares| shares.get(row))
     }
 }
 
@@ -366,18 +372,26 @@ pub struct Session {
     options: Options,
     /// The number of the last change of the table
     table: i32,
+    /// The shares of the readings in 注音, and the state of the data that they belong to
+    shares: Option<Arc<Shares>>,
+    checked: ([i32; 2], i32),
     /// The most results of a list
     pub most: usize,
 }
 
 impl Session {
     pub fn open(database: &str, options: Options, longest: usize) -> Result<Self> {
+        let mut files = Files::open(database, options.quick && options.phonetic)?;
+        // The first key must not wait for them.
+        let shares = if options.phonetic { Shares::read(&mut files.model.db)? } else { None };
         Ok(Self {
-            files: Files::open(database, options.quick && options.phonetic)?,
+            files,
             search: Search::new(if options.phonetic { PHONETIC_BONUS } else { 0.0 }),
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
+            shares,
+            checked: ([-1; 2], 0),
             most: usize::MAX,
         })
     }
@@ -419,7 +433,8 @@ impl Session {
         if self.dual() {
             let same = self.cache.loaded.iter().zip(used).take_while(|(a, b)| a == b).count();
             self.cache.loaded.clear(); // An error leaves nothing here.
-            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard };
+            // This only loads the rows.
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host, shares: None }, keyboard };
             for end in same + 1..=used.len() {
                 for start in end.saturating_sub(codes.longest())..end {
                     codes.piece(&used[start..end])?;
@@ -433,15 +448,25 @@ impl Session {
         if !self.options.phonetic && used.len() == keys.len() {
             self.cache.load_near(host, used)?;
         }
-        let result = self.files.begin().and_then(|()| self.find(host, column, &keys));
+        let result = self.files.begin().and_then(|()| self.read_shares()).and_then(|()| self.find(host, column, &keys));
         self.files.end();
         result
+    }
+
+    /// Read the shares again after a change. An upgrade can have replaced the table.
+    fn read_shares(&mut self) -> Result<()> {
+        let now = (self.files.version, self.table);
+        if self.options.phonetic && self.checked != now {
+            self.shares = Shares::read(&mut self.files.model.db)?;
+            self.checked = now;
+        }
+        Ok(())
     }
 
     fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
         let version = [self.files.version[0], self.files.version[1], self.table];
         let dual = self.dual();
-        let source = Source { cache: &mut self.cache, host };
+        let source = Source { cache: &mut self.cache, host, shares: self.shares.as_deref() };
         if dual {
             self.search.update(&mut self.files, &mut Dual { table: source, keyboard: self.options.keyboard }, &version, keys)?;
         } else if column == Column::Code3r {
@@ -502,7 +527,7 @@ impl Session {
     /// The keys of the table for a result
     fn code(&mut self, host: &mut impl Host, one: &Candidate, part: &[u16]) -> Result<Word> {
         let found = if self.dual() {
-            let mut codes = Dual { table: Source { cache: &mut self.cache, host }, keyboard: self.options.keyboard };
+            let mut codes = Dual { table: Source { cache: &mut self.cache, host, shares: None }, keyboard: self.options.keyboard };
             let mut known = std::mem::take(&mut codes.table.cache.known);
             let found = codes.code(&mut known, &one.text, part, &one.cuts);
             codes.table.cache.known = known;
@@ -593,6 +618,7 @@ impl Session {
     }
 }
 
+mod shares;
 pub mod table;
 #[cfg(test)]
 mod tests;

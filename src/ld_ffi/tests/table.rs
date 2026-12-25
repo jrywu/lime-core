@@ -116,6 +116,87 @@ fn the_rows_of_longer_and_shorter_codes_follow() {
     assert!(long.contains(&"森".into()), "{long:?}");
 }
 
+/// The keys of 跌到谷底 and of 之後又來到, with tones
+const VALLEY: &str = "2u,62l4ej32u3";
+const AGAIN: &str = "5 c.4u.4x962l4";
+
+/// A file with the scores of the real model for two texts: 倒 has the readings ㄉㄠˇ and ㄉㄠˋ, and 有 has ㄧㄡˇ and ㄧㄡˋ. The table has
+/// the order of the supplier. Without the shares of the readings, 倒 and 有 win.
+fn readings_file() -> (Fixture, String) {
+    let (folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    let lists: [(&str, &str); 11] = [
+        ("2u,6", "跌"), ("2l3", "倒"), ("2l4", "到道倒"), ("ej3", "谷"), ("2u3", "底"), ("5", "之"), ("c.4", "後"), ("u.3", "有"),
+        ("u.4", "又右幼佑誘柚釉侑有"), ("x96", "來"), ("x9", "萊"),
+    ];
+    let mut base = 100;
+    for (code, words) in lists {
+        for word in words.chars() {
+            add(&db, "phonetic", code, &word.to_string(), 0, base);
+            base -= 1;
+        }
+    }
+    for (context, word, score) in [
+        ("", "跌", -4.84), ("", "到", -2.58), ("", "倒", -3.95), ("", "谷", -5.04), ("", "底", -3.69), ("", "跌到", -5.38),
+        ("", "跌倒", -4.65), ("", "谷底", -5.14), ("", "之", -2.72), ("", "後", -2.74), ("", "又", -2.8), ("", "有", -1.99),
+        ("", "來", -2.44), ("", "來到", -3.77), ("", "之後", -3.14), ("之後", "又", -2.19), ("之後", "有", -1.97), ("又", "來到", -3.34),
+    ] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore) VALUES('{context}','{word}',{score},0)")).unwrap();
+    }
+    (folder, database)
+}
+
+/// Another version has other rows for the library, so each test has its own one.
+fn set_version(db: &crate::sqlite::Connection, version: &str) {
+    sql(db, "DELETE FROM im WHERE code='phonetic' AND title='version'").unwrap();
+    sql(db, &format!("INSERT INTO im(code,title,desc) VALUES('phonetic','version','{version}')")).unwrap();
+}
+
+#[test]
+fn a_rare_reading_comes_later_with_the_supplied_table() {
+    let (_folder, database) = readings_file();
+    let db = open_file(&database);
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    let first = || (ld.texts(VALLEY)[0].clone(), ld.texts(AGAIN)[0].clone());
+    let (before, after) = (("跌倒谷底".into(), "之後有來到".into()), ("跌到谷底".into(), "之後又來到".into()));
+    // The table of LIME 6 has no version. A table of the user can have another one, and `-lime` is a supplied table with changes.
+    assert_eq!(first(), before);
+    for version in ["2015", "", "lime-core-phonetic-test-1-lime"] {
+        set_version(&db, version);
+        assert_eq!(first(), before, "{version}");
+    }
+    // An upgrade gives the supplied table. The open session sees it.
+    set_version(&db, "lime-core-phonetic-test-1");
+    assert_eq!(first(), after);
+    // Without tones, 倒 has all its readings, so its share is 1.
+    assert_eq!(ld.texts("2u,2lej2u")[0], "跌倒谷底");
+    // The rows of a host get the same shares.
+    let rows = crate::fixture::rows(&db, "SELECT code,word FROM phonetic ORDER BY _id");
+    let mut desk = Desk::new(&rows.iter().map(|row| row.split_once('|').unwrap()).collect::<Vec<_>>());
+    let host = desk.open(&database, true);
+    assert_eq!(host.search(VALLEY), ld.search(VALLEY));
+    assert_eq!(host.texts(AGAIN)[0], "之後又來到");
+    host.close();
+    ld.close();
+    // 許氏 has other keys for the same reading.
+    let hsu = open(&database, "phonetic", Setup { keyboard: 4, ..SETUP }).unwrap();
+    assert_eq!(hsu.texts("deeddwj")[0], "跌到");
+    hsu.close();
+}
+
+#[test]
+fn a_selection_of_the_user_has_no_deduction_for_the_reading() {
+    let (_folder, database) = readings_file();
+    let db = open_file(&database);
+    set_version(&db, "lime-core-phonetic-test-2");
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    assert_eq!((&ld.texts(VALLEY)[0][..], &ld.texts(AGAIN)[0][..]), ("跌到谷底", "之後又來到"));
+    sql(&db, "UPDATE ngram SET userscore=1 WHERE context='' AND word='跌倒' OR context='之後' AND word='有'").unwrap();
+    assert_eq!((&ld.texts(VALLEY)[0][..], &ld.texts(AGAIN)[0][..]), ("跌倒谷底", "之後有來到"));
+    ld.close();
+}
+
 /// 許氏 and 倚天 26 keys: the rows of all readings are one list in the order of the table.
 #[test]
 fn a_keyboard_with_two_meanings_reads_the_table_itself() {

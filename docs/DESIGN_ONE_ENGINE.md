@@ -23,7 +23,7 @@ This document is the plan for one search and one learning part in lime-core.
 | Characters that the user selected stay in the text | Each way to divide the keys |
 | Up to eight characters before the composition count | Tones, idle keys, and several tones after a syllable |
 | Rows with keys (`@keys`), and choices after a word (`@keys:word`) | An unfinished last syllable |
-| The share of a reading, and the deduction for a rare reading | 快拼 |
+| The share of a reading, and the deduction for a rare reading (both have it now, see section 8.4) | 快拼 |
 | 二碼模式 with its own rows (`*`, `+`, `!`) | Phrases from parts as separate results |
 | The start and the end of a sentence (`jrywu/sentence-limits`) | The source and the flags of each result |
 | The menu for one place in the text | A stop from another thread |
@@ -327,8 +327,8 @@ DIME keeps its texts and its menus in all steps, except for number 6 if the owne
 
 | | Difference | Who sees it | What the user sees | Decision |
 |---:|---|---|---|---|
-| 1 | 連打 reads the rows with keys (`@keys`) | LIME, 注音 with complete syllables | A word with the typed reading can come before another word with the same characters in another reading. The present model has 147,270 of these rows | Measurement, then LIME |
-| 2 | 連打 uses the share of a reading | LIME, 注音 | A character with a rare reading comes later, and a phrase with it too | Measurement, together with 1 |
+| 1 | 連打 reads the rows with keys (`@keys`) | LIME, 注音 with complete syllables | A word with the typed reading can come before another word with the same characters in another reading. The present model has 147,270 of these rows | No: it has no gain |
+| 2 | 連打 uses the share of a reading | LIME, 注音 | A character with a rare reading comes later, and a phrase with it too | Yes, done |
 | 3 | The start and the end of a sentence count in 連打 | LIME | Another first result at the start of a sentence or before a mark. No effect with the present model, because it has no rows for this | Measurement with a model that has these rows |
 | 4 | The text before the input counts in 連打 | LIME | The first result fits the text before it. The program must give the text to the library, so the interface gets a new call | Measurement, then LIME |
 | 5 | A pair that the user taught has the same strength in both searches (difference A) | LIME | After one selection, the pair is nearly always the first result. Today, it is only stronger than before | The rule for learning, then the owner |
@@ -350,11 +350,53 @@ DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if D
 
 **The decisions of the coordinator, 2026-12-25**
 
-1. Numbers 1 and 2 come first, together, and with real texts. LIME sees the examples before the change.
+1. Number 2: yes, with the rule and the shares of 智慧選字. The shares come from the table `phonetic`. Number 1: no.
 2. Number 3 is next, with the next model (candidate 4). It has the rows for the start and the end of a sentence.
 3. Number 4 comes after 1, 2, and 3. LIME can give the text before the input on Android and iPhone, and probably on the Mac. LIME did not try the Mac yet. The rules of the call are below.
 4. Number 5: LIME keeps its present strength.
 5. Number 6: both products keep their order.
+
+**Number 2: the share of a reading.** It is in the code of `jrywu/one-search`.
+
+- The rule is the one of 智慧選字, and both searches use the same function `deduction`. The share is a part of the score of a character. A phrase and a pair get the sum of the deductions of their characters. The deduction for a share below 1/3 counts two times.
+- A character, a phrase, or a pair that the user selected has no deduction. So the learning of LIME has the same strength as before.
+- Without tones, a character has the sum of all readings with these keys.
+- `src/ld/shares.rs` calculates the shares from the order of the table `phonetic`: 1 / place in the list of the reading, divided by the sum for all readings of the character. The table of the supplier has this order in `basescore`, from 97,925 to 1.
+- The session reads the table itself from the database, also if the host gives the rows. So the interface has no new call. The shares stay in memory for the next session of the process.
+- **Only the table of the supplier gives shares.** Its row `version` in `im` starts with `lime-core-phonetic-`. LIME must copy this row with the table. Without it, 連打 works as before.
+
+The measurement used 1,800 inputs in 注音 for each line: words, parts of two and three words, and complete parts between two marks. The final texts are news and stories of citizens, and no decision used them before. The table is the new one with 97,925 rows. The model is the present one.
+
+| Texts | Keys | Right first result, before and after | Better / worse | Right text in the first five, before and after |
+|---|---|---|---|---|
+| Final | With tones | 1406 and 1465 | 73 / 14 | 1637 and 1671 |
+| Final | Without tones | 1081 and 1150 | 74 / 5 | 1393 and 1439 |
+| Development | With tones | 1528 and 1569 | 56 / 15 | 1699 and 1720 |
+| Development | Without tones | 1295 and 1345 | 68 / 18 | 1531 and 1575 |
+
+Candidate 4 with the table of LIME 6 and the shares of DIME gives the same direction: 1396 and 1452 with tones, and 1105 and 1163 without tones.
+
+Examples that get better: 請務必於 (before: 請務必與), 之後又來到 (之後有來到), 跌到谷底 (跌倒谷底), 狐蝠相關 (和服相關), 黑手賽車常勝軍 (黑手塞車常勝軍). Without tones: 防疫處 (放射出), 施工團隊 (提供團隊), 企業進駐 (企業金屬), 記起來 (吃起來).
+
+Examples that get worse in the final texts:
+
+| Keys | Wanted text, and the first result now |
+|---|---|
+| With tones | 身分: 身份. 一遍: 一變. 他找到: 她找到. 觀光客變得: 觀光客變的. 世界變得不一樣: 世界變的不一樣. 文化不只是在: 文化部只是在. 大家相當倚重: 大家相當以中. 同學玩而已: 同學萬而已. 為孩子的…: 位孩子的…. 個單位共同參與: 各單位共同參與 |
+| Without tones | 音樂饗宴: 隱約饗宴. 重點是要…: 終點是要…. 就和小朋友去玩: 就喝小朋友去玩. 認識外在世界: 人士外在世界. 不同角度認識地方: 不同角度人士地方 |
+
+The reason is the simple share: the place of 和, 為, 重, or 玩 in one list is late, although the reading is usual. A share from the words of the model was not better on the final texts (1445 with tones and 1142 without, where the simple share had 1448 and 1137).
+
+The two special cases:
+
+- **An updated user of LIME 6 whose file still has the old rows.** The old table has the same `basescore` for all readings of a character, so its order says little about a reading. It has no version of the supplier, so the lists stay as they were: 0 differences in the comparison of section 8.5. When LIME 7 replaces the table, an open session sees the new version at the next key.
+- **A user with an own 注音 table.** It has another version, so the lists stay as they were. This rule is necessary: with a table in the order of Unicode, 266 inputs get better and 224 get worse.
+
+The cost: the time for one key is the same (median 2.58 ms, before 2.61 ms). The first session of a process needs 20 ms more on this PC to read the table, and the later ones need no more time. The shares need about 1 MB. The memory for an input of 200 keys goes from 48.0 MB to 44.5 MB, because the characters in the lists have no memory of their own now. 智慧選字 is as fast as before (0.64 ms and 0.68 ms).
+
+**A fault that this step found.** A mark with two characters, such as …… or ——, stopped the calculation of 智慧選字 with an internal error. The text then had no choices. The fault is older than step 7. No table of DIME has such a mark, but a table of the user can have one. The new type for a character corrects it, and a test covers it.
+
+**Number 1: the rows with keys.** With number 2 in place, number 1 gives 1284 and 1284 right first results of 1,600 in the final texts, and 16 inputs are worse where number 2 alone has 9. Without tones, it has no effect.
 
 **The call for the text before the input (number 4), with the conditions of LIME**
 

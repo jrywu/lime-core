@@ -100,6 +100,17 @@ fn scores_order_the_characters_of_a_two_key_code() {
     assert_eq!(text.menu(&mut db, 0), ["甲", "乙", "丙", "己"]);
 }
 
+/// A table of the user can have such a mark.
+#[test]
+fn a_mark_can_have_two_characters() {
+    let mut db = words();
+    for mark in ["，", "……", "——"] {
+        let mut text = Text::new(&["甲乙丙", "，", "丁戊"]);
+        text.words[1] = vec![wide(mark)];
+        assert_eq!(text.best(&mut db), format!("乙{mark}戊"));
+    }
+}
+
 #[test]
 fn a_phrase_does_not_cross_a_boundary() {
     let mut db = words();

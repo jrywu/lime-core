@@ -3,7 +3,7 @@
 use crate::entry::Result;
 use crate::keys::Keyboard;
 use crate::selection::single;
-use crate::ways::Match;
+use crate::ways::{Choice, Match};
 
 pub type Word = Vec<u16>;
 
@@ -34,6 +34,10 @@ pub trait Table {
     fn readings(&mut self, codes: &[Word]) -> Result<Vec<Row>> {
         let rows = codes.iter().map(|code| self.rows(Column::Code3r, code)).collect::<Result<Vec<_>>>()?;
         Ok(rows.concat())
+    }
+    /// The part of the uses of this character that has the reading of this row. It is 1 if the table does not tell it.
+    fn share(&self, _row: &Row) -> f64 {
+        1.0
     }
 }
 
@@ -145,7 +149,7 @@ pub trait Codes {
         Vec::new()
     }
     /// The characters for one piece, each one time, in the order of the table.
-    fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>>;
+    fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>>;
     /// The rows for these keys as one code. A row can be a character, a symbol, or a phrase.
     /// A phrase row is `Contrary` if the code does not show that the typed tones are correct.
     /// The search then compares its characters with the pieces.
@@ -154,20 +158,41 @@ pub trait Codes {
 
 /// Keep each word one time, at the first place of its best match. A row with another tone can come before the row with the typed
 /// tone, and its place says nothing about the typed one.
-fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
-    let mut found: Vec<(Word, Match)> = Vec::new();
-    let mut best = std::collections::HashMap::new();
-    for (word, grade) in rows {
+/// The last value is the share of the reading. The readings of one word with the best match add their shares.
+fn best(rows: impl Iterator<Item = (Word, Match, f64)>) -> Vec<(Word, Match, f64)> {
+    let mut found: Vec<(Word, Match, f64)> = Vec::new();
+    let mut best: std::collections::HashMap<Word, usize> = std::collections::HashMap::new();
+    for (word, grade, share) in rows {
         match best.get(&word) {
-            Some(old) if *old <= grade => {}
+            Some(&old) if found[old].1 < grade => {}
+            Some(&old) if found[old].1 == grade => found[old].2 += share,
             _ => {
-                best.insert(word.clone(), grade);
-                found.push((word, grade));
+                best.insert(word.clone(), found.len());
+                found.push((word, grade, share));
             }
         }
     }
-    found.retain(|(word, grade)| best[word] == *grade);
+    let mut place = 0;
+    found.retain(|one| {
+        place += 1;
+        best[&one.0] == place - 1
+    });
     found
+}
+
+/// The same for rows with one character
+fn choices(rows: impl Iterator<Item = (Word, Match, f64)>) -> Vec<Choice> {
+    let choice = |(place, (word, grade, share)): (u32, (Word, Match, f64))| Choice { word: word[..].into(), grade, place, share: share.min(1.0).log10() };
+    (0..).zip(best(rows)).map(choice).collect()
+}
+
+/// The same without shares
+fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
+    best(rows.map(|(word, grade)| (word, grade, 1.0))).into_iter().map(|(word, grade, _)| (word, grade)).collect()
+}
+
+fn exact(piece: &[Choice]) -> bool {
+    piece.iter().any(|one| one.grade == Match::Exact)
 }
 
 pub fn one_character(word: &[u16]) -> bool {
@@ -182,9 +207,9 @@ impl<T: Table> Codes for Plain<T> {
         self.0.longest(Column::Code)
     }
 
-    fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
-        let rows = self.direct(keys)?;
-        Ok(rows.into_iter().filter(|(word, _)| one_character(word)).collect())
+    fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
+        let rows = self.0.rows(Column::Code, keys)?.into_iter().filter(|row| one_character(&row.word));
+        Ok(choices(rows.map(|row| (row.word, Match::Exact, 1.0))))
     }
 
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
@@ -239,7 +264,7 @@ impl<T: Table> Phonetic<T> {
             ends.push(complete);
         }
         for start in (keys.len().saturating_sub(longest)..keys.len()).filter(|&start| ends[start]) {
-            if self.piece(&[&keys[start..], &[tone]].concat())?.iter().any(|(_, grade)| *grade == Match::Exact) {
+            if exact(&self.piece(&[&keys[start..], &[tone]].concat())?) {
                 return Ok(true);
             }
         }
@@ -297,7 +322,7 @@ impl<T: Table> Codes for Phonetic<T> {
         }
         // Without a last syllable, the search decides.
         let start = before.iter().rposition(|&key| tone(key)).map_or(0, |place| place + 1);
-        Ok(start < before.len() && !self.piece(&keys[start..=before.len()])?.iter().any(|(_, grade)| *grade == Match::Exact))
+        Ok(start < before.len() && !exact(&self.piece(&keys[start..=before.len()])?))
     }
 
     fn longer(&self, keys: &[u16]) -> Vec<Word> {
@@ -306,15 +331,15 @@ impl<T: Table> Codes for Phonetic<T> {
 
     /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some
     /// characters are not in the main blocks of Unicode, for example 〇.
-    fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
+    fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
         let Some((body, end)) = syllable(keys) else {
             return Ok(Vec::new());
         };
         let rows = self.0.rows(Column::Code3r, body)?.into_iter();
         let characters = rows.filter(|row| single(&row.word) || (body.len() > 1 && one_character(&row.word)));
-        Ok(distinct(characters.map(|row| {
-            let grade = grade(&row, body, end);
-            (row.word, grade)
+        Ok(choices(characters.map(|row| {
+            let (grade, share) = (grade(&row, body, end), self.0.share(&row));
+            (row.word, grade, share)
         })))
     }
 
@@ -495,18 +520,21 @@ impl<T: Table> Codes for Dual<T> {
         }
         let ends = self.toned(before)?;
         for start in (before.len().saturating_sub(LONGEST_SYLLABLE)..before.len()).filter(|&start| ends[start]) {
-            if self.piece(&keys[start..])?.iter().any(|(_, grade)| *grade == Match::Exact) {
+            if exact(&self.piece(&keys[start..])?) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    fn piece(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
+    fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
         let readings = self.readings(keys);
         let rows = self.graded(&readings)?.into_iter();
         let characters = rows.filter(|(row, _)| single(&row.word) || (bare(&row.code).len() > 1 && one_character(&row.word)));
-        Ok(distinct(characters.map(|(row, grade)| (row.word, grade))))
+        Ok(choices(characters.map(|(row, grade)| {
+            let share = self.table.share(&row);
+            (row.word, grade, share)
+        })))
     }
 
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {

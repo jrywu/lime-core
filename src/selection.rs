@@ -33,7 +33,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 //! Incremental Smart IM segmentation. The order of paths resolves equal scores.
 use crate::entry::{Entry, FORGET_ANY, Result, Rows, TWO_KEY};
-use crate::rank::{ADDED_SCORE, UNKNOWN, highest, score, unknown};
+use crate::rank::{ADDED_SCORE, RARE_READING, UNKNOWN, deduction, highest, score, unknown};
 use crate::ways::{self, Following, Match, Partial, Piece, Rules, Way, back};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -180,13 +180,6 @@ fn limited(word: &[u16], e: Entry) -> Entry {
 const READING_BONUS: f64 = 0.75;
 /// The same for a model with `Limits`. The start and the end of a sentence do a part of the work of the bonus.
 const LIMITS_READING_BONUS: f64 = 0.4;
-/// A reading with a smaller share (1/3, as a logarithm) is rare.
-const RARE_READING: f64 = -0.478;
-
-/// The deduction for a rare reading counts two times.
-fn deduction(share: f64) -> f64 {
-    if share < RARE_READING { 2.0 * share } else { share }
-}
 
 /// Uses without keys can come from another reading of the word. If the word has a supplied score, they do
 /// not count for a rare reading. The row with the keys of the selection stays.
@@ -376,11 +369,12 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
         let Some(prev) = self.graph.layers[..start].last() else { return Ok(Vec::new()) };
         let mut new = Vec::new();
         if !self.graph.phonetic || !prev.key.is_empty() || start <= self.graph.fixed {
-            for head in prev.piece.sorted().map(|one| &one.word) {
+            for one in prev.piece.sorted() {
+                let head = &one.word;
                 for (word, e) in self.db.scan(&[], head)? {
                     // Most of the phrases do not fit, so check this before the copy.
                     if word.len() > head.len() && piece.get(character(&word[head.len()..])).is_some() {
-                        new.push(Partial::new(start - 1, word.into(), e, head.len(), 1));
+                        new.push(Partial::new(start - 1, word.into(), e, head.len(), 1, one.share));
                     }
                 }
             }
@@ -389,27 +383,18 @@ impl<D: Dictionary> Rules for UnitWords<'_, D> {
     }
 
     fn complete(&mut self, phrase: Partial) -> Result<()> {
-        let Partial { start, word, entry: mut e, .. } = phrase;
+        let Partial { start, word, entry: mut e, mut reading, rare, .. } = phrase;
         if self.db.blocked(&word) {
             return Ok(());
         }
         if let Some(uses) = self.replaced.get(&(start, word.to_vec())) {
             e.uses = (e.uses - uses).max(0);
         }
-        // The empty context has no reading. A phrase gets the deductions of its characters.
-        let mut reading = 0.0;
         let original = e;
-        if e.order == 0 {
-            let mut rest = &word[..];
-            for layer in self.graph.layers[start..].iter().chain([&self.out]) {
-                let ch = character(rest);
-                rest = &rest[ch.len()..];
-                let share = layer.choice(ch).share;
-                reading += deduction(share);
-                if share < RARE_READING {
-                    ignore_other_readings(&mut e);
-                }
-            }
+        if e.order != 0 {
+            reading = 0.0;
+        } else if rare {
+            ignore_other_readings(&mut e);
         }
         if e.uses != 0 {
             reading = 0.0;
@@ -566,7 +551,7 @@ impl Graph {
                 continue;
             }
             let share = if unit.locked { 0.0 } else { unit.scores.get(i).copied().unwrap_or(0.0) };
-            choices.push(ways::Choice { word: word.to_vec(), grade: Match::Exact, place: i as u32, share });
+            choices.push(ways::Choice { word: word.into(), grade: Match::Exact, place: i as u32, share });
         }
         if choices.is_empty() {
             return Ok(false);
@@ -727,7 +712,7 @@ impl Graph {
         {
             if phonetic && unit.punctuation || unit.mark() {
                 let prior = self.last_word(db)?;
-                let choice = ways::Choice { word: unit.value.to_vec(), grade: Match::Exact, place: unit.selected, share: 0.0 };
+                let choice = ways::Choice { word: unit.value.into(), grade: Match::Exact, place: unit.selected, share: 0.0 };
                 let mut boundary = Layer {
                     piece: Rc::new(Piece::new(vec![choice])),
                     evidence: true,

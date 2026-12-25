@@ -22,6 +22,14 @@ pub fn highest(unigram: f64, bigram: f64, backoff: f64) -> f64 {
     if bigram > fallback { bigram } else { fallback }
 }
 
+/// A reading with a smaller share (1/3, as a logarithm) is rare.
+pub const RARE_READING: f64 = -0.478;
+
+/// The deduction for the share of a reading. For a rare reading, it counts two times.
+pub fn deduction(share: f64) -> f64 {
+    if share < RARE_READING { 2.0 * share } else { share }
+}
+
 pub fn unknown(entry: Entry) -> bool {
     entry.base <= -100.0 && entry.order == 0 && entry.uses == 0
 }
