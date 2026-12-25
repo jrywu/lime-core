@@ -82,7 +82,8 @@ struct NextWord { Text text; int before, kind; };
 // are valid until it returns. It must not throw.
 typedef void (*NextVisit)(void* context, const NextWord*, size_t count);
 // text is the text before the cursor, in 繁體. The search uses at most 8 Chinese characters at its end. last is the number of
-// characters of the last commit, or 0. limit is 1 to 1,000. Returns 0 after a failure. Then use another list, and try again later.
+// characters of the last commit, or 0. Each text that the user used or added can come, for example a comma or OK after 卡拉.
+// limit is 1 to 1,000. Returns 0 after a failure. Then use another list, and try again later.
 int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
 // The learning of the next words. The library has the rules, and a call that they do not count succeeds too. The host checks
 // first if the field permits learning. Do not write these rows with lime_model_learn.

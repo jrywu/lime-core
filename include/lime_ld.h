@@ -108,6 +108,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
+ * Changes in version 0.8.3: no structure and no function changed. The next words also show learned texts with letters or signs, see
+ * lime_next.h, and lime_pair_clear also deletes the typed pairs of DIME.
  * Changes in version 0.8.2: the structures stay the same. lime_learn.h, lime_pairs.h, and lime_phrases.h have new rules for the texts
  * that a user can teach, and lime_learn_phrase has the parameter `picked`. lime_learn_word is new. With `sort` 1, a session of
  * lime_ld_open_table puts the characters before the phrases in the list of exactly the typed code.

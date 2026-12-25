@@ -64,6 +64,8 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
  *   0: not known.
  * - `pairs` are the pairs of LIME for the end of this text, at most 10,000. It can be null if `count` is 0.
  * - `limit` is 1 to 1,000. A list with a larger limit starts with the same results.
+ * - Each text that the user used or added can come, for example an emoji, a comma, or OK after 卡拉. No character and no meaning keeps it
+ *   out. LIME must not filter the list either.
  * - No result makes a phrase that the user removed.
  * - LIME_ARGUMENT: a wrong number, a null handle or callback, or a text that is no correct UTF-8. LIME_DATABASE_BUSY: another
  *   connection changes the file now. Call it again, or show no list. */

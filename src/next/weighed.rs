@@ -79,7 +79,7 @@ impl End {
                 values.insert(word.to_vec(), (probability(entry) / all * if finished { FINISHED } else { 1.0 }, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry) || committed(word, entry)) {
+        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
             result.add(word, FOLLOWING, entry.uses);
             if entry.base > -100.0 {
                 let one = values.entry(word.clone()).or_insert((0.0, -100.0));

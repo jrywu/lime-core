@@ -150,24 +150,16 @@ pub fn other(first: &[u16]) -> bool {
         && !crate::ngram::boundary(first)
 }
 
-/// Only punctuation and spaces, for example a comma. The learning can have such a row, but it is no useful next word.
-fn punctuation(word: &[u16]) -> bool {
-    let sign = |ch: char| {
-        ch.is_whitespace() || ch.is_ascii_punctuation()
-            || !ch.is_alphanumeric() && matches!(ch, '\u{a1}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe6f}' | '\u{ff00}'..='\u{ff65}')
-    };
-    char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(sign))
+/// The program shows each text that the user used or added, with each character and each meaning. Only the internal data of `ngram` is
+/// no text: a correction of 智慧選字 and the other rows with a reserved sign, and a wrong row with a control character.
+fn is_text(word: &[u16]) -> bool {
+    !crate::ngram::reserved(word) && char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(|ch| !ch.is_control()))
 }
 
-/// The user committed this text after the other one. It can be an emoji or an English word, as in LIME 6. The rows with the
-/// corrections of 智慧選字 are in the same table, and their texts start with a sign.
-fn committed(word: &[u16], entry: &Entry) -> bool {
-    entry.uses > 0 && !crate::ngram::reserved(word) && !punctuation(word)
-}
-
-/// The model or the user knows this row. The rows of the user can have other signs.
+/// The model or the user knows this row. The model can have marks for the start and the end of a sentence. The user can also commit the
+/// signs of such a mark, and then they are a text.
 fn useful(word: &[u16], entry: &Entry) -> bool {
-    entry.order != 0 || (entry.base > -100.0 || entry.uses > 0) && chinese::all(word)
+    is_text(word) && (entry.order != 0 || entry.uses > 0 || entry.base > -100.0 && !crate::ngram::boundary(word))
 }
 
 fn probability(entry: &Entry) -> f64 {
@@ -217,7 +209,7 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
                 one.completion = Some((probability(entry) / all, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry) || committed(word, entry)) {
+        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
             let one = known.entry(word.clone()).or_default();
             one.add(FOLLOWING, *entry);
             if entry.base > -100.0 {

@@ -123,7 +123,7 @@ A fixed weight for the next words (0.1, 0.3, 1, or 3) was never clearly better t
 - A phrase that only starts with a removed phrase stays. It is another phrase.
 - A single character is no phrase, so the mark never hides it alone.
 - **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
-- **Content.** A supplied result and a learned completion have only Chinese characters. A learned pair can have another text, for example 🌞 or OK after 今天, but not only punctuation. The rows of `Phrase.cin` and the own pairs of the host can have other characters, because the user wrote them.
+- **Content.** The list shows each text that the user used or added, with each character and each meaning. Examples are 🌞, OK, or a comma after 今天, and OK after 卡拉 if the user learned 卡拉OK. The owner decided on 26 December 2026 that no word is screened or filtered at the user runtime. Before `v0.8.3`, a learned completion had only Chinese characters, and a next word was not only punctuation. Only internal data stays out: the corrections of 智慧選字 and the other rows with a reserved sign, the marks for the start and the end of a sentence in the model, and wrong rows with a control character. A pair or a phrase that the user deleted stays away.
 - **Limits.** The host asks for 1 to 1,000 results. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
 - **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
 
@@ -279,7 +279,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 
 - The rules for the file, the wait, and `generation` are the same as in `lime_phrases.h`.
 - `lime_model_next` in `model.h` reads the same table. DIME has no function to change it, because DIME has no action for the deletion.
-- The words that `lime_model_next_typed` counts have the contexts `@>` and one or two characters. `lime_pair_clear` does not remove them yet. This is open.
+- The words that `lime_model_next_typed` counts have the contexts `@>` and one or two characters. `lime_pair_clear` removes them too, because they are pairs of the user. The rows with other signs, for example the corrections of 智慧選字, stay.
 
 **The move from LIME 6.** The conversion moves the uses of `related` into `ngram`. A user can also have pairs without a use: the user added them, or moved a supplied pair up. The conversion compares the table with the known supplied tables and finds these pairs. Each of them gets a row with `removed` 0 and the time 0, so each later decision wins. The report has their number as "own-pairs".
 
