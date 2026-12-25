@@ -271,6 +271,7 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 |---|---|
 | `lime_pair_remove(database, first, second, options, generation)` | Writes `removed` 1 with the present time |
 | `lime_pair_allow(database, first, second, options, generation)` | Writes `removed` 0. Without `LIME_PAIR_ADDED`, it changes only a deleted pair. With this option, it always writes the row. |
+| `lime_pair_clear(database, options, generation)` | Empties the list: removes the uses of all pairs and the added pairs. A deleted pair stays away, and nothing else is blocked. |
 | `lime_pair_list(database, visit, context)` | Lists all pairs that the user used, added, or deleted |
 | `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. The use of a deleted pair has no effect. |
 

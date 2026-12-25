@@ -164,6 +164,40 @@ pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
     Ok(changes)
 }
 
+/// The context is the first text of a pair. The other rows of `ngram` have no context or a sign at its start.
+#[cfg(feature = "backup")]
+pub fn is_context(context: &[u16]) -> bool {
+    !context.is_empty() && !crate::ngram::reserved(context)
+}
+
+/// Forget the uses of all pairs and the pairs that the user added up to this time. A pair that the user deleted stays away, and
+/// the model does not change. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
+    let mut found = Vec::new();
+    if exists(db, "main", "ngram")? {
+        let mut stmt = db.query(
+            c"SELECT context,word FROM main.ngram WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-')
+            AND (userscore<>0 OR customorder>=-1 OR customorder=-3)",
+            &[],
+        )?;
+        while stmt.next()? {
+            let pair = [stmt.text(0)?, stmt.text(1)?];
+            if valid(&pair[0], &pair[1]) {
+                found.push(pair);
+            }
+        }
+    }
+    for [first, second] in &found {
+        db.query(c"DELETE FROM main.ngram WHERE context=? AND word=? AND basescore IS NULL", &[first, second])?.finish()?;
+        db.query(c"UPDATE main.ngram SET userscore=0,customorder=NULL WHERE context=? AND word=?", &[first, second])?.finish()?;
+    }
+    if exists(db, "main", TABLE)? {
+        run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;
+    }
+    Ok(())
+}
+
 /// The result of `merge`
 #[cfg(feature = "backup")]
 #[derive(Debug, Default, PartialEq)]

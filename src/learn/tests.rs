@@ -1100,6 +1100,43 @@ fn a_decision_during_a_take_is_later_than_the_copy() {
     }
 }
 
+/// The user empties the list of the pairs. A stop at each step loses no later use, and no earlier use comes back.
+#[test]
+fn a_stop_while_the_keyboard_follows_an_empty_list() {
+    let pair = |path: &str, word: &str| {
+        let generation = common::generation(&mut open_file(path)).unwrap();
+        apply(path, &[Use { context: wide("天"), word: wide(word), generation, known: true }], true).unwrap();
+    };
+    let prepare = |folder: &Fixture| {
+        let (keyboard, app) = (file(folder, "keyboard.db"), file(folder, "app.db"));
+        pair(&keyboard, "下");
+        learn(&keyboard, &["天氣"]);
+        send(&keyboard, &app);
+        pair(&keyboard, "氣");
+        learn(&keyboard, &["天氣"]);
+        clear_pairs(&app, Side::App, -1).unwrap();
+        let copy = folder.path("copy.db");
+        std::fs::copy(&app, &copy).unwrap();
+        all(|| take(&copy, &keyboard)).unwrap();
+        // After the keyboard follows, the same pair counts from one.
+        pair(&keyboard, "下");
+        vec![keyboard, app, copy]
+    };
+    let work = |_: &Fixture, files: &[String]| {
+        all(|| transfer(&files[0], &files[1]))?;
+        std::fs::copy(&files[1], &files[2]).unwrap();
+        all(|| take(&files[2], &files[0]))
+    };
+    let names = stop_everywhere(prepare, work);
+    assert!(names.contains(&"receive".into()) && names.contains(&"take".into()), "{names:?}");
+    let folder = Fixture::new();
+    let files = prepare(&folder);
+    work(&folder, &files).unwrap();
+    for path in &files[..2] {
+        assert_eq!(state(path), ["|天氣|2|~", "天|下|1|~"], "{path}");
+    }
+}
+
 /// Finding 7: a restored phone has an older file of the app than of the keyboard.
 #[test]
 fn an_older_file_of_the_app_gets_the_missing_uses() {
