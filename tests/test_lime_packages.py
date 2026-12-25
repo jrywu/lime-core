@@ -112,12 +112,8 @@ class Rows(unittest.TestCase):
         # A common phrase has its row without a place in the limits. A phrase that is not in the model has no row.
         with mock.patch.multiple(related, CHARACTER_ROWS=0, WORD_ROWS=0):
             values = {row[:2]: row[3] for row in related.build(db)}
-        # These phrases come back. The filter for names removed them, so they are not in the model.
-        back = {('謝', '謝你'), ('謝', '謝您'), ('李', '總統'), ('蔡', '總統'), ('吳', '先生'), ('高', '男組')}
-        others = {pair for pair in values.keys() - back if pair[1] not in related.TITLES}
-        self.assertEqual(others, {('今', '天'), ('公', '開賽'), ('產', '業'), ('謝', '謝')})
-        self.assertEqual((values.keys() & back, values['今', '天'], values['公', '開賽']), (back, 100000, 1000))
-        self.assertAlmostEqual(values['李', '總統'] / values['吳', '先生'], cangjie.counts()['李總統'] / cangjie.counts()['吳先生'], 1)
+        self.assertEqual(values.keys(), {('今', '天'), ('公', '開賽'), ('產', '業'), ('謝', '謝')})
+        self.assertEqual((values['今', '天'], values['公', '開賽']), (100000, 1000))
         db.close()
 
     def test_other_texts(self):

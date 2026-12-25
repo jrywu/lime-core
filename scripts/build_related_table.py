@@ -10,14 +10,13 @@ import sqlite3
 import sys
 from collections import defaultdict
 from pathlib import Path
-from statistics import median
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_cangjie_tables as common
 
 # Increase this number after a change of the rules.
-RULES = 3
+RULES = 4
 COLUMNS = ('pword', 'cword', 'score', 'basescore')
 # The number of selected rows after a single character, and after a word of two or more characters. The common phrases come on top.
 # The merge of lime-core must know the number of supplied rows, so LIME writes it as related_rows into its table lime_core.
@@ -25,9 +24,6 @@ CHARACTER_ROWS, WORD_ROWS = 54000, 25000  # FILTER R-02
 # LIME knows a phrase as a whole only from the row "first character + rest". All phrases of the model with this count in phrase.occ
 # and at most LONGEST characters get this row. They do not count for the limits.
 COMMON, LONGEST = 10, 4  # FILTER R-02
-# The filter for names in the model also removes some other phrases with a surname as the first character. These come back:
-# a surname and a title, a word and one of ENDINGS, and the phrases of NO_NAMES.
-TITLES, ENDINGS, NO_NAMES = ('先生', '女士', '小姐', '總統'), '你您裡', ('高男組',)
 # The first suggestions of each single character are always in the table. No word has more than MOST suggestions.
 FIRST, MOST = 5, 100  # FILTER R-02
 # Two words that follow each other get a lower weight than the parts of one phrase: after a single character, and after a longer word.
@@ -70,11 +66,6 @@ def probabilities(model):
     return result, words.keys()
 
 
-def no_name(word, words):  # FILTER R-01
-    """True for a phrase that the filter for names removed by mistake."""
-    return word[1:] in TITLES or word[:-1] in words and word[-1] in ENDINGS or word in NO_NAMES
-
-
 def lower_other_texts(rows, phrases):
     """Lower the numbers after a single character if the text is no phrase. rows: the best suggestion of each word comes first."""
     result, i = [], 0
@@ -109,11 +100,6 @@ def build(model):
     phrases = {word: amount for word, amount in counts.items() if amount >= COMMON and 2 <= len(word) <= LONGEST}
     added = [word for word in phrases if word in words and (word[:1], word[1:]) not in known]
     selected += [(True, -values[word[:1], word[1:]], word[:1], word[1:]) for word in added]
-    # A phrase that comes back has no number in the model. It gets its count multiplied by the median of the other added phrases.
-    factor = median(values[word[:1], word[1:]] / phrases[word] for word in added) if added else 1 / SCALE
-    back = {word for word in phrases if len(word) == 3 and word not in words and no_name(word, words)}
-    selected = [pair for pair in selected if pair[2] + pair[3] not in back or len(pair[2]) > 1]
-    selected += [(True, -max(values.get((word[:1], word[1:]), 0), phrases[word] * factor), word[:1], word[1:]) for word in back]
     selected.sort(key=lambda pair: (pair[2], pair[1], pair[3]))
     rows = [(first, second, 0, max(1, round(-value * SCALE))) for _, value, first, second in selected]
     return lower_other_texts(rows, words | counts.keys())

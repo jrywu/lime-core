@@ -227,7 +227,7 @@ The rows come from the word probabilities of the model file. Give the model to t
 
 - **Pairs:** the first character of a phrase and the rest, a word at the start of a phrase and the rest, two characters that follow each other, and two words that follow each other. After a single character, the last group has the weight 0.1, because suggestions such as 我 → 覺得 otherwise replace the parts of common phrases.
 - **Amount:** 54,000 rows after a single character, and 25,000 rows after a word of two or more characters. The first five suggestions of each single character are always in the table. No word has more than 100 suggestions. [File of related](#file-of-related) has the measurements.
-- **Common phrases:** LIME knows a phrase as a whole only from the row "first character + rest", for example 公 + 開賽. Each phrase of the model with two to four characters and a count of 10 or more in `phrase.occ` has this row. These rows are not part of the limits above. The value comes from the model. The model has a filter for names of persons, so 98 phrases have no row. The filter also removes a few phrases that are no names. These come back: a surname and a title (李總統), a word and 你, 您 or 裡 (謝謝你), and the list `NO_NAMES`. Their value is the count multiplied by the median ratio of the other added phrases.
+- **Common phrases:** LIME knows a phrase as a whole only from the row "first character + rest", for example 公 + 開賽. Each phrase of the model with two to four characters and a count of 10 or more in `phrase.occ` has this row. These rows are not part of the limits above. The value comes from the model. Two common phrases, 后座 and 征收, have no row, because the model does not have these forms.
 - **Words after a word:** two words that follow each other have the weight 0.3 after a word of two or more characters, and the value is multiplied by the square root of the length of the suggestion. Thus 今天 gives 上午 before 在.
 - **Texts that are no phrases:** LIME also compares `basescore` between texts with the same reading, for example 個國 and 各國. A text of a single character and a suggestion that is no phrase gets a quarter of its value. The first 15 suggestions of each character keep their order, so such a text there stays above the next suggestion.
 - **`basescore`:** the value of the pair multiplied by 100,000,000, as an integer of 1 or more. The value is the probability with the weights above. `score` is 0.
@@ -322,7 +322,10 @@ python scripts/pack_related_table.py <output folder> --model <model lime.db> --m
 |---|---:|---:|---:|---:|
 | Present LIME | 64,326 | 15.1 / 29.7 / 36.3 | 0.2 / 0.8 / 1.7 | |
 | Rules 2, model 1005ec3e | 93,456 | 16.7 / 34.4 / 45.5 | 3.2 / 8.9 / 15.3 | 1,375,884 |
-| **Rules 3, model 36a4ebf5** | 93,301 | 16.7 / 34.5 / 45.7 | 3.4 / 9.4 / 15.8 | 1,369,688 |
+| Rules 3, model 36a4ebf5 | 93,301 | 16.7 / 34.5 / 45.7 | 3.4 / 9.4 / 15.8 | 1,369,688 |
+| **Rules 4, model 5737f4a0** | 93,393 | not measured | not measured | 1,371,280 |
+
+Rules 4 have no filter for names. Compared with rules 3, 104 rows are new, 12 rows are gone, and 10 rows have another value.
 
 **Users of released LIME:** these are the results of the code of LIME at 1ec43469.
 
