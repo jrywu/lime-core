@@ -108,6 +108,9 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
+ * Changes in version 0.8.4: no structure and no function changed. lime_learn_pair counts each text that the user picked, also OK, 3C, or
+ * an emoji, and the host has a duty there. After lime_learning_move, the uses that wait in the keyboard of iOS move too.
+ * lime_model_next_picked for DIME has the new kind 0.
  * Changes in version 0.8.3: no structure and no function changed. The next words also show learned texts with letters or signs, see
  * lime_next.h, and lime_pair_clear also deletes the typed pairs of DIME.
  * Changes in version 0.8.2: the structures stay the same. lime_learn.h, lime_pairs.h, and lime_phrases.h have new rules for the texts

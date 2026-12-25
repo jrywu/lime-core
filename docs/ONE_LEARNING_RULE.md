@@ -73,7 +73,8 @@ If the search for F did not end before the pick, no phrase loses uses.
 The count at each commit stores words that the user only typed. So these conditions apply:
 
 - **DIME:** this part belongs to the switch for pairs. The switch is off in DIME until the owner decides. DIME 2.0 does not store such pairs. If the switch comes to DIME, the README must say what DIME stores: two words that the user typed one after the other, and how often.
-- **Content:** both words have only Chinese characters. A pair with a digit, Latin text or a sign is never stored. A mark, a new line or a change of the field ends the pair. Private fields store nothing.
+- **Content:** a text that the user picked from a list counts, whatever its characters are: OK, 3C, 1234 from a table, or an emoji. The owner decided this on 26 December 2026. A text of punctuation and spaces only is no word, so it starts and ends no pair. After 3C店, the first text is 店. After OK or an emoji, it is the complete last commit. A new line or a change of the field ends the pair.
+- **Duty of the host:** it gives only texts that come from its lists. It never gives a text that the user typed letter by letter, and nothing from a password field or another private field. lime-core cannot see the difference.
 - **Number:** there is no limit, and no pair leaves the file. Section 12 has the measured times.
 
 智慧選字 takes each used pair as a strong correction, as in DIME 2.0. So a pair that the user only typed in LIME, and that comes to DIME with a backup, has this effect too. The harm is small, see section 9. A weaker score for all pairs without keys was in a test version. It is not in the rule, because 行列 writes such a pair for a selection with a 簡碼. This is a real correction, and the two kinds look the same in the data. If DIME stores typed pairs one day, they need a mark of their own.
@@ -207,14 +208,17 @@ A reset of the learning keeps the rows `@#table/code`, because they are also the
 | The word changed, and no source has the old word | The uses of the phrase move too, so 連打 does not offer the wrong word any more. A source is the model or an input table |
 | A pair | The new pair gets the uses of both pairs and is an added pair. The old pair is a removed pair, also if the model has it |
 | The old `score` in the corrected row | It becomes the base of the new row. `lime_learning_update` then counts only a larger score |
-| Uses that wait in the keyboard | The marker has the time and the number. The keyboard follows with the next transfer or copy: it takes the number and deletes its waiting uses of these rows. Uses after that count on top. A use in the keyboard between the change and this moment is lost, as after a deletion. So call `lime_learn_transfer` before LIME shows the record. A pair has no marker: its two decisions reach the keyboard with the next copy, and the larger count wins |
+| Uses that wait in the keyboard | They belong to the new row. Each move has a key of its own in `lime_core`: `lime_moved/` with the time, and as value the old and the new texts. The keyboard follows the moves that it does not know, in the order of their times, with the next transfer or copy. It gives its waiting uses of the old row the texts of the new row. Its waiting uses of the new row stay. A use that the app has already counts one time. A use of the old texts after that stays there |
+| Two corrections, also there and back | The app keeps each move, so the uses arrive at the last row |
+| A deleted pair, a removed phrase, or an empty list of pairs after it | The deletion wins, and the moved uses do not count |
+| A file from before `v0.8.4`, or a correction with an older version | The file has no key for the move. The keyboard takes the number of the marker and deletes its waiting uses of these rows, as before |
 | The second file on iOS | The later marker wins in both directions. An older copy says nothing about these rows. An older file of the app gets the numbers again from the keyboard |
 | Undo | The same call with the old and the new texts exchanged. The uses that the new row had before go with the others |
 | Deletion of the table after it, or before it | The later one wins |
 | Merge with an older backup | The larger count wins, also here. The backup can bring back the old row, because the user starts the merge |
 | Restore of an older backup in LIME | All numbers are the ones of the backup |
 | Package from after the change | `lime_package_write` writes the count of a moved place into `score` of the package, at least 1. The other rows of the same code get their present count, so their order stays the same. So DIME 2.0 shows the same order and keeps the word |
-| Reset of the learning | The places stay, as in section 10, and so do their markers. The phrases lose their uses and their markers |
+| Reset of the learning | The places stay, as in section 10, and so do their markers and moves. The phrases and the pairs lose their uses, their markers, and their moves |
 
 **12. Many pairs.** A test version kept only 20,000 pairs that are not in the model. The number was a choice without a measurement. The owner decided that there is no limit if the speed is good.
 

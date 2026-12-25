@@ -99,5 +99,10 @@ fn the_next_words_and_their_learning() {
     }
     assert!(model.valid);
     assert_eq!(model.lookup(&wide("@>天"), &word).unwrap().uses, 1);
+    // The kind 0: the word comes from the list of an input method, and the last commit is OK.
+    let ok = wide("今天OK");
+    assert_eq!(unsafe { lime_model_next_picked(&mut model, Text::view(&ok), 2, Text::view(&word), 0, -1) }, 1);
+    assert_eq!(unsafe { lime_model_next_picked(&mut model, Text::view(&ok), -1, Text::view(&word), 0, -1) }, 1);
+    assert_eq!(model.lookup(&wide("@>OK"), &word).unwrap().uses, 1);
     assert_eq!(model.lookup(&[], &wide("天氣")).unwrap().uses, 1);
 }

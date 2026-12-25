@@ -492,14 +492,20 @@ impl Model {
         Ok(counted)
     }
 
-    /// The user typed `word` directly after `before`.
+    /// The user typed `word` directly after `before`. The caller does not know the last commit.
     pub fn typed_next(&mut self, before: &[u16], word: &[u16], expected: i32) -> Result<bool> {
-        self.count_next(expected, |db| uses::typed(db, before, word))
+        self.count_next(expected, |db| uses::typed(db, before, 0, word))
     }
 
     /// The user picked `word` from the list after `before`. `characters` and `kind` are the values of the result.
+    ///
+    /// With the kind 0, `word` comes from another list, for example the one of an input method. `characters` is then the number of
+    /// characters of the last commit, or 0.
     pub fn picked_next(&mut self, before: &[u16], characters: usize, word: &[u16], kind: i32, expected: i32) -> Result<bool> {
-        self.count_next(expected, |db| uses::picked(db, next::end(before, characters), word, kind))
+        self.count_next(expected, |db| match kind {
+            0 => uses::typed(db, before, characters, word),
+            _ => uses::picked(db, next::end(before, characters), word, kind),
+        })
     }
 
     pub fn sync(&mut self, head: &[u16], suffixes: &[&[u16]]) -> Result<()> {

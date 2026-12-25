@@ -11,7 +11,7 @@
 //! time of its own. Its time is in this table of the keyboard. If more entries wait for one phrase, only the last one counts.
 use crate::common::{self, attach, count, exists, run, uri};
 use crate::converter;
-use crate::forget::{self, Markers};
+use crate::forget::{self, Markers, Move, Taken};
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
@@ -692,6 +692,19 @@ fn send_again(keyboard: &mut Connection, app: &mut Connection, name: &[u16]) -> 
     })
 }
 
+/// The same for all runs. `schema` is the file of the app.
+fn all_taken(db: &Connection, schema: &str) -> Result<Taken> {
+    let mut found = Taken::new();
+    if exists(db, schema, "learn_taken")? {
+        let sql = CString::new(format!("SELECT run,number FROM {schema}.learn_taken")).map_err(|_| 1)?;
+        let mut stmt = db.once(&sql)?;
+        while stmt.next()? {
+            found.insert(stmt.text(0)?, stmt.int(1));
+        }
+    }
+    Ok(found)
+}
+
 /// The number of the last entry of this run that the app has
 fn taken(app: &mut Connection, run: &[u16]) -> Result<i32> {
     if !exists(app, "main", "learn_taken")? {
@@ -713,6 +726,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let last = if exists(&app, "main", "lime_core")? { get_number(&mut app, REVISION)? } else { 0 };
     let cleared = Cleared::read(&mut app)?;
     let theirs = forget::markers(&app, "main")?;
+    let there_taken = all_taken(&app, "main")?;
     let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
     keyboard.write(|db| {
@@ -745,7 +759,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             db.execute(c"DELETE FROM main.learn_waiting WHERE generation<>CAST(? AS INTEGER)", &[&wide(generation)])?;
             unset(db, SENT)?;
         } else {
-            forget::follow(db, &theirs)?;
+            forget::follow(db, &theirs, &there_taken)?;
             own = forget::markers(db, "main")?;
         }
         step("name")
@@ -758,7 +772,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
         app.write(|db| {
             common::current(db, generation)?;
             prepare(db, &[CORE])?;
-            forget::follow(db, &own)?;
+            forget::follow(db, &own, &there_taken)?;
             step("follow")
         })?;
         step("followed")?;
@@ -820,8 +834,8 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     Ok(left)
 }
 
-/// If the user deletes the places of a table or sets a count in the app during a transfer, the rows of the keyboard are from before it. The
-/// transfer then stops as for a busy file, and the next one begins with the new marker.
+/// If the user deletes the places of a table or corrects a record in the app during a transfer, the rows of the keyboard are from
+/// before it. The transfer then stops as for a busy file, and the next one begins with the new marker.
 fn same_markers(db: &Connection, own: &Markers) -> Result<()> {
     if forget::markers(db, "main")? == *own { Ok(()) } else { Err(BUSY) }
 }
@@ -1010,6 +1024,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         false => None,
     };
     let theirs = forget::markers(&db, "app")?;
+    let there_taken = all_taken(&db, "app")?;
     let cleared = match exists(&db, "app", "lime_core")? {
         true => {
             let sql = CString::new(format!("SELECT value FROM app.lime_core WHERE key='{CLEARED}'")).map_err(|_| 1)?;
@@ -1047,12 +1062,12 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             }
             // The tables of the keyboard have the uses from before it.
             converter::forget(db)?;
-            forget::replace(db, &theirs)?;
+            forget::replace(db, &theirs, &there_taken)?;
         } else {
             if old == NO_APP {
                 link(db, generation)?;
             }
-            forget::follow(db, &theirs)?;
+            forget::follow(db, &theirs, &there_taken)?;
         }
         let own = forget::markers(db, "main")?;
         // The copy is from before the user emptied the list of the pairs, and the keyboard followed that already. A file of the app
@@ -1300,9 +1315,13 @@ impl Correction<'_> {
         Ok(())
     }
 
-    /// The decisions about the two pairs reach the other file as each decision does, and there the larger count wins.
+    /// The decisions about the two pairs reach the other file as each decision does, and there the larger count wins. The move brings
+    /// the waiting uses to the new pair.
     fn pair(&self, db: &mut Connection) -> Result<()> {
         let ([first, second], [new_first, new_second]) = (self.old, self.new);
+        let [old, new] = [self.old, self.new].map(|[first, second]| (first.to_vec(), second.to_vec()));
+        forget::keep_move(db, &old, &new)?;
+        forget::move_waiting(db, &Move { old, new })?;
         let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &self.old)?;
         let uses = if stmt.next()? { stmt.int(0) } else { 0 };
         drop(stmt);

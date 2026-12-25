@@ -79,10 +79,13 @@ LimeResult lime_learn_batch(LimeUtf8 database, int32_t options, LimeLearnBatch *
  * Do not call it for the first result of a list if a source has the text: the user only confirmed the order. */
 LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase, int32_t picked);
 
-/* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. A new pair
- * counts only if `second` has at least one Chinese character, for example 3C店, or if the user added the pair. The use of a pair
- * that the user deleted has no effect. The number of pairs has no limit. LIME_ARGUMENT: a wrong text, or the batch is in the file
- * already. */
+/* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts.
+ * - The duty of the host: both texts are texts that the user picked from a list of LIME. Never give a text that the user typed letter
+ *   by letter, and nothing from a password field or from another private field. The library cannot see the difference.
+ * - Each such text counts, for example OK, 3C, 1234, or an emoji. A text of punctuation and spaces only is no word, so it starts and
+ *   ends no new pair. A pair that the file has already, or that the user added, counts with each text.
+ * - The use of a pair that the user deleted has no effect. The number of pairs has no limit.
+ * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
 
 /* Add one use of a row in the list of its code. The order of the list in normal typing uses it. The host decides which picks count.
@@ -202,8 +205,11 @@ LimeResult lime_learning_forget_table(LimeUtf8 database, LimeUtf8 table);
  * - `generation` is the number from lime_phrase_generation when LIME read the record, or -1 for each generation.
  * - No function of this library sets a count to a number that the user gives.
  * - On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_transfer or lime_learn_take, and with the
- *   decisions about a pair at the next lime_learn_take. The uses of these rows that wait in the keyboard do not count after it, so call
- *   lime_learn_transfer until `more` is 0 before LIME shows the record. No older copy brings the old uses back.
+ *   decisions about a pair at the next lime_learn_take. The uses of the old texts that wait in the keyboard then belong to the new
+ *   texts, also after more corrections of the same record, and each use counts one time. A use of the old texts after that stays with
+ *   the old texts. A later deletion of the table, of the pair, or of the phrase wins, and so do lime_pair_clear, a reset, and a restore.
+ *   Without Full Access, the uses count in the keyboard only, until a lime_learn_transfer. No older copy brings the old uses back.
+ *   lime_learn_transfer gives LIME_DATABASE_BUSY if the correction comes during its work. The next call continues.
  * - A merge of an older backup can bring back the old row with its count in the backup. A restore gives all counts of the backup.
  * - Errors: LIME_ARGUMENT for a wrong text or table, LIME_OUTDATED after a restore or a reset with an older `generation`, and
  *   LIME_DATABASE_BUSY as for the other functions here. */

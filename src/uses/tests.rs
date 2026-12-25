@@ -54,20 +54,25 @@ fn a_rejected_phrase_keeps_half_of_its_uses() {
 }
 
 #[test]
-fn a_new_pair_needs_a_chinese_character_in_its_second_text() {
+fn a_new_pair_needs_a_word_on_both_sides() {
     let folder = Fixture::new();
     let mut db = database(&folder);
     let mut one = |first: &str, second: &str| count(&mut db, &wide(first), &wide(second), true, Switches::ON).unwrap();
-    for text in ["1234", "OK", "，", "a", "😀"] {
-        assert!(!one("我的", text), "{text}");
+    for text in ["，", "……", "!?", " ", "\u{3000}"] {
+        assert!(!one("我的", text) && !one(text, "店"), "{text}");
     }
     assert!(one("我的", "密碼") && one("我的", "密碼") && one("天", "氣") && one("去", "3C店"));
+    for text in ["1234", "OK", "a", "😀", "ㄅ"] {
+        assert!(one("我的", text) && one(text, "店") && one(text, "3C"), "{text}");
+    }
     // The user added one pair in the settings and deleted another one.
-    for (second, removed) in [("OK", false), ("密碼", true)] {
+    for (second, removed) in [("，", false), ("密碼", true), ("OK", true)] {
         pairs::decide(&mut db, &wide("我的"), &wide(second), removed, true).unwrap();
         assert_eq!(count(&mut db, &wide("我的"), &wide(second), true, Switches::ON), Ok(!removed), "{second}");
     }
-    assert_eq!(rows(&db, LEARNED), ["去|3C店|1", "天|氣|1", "我的|OK|1", "我的|密碼|2"]);
+    let mut found = rows(&db, "SELECT context,word,userscore FROM ngram WHERE context IN ('去','天','我的','OK','😀') ORDER BY context,word");
+    found.sort();
+    assert_eq!(found, ["OK|3C|1", "OK|店|1", "去|3C店|1", "天|氣|1", "我的|1234|1", "我的|OK|1", "我的|a|1", "我的|ㄅ|1", "我的|密碼|2", "我的|，|1", "我的|😀|1", "😀|3C|1", "😀|店|1"]);
 }
 
 /// Normal typing: the list of LIME with the counts of the rows. The user takes the first result many times, then another one by

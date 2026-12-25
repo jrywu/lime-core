@@ -134,7 +134,7 @@ pub fn end(text: &[u16], characters: usize) -> &[u16] {
 
 /// The last commit, if it can be the first text of a pair without a Chinese character at its end, for example 3C. `last` is its
 /// number of characters. The model has no word after it, so only the user knows such a pair.
-fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
+pub fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
     let sizes: Vec<_> = char::decode_utf16(text.iter().copied()).map(|ch| ch.map_or(1, char::len_utf16)).collect();
     let first = &text[sizes[..sizes.len().checked_sub(last)?].iter().sum()..];
     other(first).then_some(first)
@@ -148,6 +148,17 @@ pub fn other(first: &[u16]) -> bool {
         && !chars.iter().any(|ch| ch.is_control())
         && !crate::ngram::reserved(first)
         && !crate::ngram::boundary(first)
+}
+
+/// Is this text a word that the learning of pairs can count? A text of punctuation and spaces only is no word. It starts and ends no
+/// pair. Each other text of a list is one, for example OK, 3C, 1234, or an emoji.
+pub fn is_word(text: &[u16]) -> bool {
+    let sign = |ch: char| {
+        ch.is_whitespace() || ch.is_ascii_punctuation()
+            || !ch.is_alphanumeric() && matches!(ch, '\u{a1}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe6f}' | '\u{ff00}'..='\u{ff65}')
+    };
+    let Ok(chars) = char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
+    chars.len() <= LONGEST && !chars.iter().all(|&ch| sign(ch)) && is_text(text)
 }
 
 /// The program shows each text that the user used or added, with each character and each meaning. Only the internal data of `ngram` is

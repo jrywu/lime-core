@@ -10,10 +10,14 @@ const COUNTED: [&str; 4] = ["天氣", "你好", "公園", "朋友"];
 /// The user adds and removes these words. The model has their mark.
 const DECIDED: [&str; 3] = ["明天", "今天", "喜歡"];
 
-struct Numbers(u64);
+pub struct Numbers(u64);
 
 impl Numbers {
-    fn below(&mut self, limit: usize) -> usize {
+    pub fn new(start: u64) -> Self {
+        Self(start.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    pub fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -72,7 +76,7 @@ impl World {
     fn new(start: u64) -> Self {
         let folder = Fixture::new();
         let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
-        let mut numbers = Numbers(start.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut numbers = Numbers::new(start);
         let restores_phones = numbers.below(3) == 0;
         let part = 2 + numbers.below(4);
         LIMITS.set(Some(if restores_phones { (part, LONGEST_LIST, RUNS) } else { (part, 6 + 4 * numbers.below(2) as i32, part as i32 + 1) }));

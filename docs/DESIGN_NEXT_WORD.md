@@ -161,7 +161,7 @@ Each result has:
 | 民國 | 2 | Completion | One word: 中華民國 |
 | 電信 | 2 | Next word | A pair: 中華 and 電信 |
 
-DIME calls `lime_model_next_picked`, except for the first result. It calls `lime_model_next_typed` for a word that the user typed directly after another text. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
+DIME calls `lime_model_next_picked`, except for the first result. For a word from the list of an input method, directly after another text, it calls `lime_model_next_picked` with `kind` 0 and the number of characters in the last commit. Without this number, `lime_model_next_typed` does the same, but it counts nothing after a text without a Chinese character at its end, for example OK. LIME writes the pair into `related`, as today. If the score of the pair is more than 20, LIME also calls `lime_learn_phrase`. A list that the user closes changes nothing.
 
 **With the 繁簡 conversion.** The model has 繁體 words. So the host gives the original text, before the conversion for the application. It learns the original text of a pick, and it converts only the output ([DESIGN_HAN.md](DESIGN_HAN.md)). If the application gives back a 簡體 text before the cursor, the host uses its own last commits.
 
@@ -275,11 +275,11 @@ For a pair without a row, a pick writes nothing here. So the table has only pair
 | `lime_pair_allow(database, first, second, options, generation)` | Writes `removed` 0. Without `LIME_PAIR_ADDED`, it changes only a deleted pair. With this option, it always writes the row. |
 | `lime_pair_clear(database, options, generation)` | Empties the list: removes the uses of all pairs and the added pairs. A deleted pair stays away, and nothing else is blocked. |
 | `lime_pair_list(database, visit, context)` | Lists all pairs that the user used, added, or deleted |
-| `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. The use of a deleted pair has no effect. |
+| `lime_learn_pair(batch, first, second)` | Adds one use to a batch of the learning. Each text of a list counts, but a text of punctuation only makes no new pair. The use of a deleted pair has no effect. |
 
 - The rules for the file, the wait, and `generation` are the same as in `lime_phrases.h`.
 - `lime_model_next` in `model.h` reads the same table. DIME has no function to change it, because DIME has no action for the deletion.
-- The words that `lime_model_next_typed` counts have the contexts `@>` and one or two characters. `lime_pair_clear` removes them too, because they are pairs of the user. The rows with other signs, for example the corrections of 智慧選字, stay.
+- The words that `lime_model_next_typed` counts have the contexts `@>` and one or two characters, or the complete last commit without a Chinese character at its end. `lime_pair_clear` removes them too, because they are pairs of the user. The rows with other signs, for example the corrections of 智慧選字, stay.
 
 **The move from LIME 6.** The conversion moves the uses of `related` into `ngram`. A user can also have pairs without a use: the user added them, or moved a supplied pair up. The conversion compares the table with the known supplied tables and finds these pairs. Each of them gets a row with `removed` 0 and the time 0, so each later decision wins. The report has their number as "own-pairs".
 
@@ -327,3 +327,7 @@ The version of the tables does not change, so no old app refuses the file.
 - 連打 and 智慧選字 give the same results with and without the table
 - A stop of the process at each step of the merge and the transfer
 - Random decisions in two files, with merges in both directions: both files have the same rows at the end, if no two times are equal
+
+## 11. Open points
+
+- **卡拉-OK.** The user learned the phrase 卡拉-OK. After 卡拉, the list shows -OK as a completion. If the user picks it, nothing counts. The reason is the sign at its start: `ngram` uses a text that starts with `@`, `~`, `*`, `+`, or `-` for internal data, and `uses::picked` refuses each such text. For a completion, only the complete phrase goes into the file, so the refusal is not necessary there. A next word with such a sign at its start would need another form in the file. The owner decided to keep the rule for now, because it protects the internal rows.

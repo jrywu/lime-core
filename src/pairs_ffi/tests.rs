@@ -114,7 +114,7 @@ fn a_pair_before_and_after_a_word_with_letters() {
     learn_pair(&database, "我去", "3C店", false);
     learn_pair(&database, "3C店", "家", false);
     learn_pair(&database, "一二三四五六七八九", "家", false);
-    learn_pair(&database, "我去", "3C", false); // No Chinese character
+    learn_pair(&database, "我去", "，", false); // No word
     assert_eq!(list(&database), ["二三四五六七八九|家|1|0", "店|家|1|0", "我去|3C店|1|0"]);
     assert_eq!(next_words(&database, "我去")[0], "3C店");
     for text in ["3C店", "我去3C店", "店"] {

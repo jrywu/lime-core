@@ -6,8 +6,8 @@
 extern "C" {
 #endif
 
-/* The version of these headers: major * 10000 + minor * 100 + patch. 803 is version 0.8.3. */
-#define LIME_CORE_VERSION 803
+/* The version of these headers: major * 10000 + minor * 100 + patch. 804 is version 0.8.4. */
+#define LIME_CORE_VERSION 804
 
 /* The version of the library, in the same form. Each build has this function, and it cannot fail.
  *

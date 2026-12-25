@@ -15,6 +15,7 @@
 #[cfg(feature = "backup")]
 use crate::common;
 use crate::chinese;
+use crate::next;
 use crate::pairs;
 use crate::phrases::blocked;
 use crate::sqlite::{Connection, Result};
@@ -106,9 +107,10 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
         switches.order
     } else {
         let there = switches.pairs && db.query(c"SELECT 1 FROM main.ngram WHERE context=? AND word=?", &[context, word])?.next()?;
-        // A new pair needs a Chinese character in its second text, for example 3C店. So a number or a part of a password never makes a
-        // pair. A deleted pair stays away until the user adds it.
-        switches.pairs && !pairs::is_removed(db, context, word)? && (there || chinese::any(word) || pairs::is_added(db, context, word)?)
+        // The host gives only texts of its lists, so each one counts, for example OK, 3C, or an emoji. A text of punctuation only starts and
+        // ends no new pair. A deleted pair stays away until the user adds it.
+        let new = next::is_word(context.strip_prefix(&TYPED).unwrap_or(context)) && next::is_word(word);
+        switches.pairs && !pairs::is_removed(db, context, word)? && (there || new || pairs::is_added(db, context, word)?)
     };
     if allowed {
         add(db, context, word, 1)?;
@@ -157,22 +159,27 @@ fn uses_of(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<i32> {
     Ok(if stmt.next()? { stmt.int(0).max(0) } else { 0 })
 }
 
-/// A word from a list, for example 3C店 or 卡拉OK. It needs one Chinese character, so a number, a part of a password, and a mark do
-/// not count.
-fn word_of_list(word: &[u16]) -> bool {
-    chinese::any(word) && char::decode_utf16(word.iter().copied()).count() <= crate::next::LONGEST && !crate::ngram::reserved(word)
-}
-
 /// The typed pairs have a first text of one character and one of two characters. The second one makes the list much better.
 const TYPED_ENDS: usize = 2;
 
-/// Count one use of `word` directly after `before`. The host gives the texts of its lists only, and no text
-/// that the user typed letter by letter. A pair that the user deleted counts nothing. The caller owns the transaction.
-pub fn typed(db: &mut Connection, before: &[u16], word: &[u16]) -> Result<bool> {
+/// Count one use of `word` directly after `before`. The host gives the texts of its lists only, whatever their characters are, and no
+/// text that the user typed letter by letter. `last` is the number of characters of the last commit, or 0 if the host does not know it.
+///
+/// Without a Chinese character at the end of `before`, the first text is the complete last commit, for example OK. `next::weighed`
+/// searches with the same text. Without `last`, such an end can be a text that the user typed letter by letter, so it counts nothing.
+///
+/// A pair that the user deleted counts nothing. The caller owns the transaction.
+pub fn typed(db: &mut Connection, before: &[u16], last: usize, word: &[u16]) -> Result<bool> {
+    if !next::is_word(word) {
+        return Ok(false);
+    }
+    let firsts = match next::commit(before, last) {
+        Some(first) if next::is_word(first) => vec![first],
+        _ => (1..=TYPED_ENDS).map(|characters| next::end(before, characters)).take_while(|first| !first.is_empty() && chinese::all(first)).collect(),
+    };
     let mut counted = false;
-    for characters in 1..=TYPED_ENDS {
-        let first = crate::next::end(before, characters);
-        if first.is_empty() || !chinese::all(first) || !word_of_list(word) || pairs::is_removed(db, first, word)? {
+    for first in firsts {
+        if pairs::is_removed(db, first, word)? {
             break;
         }
         add(db, &typed_after(first), word, 1)?;
@@ -189,12 +196,12 @@ pub fn picked(db: &mut Connection, first: &[u16], word: &[u16], kind: i32) -> Re
     if first.is_empty() || word.is_empty() || crate::ngram::reserved(first) || crate::ngram::reserved(word) || pairs::is_removed(db, first, word)? {
         return Ok(false);
     }
-    if kind & crate::next::FOLLOWING != 0 {
+    if kind & next::FOLLOWING != 0 {
         add(db, first, word, 1)?;
         return Ok(true);
     }
     let whole = [first, word].concat();
-    let allowed = kind & crate::next::COMPLETION != 0 && !blocked(db, &whole)?;
+    let allowed = kind & next::COMPLETION != 0 && !blocked(db, &whole)?;
     if allowed {
         add(db, &[], &whole, 1)?;
     }

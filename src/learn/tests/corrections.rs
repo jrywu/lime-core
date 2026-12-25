@@ -5,7 +5,7 @@ const ROWS: &str = "INSERT INTO ngram(context,word,userscore) VALUES('@#cj/a','�
     ('','錯詞',12),('','對詞',1),('錯','字',4),('對','字',2)";
 
 /// The user corrects a row of `cj`, or a pair if the table is empty.
-fn correct(path: &str, table: &str, old: [&str; 2], new: [&str; 2]) -> Result<()> {
+pub fn correct(path: &str, table: &str, old: [&str; 2], new: [&str; 2]) -> Result<()> {
     let [old, new] = [old, new].map(|texts| texts.map(wide));
     let table = (!table.is_empty()).then_some(table);
     let [old, new] = [&old, &new].map(|texts| [&texts[0][..], &texts[1][..]]);
@@ -218,6 +218,8 @@ fn a_correction_in_the_app_reaches_the_keyboard() {
             correct(&app, table, old, new).unwrap();
         }
         let more = i32::from(waiting && full);
+        // Without full access, the waiting uses follow the correction in the keyboard, and the app gets them later.
+        let waits = i32::from(waiting && !full);
         let wanted = |later: i32| {
             let mut rows = vec![
                 "@#cj/a|日|5|".to_string(), format!("@#cj/ac|對詞|{}|", 7 + more + later), "@#cj/ab|對詞|2|".into(), "@#cj5/ab|錯詞|3|".into(),
@@ -230,19 +232,19 @@ fn a_correction_in_the_app_reaches_the_keyboard() {
         if full {
             send(&keyboard, &app);
         }
-        // A removed pair keeps its old count in the keyboard. It has no effect.
+        // An older copy brings the count of a removed pair back to the keyboard. It has no effect.
         let of_keyboard = || sorted(&keyboard).into_iter().filter(|row| !row.starts_with("錯|字|")).collect::<Vec<_>>();
         bring(&folder, &app, &keyboard);
-        assert_eq!((of_keyboard(), sorted(&app)), (wanted(0), wanted(0)), "{full} {waiting}");
+        assert_eq!((of_keyboard(), sorted(&app)), (wanted(waits), wanted(0)), "{full} {waiting}");
         // An older copy says nothing, and later uses count on both sides.
         all(|| take(&folder.path("old.db"), &keyboard)).unwrap();
-        assert_eq!(of_keyboard(), wanted(0), "{full} {waiting}");
+        assert_eq!(of_keyboard(), wanted(waits), "{full} {waiting}");
         pick("@#cj/ac", "對詞");
         pick("", "對詞");
         pick("對", "字");
         send(&keyboard, &app);
         bring(&folder, &app, &keyboard);
-        assert_eq!((of_keyboard(), sorted(&app)), (wanted(1), wanted(1)), "{full} {waiting}");
+        assert_eq!((of_keyboard(), sorted(&app)), (wanted(1 + waits), wanted(1 + waits)), "{full} {waiting}");
         // A reset removes the count of the phrase, and no marker brings it back.
         reset(&app).unwrap();
         bring(&folder, &app, &keyboard);
