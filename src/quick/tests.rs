@@ -2,7 +2,7 @@
 use crate::common::run as sql;
 use crate::fixture::{Fixture, open};
 use crate::ld_ffi::tests::{Desk, Handle, One, files, open_session};
-use crate::ld_ffi::{lime_ld_quick, lime_ld_table_changed};
+use crate::ld_ffi::{lime_ld_limit, lime_ld_quick, lime_ld_table_changed};
 use crate::lime_files::FileResult;
 use super::{BEFORE_FIRST_KEY, OPENING};
 
@@ -251,19 +251,25 @@ fn an_unfinished_phrase_is_not_before_the_typed_one() {
     ld.close();
 }
 
+/// The host takes the first part of the list and asks for more with the same keys.
 #[test]
-fn the_list_has_one_hundred_phrases_of_the_model() {
+fn the_list_has_all_phrases_of_the_model() {
     let (_folder, database) = files();
-    let words: Vec<String> = (0..150).map(|i| format!("天{}", char::from_u32(0x5000 + i).unwrap())).collect();
+    let words: Vec<String> = (0..900).map(|i| format!("天{}", char::from_u32(0x5000 + i).unwrap())).collect();
     index(&database, &[("wf", &words.join(" "))]);
-    // The table has a phrase after the limit, a phrase before it, and an unknown phrase.
-    let mut desk = Desk::new(&[("wf", "提前"), ("wf", &words[140]), ("wf", &words[7])]);
+    // The table has two phrases of the model and an unknown phrase.
+    let mut desk = Desk::new(&[("wf", "提前"), ("wf", &words[840]), ("wf", &words[7])]);
     mark(&database, &words[3], -2);
     let ld = start(&mut desk, &database);
-    let mut expected: Vec<String> = words[..101].iter().filter(|word| **word != words[3]).cloned().collect();
-    assert_eq!(expected.len(), 100);
-    expected.extend([words[140].clone(), "提前".into()]);
-    assert_eq!(ld.texts("wf"), expected);
+    // A removed phrase is not in the list.
+    let mut expected: Vec<String> = words.iter().filter(|word| **word != words[3]).cloned().collect();
+    expected.push("提前".into());
+    assert_eq!((expected.len(), ld.texts("wf")), (900, expected.clone()));
+    for most in [50, 100, 500, 900, 5000, 0] {
+        assert_eq!(unsafe { lime_ld_limit(ld.0, most) }, OK);
+        let size = if most == 0 { expected.len() } else { expected.len().min(most as usize) };
+        assert_eq!(ld.texts("wf"), expected[..size], "{most}");
+    }
     ld.close();
 }
 

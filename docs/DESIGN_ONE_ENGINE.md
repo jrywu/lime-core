@@ -336,6 +336,7 @@ DIME keeps its texts and its menus in all steps, except for number 6 if the owne
 | 7 | A consonant alone is no syllable | LIME, 注音 with the table of DIME | The initials `gf` give 事情 first. Before, 是啐 was first | Yes, done |
 | 8 | The index of 快拼 uses the better score of one word and of joined words | LIME, 快拼 | 不是 is first for `1g`, and 很好 is first for `cc`. Before, the list did not have them | Yes, done. See section 15.5 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) |
 | 9 | The index of 快拼 has texts of two words | LIME, 快拼 | 有很多 and 真的嗎 have initials. Parts of sentences come too | Later. Not in the first LIME 7, see section 8.6 |
+| 10 | The list of 快拼 has all phrases of the model with the initials | LIME, 快拼 | 定要 and 經建 are in the list. Before, the list had only the first 100 phrases | Yes, done. The program sets the length with `lime_ld_limit`. See section 15.5 of [LIME_CORE_LD_QP.md](LIME_CORE_LD_QP.md) |
 
 DIME can offer 連打 and 快拼 as a mode after step 7d. The owner decides if DIME shows it.
 

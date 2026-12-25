@@ -1,6 +1,9 @@
 # Purpose: check that the artificial models in txt/ have the rows of scripts/build_artificial_model.py, and check
 #   scripts/build_quick_index.py.
 # Use: python tests/test_artificial_model.py
+#   With LIME_QUICK_DB=<the lime.db of DIME f1f459b5> in the environment, it also checks the 53 phrases of LIME. Another file is
+#   not correct for this test, because the places come from this one.
+import os
 import sqlite3
 import sys
 import tempfile
@@ -121,6 +124,17 @@ class ArtificialModel(unittest.TestCase):
         # The other rows are no pairs of words.
         special = [('~不', '是', -0.1), ('$', '是', -0.1), ('^不', '是', -0.1)]
         self.assertEqual(quick.index(words + special, keys)['1g'], ['表示', '不少', '不是'])
+
+    @unittest.skipUnless(os.environ.get('LIME_QUICK_DB'), 'needs the lime.db of DIME')
+    def test_the_phrases_of_lime(self):
+        lines = (ROOT / 'txt' / 'quick_index_phrases_of_lime.txt').read_text(encoding='utf-8-sig').splitlines()
+        cases = [line.split('\t') for line in lines if not line.startswith('#')]
+        self.assertEqual(len(cases), 53)
+        with closing(sqlite3.connect(f"{Path(os.environ['LIME_QUICK_DB']).resolve().as_uri()}?mode=ro", uri=True)) as db:
+            keys = quick.first_keys(db.execute('SELECT code,word FROM phonetic'))
+            found = quick.index(db.execute('SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL'), keys)
+        self.assertEqual([(word, found[code].index(word) + 1) for word, code, _, _ in cases], [(word, int(now)) for word, _, _, now in cases])
+        self.assertEqual((found['1g'][0], found['cc'][0]), ('不是', '很好'))
 
     def test_each_score_is_a_share(self):
         shares = {}

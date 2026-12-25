@@ -11,8 +11,6 @@ use std::ffi::CStr;
 /// The number of characters of a phrase
 pub const SHORTEST: usize = 2;
 pub const LONGEST: usize = 8;
-/// The number of phrases of the model in one list
-pub const PHRASES: usize = 100;
 /// The number of learned phrases before the other characters
 pub const LEARNED_FIRST: usize = 3;
 // The two numbers for the places of 連打. A test with a real keyboard can change them. lime_ld.h and section 15.5 name them too.
@@ -174,9 +172,8 @@ pub fn compose(
         order.then_with(|| place(&a.word).cmp(&place(&b.word))).then_with(|| a.word.cmp(&b.word))
     });
     let own: HashSet<&[u16]> = learned.iter().map(|one| &one.word[..]).collect();
-    let table: HashSet<&[u16]> = rows.iter().map(|word| &word[..]).collect();
-    let known = phrases.iter().enumerate().filter(|(place, word)| *place < PHRASES || table.contains(&word[..]));
-    let known = known.map(|(_, word)| word).filter(|word| !own.contains(&word[..]));
+    // All phrases have a place, so the user can reach each one. lime_ld_limit gives the number of results that the host wants.
+    let known = phrases.iter().filter(|word| !own.contains(&word[..]));
     let unknown = rows.iter().filter(|word| !places.contains_key(&word[..]));
     let first = learned.len().min(LEARNED_FIRST);
     let mut phrases = learned[first..].iter().map(|one| &one.word).chain(known).chain(unknown).map(|word| phrase(word)).chain(unfinished);

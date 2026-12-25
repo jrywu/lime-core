@@ -283,13 +283,13 @@ The same keys can be 快拼 or the start of 連打. The list has both.
 2. At most three learned phrases
 3. The other results of 連打 for all keys
 4. The other learned phrases
-5. At most 100 phrases of the model, with the rows of the table between them
+5. All phrases of the model with these keys, with the rows of the table between them
 6. Rows of the table that the model does not have
 7. Results that take fewer keys, and the unfinished phrases
 
 **Exception.** If the user is probably in the middle of 連打, the first ten results stay in their places. This is so if 連打 has a result for fewer keys, and the first syllable has two or more keys (`suc`) or all keys are complete codes (`5u`). The learned phrases of number 2 still come before them. In all other cases, the best character of the first key follows the first three phrases.
 
-**Why the exception:** with the strict order, 100 phrases would come before 你 for the keys `suc`. The [results](LIME_LD_RESULTS.md#快拼) have the comparison. The numbers ten and three can change after a test with a real keyboard.
+**Why the exception:** with the strict order, all phrases with these initials would come before 你 for the keys `suc`. The [results](LIME_LD_RESULTS.md#快拼) have the comparison. The numbers ten and three can change after a test with a real keyboard.
 
 ### 6.4 Two corrections before the tag
 

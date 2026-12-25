@@ -173,7 +173,8 @@ LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
  *   2. at most three learned phrases, the best score first. A row of the table with `used` is a learned phrase too.
  *   3. the other results of 連打 for all keys, but no unfinished phrase (LIME_LD_UNFINISHED)
  *   4. the other learned phrases
- *   5. at most 100 phrases of the model, together with the rows of the table, in the order of the model
+ *   5. all phrases of the model with these keys, together with the rows of the table, in the order of the model. A code can have
+ *      more than 900 of them. lime_ld_limit gives a shorter list.
  *   6. the rows of the table that the model does not have
  *   7. the results that take fewer keys, and the unfinished phrases
  * There is an exception, because the keys can also be the start of 連打. It applies if the list has a result of 連打 that takes
@@ -194,8 +195,8 @@ enum { LIME_LD_QUICK_OFF = 0, LIME_LD_QUICK_READY = 1, LIME_LD_QUICK_NO_INDEX = 
 LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
 
 /* The most results of a list, for lime_ld_search and lime_ld_results. 0 is no limit, and a new session has none. The list then
- * has the first results of the complete list, in the same order. A complete list can have more than 1,000 results, and each
- * result costs a read of `ngram`, so ask for a short list for each key, for example 50. If the user opens the complete list, set
+ * has the first results of the complete list, in the same order. A complete list can have nearly 2,000 results, and each
+ * result of 連打 costs a read of `ngram`, so ask for a short list for each key, for example 50. If the user opens the complete list, set
  * a larger number and search for the same keys again: only the reads for the results are new work. The function never waits.
  * LIME_ARGUMENT: the number is negative. */
 LimeResult lime_ld_limit(LimeLd *session, int32_t most);

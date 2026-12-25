@@ -1556,7 +1556,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 2. At most three learned phrases, in the order of their score.
 3. The other characters of this code.
 4. The other learned phrases.
-5. The rows of the table with exactly the typed code, and the phrases of the model, in one list in the order of the model. The list has at most 100 phrases of the model. A row that the model does not have comes last. The phrases of the model include phrases with two characters.
+5. The rows of the table with exactly the typed code, and the phrases of the model, in one list in the order of the model. The list has all phrases of the model with this code. A row that the model does not have comes last. The phrases of the model include phrases with two characters.
 
 - A row that the user picked before is a learned phrase.
 - A blocked phrase is in no group, also if the table has it.
@@ -1567,7 +1567,7 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 - A consonant alone is no syllable. The table of DIME has 17 rare characters with such a code, for example 㧍 for `1` and 啐 for `f7`. They stay in the list of this one key. They are no part of a longer input, so `gf` gives 事情 first and not 是啐.
 - An unfinished phrase of rule 39 follows the phrases, together with the results that take fewer keys. For example, `gru01` gives 時間 before 時間表. In the exception below, it keeps its place.
 
-**Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, 100 phrases would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
+**Exception: the keys can also be the start of 連打.** For `suc`, the user perhaps types 你好 and wants 你 first. With the strict order, all phrases with these initials would come before 你. The measurement in [LIME_LD_RESULTS.md](LIME_LD_RESULTS.md) shows that no front character would then be in the first eight results.
 
 - The exception applies if 連打 has a result that takes fewer keys, and one of these conditions is true:
   - The first syllable has two or more keys, for example in `suc` and `sucl`.
@@ -1611,6 +1611,17 @@ In seven of the 25 cases, lime-core learns one more phrase than LIME. LIME needs
 - This table counts each phrase one time, also the rare ones. The joined words take some first places from it, because phrases such as 不是 come first now. In real texts, the usual phrases count more often. There, the joined words are better: with 900 phrases of the model from real texts, the complete list has the wanted phrase in the first ten 517 times (before: 510), and first 248 times (before: 218). In the first ten, 23 are new and 16 are lost. The lost ones go from the places 8 to 10 to the places 11 to 14, for example 新竹 for `v5` from 10 to 11.
 - Examples of the place among the phrases of the model: 不是 for `1g` from 352 to 1, 很好 for `cc` from 365 to 1, and 不起 for `1f` from 118 to 14. 表示 for `1g` goes from 1 to 2.
 - The file has the same size, because the index has the same phrases.
+- **The length of the list.** The first version had at most 100 phrases of the model. With the table and the model of DIME, 77,740 of the 259,477 pairs were behind this place, so the user could not reach them with initials. Now the list has all of them. The program asks for a part with `lime_ld_limit`, for example 50, and for more results with the same keys. The first 100 results are the same as before.
+
+| Phrases of the model in the list | Pairs after place 100 that the user can reach | Time for the last key, at most 50 results: median, 95%, largest | The same for the complete list |
+|---|---:|---|---|
+| 100 | 649 of 77,740 | 0.26, 5.87, and 12.16 ms | 0.23, 8.38, and 13.03 ms |
+| 200 | 37,740 | 0.20, 5.15, and 9.36 ms | 0.27, 8.18, and 14.45 ms |
+| 400 | 69,174 | 0.26, 5.42, and 13.83 ms | 0.29, 7.84, and 10.96 ms |
+| All | 77,740 | 0.23, 5.26, and 10.65 ms | 0.28, 7.70, and 14.11 ms |
+
+- This measurement used the 481 codes with more than 100 phrases and 300 other codes on a PC. The differences between the lines are errors of the measurement. A phone needs its own measurement. The longest complete list has 1,968 results (before: 1,584).
+- In a long list, the results that take fewer keys come after all phrases. The best character of the first key keeps its place after the first three phrases.
 - The low share in the first places comes from the code. With 811 codes, at most 811 rows can be first, and at most 4,055 can be in the first five.
 - 天氣 is first for `wf`. 提前 and 提起 follow.
 - The model has more phrases for each code than the table. The median of the 811 codes is 137 phrases. The index has 993 codes with two keys. Their median is 90 phrases, and the largest code is `rr` with 914. The median place of a row is 30. A user finds a rare phrase faster with 連打.
