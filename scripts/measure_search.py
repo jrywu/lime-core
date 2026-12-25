@@ -30,11 +30,6 @@ import compare_searches
 import compare_selection
 
 
-class Table(c.Structure):
-    _fields_ = [('database', compare_searches.Text), ('table', compare_searches.Text), ('keyboard', c.c_int32), ('build', c.c_int32),
-                ('quick', c.c_int32), ('sort', c.c_int32)]
-
-
 class Memory(c.Structure):
     _fields_ = [('size', c.c_uint32), ('faults', c.c_uint32)] + [(name, c.c_size_t) for name in (
         'peak_working', 'working', 'peak_paged', 'paged', 'peak_nonpaged', 'nonpaged', 'pagefile', 'peak_pagefile', 'private')]
@@ -55,12 +50,12 @@ def run(library, database, texts):
     lists, scores, code_of = compare_selection.read_table(database, 'phonetic', False)
     text = compare_searches.Text.of
     dll = c.CDLL(str(Path(library).resolve()))
-    dll.lime_ld_open_table.argtypes = [c.POINTER(Table), c.POINTER(c.c_void_p)]
+    dll.lime_ld_open_table.argtypes = [c.POINTER(compare_searches.Table), c.POINTER(c.c_void_p)]
     dll.lime_ld_search.argtypes = [c.c_void_p, compare_searches.Text, compare_searches.VISIT, c.c_void_p]
     dll.lime_ld_end_input.argtypes = [c.c_void_p]
     dll.lime_ld_close.argtypes = [c.c_void_p, c.c_void_p]
     names = text(database), text('phonetic')  # A structure has only the address, so the texts must stay here.
-    search, table = c.c_void_p(), Table(*names, 0, 1, 0, 1)
+    search, table = c.c_void_p(), compare_searches.Table(*names, 0, 1, 0, 1, 0)
     assert dll.lime_ld_open_table(c.byref(table), c.byref(search)) == 0
     nothing = compare_searches.VISIT(lambda *_: None)
     result = {}
