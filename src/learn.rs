@@ -15,7 +15,7 @@ use crate::forget::{self, Markers};
 use crate::pairs;
 use crate::phrases::{self, BLOCKED, State, blocked, clear_marks};
 use crate::sqlite::{Connection, Result};
-use crate::uses::{self, Done, Switches};
+use crate::uses::{self, Switches};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -62,8 +62,6 @@ const CORE: &str = "CREATE TABLE IF NOT EXISTS main.lime_core(key TEXT PRIMARY K
 /// The keys in `lime_core`
 const NAME: &str = "learning_name";
 const COUNTER: &str = "learning_counter";
-/// The number of new pairs since the last `uses::limit`
-const NEW_PAIRS: &str = "learning_new_pairs";
 /// The generation and the revision of the app that the keyboard saw last
 const APP: &str = "learning_app";
 /// The name of the file of the app with this generation and this revision
@@ -309,7 +307,7 @@ pub struct Use {
 /// Write the uses in one transaction. Return false if all of them are from before a restore or a reset.
 pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Result<bool> {
     let mut db = open(path)?;
-    let (mut present, mut new) = (false, 0);
+    let mut present = false;
     db.write(|db| {
         if waiting {
             prepare(db, &KEYBOARD_TABLES)?;
@@ -317,23 +315,13 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Res
         let generation = common::generation(db)?;
         for one in uses.iter().filter(|one| one.generation == generation) {
             present = true;
-            let done = uses::count(db, &one.context, &one.word, one.known, switches)?;
-            new += i32::from(done == Done::NewPair);
-            if waiting && done != Done::Nothing {
+            let counted = uses::count(db, &one.context, &one.word, one.known, switches)?;
+            if waiting && counted {
                 wait(db, Kind::Use, &one.context, &one.word, 1)?;
             }
-            if let Some(rejected) = one.rejected.as_ref().filter(|_| done != Done::Nothing && one.context.is_empty()) {
+            if let Some(rejected) = one.rejected.as_ref().filter(|_| counted && one.context.is_empty()) {
                 uses::reject(db, rejected)?;
             }
-        }
-        if new > 0 {
-            prepare(db, &[CORE])?;
-            let count = get_number(db, NEW_PAIRS)? + new;
-            let full = count >= limits().1 / 20;
-            if full {
-                uses::limit(db, uses::PAIRS)?;
-            }
-            set(db, NEW_PAIRS, &wide(if full { 0 } else { count }))?;
         }
         if waiting {
             join(db)?;
@@ -1298,7 +1286,7 @@ pub fn adopt(path: &str) -> Result<()> {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
-        for key in [NAME, SENT, JOINED, PAIRS, NEW_PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;
@@ -1319,7 +1307,7 @@ fn restart(db: &mut Connection, last: i32) -> Result<()> {
         run(db, "DELETE FROM main.learn_waiting")?;
     }
     if exists(db, "main", "lime_core")? {
-        for key in [NAME, SENT, JOINED, PAIRS, NEW_PAIRS, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;

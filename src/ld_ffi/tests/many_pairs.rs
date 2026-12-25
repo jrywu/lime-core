@@ -163,9 +163,6 @@ fn how_fast_are_many_pairs() {
             ms(|| learn_pair(&keyboard, &words[a], &words[b], true))
         };
         println!("save one use: {}", three((0..200).map(|i| use_one(i % 2 == 0)).collect()));
-        let mut db = open_file(&keyboard);
-        println!("the check of the limit, now after each 500 new pairs: {:.1}", ms(|| db.write(|db| crate::uses::limit(db, i32::MAX)).unwrap()));
-        drop(db);
 
         println!("transfer of all to a new app: {:.0}", ms(|| transfer(&keyboard, &app)));
         learn_pair(&keyboard, &words[5], &words[9], true);

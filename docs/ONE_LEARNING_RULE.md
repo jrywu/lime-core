@@ -61,7 +61,7 @@ The count at each commit stores words that the user only typed. So these conditi
 
 - **DIME:** this part belongs to the switch for pairs. The switch is off in DIME until the owner decides. DIME 2.0 does not store such pairs. If the switch comes to DIME, the README must say what DIME stores: two words that the user typed one after the other, and how often.
 - **Content:** both words have only Chinese characters. A pair with a digit, Latin text or a sign is never stored. A mark, a new line or a change of the field ends the pair. Private fields store nothing.
-- **Limit:** about 20,000 pairs that are not in the model. If there are more, the pairs with the smallest count leave first. Rows with keys are not in this limit. The program checks it after each 500 new pairs. The number is high, because the old pairs of a LIME 6 user must not leave at the move.
+- **Number:** there is no limit, and no pair leaves the file. Section 12 has the measured times.
 
 智慧選字 takes each used pair as a strong correction, as in DIME 2.0. So a pair that the user only typed in LIME, and that comes to DIME with a backup, has this effect too. The harm is small, see section 9. A weaker score for all pairs without keys was in a test version. It is not in the rule, because 行列 writes such a pair for a selection with a 簡碼. This is a real correction, and the two kinds look the same in the data. If DIME stores typed pairs one day, they need a mark of their own.
 
@@ -166,3 +166,45 @@ A reset of the learning keeps the rows `@#table/code`, because they are also the
 | Restore of an older backup in LIME | All numbers are the ones of the backup |
 | Package from after the edit | `lime_package_write` lowers the old `score` in the package to the number, and to 1 for the number 0. So DIME 2.0 shows the new number and keeps the word. Another LIME takes the base too, so the old number does not come back there |
 | Reset of the learning | The places stay, as in section 10, and so do the markers |
+
+**12. Many pairs.** A test version kept only 20,000 pairs that are not in the model. The number was a choice without a measurement. The owner decided that there is no limit if the speed is good.
+
+The table `ngram` has its rows in the order of the context and the word. A search reads only the rows of one context, so the number of the other pairs has almost no effect. No new index is necessary.
+
+The test `how_fast_are_many_pairs` measures a copy of the common `lime.db` (603,371 rows of the model) on a PC. The words have the frequency of a real text, so some words have many pairs. Each new pair has one use. Times are in ms, and three numbers are the median, the value that 95 % do not exceed, and the largest one.
+
+| | 0 pairs | 20,000 | 100,000 | 500,000 |
+|---|---:|---:|---:|---:|
+| Pairs after the word with the most pairs (的) | 0 | 816 | 3,420 | 12,670 |
+| Size of the file, MB | 40.3 | 41.3 | 42.7 | 51.0 |
+| 智慧選字, each character | 0.5 / 1.9 / 2.7 | 0.5 / 1.6 / 2.8 | 0.6 / 2.6 / 5.5 | 0.8 / 5.2 / 11.3 |
+| 連打, each key | 2.1 / 6.6 / 10.5 | 2.1 / 6.3 / 10.2 | 2.7 / 8.3 / 21.6 | 2.7 / 8.4 / 36.0 |
+| Next words, with the time to open the file | 1.7 / 2.2 / 4.8 | 1.7 / 2.2 / 6.2 | 1.7 / 2.3 / 6.5 | 1.6 / 2.4 / 10.3 |
+| Next words after 的 | 3.8 | 4.1 | 4.8 | 9.8 |
+| Save one use | 5.6 / 6.5 / 13.9 | 5.4 / 6.3 / 8.7 | 5.7 / 6.7 / 8.9 | 5.3 / 6.6 / 7.5 |
+| `lime_learn_transfer`, one use | 12 | 11 | 11 | 13 |
+| `lime_learn_transfer`, all pairs to a new app | 77 | 409 | 1,426 | 7,149 |
+| `lime_learn_take`, all pairs changed | 45 | 381 | 1,253 | 6,345 |
+| The longest part of this `lime_learn_take` | 45 | 34 | 34 | 127 |
+| `lime_pair_list` | 49 | 86 | 114 | 310 |
+| `lime_pair_clear` | 211 | 301 | 363 | 907 |
+
+- The largest times of 連打 are from other work on the PC. In a second run, two measurements without pairs had 21.9 and 20.0 ms, and two with 100,000 pairs had 22.8 and 17.4 ms.
+- `lime_learn_take` reads all learned rows of each new copy, so its time grows with the number of pairs. It works in parts of 500 rows with a transaction for each part. The keyboard can save a use between two parts, and a stopped `lime_learn_take` continues at the same place. So call it in a worker, as before.
+- `lime_pair_list` gives the complete list in one call. The app must be ready for a long list.
+
+**A short measurement on a phone.** A phone is slower than this PC. LIME can measure it with a test build:
+1. Copy `lime.db` to a test file. Never use the live file, because the statements add wrong pairs.
+2. Measure the calls of step 4 with this file.
+3. Add about 96,000 pairs with these statements. With `%2` in place of `%10`, there are about five times as many.
+
+```sql
+CREATE TEMP TABLE w AS SELECT word FROM ngram WHERE context='' AND basescore IS NOT NULL
+  AND length(word)<=4 AND word>='一' ORDER BY basescore DESC LIMIT 1000;
+INSERT OR IGNORE INTO ngram(context,word,userscore)
+  SELECT a.word,b.word,1 FROM w AS a,w AS b WHERE (a.rowid+b.rowid)%10=0;
+```
+
+4. Measure each call 50 times, and write down the median and the largest time: `lime_ld_search` for the keys `su3cl3`, key by key; `lime_next_words` after 的 and after 今天; `lime_learn_batch`, `lime_learn_pair` and `lime_learn_apply` for one pair. On iOS, also measure `lime_learn_transfer` and `lime_learn_take` one time until `more` is 0, and the longest single call.
+5. Compare the two results. The number of pairs is no problem if a search is less than 5 ms slower and if no key waits for `lime_learn_apply`.
+6. Delete the test file.

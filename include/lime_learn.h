@@ -58,9 +58,7 @@ LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase);
 
 /* Add one use of a pair: the user committed `second` after `first`. lime_pairs.h has the rules for the two texts. A new pair
  * counts only if `second` has only Chinese characters, or if the user added the pair. The use of a pair that the user deleted has
- * no effect. The file keeps at most about 20,000 pairs that the model does not have. The pairs with the fewest uses leave
- * first. LIME_ARGUMENT: a wrong text, or the batch is in the
- * file already. */
+ * no effect. The number of pairs has no limit. LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
 
 /* Move a character or a phrase up in the list of its code. The order of the list in normal typing uses it. Call it only if the user
