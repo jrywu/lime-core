@@ -279,7 +279,7 @@ struct Request {
     menu_count: usize,
 }
 
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_session_edit(req: *mut Request, op: u32, arg: usize) -> usize {
     boundary(NONE, || {
         let req = given(unsafe { req.as_mut() });
@@ -333,7 +333,7 @@ unsafe extern "C" fn lime_session_edit(req: *mut Request, op: u32, arg: usize) -
     })
 }
 
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_session_slot(
     words: *const Text,
     count: usize,
@@ -368,12 +368,12 @@ unsafe extern "C" fn lime_session_slot(
     })
 }
 
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 extern "C" fn lime_session_context(text: Text) -> usize {
     boundary(0, || tail(text.units(), 8).len())
 }
 
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 extern "C" fn lime_session_begin() -> u64 {
     loop {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -384,7 +384,7 @@ extern "C" fn lime_session_begin() -> u64 {
 }
 
 // A replacement composition or a nested action invalidates the previous ID.
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_session_finish(pending: *mut u64, id: u64, accepted: i32) -> i32 {
     let Some(pending) = (unsafe { pending.as_mut() }) else { return 0 };
     if id == 0 || *pending != id {

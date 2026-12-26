@@ -174,13 +174,12 @@ jobs:
           cargo check --locked --target ${{ matrix.target }}
           cargo check --locked --features backup,continuous --target ${{ matrix.target }}
           cargo build --locked --release --all-features --target ${{ matrix.target }}
-      # The functions of model.h, selection.h, and session.h use wchar_t with 16 bits. They are for Windows only.
       - name: Check the version of macOS and the exported names
         run: |
           file=target/${{ matrix.target }}/release/liblime_core.dylib
           xcrun vtool -show-build "$file" | tee /dev/stderr | grep -Eq '^ *minos 13\.0$'
           names=$(nm -gUj "$file")
-          for name in _lime_merge_files _lime_ld_search _lime_han_convert _lime_next_words; do echo "$names" | grep -qx "$name"; done
+          for name in _lime_model_open _lime_session_recalculate _lime_graph_apply _lime_merge_files _lime_ld_search _lime_han_convert _lime_next_words; do echo "$names" | grep -qx "$name"; done
           if echo "$names" | grep -v '^_lime_'; then echo 'A name has no lime_ prefix.'; exit 1; fi
           for name in $names; do grep -qw "${name#_}" include/lime_*.h || { echo "$name is not in a header for LIME."; exit 1; }; done
 

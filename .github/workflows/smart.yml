@@ -1,0 +1,42 @@
+name: macOS desktop
+on:
+  push:
+    branches: [jrywu/lime-core-macos-desktop]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smart:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the desktop library
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          cargo build --locked --features backup,continuous
+          xcrun vtool -show-build target/debug/liblime_core.dylib | grep -E '^ *minos 13\.0$'
+      - name: Type a word with the Swift client
+        run: |
+          db="$RUNNER_TEMP/測試.db"
+          sqlite3 "$db" <<'SQL'
+          CREATE TABLE ngram(context TEXT,word TEXT,basescore REAL,userscore INTEGER DEFAULT 0,customorder INTEGER,PRIMARY KEY(context,word)) WITHOUT ROWID;
+          CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT);
+          INSERT INTO metadata VALUES('model','3');
+          PRAGMA user_version=3;
+          INSERT INTO ngram VALUES('','天',-2,0,NULL);
+          SQL
+          swiftc -import-objc-header include/lime_smart.h tests/smart.swift target/debug/liblime_core.a -lsqlite3 -o "$RUNNER_TEMP/smart"
+          "$RUNNER_TEMP/smart" "$db" | grep -x 天
+      - name: Test the C functions
+        run: |
+          cargo test --locked --features backup,continuous model_ffi:: selection_ffi:: session::

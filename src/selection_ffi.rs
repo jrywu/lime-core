@@ -166,26 +166,26 @@ impl State {
         self.skipped = g.skipped;
     }
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 extern "C" fn lime_graph_new() -> *mut Graph {
     boundary(null_mut(), || Box::into_raw(Box::new(Graph::default())))
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_free(ptr: *mut Graph) {
     if !ptr.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(ptr) }));
     }
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 extern "C" fn lime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
     crate::rank::highest(a, b, c)
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_fallback(g: *const Graph, index: usize) -> f64 {
     let layer = unsafe { g.as_ref() }.and_then(|g| g.layers.get(index.checked_add(1)?));
     layer.map_or(0.0, |l| l.more.next.rest)
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_build(
     g: *mut Graph,
     mut db: Source,
@@ -203,7 +203,7 @@ unsafe extern "C" fn lime_graph_build(
         i32::from(ok)
     })
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_extend(
     g: *mut Graph,
     mut db: Source,
@@ -218,7 +218,7 @@ unsafe extern "C" fn lime_graph_extend(
     })
 }
 // Finish the read before the Windows adapter calls the host.
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_session_recalculate(
     graph: *mut Graph,
     mut source: Source,
@@ -257,7 +257,7 @@ unsafe extern "C" fn lime_session_recalculate(
 }
 
 type Apply = unsafe extern "C" fn(*mut c_void, usize, u32, i32);
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_apply(g: *const Graph, ctx: *mut c_void, apply: Option<Apply>) -> i32 {
     boundary(0, || {
         let (g, apply) = (given(unsafe { g.as_ref() }), given(apply));
@@ -267,13 +267,13 @@ unsafe extern "C" fn lime_graph_apply(g: *const Graph, ctx: *mut c_void, apply: 
         1
     })
 }
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_first(g: *const Graph) -> usize {
     boundary(1, || given(unsafe { g.as_ref() }).first())
 }
 
 type Item = unsafe extern "C" fn(*mut c_void, Text, usize, *const u32, usize, f64) -> i32;
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_menu(
     mut db: Source,
     b: Buffer,
@@ -316,7 +316,7 @@ fn report(menu: Vec<selection::MenuItem>, ctx: *mut c_void, visit: Item) -> i32 
     1
 }
 /// The menu from the graph of the text. 0 means that the caller must use lime_graph_menu.
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_current_menu(
     g: *const Graph,
     b: Buffer,
@@ -333,7 +333,7 @@ unsafe extern "C" fn lime_graph_current_menu(
     })
 }
 type Record = unsafe extern "C" fn(*mut c_void, Text, Text) -> i32;
-#[cfg_attr(windows, unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_learning(
     g: *const Graph,
     b: Buffer,
