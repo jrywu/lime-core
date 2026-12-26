@@ -1,7 +1,7 @@
 ﻿//! The adapter owns the graph. Inputs and callback arguments live for one call.
 //! The test dictionary uses callbacks. Normal builds access the Rust model directly.
 use crate::model::{Entry, Model, Rows};
-use crate::model_ffi::{Text, boundary};
+use crate::model_ffi::{Text, boundary, given, slice};
 use crate::selection::{self, Dictionary, Graph, Unit};
 use crate::sqlite::Result;
 use std::ffi::c_void;
@@ -20,14 +20,6 @@ struct Input {
     locked: i32,
     punctuation: i32,
     kind: i32,
-}
-
-unsafe fn slice<'a, T>(data: *const T, count: usize) -> &'a [T] {
-    if count == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(data, count) }
-    }
 }
 
 impl Input {
@@ -189,17 +181,19 @@ extern "C" fn lime_graph_highest(a: f64, b: f64, c: f64) -> f64 {
     crate::rank::highest(a, b, c)
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
-unsafe extern "C" fn lime_graph_fallback(g: &Graph, index: usize) -> f64 {
-    g.layers.get(index + 1).map_or(0.0, |l| l.more.next.rest)
+unsafe extern "C" fn lime_graph_fallback(g: *const Graph, index: usize) -> f64 {
+    let layer = unsafe { g.as_ref() }.and_then(|g| g.layers.get(index.checked_add(1)?));
+    layer.map_or(0.0, |l| l.more.next.rest)
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_build(
-    g: &mut Graph,
+    g: *mut Graph,
     mut db: Source,
     b: Buffer,
-    state: &mut State,
+    state: *mut State,
 ) -> i32 {
     boundary(0, || {
+        let (g, state) = unsafe { (given(g.as_mut()), given(state.as_mut())) };
         g.skipped = state.skipped;
         g.sentence = b.sentence();
         let ok = g
@@ -211,12 +205,13 @@ unsafe extern "C" fn lime_graph_build(
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_graph_extend(
-    g: &mut Graph,
+    g: *mut Graph,
     mut db: Source,
-    u: &Input,
-    state: &mut State,
+    u: *const Input,
+    state: *mut State,
 ) -> i32 {
     boundary(0, || {
+        let (g, u, state) = unsafe { (given(g.as_mut()), given(u.as_ref()), given(state.as_mut())) };
         let ok = g.extend(&mut db, &u.borrow()).unwrap_or(false);
         state.update(g);
         i32::from(ok)
@@ -225,12 +220,13 @@ unsafe extern "C" fn lime_graph_extend(
 // Finish the read before the Windows adapter calls the host.
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_session_recalculate(
-    graph: &mut Graph,
+    graph: *mut Graph,
     mut source: Source,
     buffer: Buffer,
-    state: &mut State,
+    state: *mut State,
 ) -> i32 {
     boundary(0, || {
+        let (graph, state) = unsafe { (given(graph.as_mut()), given(state.as_mut())) };
         graph.sentence = buffer.sentence();
         let Some(model) = (unsafe { source.model.as_mut() }) else {
             return 0;
@@ -262,8 +258,9 @@ unsafe extern "C" fn lime_session_recalculate(
 
 type Apply = unsafe extern "C" fn(*mut c_void, usize, u32, i32);
 #[cfg_attr(windows, unsafe(no_mangle))]
-unsafe extern "C" fn lime_graph_apply(g: &Graph, ctx: *mut c_void, apply: Apply) -> i32 {
+unsafe extern "C" fn lime_graph_apply(g: *const Graph, ctx: *mut c_void, apply: Option<Apply>) -> i32 {
     boundary(0, || {
+        let (g, apply) = (given(unsafe { g.as_ref() }), given(apply));
         for c in g.choices() {
             unsafe { apply(ctx, c.position, c.selected, c.end.into()) };
         }
@@ -271,8 +268,8 @@ unsafe extern "C" fn lime_graph_apply(g: &Graph, ctx: *mut c_void, apply: Apply)
     })
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
-unsafe extern "C" fn lime_graph_first(g: &Graph) -> usize {
-    boundary(1, || g.first())
+unsafe extern "C" fn lime_graph_first(g: *const Graph) -> usize {
+    boundary(1, || given(unsafe { g.as_ref() }).first())
 }
 
 type Item = unsafe extern "C" fn(*mut c_void, Text, usize, *const u32, usize, f64) -> i32;
@@ -281,9 +278,10 @@ unsafe extern "C" fn lime_graph_menu(
     mut db: Source,
     b: Buffer,
     ctx: *mut c_void,
-    visit: Item,
+    visit: Option<Item>,
 ) -> i32 {
     boundary(0, || {
+        let visit = given(visit);
         let source = (!db.model.is_null()).then_some(&mut db);
         let Ok(menu) = Graph::menu(
             source,
@@ -323,9 +321,10 @@ unsafe extern "C" fn lime_graph_current_menu(
     g: *const Graph,
     b: Buffer,
     ctx: *mut c_void,
-    visit: Item,
+    visit: Option<Item>,
 ) -> i32 {
     boundary(0, || {
+        let visit = given(visit);
         let graph = unsafe { g.as_ref() };
         match graph.and_then(|g| g.current_menu(&b.units(), b.cursor, b.fixed_order())) {
             Some(menu) => report(menu, ctx, visit),
@@ -340,9 +339,10 @@ unsafe extern "C" fn lime_graph_learning(
     b: Buffer,
     pairs: i32,
     ctx: *mut c_void,
-    visit: Record,
+    visit: Option<Record>,
 ) -> i32 {
     boundary(0, || {
+        let visit = given(visit);
         let units = b.units();
         let phonetic = b.phonetic();
         if pairs != 0 {
@@ -367,4 +367,35 @@ unsafe extern "C" fn lime_graph_learning(
         }
         1
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host gives a null pointer, an impossible length, or a wrong number.
+    #[test]
+    fn a_wrong_argument_has_no_effect() {
+        let null = std::ptr::null_mut::<u8>();
+        let source = || Source { model: null.cast(), fixture: null.cast(), lookup: None, scan: None };
+        let buffer = |count| Buffer { data: null.cast(), count, before: Text::view(&[]), cursor: 0, phonetic: 0 };
+        unsafe {
+            let graph = lime_graph_new();
+            for index in [0, usize::MAX] {
+                assert_eq!(lime_graph_fallback(graph, index), 0.0);
+                assert_eq!(lime_graph_fallback(null.cast(), index), 0.0);
+            }
+            let mut state = State { count: 0, fixed: 0, skipped: 0 };
+            assert_eq!(lime_graph_build(graph, source(), buffer(1), &mut state), 0);
+            assert_eq!(lime_graph_build(graph, source(), buffer(0), null.cast()), 0);
+            assert_eq!(lime_graph_extend(graph, source(), null.cast(), &mut state), 0);
+            assert_eq!(lime_session_recalculate(null.cast(), source(), buffer(0), &mut state), 0);
+            assert_eq!(lime_graph_apply(graph, null.cast(), None), 0);
+            assert_eq!(lime_graph_first(null.cast()), 1);
+            assert_eq!(lime_graph_menu(source(), buffer(0), null.cast(), None), 0);
+            assert_eq!(lime_graph_current_menu(graph, buffer(usize::MAX), null.cast(), None), 0);
+            assert_eq!(lime_graph_learning(graph, buffer(0), 0, null.cast(), None), 0);
+            lime_graph_free(graph);
+        }
+    }
 }

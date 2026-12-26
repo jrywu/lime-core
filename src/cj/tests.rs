@@ -88,28 +88,26 @@ fn an_added_row_never_takes_the_place_of_another_row() {
     run(&model, "INSERT INTO cj(_id,code,word,score,basescore) VALUES(26,'xi','、',0,0),(27,'xi','广',0,-1),(28,'xi','‧',0,-1)");
     assert_eq!(find(&mut model, Search::Supplied, "xi"), "26xi、 28xi‧");
     assert_eq!(find(&mut model, Search::Exact, "xi"), "26xi、 27xi广 28xi‧");
-    // A selection of the user gives the row its usual place in the lists. The count can also come from a phone. 智慧選字 does not
-    // look at it.
+    // A selection of the user changes nothing. The count can also come from a phone.
     pick(&mut model, "ab", "丶").unwrap();
-    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 21ab丶 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 22ab门");
-    assert_eq!(find(&mut model, Search::Exact, "ab"), "21ab丶 4ab明 3ab冐 7ab𠀀 22ab门");
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 4ab明 3ab冐 7ab𠀀 5abc暝 20aa車 21ab丶 22ab门");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀 21ab丶 22ab门");
     assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀 22ab门");
     pick(&mut model, "xi", "广").unwrap();
     assert_eq!(find(&mut model, Search::Supplied, "xi"), "26xi、 28xi‧");
 }
 
 #[test]
-fn a_selection_raises_only_its_row() {
+fn a_selection_counts_and_moves_no_row() {
     let folder = Fixture::new();
     let mut model = table(&folder);
     let others = "SELECT * FROM ngram WHERE context NOT GLOB '@#cj/*' ORDER BY context,word";
     let before = rows(&model.db, others);
     pick(&mut model, "ab", "冐").unwrap();
     assert_eq!(rows(&model.db, PLACES), ["@#cj/ab|冐|1"]);
-    assert_eq!(find(&mut model, Search::Exact, "ab"), "3ab冐 4ab明 7ab𠀀");
-    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 3ab冐 4ab明 7ab𠀀 5abc暝");
-    assert_eq!(find(&mut model, Search::Pattern, "ab*"), "3ab冐 4ab明 5abc暝 7ab𠀀");
-    // 智慧選字 and the reverse lookup keep the supplied order.
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
+    assert_eq!(find(&mut model, Search::Codes, "a*"), "2a日 1a曰 9a[b鎖 4ab明 3ab冐 7ab𠀀 5abc暝");
+    assert_eq!(find(&mut model, Search::Pattern, "ab*"), "4ab明 5abc暝 3ab冐 7ab𠀀");
     assert_eq!(find(&mut model, Search::Supplied, "ab"), "4ab明 3ab冐 7ab𠀀");
     pick(&mut model, "cb", "明").unwrap();
     assert_eq!(find(&mut model, Search::Word, "明"), "4ab明 8cb明");
@@ -143,7 +141,7 @@ fn an_upgrade_takes_the_selections_of_dime_2() {
     assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
     assert_eq!((upgrade(), upgrade()), (Ok(true), Ok(false)));
     assert_eq!(rows(&model.db, PLACES), ["@#cj/a|曰|1000000", "@#cj/ab|冐|4"]);
-    assert_eq!(find(&mut model, Search::Exact, "ab"), "3ab冐 4ab明 7ab𠀀");
+    assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
     pick(&mut model, "ab", "冐").unwrap();
     // DIME 2.0 raises the column again. The larger number counts.
     run(&model, "UPDATE cj SET score=5 WHERE _id=3");

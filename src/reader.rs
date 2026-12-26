@@ -51,8 +51,9 @@ pub enum Order {
 }
 
 impl Order {
-    pub fn from_number(number: i32) -> Option<Self> {
-        [Self::Table, Self::Selected, Self::Lime, Self::Entered].into_iter().find(|s| *s as i32 == number)
+    /// The orders that the desktop can ask for. A selection of the user moves no row there.
+    pub fn for_desktop(number: i32) -> Option<Self> {
+        [Self::Table, Self::Entered].into_iter().find(|s| *s as i32 == number)
     }
 
     /// `uses` is the number of selections, see `statement`.
@@ -290,8 +291,8 @@ fn visit_all(db: &mut Connection, sql: &str, values: &[&[u16]], visit: &mut dyn 
     let mut stmt = query(db, sql, values)?;
     while stmt.next()? {
         let word = stmt.text(5)?;
-        // A row without a word has no effect. This check is faster here than `trim` in the statement.
-        if word.iter().all(|&unit| unit == b' ' as u16) {
+        // A row without a word gives nothing to select.
+        if word.is_empty() {
             continue;
         }
         let code = stmt.text(4)?;

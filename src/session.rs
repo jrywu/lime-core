@@ -1,6 +1,6 @@
 ﻿//! Desktop composition edits. The caller supplies a private copy of unit metadata.
 //! All strings are borrowed UTF-16 views. No reference survives a host call.
-use crate::model_ffi::{Text, boundary};
+use crate::model_ffi::{Text, boundary, given, slice, slice_mut};
 use crate::selection::tail;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -30,11 +30,7 @@ struct Item {
 }
 impl Item {
     fn indices(&self) -> &[u32] {
-        if self.count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(self.indices, self.count) }
-        }
+        unsafe { slice(self.indices, self.count) }
     }
 }
 #[repr(C)]
@@ -284,18 +280,11 @@ struct Request {
 }
 
 #[cfg_attr(windows, unsafe(no_mangle))]
-unsafe extern "C" fn lime_session_edit(req: &mut Request, op: u32, arg: usize) -> usize {
+unsafe extern "C" fn lime_session_edit(req: *mut Request, op: u32, arg: usize) -> usize {
     boundary(NONE, || {
-        let units = if req.count == 0 {
-            &mut []
-        } else {
-            unsafe { std::slice::from_raw_parts_mut(req.cells, req.count) }
-        };
-        let menu = if req.menu_count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(req.menu, req.menu_count) }
-        };
+        let req = given(unsafe { req.as_mut() });
+        let units = unsafe { slice_mut(req.cells, req.count) };
+        let menu = unsafe { slice(req.menu, req.menu_count) };
         let s = &mut req.state;
         let ok = match op {
             0 => s.mark(units, arg != 0),
@@ -351,13 +340,15 @@ unsafe extern "C" fn lime_session_slot(
     short: i32,
     slot: usize,
     keep: *mut u32,
-    selected: &mut u32,
+    selected: *mut u32,
 ) -> usize {
     boundary(NONE, || {
+        let selected = given(unsafe { selected.as_mut() });
+        let keep = given((!keep.is_null()).then_some(keep));
         if slot >= count {
             return NONE;
         }
-        let words = unsafe { std::slice::from_raw_parts(words, count) };
+        let words = unsafe { slice(words, count) };
         let valid =
             |word: &Text| !word.units().is_empty() && (short == 0 || word.units() != [0x2394]);
         if !valid(&words[slot]) {
@@ -394,7 +385,8 @@ extern "C" fn lime_session_begin() -> u64 {
 
 // A replacement composition or a nested action invalidates the previous ID.
 #[cfg_attr(windows, unsafe(no_mangle))]
-extern "C" fn lime_session_finish(pending: &mut u64, id: u64, accepted: i32) -> i32 {
+unsafe extern "C" fn lime_session_finish(pending: *mut u64, id: u64, accepted: i32) -> i32 {
+    let Some(pending) = (unsafe { pending.as_mut() }) else { return 0 };
     if id == 0 || *pending != id {
         return 0;
     }
@@ -634,12 +626,33 @@ mod tests {
     fn reject_duplicate_and_stale_callbacks() {
         let first = lime_session_begin();
         let mut pending = first;
-        assert_eq!(lime_session_finish(&mut pending, first, 0), -1);
-        assert_eq!(lime_session_finish(&mut pending, first, 1), 0);
+        let finish = |pending: *mut u64, id, accepted| unsafe { lime_session_finish(pending, id, accepted) };
+        assert_eq!(finish(&mut pending, first, 0), -1);
+        assert_eq!(finish(&mut pending, first, 1), 0);
         let next = lime_session_begin();
         pending = next;
-        assert_eq!(lime_session_finish(&mut pending, first, 0), 0);
-        assert_eq!(lime_session_finish(&mut pending, next, 1), 1);
-        assert_eq!(lime_session_finish(&mut pending, next, 1), 0);
+        assert_eq!(finish(&mut pending, first, 0), 0);
+        assert_eq!(finish(&mut pending, next, 1), 1);
+        assert_eq!(finish(&mut pending, next, 1), 0);
+        assert_eq!(finish(std::ptr::null_mut(), next, 1), 0);
+    }
+
+    /// The host gives a null pointer or an impossible length.
+    #[test]
+    fn a_wrong_argument_has_no_effect() {
+        let null = std::ptr::null_mut::<u8>();
+        let state = State { cursor: 0, anchor: NONE, phonetic: 0, reset_graph: 0, clear_menu: 0, front: 0 };
+        let mut request = Request { state, cells: null.cast(), count: 1, menu: null.cast(), menu_count: 0 };
+        unsafe {
+            assert_eq!(lime_session_edit(null.cast(), 0, 0), NONE);
+            assert_eq!(lime_session_edit(&mut request, 0, 0), NONE);
+            request.count = 0;
+            request.menu_count = usize::MAX;
+            assert_eq!(lime_session_edit(&mut request, 0, 0), NONE);
+            let (mut keep, mut selected) = (0, 0);
+            assert_eq!(lime_session_slot(null.cast(), 1, 0, 0, &mut keep, &mut selected), NONE);
+            assert_eq!(lime_session_slot(null.cast(), 0, 0, 0, null.cast(), &mut selected), NONE);
+            assert_eq!(lime_session_slot(null.cast(), 0, 0, 0, &mut keep, null.cast()), NONE);
+        }
     }
 }

@@ -561,6 +561,19 @@ fn a_table_that_an_upgrade_fills_waits() {
     ld.close();
 }
 
+/// The lists of a phone have the words of LIME 6. A desktop shows such a row, see the tests of `reader`.
+#[test]
+fn a_word_of_only_spaces_stays_out() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (word, base) in [("  ", 9), (" ", 8), ("　", 7), ("月", 6)] {
+        add(&db, "array", "ab", word, 0, base);
+    }
+    let ld = open(&database, "array", SETUP).unwrap();
+    assert_eq!(ld.texts("ab"), ["　", "月"]);
+    ld.close();
+}
+
 #[test]
 fn a_writer_can_work_between_two_searches() {
     let (_folder, database) = common_file();

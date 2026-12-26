@@ -19,7 +19,7 @@ pub enum Search {
     /// One code in the supplied order. 智慧選字 uses it, so a selection does not change a sentence. An added row is not in the
     /// result if 智慧選字 could prefer it to another row of the code.
     Supplied = 0,
-    /// One code. The selections of the user come first.
+    /// One code, with the added rows last. The selections of the user move no row, here and in the next searches.
     Exact,
     /// A code pattern, sorted by code. `*` matches any text and `?` matches one character. The added rows come last.
     Codes,
@@ -90,18 +90,14 @@ impl Model {
     /// Visit the rows in the order of the search. Codes are in lowercase. The host asks `cj_ready` first, so a key does not
     /// need this check again.
     pub fn cj_rows(&mut self, search: Search, text: &[u16], mut visit: impl FnMut(i32, &[u16], &[u16])) -> Result<()> {
-        let supplied = search == Search::Supplied;
-        let (search, order) = match search {
-            Search::Supplied => (reader::Search::Exact, Order::Table),
-            Search::Exact => (reader::Search::Exact, Order::Selected),
-            Search::Codes => (reader::Search::Codes, Order::Selected),
-            Search::Pattern => (reader::Search::Pattern, Order::Selected),
-            Search::Word => (reader::Search::Word, Order::Table),
+        let source = Source::new("cj", Order::Table, false).unwrap();
+        let search = match search {
+            Search::Supplied => return self.cj_supplied(&source, text, visit),
+            Search::Exact => reader::Search::Exact,
+            Search::Codes => reader::Search::Codes,
+            Search::Pattern => reader::Search::Pattern,
+            Search::Word => reader::Search::Word,
         };
-        let source = Source::new("cj", order, false).unwrap();
-        if supplied {
-            return self.cj_supplied(&source, text, visit);
-        }
         reader::one(&mut self.db, &source, search, text, &mut |row| {
             visit(row.id, row.code, row.word);
             true

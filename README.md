@@ -151,7 +151,7 @@ The host parses its source table, generates the three-code shortcuts, and calls 
 
 The installed database supplies the rows of `cj`, and `lime_model_upgrade` copies them into a personal database that does not have this table. `lime_model_cj_ready` returns 1 if the table has rows. If it returns 0, the host can read the installed database.
 
-`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The number of selections by the user comes before `basescore`. It is `userscore` in the row of `ngram` with the context `@#cj/` and the code. The search `Supplied` and the search for a word do not use this number. 智慧選字 uses `Supplied`, so a selection from a list does not change its sentences.
+`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The library counts the selections of the user in `userscore`, in the row of `ngram` with the context `@#cj/` and the code. A phone uses this number for its lists. On a desktop, the number moves no row in any search. 智慧選字 uses the search `Supplied`.
 
 A row with a `basescore` below 0 is an **added row**. The supplied table uses the value -1 for the codes that came later than the other ones. An added row never takes the place of another row:
 
@@ -159,8 +159,6 @@ A row with a `basescore` below 0 is an **added row**. The supplied table uses th
 - In the list `Codes`, which has the order of the codes, all added rows come after the other rows.
 - `Supplied` leaves out an added row if the language model has its word and the code has another row. 智慧選字 could prefer this word.
 - `Supplied` also leaves out an added Chinese character if the other rows of the code have none. For example, the code `xi` has 、. A phrase ends at this mark, and 广 in the same list would change this.
-
-If the user selected the row, it has its usual place in the lists. `Supplied` does not look at the selections, so a count from LIME does not change a sentence.
 
 A pair with the context `^#c/` and a code in `lime_model_learn` adds 1 to the number of selections of one row. This is one statement in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
 

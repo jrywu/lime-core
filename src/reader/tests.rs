@@ -89,16 +89,16 @@ fn each_search_and_order() {
         (Order::Lime, Search::Exact, "5j/4", "00:5j/4種 00:5j/4重 00:5j/4中心"),
         (Order::Entered, Search::Toneless, "5j/", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心"),
         (Order::Table, Search::Toneless, "5j/", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心"),
-        // An ideographic space is a symbol. A row without a word has no effect.
-        (Order::Table, Search::Exact, "5k4", "00:5k4這 00:5k4　"),
+        // A row can have a space, for example for a key of the space sign. A row without a word has no effect.
+        (Order::Table, Search::Exact, "5k4", "00:5k4  00:5k4這 00:5k4　"),
         (Order::Table, Search::Exact, "5*", "00:5*星"),
         (Order::Table, Search::Exact, "", ""),
         (Order::Table, Search::Pattern, "5j*", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心 00:5j[括"),
         (Order::Table, Search::Pattern, "5j[*", "00:5j[括"),
         (Order::Table, Search::Pattern, "5?", "00:5*星"),
         (Order::Table, Search::Pattern, "?j/", "00:5j/中"),
-        (Order::Selected, Search::Pattern, "*4", "00:5j/4中心 00:5j/4種 00:5j/4重 00:5k4這 00:5k4　"),
-        (Order::Table, Search::Codes, "5*", "00:5知 00:5*星 00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心 00:5j[括 00:5k4這 00:5k4　"),
+        (Order::Selected, Search::Pattern, "*4", "00:5j/4中心 00:5j/4種 00:5k4  00:5j/4重 00:5k4這 00:5k4　"),
+        (Order::Table, Search::Codes, "5*", "00:5知 00:5*星 00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心 00:5j[括 00:5k4  00:5k4這 00:5k4　"),
         // The start has no wildcard, and its own code is not a result.
         (Order::Table, Search::Beginning, "5j", "00:5j/中 00:5j/4種 00:5j/4重 00:5j/4中心 00:5j[括"),
         (Order::Selected, Search::Beginning, "5j/", "00:5j/4中心 00:5j/4種 00:5j/4重"),
@@ -291,7 +291,7 @@ fn a_missing_column_has_its_default_value() {
         for _ in 0..2 {
             assert_eq!(find(&mut db, &[table], Search::Exact, &["5j/4"]), selected, "{column}");
         }
-        assert_eq!(find(&mut db, &[source("phonetic", Order::Lime)], Search::Exact, &["5k4"]).len(), "00:5k4這 00:5k4　".len());
+        assert_eq!(find(&mut db, &[source("phonetic", Order::Lime)], Search::Exact, &["5k4"]).len(), "00:5k4  00:5k4這 00:5k4　".len());
         let found = find(&mut db, &[source("phonetic", if column == "score" { Order::Table } else { Order::Selected })], Search::Toneless, &["5j/"]);
         assert_eq!(found, toneless, "{column}");
         for search in [Search::Codes, Search::Pattern, Search::Beginning, Search::Word] {

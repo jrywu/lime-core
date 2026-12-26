@@ -37,7 +37,7 @@ fn each_number_of_phrase_method_writes_its_prefix() {
             assert_eq!(lime_model_phrase_add(&mut model, number, units.as_ptr(), 2, 0, common::ANY_GENERATION), 0, "{name}");
             let found = rows(&open(&path), "SELECT context FROM ngram WHERE customorder=-1 AND word='明日'");
             assert_eq!(found, [format!("@{prefix}ab {prefix}a")], "{name}");
-            assert_eq!(lime_model_phrase_list(&mut model, on_phrase, (&mut seen as *mut Seen).cast()), 1);
+            assert_eq!(lime_model_phrase_list(&mut model, Some(on_phrase), (&mut seen as *mut Seen).cast()), 1);
             assert_eq!(lime_model_phrase_state(&mut model, number, units.as_ptr(), 2), 1, "{name}");
             assert_eq!(lime_model_phrase_remove(&mut model, number, units.as_ptr(), 2, 0, common::ANY_GENERATION), 1, "{name}");
         }
@@ -105,4 +105,112 @@ fn the_next_words_and_their_learning() {
     assert_eq!(unsafe { lime_model_next_picked(&mut model, Text::view(&ok), -1, Text::view(&word), 0, -1) }, 1);
     assert_eq!(model.lookup(&wide("@>OK"), &word).unwrap().uses, 1);
     assert_eq!(model.lookup(&[], &wide("天氣")).unwrap().uses, 1);
+}
+
+/// A name can have a surrogate without its partner. Its text form would be the name of another file.
+#[test]
+fn a_path_that_is_not_utf_16_opens_no_other_file() {
+    let folder = Fixture::new();
+    let good = folder.database("lime-\u{fffd}.db");
+    let mut bad = wide(&good);
+    let place = bad.iter().position(|&unit| unit == 0xfffd).unwrap();
+    bad[place] = 0xd800;
+    let (bad, good) = (Text::view(&bad), wide(&good));
+    let none = || Text::view(&[]);
+    unsafe {
+        assert!(lime_model_open(Text::view(bad.units()), none(), 0, 1).is_null());
+        assert_eq!(lime_model_upgrade(bad, none()), 0);
+        let model = lime_model_open(Text::view(&good), none(), 0, 1);
+        assert_eq!(lime_model_valid(model), 1);
+        lime_model_close(model);
+    }
+}
+
+/// A null pointer or an impossible length is a mistake of the host. The call fails, and the model stays usable.
+#[test]
+fn a_wrong_argument_changes_nothing() {
+    let folder = Fixture::new();
+    let mut model = Model::open(&folder.database("lime.db"), "", false, true).unwrap();
+    let m = &raw mut model;
+    let (code, null) = (wide("ab"), std::ptr::null::<u8>());
+    let text = || Text::view(&code);
+    let wrong = |len| Text { data: std::ptr::null(), len };
+    let huge = || Text { data: code.as_ptr(), len: usize::MAX };
+    let none: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut entry = Entry::default();
+    unsafe {
+        assert_eq!(lime_model_lookup(m, wrong(2), text(), &mut entry), 0);
+        assert_eq!(lime_model_lookup(m, huge(), text(), &mut entry), 0);
+        assert_eq!(lime_model_lookup(m, text(), text(), none.cast()), 0);
+        assert!(lime_model_scan(m, text(), text(), 0, none.cast(), none.cast()).is_null());
+        assert!(lime_model_scan(m, wrong(1), text(), 0, &mut null.cast(), &mut 0).is_null());
+        assert_eq!(lime_model_learn(m, null.cast(), 1, 0, common::ANY_GENERATION), 0);
+        let pair = Pair { context: text(), word: text() };
+        assert_eq!(lime_model_learn(m, &pair, usize::MAX, 0, common::ANY_GENERATION), 0);
+        assert_eq!(lime_model_sync(m, text(), null.cast(), 1), 0);
+        assert_eq!(lime_model_phrase_add(m, 0, null.cast(), 1, 0, common::ANY_GENERATION), -1);
+        assert_eq!(lime_model_phrase_list(m, None, none), 0);
+        assert_eq!(lime_model_cj_rows(m, 1, text(), None, none), 0);
+        assert_eq!(lime_model_dayi_rows(m, text(), 0, text(), None, none), 0);
+        assert_eq!(lime_model_dayi2_rows(m, 1, text(), None, none), 0);
+        assert_eq!(lime_model_emoji_recent(m, 1, None, none), 0);
+        assert_eq!(lime_model_table_info(m, text(), text(), None, none), -1);
+        assert_eq!(lime_model_table_rows(m, null.cast(), 1, 0, text(), None, none), -1);
+        lime_dayi2_table_rows(null.cast(), text(), None, none);
+        assert_eq!(lime_model_valid(m), 1);
+        assert_eq!(lime_model_lookup(m, text(), text(), &mut entry), 1);
+    }
+}
+
+type Rows = Vec<String>;
+
+unsafe extern "C" fn on_row(context: *mut std::ffi::c_void, _id: i32, code: Text, word: Text) {
+    let rows = unsafe { &mut *context.cast::<Rows>() };
+    rows.push(String::from_utf16_lossy(code.units()) + &String::from_utf16_lossy(word.units()));
+}
+
+unsafe extern "C" fn on_table_row(context: *mut std::ffi::c_void, row: *const TableRow) -> i32 {
+    let row = unsafe { &*row };
+    unsafe { on_row(context, row.id, Text::view(row.code.units()), Text::view(row.word.units())) };
+    1
+}
+
+/// Rule of the owner for a desktop: a selection of the user moves no candidate of an input method. The same `lime.db` can come
+/// from a phone and have counts for each table.
+#[test]
+fn the_counts_of_a_phone_move_no_row_on_a_desktop() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    common::create(&open(&path), |_| Ok(())).unwrap();
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let mut lists = || {
+        let (m, mut found) = (&raw mut model, Rows::new());
+        let context = (&raw mut found).cast();
+        let name = wide("cj");
+        for (search, text) in [(0, "ab"), (1, "ab"), (2, "a*"), (3, "a*"), (4, "明")] {
+            assert_eq!(unsafe { lime_model_cj_rows(m, search, Text::view(&wide(text)), Some(on_row), context) }, 1);
+        }
+        for order in [0, 3] {
+            for (search, text) in [(0, "ab"), (1, "ab"), (2, "a*"), (3, "a*"), (4, "明"), (5, "a")] {
+                let source = TableSource { name: Text::view(&name), order, supplied: 0 };
+                let state = unsafe { lime_model_table_rows(m, &source, 1, search, Text::view(&wide(text)), Some(on_table_row), context) };
+                assert_eq!(state, 1);
+            }
+        }
+        // The orders of a phone do not exist here.
+        for order in [1, 2] {
+            let source = TableSource { name: Text::view(&name), order, supplied: 0 };
+            assert_eq!(unsafe { lime_model_table_rows(m, &source, 1, 0, Text::view(&wide("ab")), Some(on_table_row), context) }, -1);
+        }
+        found
+    };
+    let db = open(&path);
+    let sql = "DELETE FROM cj; INSERT INTO cj(code,word,score,basescore) VALUES('ab','明',0,7),('ab','冐',0,1),('ab','门',0,-1),('abc','暝',0,3),('a','日',0,9)";
+    for sql in sql.split(';') {
+        common::run(&db, sql).unwrap();
+    }
+    let before = lists();
+    assert_eq!(before[..3], ["ab明", "ab冐", "ab门"]);
+    common::run(&db, "INSERT INTO ngram(context,word,userscore) VALUES('@#cj/ab','冐',50),('@#cj/ab','门',90),('@#cj/abc','暝',70)").unwrap();
+    assert_eq!(lists(), before);
 }

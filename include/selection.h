@@ -35,6 +35,8 @@ struct Source
     int (*lookup)(void*, Text, Entry*);
     int (*scan)(void*, Text, Text, void*, Visitor);
 };
+// The rules of model.h for null pointers and lengths are also valid here. After a wrong argument, the result is 0, and that of
+// lime_graph_first is 1. The visitors must not be null. `model`, `lookup` and `scan` of Source can be null.
 extern "C" {
 Graph* lime_graph_new();
 void lime_graph_free(Graph*);

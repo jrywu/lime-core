@@ -3,7 +3,8 @@
 //! Safety: the host keeps each input alive until the call returns. The report callback must not
 //! throw. The host closes each restore one time.
 use crate::dbserver::{self, Failure, Item, Part, Prepared, Profile, Status};
-use crate::model_ffi::{Text, boundary};
+use crate::ffi::ARGUMENT;
+use crate::model_ffi::{Text, boundary, boundary_or, given, slice};
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -43,10 +44,6 @@ fn string(text: &Text) -> String {
 
 fn path(text: &Text) -> PathBuf {
     OsString::from_wide(text.units()).into()
-}
-
-unsafe fn slice<'a, T>(data: *const T, count: usize) -> &'a [T] {
-    if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, count) } }
 }
 
 impl HostProfile {
@@ -95,13 +92,13 @@ impl Reporter {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_backup_create(
-    profile: &HostProfile,
+    profile: *const HostProfile,
     output: Text,
-    report: Callback,
+    report: Option<Callback>,
     context: *mut c_void,
 ) -> i32 {
-    boundary(INTERNAL, || {
-        let report = Reporter(report, context);
+    boundary_or(ARGUMENT, INTERNAL, || {
+        let (profile, report) = (given(unsafe { profile.as_ref() }), Reporter(given(report), context));
         let mut send = |part, status, name: &str, detail: &str| report.send(part, status, name, detail);
         report.code(dbserver::backup(&profile.read(), &path(&output), &mut send))
     })
@@ -109,37 +106,35 @@ unsafe extern "C" fn lime_backup_create(
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_restore_open(
-    profile: &HostProfile,
+    profile: *const HostProfile,
     input: Text,
-    report: Callback,
+    report: Option<Callback>,
     context: *mut c_void,
-    code: &mut i32,
+    code: *mut i32,
 ) -> *mut Prepared {
-    *code = INTERNAL;
-    boundary(null_mut(), || {
-        let report = Reporter(report, context);
+    let Some(code) = (unsafe { code.as_mut() }) else { return null_mut() };
+    let (number, result) = boundary_or((ARGUMENT, null_mut()), (INTERNAL, null_mut()), || {
+        let (profile, report) = (given(unsafe { profile.as_ref() }), Reporter(given(report), context));
         match Prepared::open(profile.read(), &path(&input)) {
             Ok(prepared) => {
                 prepared.describe(&mut |part, status, name, detail| report.send(part, status, name, detail));
-                *code = 0;
-                Box::into_raw(Box::new(prepared))
+                (0, Box::into_raw(Box::new(prepared)))
             }
-            Err(e) => {
-                *code = report.code(Err(e));
-                null_mut()
-            }
+            Err(e) => (report.code(Err(e)), null_mut()),
         }
-    })
+    });
+    *code = number;
+    result
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_restore_apply(
-    restore: &mut Prepared,
-    report: Callback,
+    restore: *mut Prepared,
+    report: Option<Callback>,
     context: *mut c_void,
 ) -> i32 {
-    boundary(INTERNAL, || {
-        let report = Reporter(report, context);
+    boundary_or(ARGUMENT, INTERNAL, || {
+        let (restore, report) = (given(unsafe { restore.as_mut() }), Reporter(given(report), context));
         let mut send = |part, status, name: &str, detail: &str| report.send(part, status, name, detail);
         report.code(restore.apply(&mut send))
     })
@@ -150,5 +145,28 @@ unsafe extern "C" fn lime_restore_apply(
 unsafe extern "C" fn lime_restore_close(restore: *mut Prepared) {
     if !restore.is_null() {
         boundary((), || drop(unsafe { Box::from_raw(restore) }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn report(_: *mut c_void, _: i32, _: i32, _: Text, _: Text) {
+        panic!("There is nothing to report.");
+    }
+
+    /// Without the report or the profile, no function starts.
+    #[test]
+    fn a_wrong_argument_starts_nothing() {
+        let mut code = 0;
+        let null = null_mut();
+        unsafe {
+            assert_eq!(lime_backup_create(std::ptr::null(), Text::view(&[]), Some(report), null), ARGUMENT);
+            assert!(lime_restore_open(std::ptr::null(), Text::view(&[]), Some(report), null, &mut code).is_null());
+            assert_eq!(code, ARGUMENT);
+            assert!(lime_restore_open(std::ptr::null(), Text::view(&[]), None, null, null_mut()).is_null());
+            assert_eq!(lime_restore_apply(null_mut(), Some(report), null), ARGUMENT);
+        }
     }
 }

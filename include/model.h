@@ -3,7 +3,9 @@
 
 // Internal Windows ABI. Model owns one connection and has no lock. Only one thread at a time can use a Model, also for
 // lime_model_close. Different threads can use different Models of the same file.
-// Input strings and arrays stay valid until return. Lengths count UTF-16 units.
+// Input strings and arrays stay valid until return. Lengths count UTF-16 units. A null pointer is permitted for a text or an
+// array with the length 0, for the context of a callback, and where the comment says so. Each other null pointer and an impossible
+// length make the call fail. The model then stays valid. The library cannot find another wrong pointer.
 namespace LimeStore
 {
 struct Model;
@@ -14,6 +16,7 @@ struct Entry { double base; int uses, order; };
 struct Row { Text word; Entry entry; };
 
 extern "C" {
+// The result is null after a failure. A path that is not valid UTF-16 is a failure too, also for lime_model_upgrade.
 Model* lime_model_open(Text file, Text seed, int readOnly, int firstUse);
 // Upgrade a personal database. First add the LIME tables in one transaction. Then, if `ngram_data` in the metadata of
 // the seed is larger, replace the supplied rows of `ngram` and `related`. All data of the user stays. Returns 0 after
@@ -134,21 +137,21 @@ typedef void (*DayiVisit)(void* context, int id, Text code, Text word);
 int lime_model_dayi_rows(Model*, Text version, int search, Text text, DayiVisit, void* context);
 // The table cj of the supplied database. ready returns 1 if the table has rows. Codes are in lowercase.
 int lime_model_cj_ready(Model*);
-// Supplied: one code in the supplied order, for 智慧選字. Exact: one code, with the selections of the user first.
+// Supplied: one code in the supplied order, for 智慧選字. Exact: one code in the same order, with all added rows.
 // Codes: a pattern with * and ?, sorted by code. Pattern: the same, with the most common characters first.
 // Word: the codes of a word, see TableSearch.
 // A row with a basescore below 0 is an added row. In Codes, the added rows come last. Supplied leaves out an added row that
-// 智慧選字 could prefer to another row of the code. In the other searches, a selection of the user gives
-// the row its usual place. Supplied does not look at the selections.
+// 智慧選字 could prefer to another row of the code.
+// The selections of the user move no row, also if the counts come from a phone.
 // The visitor must not throw or use the model. Returns 0 after a failure.
 enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
 int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
 // The input tables. A name is one of the tables of LIME ("array", "phonetic", ...), "array40", or one of the tables with
 // places: "array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase",
 // "phonetic_symbol". Only 行列 can use array_phrase (license of its source).
-// Table: the supplied order, and a selection of the user changes nothing. Selected: the selections come first. Lime: the
-// order of LIME for an exact match. Entered: the order of the rows only.
-enum class TableOrder : int { Table, Selected, Lime, Entered };
+// Table: the supplied order. Entered: the order of the rows only. A selection of the user moves no row. The numbers 1 and 2
+// were the orders of a phone. They are now a wrong argument.
+enum class TableOrder : int { Table = 0, Entered = 3 };
 // supplied: a table of the user with the same name counts as missing.
 struct TableSource { Text name; TableOrder order; int supplied; };
 // Exact: one code. Toneless: one code without its tones. Codes: a pattern with * and ?, sorted by code. Pattern: the same,

@@ -80,12 +80,12 @@ impl Tables {
         Ok(())
     }
 
-    /// Visit the rows of these codes in one state of the file.
-    fn visit(&mut self, search: Search, codes: &[&[u16]], visit: impl FnMut(&reader::Row) -> bool) -> Result<()> {
+    /// Visit the rows of these codes in one state of the file. A word of spaces only stays out, as in the lists of LIME 6.
+    fn visit(&mut self, search: Search, codes: &[&[u16]], mut visit: impl FnMut(&reader::Row) -> bool) -> Result<()> {
         self.db.execute(c"BEGIN", &[])?;
         // A table without rows, or one that an upgrade still fills, has no result.
         let source = if search == Search::Exact { self.exact } else { self.source };
-        let result = reader::rows(&mut self.db, &[source], search, codes, visit);
+        let result = reader::rows(&mut self.db, &[source], search, codes, |row| row.word.iter().all(|&unit| unit == u16::from(b' ')) || visit(row));
         let _ = self.db.execute(c"ROLLBACK", &[]);
         result.map(|_| ())
     }

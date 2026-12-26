@@ -1,7 +1,8 @@
 ﻿//! Private ABI for the C++ Model owner. All buffers use UTF-16 code units.
 //!
-//! Safety: each live pointer comes from the matching open operation. The C++ owner
-//! serializes access, closes once, and keeps each input array alive until return.
+//! Safety: each live pointer comes from the matching open operation. One thread at a time uses
+//! it. The C++ owner closes once, and keeps each input array alive until return. The functions
+//! find a null pointer and an impossible length, and no other wrong pointer.
 use crate::cj;
 use crate::common;
 use crate::dayi::{Import, Search, State};
@@ -32,11 +33,46 @@ impl Text {
     }
 
     pub(crate) fn units(&self) -> &[u16] {
-        if self.len == 0 {
-            return &[];
-        }
         // The adapter borrows a std::wstring for the entire operation.
-        unsafe { std::slice::from_raw_parts(self.data, self.len) }
+        unsafe { slice(self.data, self.len) }
+    }
+
+    /// The path of a file. Windows permits a name that is not valid UTF-16. Another name would then open another file.
+    fn path(&self) -> Option<String> {
+        String::from_utf16(self.units()).ok()
+    }
+}
+
+/// The host gave a null pointer or an impossible length. Nothing changed, so the model stays valid.
+struct Misuse;
+
+fn misuse() -> ! {
+    // This is no error of the library, so it writes no message.
+    std::panic::resume_unwind(Box::new(Misuse))
+}
+
+/// The value that the host must give. Call this function and the next two only inside `boundary` or `call`.
+pub(crate) fn given<T>(value: Option<T>) -> T {
+    value.unwrap_or_else(|| misuse())
+}
+
+fn possible<T>(data: *const T, count: usize) -> bool {
+    !data.is_null() && data.is_aligned() && count <= isize::MAX as usize / size_of::<T>()
+}
+
+pub(crate) unsafe fn slice<'a, T>(data: *const T, count: usize) -> &'a [T] {
+    match count {
+        0 => &[],
+        _ if !possible(data, count) => misuse(),
+        _ => unsafe { std::slice::from_raw_parts(data, count) },
+    }
+}
+
+pub(crate) unsafe fn slice_mut<'a, T>(data: *mut T, count: usize) -> &'a mut [T] {
+    match count {
+        0 => &mut [],
+        _ if !possible(data, count) => misuse(),
+        _ => unsafe { std::slice::from_raw_parts_mut(data, count) },
     }
 }
 
@@ -61,6 +97,12 @@ pub(crate) fn boundary<T>(fallback: T, operation: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(operation)).unwrap_or(fallback)
 }
 
+/// The same with another result for a mistake of the host
+#[cfg(feature = "backup")]
+pub(crate) fn boundary_or<T>(misuse: T, fallback: T, operation: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|cause| if cause.is::<Misuse>() { misuse } else { fallback })
+}
+
 // SQLite errors during a read invalidate the model. A failed write can be retried.
 fn call(ptr: *mut Model, invalidate: bool, op: impl FnOnce(&mut Model) -> Result<()>) -> i32 {
     if ptr.is_null() {
@@ -73,6 +115,7 @@ fn call(ptr: *mut Model, invalidate: bool, op: impl FnOnce(&mut Model) -> Result
     match catch_unwind(AssertUnwindSafe(|| op(model))) {
         Ok(Ok(())) => 1,
         Ok(Err(_)) if !invalidate => 0,
+        Err(cause) if cause.is::<Misuse>() => 0,
         _ => {
             model.valid = false;
             0
@@ -88,8 +131,7 @@ unsafe extern "C" fn lime_model_open(
     first_use: i32,
 ) -> *mut Model {
     boundary(null_mut(), || {
-        let file = String::from_utf16_lossy(file.units());
-        let seed = String::from_utf16_lossy(seed.units());
+        let (Some(file), Some(seed)) = (file.path(), seed.path()) else { return null_mut() };
         Model::open(&file, &seed, read_only != 0, first_use != 0)
             .map(|model| Box::into_raw(Box::new(model)))
             .unwrap_or(null_mut())
@@ -100,8 +142,7 @@ unsafe extern "C" fn lime_model_open(
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_upgrade(file: Text, seed: Text) -> i32 {
     boundary(0, || {
-        let file = String::from_utf16_lossy(file.units());
-        let seed = String::from_utf16_lossy(seed.units());
+        let (Some(file), Some(seed)) = (file.path(), seed.path()) else { return 0 };
         match common::upgrade(&file, &seed) {
             Ok(false) => 1,
             Ok(true) => 2,
@@ -145,6 +186,7 @@ unsafe extern "C" fn lime_model_lookup(
     out: *mut Entry,
 ) -> i32 {
     call(ptr, true, |m| {
+        let out = given((!out.is_null()).then_some(out));
         let entry = m.lookup(context.units(), word.units())?;
         unsafe { out.write(entry) };
         Ok(())
@@ -192,6 +234,9 @@ unsafe extern "C" fn lime_model_scan(
     count: *mut usize,
 ) -> *mut Batch {
     let mut batch = null_mut();
+    if data.is_null() || count.is_null() {
+        return batch;
+    }
     call(ptr, complete == 0, |m| {
         let storage = if complete == 0 {
             m.scan(context.units(), head.units())?
@@ -245,7 +290,7 @@ unsafe extern "C" fn lime_model_learn(
         return 0;
     }
     call(ptr, false, |m| {
-        let input = unsafe { std::slice::from_raw_parts(data, count) };
+        let input = unsafe { slice(data, count) };
         let values: Vec<_> = input
             .iter()
             .map(|p| (p.context.units(), p.word.units()))
@@ -282,7 +327,7 @@ unsafe extern "C" fn lime_model_next(
     let Some(visit) = visit.filter(|_| last >= 0 && (1..=1000).contains(&limit) && (count == 0 || !own.is_null())) else { return 0 };
     let mut found = Vec::new();
     let done = call(ptr, false, |m| {
-        let own = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(own, count) } };
+        let own = unsafe { slice(own, count) };
         // A pair with a wrong number belongs to no end of the text.
         let own: Vec<_> =
             own.iter().map(|one| next::Pair { word: one.word.units().to_vec(), before: one.before.max(0) as usize, uses: one.uses }).collect();
@@ -326,23 +371,14 @@ unsafe extern "C" fn lime_model_sync(
     count: usize,
 ) -> i32 {
     call(ptr, false, |m| {
-        let input = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(data, count) }
-        };
+        let input = unsafe { slice(data, count) };
         let suffixes: Vec<_> = input.iter().map(Text::units).collect();
         m.sync(head.units(), &suffixes)
     })
 }
 
 unsafe fn pairs<'a>(data: *const Pair, count: usize) -> Vec<(&'a [u16], &'a [u16])> {
-    let input = if count == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(data, count) }
-    };
-    input
+    unsafe { slice(data, count) }
         .iter()
         .map(|p| (p.context.units(), p.word.units()))
         .collect()
@@ -405,10 +441,11 @@ type PhraseVisit = unsafe extern "C" fn(*mut std::ffi::c_void, i32, i32, *const 
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_model_phrase_list(
     ptr: *mut Model,
-    visit: PhraseVisit,
+    visit: Option<PhraseVisit>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
     call(ptr, false, |m| {
+        let visit = given(visit);
         for phrase in phrases::list(&mut m.db)? {
             let texts: Vec<_> = phrase
                 .units
@@ -473,10 +510,11 @@ unsafe extern "C" fn lime_model_dayi_rows(
     version: Text,
     search: i32,
     text: Text,
-    visit: Visit,
+    visit: Option<Visit>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
     call(ptr, false, |m| {
+        let visit = given(visit);
         let search = match search {
             0 => Search::Exact,
             1 => Search::Shortcut,
@@ -506,10 +544,11 @@ unsafe extern "C" fn lime_model_cj_rows(
     ptr: *mut Model,
     search: i32,
     text: Text,
-    visit: Visit,
+    visit: Option<Visit>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
     call(ptr, false, |m| {
+        let visit = given(visit);
         let search = cj::Search::from_number(search).ok_or(phrases::MISUSE)?;
         m.cj_rows(search, text.units(), |id, code, word| unsafe {
             visit(context, id, Text::view(code), Text::view(word))
@@ -551,8 +590,8 @@ unsafe extern "C" fn lime_model_table_rows(
 ) -> i32 {
     let mut result = -1;
     call(ptr, false, |m| {
-        let sources = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(sources, count) } };
-        let source = |s: &TableSource| Source::new(&String::from_utf16_lossy(s.name.units()), Order::from_number(s.order)?, s.supplied != 0);
+        let sources = unsafe { slice(sources, count) };
+        let source = |s: &TableSource| Source::new(&String::from_utf16_lossy(s.name.units()), Order::for_desktop(s.order)?, s.supplied != 0);
         let sources: Vec<_> = sources.iter().map(source).collect::<Option<_>>().ok_or(phrases::MISUSE)?;
         let search = reader::Search::from_number(search).ok_or(phrases::MISUSE)?;
         let state = m.read(|m| match visit {
@@ -603,10 +642,11 @@ unsafe extern "C" fn lime_model_scores_open(ptr: *mut Model) -> *mut Scores {
 unsafe extern "C" fn lime_model_emoji_recent(
     ptr: *mut Model,
     limit: usize,
-    visit: unsafe extern "C" fn(*mut std::ffi::c_void, Text, i64),
+    visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, Text, i64)>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
     call(ptr, false, |m| {
+        let visit = given(visit);
         for (emoji, seconds) in m.recent_emoji(limit)? {
             unsafe { visit(context, Text::view(&emoji), seconds) };
         }
@@ -618,9 +658,10 @@ type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
 
 /// Return 1 for a value, 0 if the table does not have it, and -1 for an error.
 #[cfg_attr(windows, unsafe(no_mangle))]
-unsafe extern "C" fn lime_model_table_info(ptr: *mut Model, name: Text, title: Text, visit: Word, context: *mut std::ffi::c_void) -> i32 {
+unsafe extern "C" fn lime_model_table_info(ptr: *mut Model, name: Text, title: Text, visit: Option<Word>, context: *mut std::ffi::c_void) -> i32 {
     let mut result = -1;
     call(ptr, false, |m| {
+        let visit = given(visit);
         let [name, title] = [name, title].map(|text| String::from_utf16_lossy(text.units()));
         let source = Source::new(&name, Order::Table, false).ok_or(phrases::MISUSE)?;
         let value = m.read(|m| reader::info(&mut m.db, &source, &title))?;
@@ -638,9 +679,10 @@ unsafe extern "C" fn lime_model_dayi2_rows(
     ptr: *mut Model,
     rule: u32,
     code: Text,
-    visit: Word,
+    visit: Option<Word>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
+    let Some(visit) = visit else { return 0 };
     // The visits come after the work with the model, so the visitor can use or close it.
     let mut words = Vec::new();
     let result = call(ptr, false, |m| {
@@ -669,12 +711,13 @@ unsafe extern "C" fn lime_dayi2_table_free(ptr: *mut Table) {
 }
 #[cfg_attr(windows, unsafe(no_mangle))]
 unsafe extern "C" fn lime_dayi2_table_rows(
-    table: &Table,
+    table: *const Table,
     code: Text,
-    visit: Word,
+    visit: Option<Word>,
     context: *mut std::ffi::c_void,
 ) {
     boundary((), || {
+        let (table, visit) = (given(unsafe { table.as_ref() }), given(visit));
         // The visitor can free the table.
         let mut words = Vec::new();
         table.find(code.units(), |word| words.push(word));

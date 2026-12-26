@@ -44,6 +44,9 @@ enum class Operation : unsigned
     Mark, Insert, Erase, Choose, Highlight, LockPhrase, Release, Caret, Trailing, Move, Split,
     EraseNext, Boundary, Target
 };
+// The rules of model.h for null pointers and lengths are also valid here. After a wrong argument, the result of the first two
+// functions is (size_t)-1, and lime_session_finish returns 0. The last two arguments of lime_session_slot are outputs, and both
+// are necessary.
 extern "C" {
 size_t lime_session_edit(Request*, Operation, size_t);
 size_t lime_session_slot(const Text*, size_t, int, size_t, unsigned*, unsigned*);

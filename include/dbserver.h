@@ -28,6 +28,7 @@ enum class Code
     OtherSchema, DatabaseBusy, Sqlite, LivePath, Upgrade,
     LiveDatabase,  // The live database is damaged, or a restore would refuse it.
     ReadOnly,      // Windows does not permit a change of the live database.
+    Argument = 18, // A null pointer without a permission in this file, or an impossible length. No data changed.
     // lime_model_upgrade works in another process, for example in DIME.dll. The task waited for 20 seconds, and no
     // data changed. Tell the user to try again in one minute. On a slow disk, the update can need some minutes.
     Updating = 21,
