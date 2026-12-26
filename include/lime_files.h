@@ -93,7 +93,17 @@ typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8
  * "converted-before".
  *
  * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
- * and again after a full restore of an old backup. lime_model_renew can come before or after it. */
+ * and again after a full restore of an old backup. lime_model_renew can come before or after it.
+ *
+ * The function also gives the file the one form of the common schema (`common_schema` 2 in `metadata`), so that a new file and a file from
+ * LIME 6 have the same tables and indexes. It does this in one transaction, and also for a file that was converted before. LIME MUST call it
+ * one time after each update of LIME and after each restore. If there is nothing to do, the function only reads and is fast.
+ * lime_learning_update, lime_merge_files, and lime_model_renew do the same. docs/DESIGN_ONE_DATABASE.md has the form.
+ * - Tables without rows come: pair_decision, phrase_time, lime_core, and each other missing table.
+ * - `related` has one index for `pword` and one for `cword`: related_idx_pword and related_idx_cword. A second index with the same column goes
+ *   away. An index with other columns stays.
+ * - The statistics of an old ANALYZE go away.
+ * - No row of the user changes. The key `related_rows` can be missing, and LIME must not write it. */
 LimeResult lime_convert_files(LimeUtf8 database, LimeProgress, LimeReport, void *context);
 
 /* Finish the work of a stopped process in the LIVE file, for a copy of the file without SQLite. A stop during a write leaves a

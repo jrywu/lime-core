@@ -769,7 +769,7 @@ fn new_supplied_pairs_replace_the_old_ones_and_keep_the_data_of_the_user() {
         "UPDATE related SET basescore=77 WHERE cword='戊'",
         "INSERT INTO related(pword,cword,score) VALUES('前','己',4),('前','新',2)",
         "INSERT INTO related(pword,cword,score,basescore) VALUES('前','手',0,12)",
-        "CREATE TABLE lime_core(key TEXT PRIMARY KEY, value TEXT)",
+        "CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT)",
         "INSERT INTO lime_core VALUES('lime_learning','id')",
     ] {
         sql_run(&f.open("lime.db"), text).unwrap();
@@ -1675,7 +1675,7 @@ fn a_merge_and_a_package_keep_the_decisions_about_pairs() {
     let f = Fixture::new();
     assert_eq!(f.convert(&mut Seen::default()), OK);
     f.package();
-    const TABLE: &str = "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+    const TABLE: &str = "CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
         PRIMARY KEY(first, second)) WITHOUT ROWID";
     for (name, rows) in [
         ("lime.db", "('你','好',0,9),('你','舊',0,3)"),
@@ -1770,16 +1770,16 @@ fn two_devices_of_lime_join_their_learning() {
         let mut learned = vec![
             (&a, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',7),('','你好',2),('今天','天氣',3)"),
             (&a, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-2),('@a c','加入',-1)"),
-            (&a, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+            (&a, "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
             (&a, "INSERT INTO phrase_time VALUES('移除',50),('加入',10)"),
         ];
         if converted {
             learned.extend([
                 (&b, "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',5),('','只有',1),('','移除',8)"),
                 (&b, "INSERT INTO ngram(context,word,customorder) VALUES('@a b','移除',-1),('@a c','加入',-2)"),
-                (&b, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
+                (&b, "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)"),
                 (&b, "INSERT INTO phrase_time VALUES('移除',40),('加入',20)"),
-                (&b, "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+                (&b, "CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
                     PRIMARY KEY(first, second)) WITHOUT ROWID"),
                 (&b, "INSERT INTO pair_decision VALUES('今天','天氣',1,30)"),
             ]);
@@ -1880,6 +1880,50 @@ fn lime_6_can_restore_a_package_and_come_back() {
         assert_eq!(update(), OK);
         for (context, word, uses) in [("", "只有七", 4), ("他", "們", 9), ("新", "對", 2), ("", "詞語", old + 5)] {
             assert_eq!(f.count("lime.db", &format!("SELECT userscore FROM ngram WHERE context='{context}' AND word='{word}'")), uses, "{context} {word}");
+        }
+    }
+}
+
+/// Each function that LIME calls for its live file gives this file the one form, also if the file was converted before. The way back
+/// from LIME 6 can bring an index of its own again.
+#[test]
+fn each_call_gives_a_file_of_lime_the_one_form() {
+    use crate::common::tests::form;
+    let new = {
+        let f = Fixture::new();
+        fs::remove_file(f.path("lime.db")).unwrap();
+        form::make(&f.path("lime.db"), "new");
+        assert_eq!(f.convert(&mut Seen::default()), OK);
+        form::schema(&f.path("lime.db"))
+    };
+    for name in ["updated", "updated_later"] {
+        for call in ["convert", "update", "merge"] {
+            let f = Fixture::new();
+            fs::remove_file(f.path("lime.db")).unwrap();
+            form::make(&f.path("lime.db"), name);
+            f.package();
+            let work = || match call {
+                "convert" => f.convert(&mut Seen::default()),
+                "update" => f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) }),
+                _ => f.merge(&mut Seen::default()),
+            };
+            let schema = || form::schema(&f.path("lime.db")).into_iter().filter(|row| new.contains(row) || !row.contains("lime_")).collect::<Vec<_>>();
+            assert_eq!(f.convert(&mut Seen::default()), OK);
+            assert_eq!(schema(), new, "{name}");
+            for old in [
+                // As 0.8.5 left it
+                "DROP TABLE pair_decision; UPDATE metadata SET value='1' WHERE key='common_schema'; CREATE INDEX related_idx_cword_2 ON related(cword); DROP INDEX related_idx_cword; ANALYZE",
+                // As LIME 6 gives it back
+                "CREATE INDEX idx_related_cword on related (cword)",
+            ] {
+                old.split("; ").for_each(|sql| sql_run(&f.open("lime.db"), sql).unwrap());
+                assert_ne!(schema(), new);
+                let before = form::content(&f.path("lime.db"));
+                assert_eq!(work(), OK, "{name} {call}");
+                assert_eq!(schema(), new, "{name} {call}");
+                let after = form::content(&f.path("lime.db"));
+                assert!(call == "merge" || before == after, "{name} {call}");
+            }
         }
     }
 }

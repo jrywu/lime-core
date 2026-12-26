@@ -224,7 +224,7 @@ fn the_tables_of_a_lime_user_stay_under_another_name() {
     assert_eq!(rows(&db, "SELECT code,word,score,basescore FROM lime_phonetic"), ["y|她|6|2"]);
     let info = "SELECT code,title,desc FROM im WHERE code LIKE 'lime%' ORDER BY code,title";
     assert_eq!(rows(&db, info), ["lime_array|source|array.lime", "lime_array|version|2020", "lime_phonetic|version|lime-core-phonetic-1-lime"]);
-    let indexes = "SELECT name FROM sqlite_master WHERE tbl_name LIKE 'lime%' AND type='index' ORDER BY name";
+    let indexes = "SELECT name FROM sqlite_master WHERE tbl_name LIKE 'lime%' AND type='index' AND sql IS NOT NULL ORDER BY name";
     assert_eq!(rows(&db, indexes), ["lime_array_idx_code", "lime_phonetic_idx_code"]);
     // A second table of the user has no free name. Nothing changes, and the program uses its own copy.
     for sql in ["DELETE FROM im WHERE code='array'", "DELETE FROM array WHERE word<>'一'"] {

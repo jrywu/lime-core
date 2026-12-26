@@ -94,7 +94,7 @@ fn a_stop_leaves_no_part_of_the_work() {
     drop(lime);
     let mut lime = open(&folder.path("lime.db"));
     assert_eq!(rows(&lime, LEARNED).len(), 0);
-    assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
+    assert_eq!(converted(&lime), Ok(false));
     assert_eq!(convert(&mut lime).unwrap().unwrap().0.phrases, 1);
     assert_eq!(rows(&lime, LEARNED), ["|明天|4"]);
     assert_eq!(convert(&mut lime), Ok(None));
@@ -108,7 +108,7 @@ fn a_failed_write_leaves_no_rows_and_no_identity() {
     run(&lime, "CREATE TRIGGER stop BEFORE INSERT ON metadata BEGIN SELECT raise(ABORT,'x'); END").unwrap();
     assert!(convert(&mut lime).is_err());
     assert_eq!(rows(&lime, LEARNED).len(), 0);
-    assert!(!common::exists(&lime, "main", LIME_TABLE).unwrap());
+    assert_eq!(converted(&lime), Ok(false));
 }
 
 #[test]
@@ -588,7 +588,7 @@ fn a_file_without_the_learning_table_refuses_each_change() {
     assert_eq!(crate::learn::change_count(&path, "cj", &['a' as u16], &word, 1, -1), Err(1));
     assert_eq!(crate::learn::forget_table(&path, "cj"), Err(1));
     let lime = open(&path);
-    assert!(!common::exists(&lime, "main", "lime_core").unwrap());
+    assert_eq!(common::count(&lime, "SELECT count(*) FROM lime_core"), Ok(0));
 }
 
 type Rows = Vec<(String, String, i64)>;

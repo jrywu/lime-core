@@ -245,6 +245,7 @@ fn update_learning(database: &Path, report: &Reporter) -> Result<()> {
         return convert(database, report);
     }
     tell(Phase::Learning, 0, 1)?;
+    common::complete_open(&mut db)?;
     let found = converter::update(&mut db)?;
     let mut line = Line::new("ngram", Outcome::Merged);
     (line.added, line.changed) = (found.added, found.changed);

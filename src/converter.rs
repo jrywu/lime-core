@@ -334,6 +334,7 @@ const LIME_TABLE: &str = "lime_core";
 /// Return None if the conversion is complete already. DIME does not use this function.
 pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
     if converted(db)? {
+        common::complete_open(db)?;
         return Ok(None);
     }
     let rows = Learning::read(db)?;

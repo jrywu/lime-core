@@ -1,7 +1,9 @@
-﻿-- Purpose: the LIME tables of the common database, version 105.
+﻿-- Purpose: the LIME tables of the common database, version 105, and the tables of lime-core for the user.
 -- Use: src/common.rs runs these statements in an upgrade. scripts/build_common_seed.py runs them in the seed.
 -- The columns are the columns of Database/lime.db in LIME v105. Differences from that file:
---   cj5 has an index on code. related has one index on cword, and LIME has two equal ones.
+--   cj5, ecj and wb have an index on code. LIME 7 makes these three itself in an older file.
+--   related has one index on cword, and LIME 6 has two equal ones.
+-- The tables pair_decision, phrase_time and lime_core are from lime-core. Each file has them, also without a row.
 -- A semicolon ends each statement. Do not use a semicolon in a text or in a comment.
 CREATE TABLE IF NOT EXISTS android_metadata(locale TEXT);
 INSERT INTO android_metadata(locale) SELECT 'en_US' WHERE NOT EXISTS(SELECT 1 FROM android_metadata);
@@ -41,6 +43,10 @@ CREATE TABLE IF NOT EXISTS dictionary(word TEXT PRIMARY KEY, basescore INTEGER N
 CREATE TABLE IF NOT EXISTS emoji_data(value TEXT PRIMARY KEY, cp TEXT NOT NULL, group_name TEXT NOT NULL, subgroup TEXT NOT NULL,
     sort_order INTEGER NOT NULL, name_en TEXT, name_tw TEXT, tags_en TEXT, tags_tw TEXT, version REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS emoji_user(value TEXT PRIMARY KEY REFERENCES emoji_data(value), last_used INTEGER, use_count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
+    PRIMARY KEY(first, second)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS lime_core(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS [array_idx_code] ON [array](code);
 CREATE INDEX IF NOT EXISTS [array10_idx_code] ON [array10](code);
 CREATE INDEX IF NOT EXISTS [cj_idx_code] ON [cj](code);
@@ -48,12 +54,14 @@ CREATE INDEX IF NOT EXISTS [cj4_idx_code] ON [cj4](code);
 CREATE INDEX IF NOT EXISTS [cj5_idx_code] ON [cj5](code);
 CREATE INDEX IF NOT EXISTS [custom_idx_code] ON [custom](code);
 CREATE INDEX IF NOT EXISTS [dayi_idx_code] ON [dayi](code);
+CREATE INDEX IF NOT EXISTS [ecj_idx_code] ON [ecj](code);
 CREATE INDEX IF NOT EXISTS [ez_idx_code] ON [ez](code);
 CREATE INDEX IF NOT EXISTS [hs_idx_code] ON [hs](code);
 CREATE INDEX IF NOT EXISTS [phonetic_idx_code] ON [phonetic](code);
 CREATE INDEX IF NOT EXISTS [imtable1_idx_code] ON [pinyin](code);
 CREATE INDEX IF NOT EXISTS [scj_idx_code] ON [scj](code);
 CREATE INDEX IF NOT EXISTS [tricode_idx_code] ON [tricode](code);
+CREATE INDEX IF NOT EXISTS [wb_idx_code] ON [wb](code);
 CREATE INDEX IF NOT EXISTS [imtable2_idx_code] ON [imtable2](code);
 CREATE INDEX IF NOT EXISTS [imtable3_idx_code] ON [imtable3](code);
 CREATE INDEX IF NOT EXISTS [imtable4_idx_code] ON [imtable4](code);

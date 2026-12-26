@@ -108,6 +108,7 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
+ * Changes in version 0.8.6: no structure and no function changed. Each lime.db gets one form, see lime_convert_files.
  * Changes in version 0.8.5: no structure and no function changed. A sign such as % or ° counts in the pairs, and only punctuation and
  * spaces do not. After lime_learning_move, no older copy of the app brings an old pair back, and the keyboard follows many corrections fast.
  * lime_pair_clear also deletes the texts of the corrections of pairs.

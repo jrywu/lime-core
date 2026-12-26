@@ -4,6 +4,8 @@ use crate::model::{ANY_GENERATION, Model};
 use std::fs;
 use std::process::Command;
 
+#[cfg(feature = "backup")]
+pub(crate) mod form;
 pub(crate) mod parts;
 
 /// A child process stops at the step that the parent selects.
@@ -68,8 +70,8 @@ fn check_rows(live: &str, ngram_data: &str) {
     let learned = "SELECT context,word,userscore,customorder FROM ngram WHERE userscore>0 ORDER BY word";
     assert_eq!(rows(&db, learned), ["|天|7|~", "@wu0|添|2|~", "|自己的詞|3|1"]);
     assert_eq!(rows(&db, "SELECT basescore FROM ngram WHERE context='~天'"), ["-4.0"]);
-    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["1", "4", "3", ngram_data, "2"]);
-    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key='common_schema'"), ["1"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key<>'ngram_schema' ORDER BY key"), ["2", "4", "3", ngram_data, "2"]);
+    assert_eq!(rows(&db, "SELECT value FROM metadata WHERE key='common_schema'"), ["2"]);
 }
 
 #[test]
@@ -381,7 +383,7 @@ fn a_common_file_gets_the_later_tables() {
     let number = |path: &str| rows(&open(path), "SELECT value FROM metadata WHERE key='common_schema'");
     for path in [&path, &seed] {
         make_common(path);
-        assert_eq!(number(path), ["1"]);
+        assert_eq!(number(path), ["2"]);
         assert!(tables.clone().all(|table| rows(&open(path), &format!("SELECT count(*) FROM {table}")) == ["0"]));
     }
     let old = |path: &str| {
@@ -394,7 +396,7 @@ fn a_common_file_gets_the_later_tables() {
     };
     old(&path);
     assert_eq!(upgrade(&path, &seed), Ok(true));
-    assert_eq!(number(&path), ["1"]);
+    assert_eq!(number(&path), ["2"]);
     let db = open(&path);
     assert!(tables.clone().all(|table| exists(&db, "main", table) == Ok(true)));
     assert_eq!(rows(&db, "SELECT code,word FROM array_special"), ["a|一"]);

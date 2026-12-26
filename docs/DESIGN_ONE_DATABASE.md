@@ -25,7 +25,7 @@ This is the schema of DIME 2.0. DIME does not use the index of 快拼, and it ig
 
 The reason is DIME 2.0 (lime-core `ddc733a`). It refuses a package if `ngram_schema` is above 3 in the manifest or in the database, or if the number of the tables is above 105. Then it asks the user to update DIME. So a larger number stops each restore from LIME 7 into DIME 2.0.
 
-**A new number for the common schema.** Each database has the key `common_schema` in `metadata` from `v0.8.0` on. The first value is 1: the file has the tables of the desktop programs ([desktop.sql](../src/common/desktop.sql)). An upgrade, `lime_convert_files`, and `lime_model_renew` add the missing tables and the number.
+**A new number for the common schema.** Each database has the key `common_schema` in `metadata` from `v0.8.0` on. The first value is 1: the file has the tables of the desktop programs ([desktop.sql](../src/common/desktop.sql)). An upgrade, `lime_convert_files`, and `lime_model_renew` add the missing tables and the number. The value 2 is from `v0.8.6` on: the file has the one form of section 1.2.
 
 - It tells which tables and which kinds of rows the file can have. `user_version` and `ngram_schema` do not tell this.
 - A file without the key has the form of DIME 2.0.
@@ -45,6 +45,56 @@ The reason is DIME 2.0 (lime-core `ddc733a`). It refuses a package if `ngram_sch
 | A view, a trigger, or a new virtual table | **It refuses the package.** | No |
 
 So a new kind of row in `ngram` is not always left out. A new meaning of `userscore` or of a positive `customorder` needs a new table.
+
+### 1.2 One form for each file
+
+A new file and an updated file have the same tables, indexes, and names. The form is in [schema.sql](../src/common/schema.sql) and [desktop.sql](../src/common/desktop.sql), with `ngram`, its index `imported`, and `metadata`. `common_schema` 2 shows it.
+
+**Who gives the form.** These functions give it to the file, each in one transaction. After a stop, the file has its old form, and the next call does the work.
+
+| Program | Function |
+|---|---|
+| LIME | `lime_convert_files`, also for a file that was converted before. `lime_learning_update`, `lime_merge_files`, and `lime_model_renew` do it too. |
+| DIME | `lime_model_upgrade` |
+
+LIME calls `lime_convert_files` one time after each update of LIME and after each restore. If the file has the form, the function only reads.
+
+**What changes in the file:**
+
+- Each missing table comes without rows. Examples are `pair_decision`, `phrase_time`, and `lime_core`.
+- Each missing index comes. If an old table has two rows with one code, a unique index is not possible, and the file stays without it.
+- `related` has one index for each searched column: `related_idx_pword` for `pword`, and `related_idx_cword` for `cword`. LIME 6 looks for these two names and makes the index if a name is missing. Another index goes away only if it has the same one column, the same sort order, and no condition. Each other index stays.
+- The tables `sqlite_stat1` to `sqlite_stat4` go away. They have the statistics of an old `ANALYZE`.
+- No row of the user changes, and no table is written again.
+
+**Two permitted differences.** Only a new copy of all rows could remove them, and they have no effect:
+
+- The size of a page.
+- The declared type of `basescore`. A new file has `integer`. An old table has `type integer`, or only `type` in `ecj` and `wb`. SQLite gives the first two the affinity INTEGER and the last one the affinity NUMERIC. Both store an integer as an integer, and sort and compare it in the same way. A test shows this.
+
+**The key `related_rows` in `metadata` can be missing.** It is the number of the first rows of `related` that a supplier wrote. The builder of a supplied file writes it, because only the builder knows the number. If lime-core copies the supplied table `related` into a file, it also writes the key.
+
+| Value | Meaning |
+|---|---|
+| 0 | The supplier wrote no pair. Each pair belongs to the user. This is correct for a new file of LIME 7. |
+| A larger number | The first rows of the table, up to this number, are from the supplier. |
+| No key | Not known. This is correct for a file from LIME 6. |
+
+Without the key, lime-core compares the pairs with the lists of the supplied tables that it knows. If the file has the table `lime_related_base`, this list counts, and lime-core does not read the key. The readers are the upgrade, the renewal, and the merge in lime-core. No code of DIME or LIME reads the key. **LIME and DIME must not write the key into a file of a user.** The value 0 would say that the user made each supplied pair of LIME 6.
+
+**Tables that exist only with their content.** They are not a part of the fixed form, because their existence has a meaning:
+
+| Table | When it exists |
+|---|---|
+| `quick`, `quick_keys` | The file has a model with the index of 快拼. |
+| `lime_related_base` | An upgrade or a renewal wrote the list of the supplied pairs. |
+| `lime_score_base`, `lime_score_mark` | A merge wrote the known supplied scores. |
+| `learn_*` | The exchange between the app and the keyboard of the iPhone uses them. |
+| Other names with `lime_` | DIME keeps a table of LIME for the way back. |
+
+**A file below version 105.** LIME 6 still upgrades its tables. If a table is there already, it does not fill the table. So such a file gets only the tables that LIME 6 does not know, the two indexes of `related`, and the number 1. After LIME 6 or LIME 7 raised it to 105, the next call gives it the full form.
+
+**The number alone is no proof.** LIME 6 can work with the file and make its own indexes again. So the functions also look at the indexes of `related` and at `pair_decision`. A file with a number above 2 stays as it is.
 
 ## 2. What changes in lime-core
 

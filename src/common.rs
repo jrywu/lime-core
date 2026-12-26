@@ -65,7 +65,8 @@ pub const EXTRA: [&str; 2] = ["array_shortcode", "array_special"];
 /// The number of the common schema and its content in `metadata`. `user_version` stays 105, so that LIME 6 can open the file. Each
 /// new table, column, or rule for the content raises this number. A file without it is from lime-core 0.7 or earlier.
 /// 1: the tables of `desktop.sql`.
-const COMMON_SCHEMA: (&str, i32) = ("common_schema", 1);
+/// 2: one form for each file, see `complete`.
+const COMMON_SCHEMA: (&str, i32) = ("common_schema", 2);
 
 const SCHEMA: &str = include_str!("common/schema.sql");
 
@@ -275,7 +276,7 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
             result => result?,
         }
     }
-    complete(db)
+    give_form(db, COMMON_SCHEMA.1)
 }
 
 const DESKTOP: &str = include_str!("common/desktop.sql");
@@ -289,31 +290,102 @@ pub(crate) fn create_desktop(db: &Connection) -> Result<()> {
     })
 }
 
-/// The file has all tables of the common schema.
-fn is_complete(db: &Connection) -> Result<bool> {
-    let (key, last) = COMMON_SCHEMA;
-    Ok(number(db, &CString::new(format!("SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='{key}'")).map_err(|_| 1)?)? >= last)
+/// The number of the common schema that this version gives the file. LIME 6 still upgrades its tables below version 105, and it
+/// takes a table that is there already as a complete one. So such a file gets only the tables that LIME 6 does not know.
+fn common_number(db: &Connection) -> Result<i32> {
+    Ok(if db.number(c"PRAGMA main.user_version")? < VERSION { 1 } else { COMMON_SCHEMA.1 })
 }
 
-/// Add the missing tables of the common schema without rows, and write its number. A later number stays. The caller owns the
-/// transaction.
+/// The file has the form of the common schema. The number alone does not show it: LIME 6 can restore a file and make its own indexes
+/// again. A file with a later number has a form that this version does not know.
+fn is_complete(db: &Connection) -> Result<bool> {
+    let (key, last) = COMMON_SCHEMA;
+    let number = number(db, &CString::new(format!("SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='{key}'")).map_err(|_| 1)?)?;
+    Ok(number > last || number >= common_number(db)? && exists(db, "main", crate::pairs::TABLE)? && related_indexes(db)?.is_empty())
+}
+
+/// Give the file the one form of the common schema: each table, one index with a fixed name for each searched column, and the number of
+/// the schema. A new table has no rows. No row and no present table changes. A later number stays. The caller owns the transaction.
+///
+/// Two differences between the files stay, because only a new copy of all rows could remove them. They have no effect:
+/// - The size of a page
+/// - The declared type of `basescore` in the tables of LIME 6. SQLite stores and compares the numbers in the same way for each of them.
 pub(crate) fn complete(db: &Connection) -> Result<()> {
     if is_complete(db)? {
         return Ok(());
     }
-    create_desktop(db)?;
-    run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")?;
-    let (key, last) = COMMON_SCHEMA;
-    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{key}','{last}')"))
+    let last = common_number(db)?;
+    if last == COMMON_SCHEMA.1 {
+        create_missing(db)?;
+    }
+    give_form(db, last)
 }
 
-/// The file has all tables of the common schema, or it is no file with the common tables.
+/// Run the statements of the schema in a file with its own tables.
+fn create_missing(db: &Connection) -> Result<()> {
+    let search = exists(db, "main", "emoji_fts")?;
+    let statements = || SCHEMA.trim_start_matches('\u{feff}').split(';').filter(|s| s.contains("EXISTS"));
+    let index = |sql: &str| sql.contains(" INDEX ");
+    for sql in statements().filter(|sql| !index(sql)).chain(statements().filter(|sql| index(sql))) {
+        match run(db, sql) {
+            // A Windows version can lack FTS4.
+            Err(1) if sql.contains(" VIRTUAL ") => {}
+            // An old table can lack the column of an index, or it can have two rows with one code.
+            Err(error) if index(sql) && [1, 19].contains(&(error & 255)) => {}
+            result => result?,
+        }
+    }
+    if !search && exists(db, "main", "emoji_fts")? && filled(db, "main", "emoji_data")? {
+        run(db, "INSERT INTO main.emoji_fts(emoji_fts) VALUES('rebuild')")?;
+    }
+    if exists(db, "main", "ngram")? {
+        run(db, IMPORTED)?;
+    }
+    // The statistics of an old `ANALYZE` are for other rows, and SQLite selects an index with them. A new file has none.
+    (1..=4).filter(|&i| exists(db, "main", &format!("sqlite_stat{i}")) == Ok(true)).try_for_each(|i| run(db, &format!("DROP TABLE main.sqlite_stat{i}")))
+}
+
+fn give_form(db: &Connection, number: i32) -> Result<()> {
+    create_desktop(db)?;
+    create_for(db, crate::pairs::TABLE, false)?;
+    related_indexes(db)?.iter().try_for_each(|sql| run(db, sql))?;
+    run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")?;
+    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{}','{number}')", COMMON_SCHEMA.0))
+}
+
+/// The statements that give each searched column of `related` one index with the name that DIME and LIME 6 use. Only an index with
+/// exactly the same column goes away. The result is empty if there is nothing to do.
+fn related_indexes(db: &Connection) -> Result<Vec<String>> {
+    let mut work = Vec::new();
+    for column in columns(db, "main", "related", &["pword", "cword"])? {
+        let wanted = format!("related_idx_{column}");
+        let equal = CString::new(format!(
+            "SELECT name FROM pragma_index_list('related','main') AS l WHERE origin='c' AND partial=0 AND \"unique\"=0
+            AND (SELECT group_concat(lower(x.name)||x.desc||x.coll) FROM pragma_index_xinfo(l.name,'main') AS x WHERE x.key=1)='{column}0BINARY'"
+        ));
+        let mut stmt = db.once(&equal.map_err(|_| 1)?)?;
+        let mut names = Vec::new();
+        while stmt.next()? {
+            names.push(String::from_utf16_lossy(&stmt.text(0)?));
+        }
+        if !names.contains(&wanted) {
+            if count(db, &format!("SELECT count(*) FROM main.sqlite_master WHERE name='{wanted}'"))? != 0 {
+                continue; // Another index has this name.
+            }
+            work.push(format!("CREATE INDEX main.{wanted} ON related({column})"));
+        }
+        work.extend(names.iter().filter(|name| **name != wanted).map(|name| format!("DROP INDEX main.\"{}\"", name.replace('"', "\"\""))));
+    }
+    Ok(work)
+}
+
+/// The file has the form of the common schema, or it is no file with the common tables.
 fn complete_or_other(path: &str) -> Result<bool> {
     let db = Connection::open(path, true)?;
     Ok(!is_common(&db)? || is_complete(&db)?)
 }
 
-/// Add the missing tables to a live file. Return false if there was nothing to do.
+/// Give a live file the form of the common schema. Return false if there was nothing to do.
 pub(crate) fn complete_file(path: &str) -> Result<bool> {
     // Many processes can call this function. If there is nothing to do, they must not stop each other.
     if complete_or_other(path)? {
@@ -327,6 +399,12 @@ pub(crate) fn complete_file(path: &str) -> Result<bool> {
         Ok(())
     })?;
     Ok(true)
+}
+
+/// The same with an open connection
+#[cfg(feature = "backup")]
+pub(crate) fn complete_open(db: &mut Connection) -> Result<()> {
+    if is_complete(db)? { Ok(()) } else { db.write(|db| complete(db)) }
 }
 
 pub(crate) fn exists(db: &Connection, schema: &str, table: &str) -> Result<bool> {
@@ -350,13 +428,15 @@ pub(crate) fn columns<'a>(db: &Connection, schema: &str, table: &str, wanted: &[
     Ok(wanted.iter().copied().filter(|name| found.iter().any(|f| f == name)).collect())
 }
 
+/// It finds the marks of the user without a scan.
+const IMPORTED: &str = "CREATE INDEX IF NOT EXISTS main.imported ON ngram(customorder) WHERE customorder IS NOT NULL";
+
 /// Add the tables of the model and the learning to a database of LIME. Present tables stay. The caller owns the transaction.
 pub(crate) fn add_ngram(db: &Connection) -> Result<()> {
     for sql in [
         "CREATE TABLE IF NOT EXISTS main.ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
         userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
-        // It finds the marks of the user without a scan.
-        "CREATE INDEX IF NOT EXISTS main.imported ON ngram(customorder) WHERE customorder IS NOT NULL",
+        IMPORTED,
         "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)",
         "INSERT OR IGNORE INTO main.metadata(key,value) VALUES('model','3'),('ngram_schema','3')",
     ] {

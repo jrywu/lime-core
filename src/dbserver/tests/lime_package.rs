@@ -121,13 +121,16 @@ fn split(source: &Path, model: &Path) {
     let mut known = Connection::open(":memory:", false).unwrap();
     known.write(|db| common::create_tables(db)).unwrap();
     let known = rows(&known, "SELECT name FROM sqlite_master");
-    let own = |name: &str| name == "metadata" || !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
+    // The main file keeps these tables without rows, because each file has the same tables.
+    let learning = |name: &str| ["ngram", "phrase_time", "pair_decision"].contains(&name);
+    let own = |name: &str| name == "metadata" || learning(name) || !known.iter().any(|one| one == name) && !name.starts_with("sqlite_") && name != "lime_core";
     let tables: Vec<_> = rows(&db, "SELECT name FROM main.sqlite_master WHERE type='table'").into_iter().filter(|name| own(name)).collect();
     for name in tables {
         let text = rows(&db, &format!("SELECT sql FROM main.sqlite_master WHERE name='{name}'")).remove(0);
         common::run(&db, &text.replacen("CREATE TABLE ", "CREATE TABLE other.", 1)).unwrap();
         common::run(&db, &format!("INSERT INTO other.[{name}] SELECT * FROM main.[{name}]")).unwrap();
-        common::run(&db, &format!("DROP TABLE main.[{name}]")).unwrap();
+        let clear = if learning(&name) && name != "ngram" { "DELETE FROM" } else { "DROP TABLE" };
+        common::run(&db, &format!("{clear} main.[{name}]")).unwrap();
     }
 }
 
@@ -246,7 +249,7 @@ fn lime_seven_with(folder: &Folder, place: Place, changes: &[&str], other: &[&st
 const LEARNING_ROWS: [&str; 3] = [
     "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('你','們',NULL,6,NULL),('@su3 cl3','自造',NULL,0,-1),('@a b','刪除',NULL,0,-2),
         ('','天氣',-9,41,NULL),('','別的模型',-3,0,NULL),('~天','氣',-8,0,NULL)",
-    "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
     "INSERT INTO phrase_time VALUES('自造',5),('刪除',6)",
 ];
 
@@ -336,7 +339,7 @@ fn different_learning_in_two_places() {
     let database = [
         "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('','庫中',NULL,2,NULL),('你','們',NULL,1,NULL),
             ('@a b','先加',NULL,0,-1),('@a c','先刪',NULL,0,-2)",
-        "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
         "INSERT INTO phrase_time VALUES('先加',5),('先刪',6)",
     ];
     let file = [
@@ -368,7 +371,7 @@ fn different_learning_in_two_places() {
 fn a_score_in_a_table_does_not_bring_a_removed_phrase_back() {
     let changes = [
         "INSERT INTO ngram VALUES('@su3 cl3','你好',NULL,0,-2)",
-        "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('你好',6)",
+        "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('你好',6)",
     ];
     for missing in ["metadata", "lime_core"] {
         let folder = Folder::new();
@@ -502,14 +505,14 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
         let folder = Folder::new();
         let file = lime_seven(&folder, place, &[
             "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2)",
-            "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',50),('明日',50)",
+            "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',50),('明日',50)",
         ]);
         let computer = upgraded(&[("天氣", 40)]);
         let live = computer.path("data/lime.db");
         // The user added both phrases in DIME: one before the removal in LIME, and one after it.
         for text in [
             "INSERT INTO ngram VALUES('@#d/a #d/b','天氣',NULL,0,-1),('@#d/a #d/c','明日',NULL,0,-1)",
-            "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',49),('明日',51)",
+            "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',49),('明日',51)",
         ] {
             sql(&live, text);
         }
@@ -550,7 +553,7 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
 fn pairs_go_from_lime_to_dime_and_back() {
     let folder = Folder::new();
     let decisions = [
-        "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(first,second)) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(first,second)) WITHOUT ROWID",
         "INSERT INTO pair_decision VALUES('台','獨',1,50),('台','積電',0,60)",
         "INSERT INTO ngram VALUES('台','灣',NULL,4,NULL),('@>台','灣',NULL,3,NULL)",
     ];
