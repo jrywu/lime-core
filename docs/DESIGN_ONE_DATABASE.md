@@ -216,7 +216,7 @@ The work on the first model takes some seconds on a PC and can take longer on a 
 | A write is slower than 50 ms | The next part has half of the rows, 500 at least. If a smaller part does not help, the size goes back. |
 | Pause after a write | The time of the write, 5 ms at least and 1 s at most |
 
-**Measured on one PC, not on a phone** (release build, file of LIME 6.1.38, the search asks again after 80 ms): the open session has the model 0.1 to 0.7 s after the start of the call. The work takes 3 to 4 s with this typing. The longest search takes 87 ms, and 124 ms without the time between the searches. A search after the work takes 1 to 22 ms. The times on a phone are not known.
+**Measured on one PC, not on a phone** (release build, file of LIME 6.1.38, the search asks again after 80 ms): the open session has the model 0.1 to 0.7 s after the start of the call. The work takes 3 to 4 s with this typing. The longest search takes 102 ms, and 124 ms without the time between the searches. These times contain the search itself, which takes 1 to 25 ms after the work. One wait for the file ends after 100 ms, but a search can wait two times. The times on a phone are not known.
 
 **Space.** The supplied file stays in the application, and the live file is a second copy. On Android this is about the same as today, because the model file is also a copy. On the iPhone, the supplied file and two live files need about 75 to 85 MB. This is an estimate from the sizes above.
 
