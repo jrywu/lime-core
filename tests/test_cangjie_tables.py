@@ -17,17 +17,21 @@ import build_cangjie_tables as cangjie
 
 # Change these values and RULES together. Both products must get the same rows.
 OUTPUT = {
-    'cj': '17dd5d03d5e56f820450d2b17a9a39caf511579fc9d9403ab4eb0ce406a38b8d',
-    'cj5': 'b50f046014c4ba34ff616a2d07fdfe9db9b1ae04556e2b1ac0e035192122b6f9',
+    'cj': '93b371e37f52636c30b8cf89cd5e3fedb62e30c47548e11181164eb6fc4d7dd3',
+    'cj5': '65453224b5851748e2bc532c88ec8913b27be56f473165db6573432e7603cd47',
 }
 SMALL_OUTPUT = {
-    'cj': 'b230f84180eae6394a9247a642c3baae4a847b9f588beddee68b8098ac43f4fd',
-    'cj5': 'e3d396221870f6eae2474dad7a4dc5467018943132d27bf343ec3d31be7fbd38',
+    'cj': '0a68057f9c917ca78a21769b0acd0042baec81d7f6c937b9039e08fd4ec12edb',
+    'cj5': '9327b3f31c62bc37497607be8d165ac21278d6ccecdf6c227413670e1d1dfd51',
 }
 CHARACTERS = {
-    'Basic': 20992, 'Extension A': 6592, 'Extension B': 42720, 'Extension C': 4160, 'Extension D': 222,
+    'Basic': 20992, 'Extension A': 6592, 'Extension B': 42720, 'Extension C': 4160,
     'Extension E': 5774, 'Extension F': 7473, 'Extension G': 4939, 'Extension H': 4192, 'Extension I': 622,
-    'Extension J': 4298, 'Compatibility': 12, 'Symbols and other': 154,
+    'Extension J': 4298,
+}
+OTHER_CHARACTERS = {
+    'cj': {'Extension D': 222, 'Compatibility': 12, 'Symbols and other': 548},
+    'cj5': {'Extension D': 223, 'Compatibility': 472, 'Compatibility supplement': 542, 'Symbols and other': 603},
 }
 LICENSES = {
     'cangjie3-plus/LICENSE': ('4a8820e0f68cc6fa95586fd211172cc20d6de23a5e44fb451ed67563444f8461',
@@ -63,35 +67,36 @@ class CangjieTables(unittest.TestCase):
 
     def test_counts(self):
         reports = {table: list(report.values()) for table, (_, report) in self.tables.items()}
-        self.assertEqual(reports, {'cj': [116455, 0, 497, 2, 166, 1822, 117944], 'cj5': [132441, 0, 1496, 1, 18716, 14, 0, 112242]})
+        self.assertEqual(reports, {'cj': [116455, 0, 166, 1822, 118443], 'cj5': [132441, 0, 18716, 14, 0, 113739]})
         for table, (rows, _) in self.tables.items():
             found = Counter(cangjie.block_name(word) for word in {row[2] for row in rows})
-            self.assertEqual(found, {**CHARACTERS, 'Extension D': 222 if table == 'cj' else 223})
+            self.assertEqual(found, {**CHARACTERS, **OTHER_CHARACTERS[table]})
 
     def test_values(self):
         for rows, _ in self.tables.values():
             self.assertEqual(len({(row[0], row[2]) for row in rows}), len(rows))
             for code, code3r, word, related, score, basescore in rows:
-                self.assertRegex(code, r'\A[a-y][a-z]{0,4}\Z')
-                self.assertEqual((len(word), word.isspace(), cangjie.private(word)), (1, False, False))
+                self.assertRegex(code, r'\A[a-z]{1,5}\Z')
+                self.assertEqual((len(word), word.isspace(), cangjie.private(word)), (1, word == '\u3000', False))
                 self.assertEqual((code3r, related, score, type(basescore)), (None, None, 0, int))
                 self.assertGreaterEqual(basescore, 0)
 
-    def test_z_inside(self):
-        for table, amount in (('cj', 25), ('cj5', 25)):
-            rows = self.tables[table][0]
-            words = [row[2] for row in rows if 'z' in row[0]]
-            self.assertEqual(len(words), amount)
-            self.assertEqual({row[2] for row in rows if 'z' not in row[0]} & set(words), set())
+    def test_codes_with_z(self):
+        # Each code with a z of the source is in the table one time.
+        for table, first, inside in (('cj', 497, 27), ('cj5', 1496, 26)):
+            pairs = [(row[0], row[2]) for row in self.tables[table][0] if 'z' in row[0]]
+            self.assertEqual(sorted(pairs), sorted(pair for pair in cangjie.source_pairs(table) if 'z' in pair[0] and (table == 'cj' or pair[0][0] != 'x')))
+            self.assertEqual((sum(code[0] == 'z' for code, _ in pairs), sum(code[0] != 'z' for code, _ in pairs)), (first, inside))
+            self.assertLessEqual({('viyuz', '𢇖'), ('zxaa', '\u3000')}, set(pairs))
 
     def test_small_set(self):
-        for table, amount in (('cj', 35832), ('cj5', 33244)):
+        for table, amount in (('cj', 36329), ('cj5', 34199)):
             rows, _ = cangjie.build(table, 'small')
             self.assertEqual(len(rows), amount)
             self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows)).hexdigest(), SMALL_OUTPUT[table])
             self.assertEqual(rows, [row for row in self.tables[table][0] if cangjie.SETS['small'](row[2])])
         self.assertEqual([cangjie.SETS['small'](word) for word in '我资㔾𠝹𠄏'], [True, True, True, True, False])
-        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-5-41ff4f3dcd')
+        self.assertEqual(cangjie.metadata('cj', 1, 'small')[0][2], 'lime-core-cj-small-6-41ff4f3dcd')
 
     def test_known_codes(self):
         for table, (rows, _) in self.tables.items():
@@ -171,7 +176,7 @@ class CangjieTables(unittest.TestCase):
             names = db.execute("SELECT code,desc FROM im WHERE title='name' ORDER BY code").fetchall()
             self.assertEqual(names, [('cj', '倉頡三代'), ('cj5', '倉頡五代')])
             versions = db.execute("SELECT desc FROM im WHERE title='version' ORDER BY code").fetchall()
-            self.assertEqual(versions, [('lime-core-cj-5-41ff4f3dcd',), ('lime-core-cj5-5-c9b64e7795',)])
+            self.assertEqual(versions, [('lime-core-cj-6-41ff4f3dcd',), ('lime-core-cj5-6-c9b64e7795',)])
             self.assertEqual(db.execute("SELECT count(*) FROM im WHERE title='source' AND desc LIKE '%(MIT)%'").fetchone(), (2,))
             db.close()
 

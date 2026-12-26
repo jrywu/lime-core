@@ -301,8 +301,8 @@ class Packages(unittest.TestCase):
         self.assertEqual({line[8:] for line in self.lines[1:4]}, {(0, 0, sqlite3.sqlite_version)})
         # cj has the order of DIME. phonetic does not keep the present pair (zz, 你), and 妳 stays the first of su3.
         self.assertEqual((self.lines[0][8], self.lines[4][8:10]), (0, (1, 2)))
-        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-6-41ff4f3dcd-lime'))
-        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-8-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-7-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-9-41ff4f3dcd-lime'))
         self.assertTrue(pack.im_rows('cj5', 'small', 1, model='abcdef0123')[1][2].endswith('-model-abcdef01-lime'))
 
     def test_notice(self):
@@ -515,6 +515,10 @@ class Packages(unittest.TestCase):
         more = [word for word in found if word not in order['oin']]
         self.assertIn('重', more)
         self.assertEqual(found[-len(more):], more)
+        # The lists of the symbols keep the order of the LIME file.
+        rows = pack.release_rows('cj', 'full', {'，': 9}, {'cj': [('zxan', '，'), ('zxan', '﹐')]}, self.amounts)
+        self.assertEqual([row[2] for row in rows if row[0] == 'zxan'], ['，', '﹐'])
+        self.assertEqual(list(order['zxan']), ['﹐'])
         # The rows for DIME have the order of the values, and DIME shows the same order as before.
         before, after = pack.by_code(cangjie.build('cj')[0]), pack.dime_cangjie_rows(value)
         shown = pack.by_code(after)

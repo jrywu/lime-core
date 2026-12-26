@@ -39,18 +39,17 @@ Cangjie3-Plus, Cangjie5, and McBopomofo use the MIT license. The header of `bpmf
 |---|---:|---:|
 | Rows in the source | 116,455 | 132,441 |
 | Duplicate rows, merged | 0 | 0 |
-| Rows with a code that starts with z (symbols), removed | 497 | 1,496 |
-| Second codes with a z inside, removed | 2 | 1 |
 | Rows with an x code, removed | Kept | 18,716 |
 | Additional codes | 166 | 14 |
 | Other forms of codes | 1,822 | 0 |
-| **Rows in the table** | **117,944** | **112,242** |
-| Characters | 102,150 | 102,151 |
+| **Rows in the table** | **118,443** | **113,739** |
+| Characters | 102,544 | 103,602 |
 
 - **x codes of `cj5`:** an x code repeats a plain code for a character that shares it. 已 has `su` and `xsu`. The table omits the x code, because the plain code gives the character too. An x code has five letters at most, so 劇 `yoln` has `xyoln`, but 誤 `yrrvk` can only have `xyrrv`.
 - **Only an x code:** this is true for one character, 〇 with `xxxxx`. The table keeps this code.
 - **x codes of `cj`:** the table keeps them.
-- **z inside a code:** 25 codes of each table keep a z, for example 𠄏 `nnz` and 𢨋 `imirz`. The sources do not explain this z. It probably replaces a part that has no letter. Each of these characters has no other code in the table, so the table keeps the code. The table omits 𢇖 `viyuz` and, in `cj`, 𣥒 `yzylm`, because these characters have a code without z. In `cj5`, ↑ `yyyaz` is part of the series of symbols from `yyyaa`.
+- **Codes that start with z:** the table keeps all of them, 497 in `cj` and 1,496 in `cj5`. In `cj`, all of them are symbols, for example ※ `za`. In `cj5`, they are symbols and compatibility characters.
+- **z inside a code:** the table keeps these codes, 27 in `cj` and 26 in `cj5`, for example 𠄏 `nnz` and 𢨋 `imirz`. The sources do not explain this z. It probably replaces a part that has no letter. 𢇖 `viyuz` and, in `cj`, 𣥒 `yzylm` are second codes. In `cj5`, ↑ `yyyaz` is part of the series of symbols from `yyyaa`.
 - **Additional codes:** the old LIME tables had codes that the new sources do not have. The table gets such a code only if libcangjie has it in the same version and the character has one of these properties. It is one of the 10,576 common characters (27 codes in `cj`, 14 in `cj5`), or it has a frequency in the present LIME table (139 more codes in `cj`). An example is 钱 `cij`. [find_old_cangjie_codes.py](../scripts/find_old_cangjie_codes.py) makes the list.
 
 ### Other forms of codes
@@ -267,7 +266,7 @@ python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --ph
 2. **Whole number:** 20 + 310,645 × amount / amount of 的, rounded. The result is 20 to 310,665. The highest value is the highest value of the last LIME files.
 3. **A character without an amount:** if LIME has the value v above 0 for it, the new value is 2 + log2(v), rounded down. The present values give 2 to 17, so these characters keep about their order and stay below all others. In all other cases, the value is 0.
 4. **Values and the order of the rows:** `cj` and `phonetic` have a given order. If a later row of a code has a higher value than a row before it, these rows get a common value, the mean of log(value + 1). A private-use character gets the value of the next normal character of its code, or 0.
-5. **`cj`:** the characters of the shared table come first, in the order of DIME. The pairs that only LIME has come after them.
+5. **`cj`:** the characters of the shared table come first, in the order of DIME. The pairs that only LIME has come after them. The lists of the codes that start with z keep the present order of LIME, because DIME has another order in some of them.
 6. **`cj5`:** the values decide the order. An additional code stays below the highest normal character of the code. The present first candidate then gets the highest value of the code + 1 if it is not the first. Only this row changes.
 7. **`phonetic`:** the amount belongs to a pair of reading and character. A phrase gives its amount to the readings in the phrase. The model and McBopomofo have several readings for some phrases. The phrases with one reading then give the shares. The amount of a character as a word by itself has the same shares, but for 23 common characters it belongs to one reading. The list is `WORD_READINGS`. Each reading gets at least 1/1000 of the amount of the character.
 
@@ -280,7 +279,6 @@ The model has an amount for 6,679 characters of these tables. The repository doe
 **The packages have some different rows from the tables above:**
 
 - `cj` also has the short codes of punctuation marks, for example `,` for 、 and ，. They come from column 14 of `table.txt` in libcangjie: [cj_punctuation.tsv](cj_punctuation.tsv).
-- `cj` and `cj5` keep the symbols of the sources with a code that starts with z.
 - `phoneticcomplete`: a phrase that LIME has stays, whatever its count. Each word that LIME has keeps its present `basescore`. A new word with a count gets the count multiplied by 0.467, and at least 2. This number is the median of present value / count.
 
 **Present codes of 倉頡:** each file that replaces a present download keeps every pair of that download, also for characters outside its set. `cj3plus` and `cj3plus-full` keep `cj.zip`, `cj3plus-big5` keeps `cjbig5.zip`, `cj3plus-hkscs` keeps `cjhk.zip`, and `cj5plus` and `cj5plus-full` keep `cj5.zip`. `cj5plus-big5` and `cj5plus-hkscs` are new choices. They keep only the present pairs of the characters of their set. In 22 damaged rows of `cjhk.zip`, a private-use mark (U+F87D to U+F87F) follows the symbol. The file has the clean symbol under the same code. Each character of a `cj` file has all its codes of the shared table, also a character outside the set that only the present package has. The script stops if one of these codes is missing. The x codes of `cj5` are part of the present codes. The shared tables above do not have them. The script reads the codes when it makes the files. The repository does not contain them. The script stops if a present code is missing, or if a first candidate of `cj5` changes. The first candidates of `cj` follow DIME, so some of them change. `files.tsv` has both counts for each file. The version ends with `-lime`, after the first characters of the SHA-256 value of the model.
@@ -322,9 +320,10 @@ python scripts/pack_related_table.py <output folder> --model <model lime.db> --m
 | Present LIME | 64,326 | 15.1 / 29.7 / 36.3 | 0.2 / 0.8 / 1.7 | |
 | Rules 2, model 1005ec3e | 93,456 | 16.7 / 34.4 / 45.5 | 3.2 / 8.9 / 15.3 | 1,375,884 |
 | Rules 3, model 36a4ebf5 | 93,301 | 16.7 / 34.5 / 45.7 | 3.4 / 9.4 / 15.8 | 1,369,688 |
-| **Rules 4, model 5737f4a0** | 93,393 | not measured | not measured | 1,371,280 |
+| Rules 4, model 5737f4a0 | 93,393 | not measured | not measured | 1,371,280 |
+| **Rules 4, model a91f1251** | 93,396 | not measured | not measured | 1,372,506 |
 
-Rules 4 have no filter for names. Compared with rules 3, 104 rows are new, 12 rows are gone, and 10 rows have another value.
+Rules 4 have no filter for names. Compared with rules 3, 104 rows are new, 12 rows are gone, and 10 rows have another value. The model a91f1251 also has the new words of the news with places, offices, and contact data, for example 聯絡電話.
 
 **Users of released LIME:** these are the results of the code of LIME at 1ec43469.
 
@@ -342,4 +341,4 @@ Thus LIME must not use its import for an update of the supplied rows. It can sta
 
 ## Version
 
-The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-5-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.
+The table `im` gets the rows `version`, `source`, `name`, and `amount`. The version has the form `lime-core-cj-6-41ff4f3dcd`: table, number of the rules, and commit of the source. Increase `RULES` in the script after each change of the rules, the counts, or the additional codes.

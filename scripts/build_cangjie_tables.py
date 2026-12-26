@@ -16,7 +16,7 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
 # Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 5
+RULES = 6
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
 COMPONENTS = ('babelstone/IDS.TXT', 'cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1')
@@ -197,12 +197,11 @@ def other_forms(pairs):
     return result - set(pairs)
 
 
-def build(table, characters='full', value=None, symbols=False, more=frozenset()):
+def build(table, characters='full', value=None, more=frozenset()):
     """Return the sorted rows and a report with the number of rows for each rule.
 
     value(word) gives basescore for another scale. Then a derived code has the same value as the other codes.
-    symbols=True keeps the symbols that have a code with z first.
-    more: characters outside the set that also keep their codes, without the codes that start with z."""
+    more: characters outside the set that also keep their codes."""
     source = list(source_pairs(table))
     pairs = set(source)
     report = {'source rows': len(source), 'duplicate rows': len(source) - len(pairs)}
@@ -212,10 +211,6 @@ def build(table, characters='full', value=None, symbols=False, more=frozenset())
         pairs.difference_update([pair for pair in pairs if unwanted(*pair)])
         report[name] = before - len(pairs)
 
-    remove('codes that start with z', lambda code, word: code[0] == 'z' and not (symbols and block(word) == len(BLOCKS)))  # FILTER C-01
-    # A few rare characters have only a code with a z inside. Keep such a code only for them.
-    without_z = {word for code, word in pairs if 'z' not in code}
-    remove('second codes with a z inside', lambda code, word: 'z' in code[1:] and code[0] != 'z' and word in without_z)  # FILTER C-02
     if table == 'cj5':
         # An x code repeats a plain code for a character that shares it with another character.
         # It has at most five letters, so it can contain only the start of the plain code.
@@ -243,7 +238,7 @@ def build(table, characters='full', value=None, symbols=False, more=frozenset())
             if others and values[pair] < max(FREQUENT, TIMES * max(others)):
                 values[pair] = min(values[pair], *others)
     if characters != 'full':
-        remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word) and (word not in more or code[0] == 'z'))
+        remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word) and word not in more)
     report['rows'] = len(pairs)
 
     def order(pair):

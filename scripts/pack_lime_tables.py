@@ -40,9 +40,9 @@ import read_moe_dictionaries as dictionaries
 # The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count. Only phoneticcomplete uses it.
 LIME_SCALE = 0.467
 # Increase these numbers after a change of the rows in the packages.
-CANGJIE_RULES = 6
+CANGJIE_RULES = 7
 # These files have their own number, because some changes were only in their rows.
-FILE_RULES = {('cj', 'big5'): 7, ('cj', 'hkscs'): 8}
+FILE_RULES = {('cj', 'big5'): 8, ('cj', 'hkscs'): 9}
 PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 7}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 4
@@ -82,7 +82,7 @@ present 倉頡 tables is CNS11643.
 RELEASE_STATEMENTS = (
     ('- The candidates have a new order. It comes from the counts of McBopomofo.\n',
      '- The candidates of 倉頡三代 have the order of DIME. It comes from the counts of McBopomofo.\n'),
-    ('- Codes for symbols and repeated codes that start with x are not included.\n', ''),
+    ('- Repeated codes of 倉頡五代 that start with x are not included.\n', ''),
     ('- The phrases and more readings of the table 注音 come from McBopomofo.\n  The readings are converted to the keys of the standard keyboard.\n',
      '- The readings of phrases in McBopomofo divide the base scores of 注音 between the\n  readings of a character.\n'),
     ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (counts for the order of the candidates, and readings of phrases)'),
@@ -104,7 +104,7 @@ present 倉頡 tables is CNS11643.
 '''
 # These statements of data/NOTICE.txt are true for the common tables, but not for the packages.
 COMMON_TABLES_ONLY = ('''- The candidates have a new order. It comes from the counts of McBopomofo.
-''', '''- Codes for symbols and repeated codes that start with x are not included.
+''', '''- Repeated codes of 倉頡五代 that start with x are not included.
 ''')
 # The notice of the files with the new order of the phrases has these statements in place of those above.
 MODEL_TITLE = 'DIME 智慧選字詞庫, and our phrase counts (order of the phrases of 注音)'
@@ -288,7 +288,8 @@ def release_rows(table, characters, present, packages, amounts, phonetic_pairs=(
     if table == 'cj':
         dime = dime_cangjie_order()
         for code, group in by_code(rows).items():
-            places = dime.get(code, {})
+            # The lists of the symbols keep the order of LIME. DIME has another order in some of them.
+            places = dime.get(code, {}) if code[0] != 'z' else {}
             groups[code] = given_order(sorted(group, key=lambda row: places.get(row[2], len(places))), value)
         return exchange(rows, groups)
     source = set(cangjie.source_pairs('cj5'))
@@ -508,7 +509,7 @@ def table_rows(table, characters, present, packages, phrase_values=False, wrong=
         marks, pairs = punctuation(value) if table == 'cj' else [], present_pairs(table, characters, packages)
         # A present package can have a character outside the set. This character also gets all its other codes.
         more = {row[2] for row in marks} | {word for _, word in pairs}
-        rows, _ = cangjie.build(table, characters, value, symbols=True, more=more)
+        rows, _ = cangjie.build(table, characters, value, more=more)
         return keep_present_codes(marks + rows, pairs, value)
     # A phrase that LIME already has does not need the minimum count.
     rows = phonetic.build(table, cangjie.SETS[characters], value, present)
