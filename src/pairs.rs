@@ -179,6 +179,24 @@ pub fn all(db: &mut Connection) -> Result<Vec<Decision>> {
     Ok(found)
 }
 
+/// The first decisions after this pair with this time or a later one, in the order of the pairs
+#[cfg(feature = "backup")]
+pub fn part(db: &mut Connection, since: i32, after: &[Vec<u16>; 2], limit: usize) -> Result<Vec<Decision>> {
+    if !exists(db, "main", TABLE)? {
+        return Ok(Vec::new());
+    }
+    let sql = std::ffi::CString::new(format!(
+        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1) AND {TIME}>=CAST(? AS INTEGER) AND (first,second)>(?,?)
+        ORDER BY first,second LIMIT CAST(? AS INTEGER)"
+    ));
+    let mut stmt = db.query(&sql.map_err(|_| 1)?, &[&wide(since), &after[0], &after[1], &limit.to_string().encode_utf16().collect::<Vec<_>>()])?;
+    let mut found = Vec::new();
+    while stmt.next()? {
+        found.push(Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) });
+    }
+    Ok(found)
+}
+
 /// Take decisions of another file. For each pair, the later time wins, and with equal times the deletion. Return the number of
 /// changes. The caller owns the transaction.
 #[cfg(feature = "backup")]

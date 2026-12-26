@@ -16,6 +16,7 @@ thread_local! {
 }
 
 mod corrections;
+mod exchange;
 mod moves;
 mod old_texts;
 mod places;
@@ -115,7 +116,11 @@ fn learn(path: &str, words: &[&str]) {
     assert_eq!(try_learn(path, words), Ok(true));
 }
 
+/// A decision of the user. Each one has its own second, because a later decision has a later time. The tests about equal times set the clock.
 fn change(path: &str, word: &str, block: bool, side: Side) {
+    if TIME.get().is_none() {
+        TIME.set(Some(common::clock()));
+    }
     let context = wide(format!("@{word}"));
     let change = Change { context: &context, word: &wide(word), block, count_use: false, side, generation: -1 };
     change.write(&mut open_file(path)).unwrap();
@@ -389,10 +394,10 @@ fn a_stop_while_the_keyboard_takes_a_copy_changes_nothing_in_the_result() {
         if generation == 0 {
             // The larger number, or the number of the app and the new use
             assert_eq!((uses(keyboard, &word(300)), uses(keyboard, &word(0)), uses(keyboard, "新詞")), (10, 6, 1));
-            // The app added 天氣 again. The keyboard added 移除, but it did not see the removal in the app.
-            assert!(!blocks(keyboard, "天氣") && blocks(keyboard, "移除"));
+            // The app added 天氣 again. The keyboard added 移除 later than the removal in the app.
+            assert!(!blocks(keyboard, "天氣") && !blocks(keyboard, "移除"));
             send(keyboard, app);
-            assert_eq!((uses(app, &word(300)), uses(app, &word(0)), blocks(app, "移除")), (10, 6, true));
+            assert_eq!((uses(app, &word(300)), uses(app, &word(0)), blocks(app, "移除")), (10, 6, false));
         } else {
             // The keyboard has exactly the learning of the app after its reset.
             assert_eq!(state(keyboard), state(app));
@@ -507,9 +512,10 @@ fn a_restored_phone_sends_its_new_entries_and_no_old_one() {
     }
 }
 
-/// The app forgets the oldest runs. Their entries count, so nothing is lost.
+/// The app forgets the oldest runs, but it keeps the time of the last one for each file. An entry of a forgotten run does not count again,
+/// and an entry of a later run counts.
 #[test]
-fn an_entry_of_a_forgotten_run_counts() {
+fn an_entry_of_a_forgotten_run_does_not_count_again() {
     let folder = Fixture::new();
     let (keyboard, app) = (file(&folder, "keyboard.db"), file(&folder, "app.db"));
     send(&keyboard, &app);

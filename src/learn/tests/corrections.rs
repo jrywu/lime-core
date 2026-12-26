@@ -151,7 +151,7 @@ fn an_error_moves_nothing_and_the_same_call_is_safe() {
     let texts = [wide("a"), wide("日"), wide("b")];
     let change = Correction { table: Some("cj"), old: [&texts[0], &texts[1]], new: [&texts[2], &texts[1]], generation: old };
     assert_eq!(change.write(&path), Err(common::OUTDATED));
-    assert_eq!(sorted(&path), ["@#cj/ab|對詞|2|", "@#cj/ab|錯詞|7|", "@#cj/a|日|5|", "@#cj5/ab|錯詞|3|"]);
+    assert_eq!(sorted(&path), [""; 0]);
 }
 
 /// The host can keep the old score of LIME 6 in the corrected record.

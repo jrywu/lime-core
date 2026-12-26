@@ -677,7 +677,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[test]
-fn a_reset_removes_the_phrases_of_each_table_and_keeps_the_places() {
+fn a_reset_removes_the_phrases_and_the_places_of_each_table() {
     let folder = Fixture::new();
     let path = folder.database("lime.db");
     for table in tables() {
@@ -686,7 +686,7 @@ fn a_reset_removes_the_phrases_of_each_table_and_keeps_the_places() {
         learn_place(&path, table, "ab", "日");
         assert_eq!(unsafe { lime_learning_reset(Utf8::view(&path)) }, OK);
         assert_eq!((decision(&path, table, "測詞"), decision(&path, table, "刪除")), (0, 0), "{table}");
-        assert_eq!(places(&path, table), ["日|1"], "{table}");
+        assert_eq!(places(&path, table), [""; 0], "{table}");
         assert_eq!(rows(&open(&path), "SELECT count(*) FROM ngram WHERE customorder IS NOT NULL"), ["0"], "{table}");
     }
 }

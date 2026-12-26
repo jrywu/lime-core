@@ -19,14 +19,14 @@ use crate::uses::{self, Switches};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The number of rows in one transaction of `transfer` and `take`
 pub const PART: usize = 500;
 /// `apply` joins the entries if more than this number wait.
 const LONGEST_LIST: i32 = 10_000;
-/// The app keeps the last number of this many runs. An entry of a forgotten run counts, so it is not lost.
+/// The app keeps the last number of this many runs. For the runs that it forgets, it keeps only the time of the last one, see `Taken`.
 const RUNS: i32 = 2_000;
 /// The three limits. The random test uses small ones.
 fn limits() -> (usize, i32, i32) {
@@ -39,16 +39,20 @@ fn limits() -> (usize, i32, i32) {
 
 /// The code of SQLite for a file that another connection changes. A second call is safe.
 const BUSY: i32 = 5;
+/// The code of SQLite for a number or a text over the limit (SQLITE_TOOBIG)
+const TOO_LARGE: i32 = 18;
 /// The generation of the app in an entry of a keyboard that has no app yet
 const NO_APP: i32 = -1;
 
-const KEYBOARD_TABLES: [&str; 4] = [
+const KEYBOARD_TABLES: [&str; 5] = [
     CORE,
     "CREATE TABLE IF NOT EXISTS main.learn_waiting(number INTEGER PRIMARY KEY, run TEXT NOT NULL, kind INTEGER NOT NULL,
     context TEXT NOT NULL, word TEXT NOT NULL, uses INTEGER NOT NULL, revision INTEGER NOT NULL, generation INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS main.learn_waiting_word ON learn_waiting(word)",
     // The changes of the user that the app has already, with the revision of the app after them. An older copy does not know them.
     "CREATE TABLE IF NOT EXISTS main.learn_decided(word TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
+    // The same for the phrases with a smaller count after `uses::reject`. The larger count of an older copy is from before it.
+    "CREATE TABLE IF NOT EXISTS main.learn_rejected(word TEXT PRIMARY KEY, revision INTEGER NOT NULL)",
 ];
 const APP_TABLES: [&str; 4] = [
     CORE,
@@ -76,6 +80,13 @@ const DONE: &str = "learning_done";
 const PAIRS: &str = "learning_pairs";
 /// The time of the first decision about a pair in the keyboard that the app does not have. 0: each decision can be such a one.
 const PAIRS_SINCE: &str = "learning_pairs_since";
+/// The value of `PAIRS` at the first part of the decisions, and the last pair that the app has. No key: the next part is the first one.
+const PAIRS_PLACE: [&str; 3] = ["learning_pairs_part", "learning_pairs_first", "learning_pairs_second"];
+/// A random text for the state of this file. Each change of the learning in the app writes a new one, so two copies with different
+/// learning are never equal for the keyboard.
+const STATE: &str = "learning_state";
+/// The time of the last run that wrote an entry
+const RUN_TIME: &str = "learning_run_time";
 /// The number of entries after the last join
 const JOINED: &str = "learning_joined";
 /// The number of the last change of the user in the app, or of the last transfer with such a change
@@ -108,11 +119,13 @@ enum Kind {
     Use = 1,
     Add,
     Remove,
+    /// The user did not want this phrase, see `uses::reject`.
+    Reject,
 }
 
 impl Kind {
     fn of(number: i32) -> Option<Self> {
-        [Self::Use, Self::Add, Self::Remove].into_iter().find(|kind| *kind as i32 == number)
+        [Self::Use, Self::Add, Self::Remove, Self::Reject].into_iter().find(|kind| *kind as i32 == number)
     }
 }
 
@@ -206,9 +219,35 @@ fn name(db: &mut Connection) -> Result<Vec<u16>> {
     Ok(name)
 }
 
-/// The run of a new entry: this process and this file. A new file starts its numbers at 1 again, also in the same process.
+/// The run of a new entry: this process, this file, and the time of its first entry, for example `<process><file>-<time>`. A new file
+/// starts its numbers at 1 again, also in the same process. A later run of the same file has a later time, also if the clock goes back.
 fn file_run(db: &mut Connection) -> Result<Vec<u16>> {
-    Ok([wide(this_run()), name(db)?].concat())
+    static TIMES: Mutex<Vec<(Vec<u16>, i32)>> = Mutex::new(Vec::new());
+    let run = [wide(this_run()), name(db)?].concat();
+    let last = get_number(db, RUN_TIME)?;
+    let mut times = TIMES.lock().unwrap_or_else(PoisonError::into_inner);
+    let time = match times.iter().find(|one| one.0 == run) {
+        Some(one) => one.1,
+        None => {
+            let time = common::seconds().max(last.saturating_add(1)).min(common::LAST_TIME);
+            times.push((run.clone(), time));
+            time
+        }
+    };
+    if time > last {
+        set(db, RUN_TIME, &wide(time))?;
+    }
+    Ok([run, wide(format!("-{time}"))].concat())
+}
+
+/// The learning of this file changed. A file without `lime_core` had no exchange and no conversion yet, and it needs no state.
+pub fn changed(db: &mut Connection) -> Result<()> {
+    if exists(db, "main", "lime_core")? { set(db, STATE, &wide(random())) } else { Ok(()) }
+}
+
+/// A generation that no file had. An error is better than a second state with the same number.
+fn after(generation: i32) -> Result<i32> {
+    generation.checked_add(1).ok_or(TOO_LARGE)
 }
 
 /// The generation and the revision of the app
@@ -335,10 +374,15 @@ pub fn apply(path: &str, uses: &[Use], waiting: bool, switches: Switches) -> Res
             }
             if let Some(rejected) = one.rejected.as_ref().filter(|_| counted && one.context.is_empty()) {
                 uses::reject(db, rejected)?;
+                if waiting {
+                    wait(db, Kind::Reject, &[], rejected, 0)?;
+                }
             }
         }
         if waiting {
             join(db)?;
+        } else if present {
+            changed(db)?;
         }
         step("apply")
     })?;
@@ -425,6 +469,9 @@ impl Change<'_> {
                     .finish()?;
                 }
             }
+            if self.side != Side::Keyboard {
+                changed(db)?;
+            }
             step("change")
         })?;
         Ok(before)
@@ -468,6 +515,8 @@ impl Cleared {
             waiting.push((stmt.int(0), stmt.text(1)?, stmt.text(2)?, stmt.int(3), stmt.int(4)));
         }
         drop(stmt);
+        // The place of a transfer that is not complete can have the texts of a pair.
+        drop_place(db)?;
         for (number, context, word, uses, revision) in waiting.iter().filter(|one| pairs::is_context(&one.1)) {
             if *revision < self.revision {
                 db.execute(c"DELETE FROM main.learn_waiting WHERE number=CAST(? AS INTEGER)", &[&wide(number)])?;
@@ -507,6 +556,7 @@ pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
             run(db, "DELETE FROM main.learn_files WHERE complete=0")?;
             Cleared { revision, time, name }.write(db)?;
         }
+        changed(db)?;
         step("clear pairs")
     })
 }
@@ -516,7 +566,13 @@ fn pairs_wait(db: &mut Connection, since: i32) -> Result<()> {
     let since = since.min(unsent_since(db)?);
     set(db, PAIRS_SINCE, &wide(since))?;
     let next = get_number(db, PAIRS)?.wrapping_add(1).max(1);
-    set(db, PAIRS, &wide(next))
+    set(db, PAIRS, &wide(next))?;
+    drop_place(db)
+}
+
+/// The next transfer sends the decisions about the pairs from the first one.
+fn drop_place(db: &mut Connection) -> Result<()> {
+    PAIRS_PLACE.iter().try_for_each(|key| unset(db, key))
 }
 
 /// Each decision in the keyboard from before this time is also in the app, or the app had it and removed it with an empty list.
@@ -544,43 +600,69 @@ impl PairChange<'_> {
             if changed && self.side == Side::Keyboard {
                 prepare(db, &KEYBOARD_TABLES)?;
                 pairs_wait(db, now)?;
+            } else if changed {
+                self::changed(db)?;
             }
             step("pair")
         })
     }
 }
 
-/// Bring the decisions about the pairs to the app. Each row has its own time, so a repeated call changes nothing, and no revision
-/// is necessary. `lime_learn_take` brings the decisions of the app back.
-fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) -> Result<()> {
+/// Bring one part of the decisions about the pairs to the app. Each row has its own time, so a repeated call changes nothing, and no
+/// revision is necessary. `lime_learn_take` brings the decisions of the app back. Return the number of the sent decisions, and true if
+/// more wait.
+fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) -> Result<(usize, bool)> {
     keyboard.execute(c"BEGIN", &[])?;
-    let read = get(keyboard, PAIRS).and_then(|number| Ok((pairs::all(keyboard)?, number, Cleared::read(keyboard)?, unsent_since(keyboard)?)));
+    let read = (|| -> Result<_> {
+        let Some(number) = get(keyboard, PAIRS)? else { return Ok(None) };
+        let mut place = [Vec::new(), Vec::new()];
+        if get(keyboard, PAIRS_PLACE[0])?.as_ref() == Some(&number) {
+            for (text, key) in place.iter_mut().zip(&PAIRS_PLACE[1..]) {
+                *text = get(keyboard, key)?.unwrap_or_default();
+            }
+        }
+        // The app has each decision from before this time already.
+        let since = unsent_since(keyboard)?;
+        let list = pairs::part(keyboard, since, &place, limits().0)?;
+        Ok(Some((number, list, Cleared::read(keyboard)?)))
+    })();
     keyboard.execute(c"ROLLBACK", &[])?;
-    let (list, Some(number), followed, since) = read? else { return Ok(()) };
-    for part in list.chunks(limits().0) {
+    let Some((number, part, followed)) = read? else { return Ok((0, false)) };
+    if !part.is_empty() {
         app.write(|db| {
             common::current(db, generation)?;
             match Cleared::read(db)?.filter(|last| Some(last) != followed.as_ref()) {
                 // The keyboard does not know yet that the user emptied the list, so it still has added pairs from before. It can also
                 // have a deletion that the user took back before that.
                 Some(last) => {
-                    let part: Vec<_> = part.iter().filter(|one| one.removed && one.time >= since || one.time > last.time).cloned().collect();
+                    let part: Vec<_> = part.iter().filter(|one| one.removed || one.time > last.time).cloned().collect();
                     pairs::take(db, &part)?
                 }
-                None => pairs::take(db, part)?,
+                None => pairs::take(db, &part)?,
             };
+            changed(db)?;
             step("pairs")
         })?;
         step("pairs sent")?;
     }
+    let mut left = false;
     keyboard.write(|db| {
-        // A decision during this work waits for the next call.
+        // After a decision during this work, the next call starts again.
         if get(db, PAIRS)?.as_ref() == Some(&number) {
-            unset(db, PAIRS)?;
-            unset(db, PAIRS_SINCE)?;
+            drop_place(db)?;
+            if let Some(last) = part.last().filter(|_| part.len() == limits().0) {
+                for (key, value) in PAIRS_PLACE.iter().zip([&number, &last.first, &last.second]) {
+                    set(db, key, value)?;
+                }
+            } else {
+                unset(db, PAIRS)?;
+                unset(db, PAIRS_SINCE)?;
+            }
         }
+        left = get(db, PAIRS)?.is_some();
         step("pairs done")
-    })
+    })?;
+    Ok((part.len(), left))
 }
 
 /// The first waiting entries in the order of their numbers
@@ -605,9 +687,9 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
         });
     }
     drop(stmt);
-    for entry in result.iter_mut().filter(|entry| entry.kind != Some(Kind::Use)) {
+    for entry in result.iter_mut().filter(|entry| matches!(entry.kind, Some(Kind::Add | Kind::Remove))) {
         entry.last = !db.query(
-            c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind<>1 AND number>CAST(? AS INTEGER)",
+            c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind IN (2,3) AND number>CAST(? AS INTEGER)",
             &[&entry.word, &wide(entry.number)],
         )?
         .next()?;
@@ -675,7 +757,8 @@ fn app_name(app: &mut Connection) -> Result<Option<Vec<u16>>> {
 /// The app has a new file: its generation is smaller, or it has another name. A restore and a reset always give a larger
 /// generation. The keyboard keeps its learning and its waiting uses, and the new file gets all of them. The revisions of the
 /// lost file say nothing about the new one. The rows have the last state of each phrase, and a change in the new file is newer.
-/// A waiting addition or removal goes: a later change in the lost file can have replaced it already.
+/// A waiting addition or removal goes: a later change in the lost file can have replaced it already. A rejection stays, because the uses
+/// from before it wait too.
 fn new_app(db: &mut Connection, old: i32, generation: i32) -> Result<()> {
     set(db, APP, &wide(format!("{generation} 0")))?;
     unset(db, DONE)?;
@@ -687,7 +770,8 @@ fn new_app(db: &mut Connection, old: i32, generation: i32) -> Result<()> {
     // This file can know the keyboard already, for example an older file of a restored phone. With a new name, it gets all rows.
     unset(db, NAME)?;
     run(db, "DELETE FROM main.learn_decided")?;
-    run(db, "DELETE FROM main.learn_waiting WHERE kind<>1")?;
+    run(db, "DELETE FROM main.learn_rejected")?;
+    run(db, "DELETE FROM main.learn_waiting WHERE kind NOT IN (1,4)")?;
     db.execute(
         c"UPDATE main.learn_waiting SET generation=CAST(?1 AS INTEGER),revision=0 WHERE generation=CAST(?2 AS INTEGER)",
         &[&wide(generation), &wide(old)],
@@ -714,13 +798,14 @@ fn send_again(keyboard: &mut Connection, app: &mut Connection, name: &[u16]) -> 
         unset(db, DONE)?;
         pairs_wait(db, 0)?;
         run(db, "DELETE FROM main.learn_decided")?;
+        run(db, "DELETE FROM main.learn_rejected")?;
         step("again")
     })
 }
 
 /// The same for all runs. `schema` is the file of the app.
 fn all_taken(db: &Connection, schema: &str) -> Result<Taken> {
-    let mut found = Taken::new();
+    let mut found = Taken::default();
     if exists(db, schema, "learn_taken")? {
         let sql = CString::new(format!("SELECT run,number FROM {schema}.learn_taken")).map_err(|_| 1)?;
         let mut stmt = db.once(&sql)?;
@@ -736,8 +821,17 @@ fn taken(app: &mut Connection, run: &[u16]) -> Result<i32> {
     if !exists(app, "main", "learn_taken")? {
         return Ok(0);
     }
-    let mut stmt = app.query(c"SELECT number FROM main.learn_taken WHERE run=?", &[run])?;
-    Ok(if stmt.next()? { stmt.int(0) } else { 0 })
+    let mut find = |run: &[u16]| -> Result<Option<i32>> {
+        let mut stmt = app.query(c"SELECT number FROM main.learn_taken WHERE run=?", &[run])?;
+        Ok(if stmt.next()? { Some(stmt.int(0)) } else { None })
+    };
+    let mut known = Taken::default();
+    for key in [Some(run.to_vec()), forget::file_of(run).map(|(file, _)| file)].into_iter().flatten() {
+        if let Some(number) = find(&key)? {
+            known.insert(key, number);
+        }
+    }
+    Ok(known.number(run))
 }
 
 /// Bring one part of the learning of the keyboard to the app. Return true if more is left. The caller makes sure that no
@@ -810,6 +904,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             prepare(db, &[CORE])?;
             same_markers(db, &theirs)?;
             forget::follow(db, &own, &there_taken)?;
+            changed(db)?;
             step("follow")
         })?;
         step("followed")?;
@@ -837,13 +932,18 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     })?;
     step("marked")?;
     if pairs_left {
-        send_pairs(&mut keyboard, &mut app, generation)?;
+        // The decisions come first, so the app does not count a use of a pair that the user deleted.
+        let (sent, more) = send_pairs(&mut keyboard, &mut app, generation)?;
+        if more || sent > 0 && !part.is_empty() {
+            return Ok(true);
+        }
     }
     let Some(last) = part.last() else { return Ok(false) };
-    let (mut revision, mut decided) = (0, Vec::new());
+    let (mut revision, mut decided, mut rejected) = (0, Vec::new(), Vec::new());
     app.write(|db| {
         same_markers(db, &own)?;
-        (revision, decided) = receive(db, &part)?;
+        (revision, [decided, rejected]) = receive(db, &part)?;
+        changed(db)?;
         step("receive")
     })?;
     step("received")?;
@@ -857,6 +957,9 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             // A copy from before this transfer does not have these changes of the user.
             for word in &decided {
                 db.query(c"INSERT OR REPLACE INTO main.learn_decided(word,revision) VALUES(?,CAST(? AS INTEGER))", &[word, &wide(revision)])?.finish()?;
+            }
+            for word in &rejected {
+                db.query(c"INSERT OR REPLACE INTO main.learn_rejected(word,revision) VALUES(?,CAST(? AS INTEGER))", &[word, &wide(revision)])?.finish()?;
             }
             // The next change of the user is later than all changes that the app has now.
             set(db, APP, &wide(format!("{generation} {}", revision.max(before))))?;
@@ -894,13 +997,8 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
     let read = (|| -> Result<(Vec<Row>, Option<Cleared>)> {
         let mut part = rows(keyboard, "main", &place)?;
         for row in &mut part {
-            let mut stmt = keyboard.query(
-                c"SELECT total(CASE WHEN kind=1 AND context=? THEN uses END),total(kind<>1) FROM main.learn_waiting WHERE word=?",
-                &[&row.context, &row.word],
-            )?;
-            stmt.next()?;
-            row.uses -= stmt.int(0);
-            if is_mark(row) && stmt.int(1) != 0 {
+            row.uses = forget::before_waiting(keyboard, &row.context, &row.word, row.uses)?;
+            if is_mark(row) && keyboard.query(c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind IN (2,3)", &[&row.word])?.next()? {
                 row.order = 0;
             }
         }
@@ -951,21 +1049,22 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
             &[name, last[0], last[1], &wide(i32::from(complete))],
         )?
         .finish()?;
+        changed(db)?;
         step("rows")
     })?;
     step("rows sent")?;
     Ok(complete)
 }
 
-/// Add the entries that the app does not have. The caller owns the transaction. Return the revision of the app after it, and
-/// the words whose addition or removal the app has now.
-fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [u16]>)> {
+/// Add the entries that the app does not have. The caller owns the transaction. Return the revision of the app after it, the
+/// words whose addition or removal the app has now, and the phrases with a smaller count after `uses::reject`.
+fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, [Vec<&'a [u16]>; 2])> {
     prepare(db, &APP_TABLES)?;
     name(db)?;
     let generation = common::generation(db)?;
     let cleared = Cleared::read(db)?.map_or(0, |last| last.revision);
     let mut last: HashMap<&[u16], i32> = HashMap::new();
-    let (mut changed, mut decided) = (false, Vec::new());
+    let (mut changed, mut decided, mut rejected) = (false, Vec::new(), Vec::new());
     for entry in part {
         let taken = match last.get(&entry.run[..]) {
             Some(&number) => number,
@@ -986,14 +1085,22 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
                     uses::add(db, &entry.context, &entry.word, entry.uses)?;
                 }
             }
+            // The keyboard already has the smaller count, also after a stop. The uses and the rejections come in their order.
+            Some(Kind::Reject) => {
+                rejected.push(&entry.word[..]);
+                if new {
+                    uses::reject(db, &entry.word)?;
+                    changed = true;
+                }
+            }
             Some(kind @ (Kind::Add | Kind::Remove)) => {
-                let mut stmt = db.query(
-                    c"SELECT 1 FROM main.learn_changed WHERE word=? AND revision>CAST(? AS INTEGER)",
-                    &[&entry.word, &wide(entry.revision)],
-                )?;
-                // A later change of the user in the app is newer. A backup can have a newer one too.
-                let newer = stmt.next()?;
-                drop(stmt);
+                // The later decision of the user wins. If a time is not known, a change in the app that the keyboard did not see is newer.
+                let newer = if entry.time > 0 && phrases::time(db, "main", &entry.word)? > 0 {
+                    false
+                } else {
+                    let sql = c"SELECT 1 FROM main.learn_changed WHERE word=? AND revision>CAST(? AS INTEGER)";
+                    db.query(sql, &[&entry.word, &wide(entry.revision)])?.next()?
+                };
                 let newer = newer || has_newer(db, &entry.word, kind == Kind::Remove, entry.time)?;
                 if !newer {
                     decided.push(&entry.word[..]);
@@ -1014,7 +1121,8 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
     if changed {
         set(db, REVISION, &wide(revision))?;
     }
-    for (run, number) in last {
+    // A forgotten run stays forgotten.
+    for (run, number) in last.into_iter().filter(|one| one.1 < i32::MAX) {
         db.query(
             c"INSERT OR REPLACE INTO main.learn_taken(run,number,place)
             VALUES(?,CAST(? AS INTEGER),(SELECT coalesce(max(place),0)+1 FROM main.learn_taken))",
@@ -1022,12 +1130,37 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, Vec<&'a [
         )?
         .finish()?;
     }
-    run(db, &format!("DELETE FROM main.learn_taken WHERE run NOT IN (SELECT run FROM main.learn_taken ORDER BY place DESC LIMIT {})", limits().2))?;
-    Ok((revision, decided))
+    forget_runs(db)?;
+    Ok((revision, [decided, rejected]))
 }
 
-/// The identity of a copy: its size and the time of its last write. The app writes a new file for each copy, so the time changes. An
-/// equal copy with another time only repeats a merge that changes nothing. A hash of the file would read the complete model.
+/// Forget the oldest runs, and keep the time of the last one for each file of a keyboard. A key of this kind starts with `*`, see
+/// `Taken`. The number of the files is small.
+fn forget_runs(db: &mut Connection) -> Result<()> {
+    let old = format!("substr(run,1,1)<>'*' AND run NOT IN (SELECT run FROM main.learn_taken WHERE substr(run,1,1)<>'*' ORDER BY place DESC LIMIT {})", limits().2);
+    let mut files: HashMap<Vec<u16>, i32> = HashMap::new();
+    let mut stmt = db.once(&CString::new(format!("SELECT run FROM main.learn_taken WHERE {old}")).map_err(|_| 1)?)?;
+    while stmt.next()? {
+        if let Some((file, time)) = forget::file_of(&stmt.text(0)?) {
+            let last = files.entry(file).or_default();
+            *last = time.max(*last);
+        }
+    }
+    drop(stmt);
+    for (file, time) in files {
+        db.query(
+            c"INSERT INTO main.learn_taken(run,number,place) VALUES(?,CAST(? AS INTEGER),0)
+            ON CONFLICT(run) DO UPDATE SET number=max(number,excluded.number)",
+            &[&file, &wide(time)],
+        )?
+        .finish()?;
+    }
+    run(db, &format!("DELETE FROM main.learn_taken WHERE {old}"))
+}
+
+/// The size of a copy and the time of its last write. `take` also uses `STATE` of the copy. These two are for a change that no function of
+/// this library made. An equal copy with another time only repeats a merge that changes nothing. A hash of the file would read the
+/// complete model.
 fn identity(path: &str) -> Result<String> {
     let file = std::fs::metadata(path).ok().filter(|file| file.is_file()).ok_or(14)?;
     let time = file.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
@@ -1042,35 +1175,22 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
     let id = identity(snapshot)?;
     let mut db = open(keyboard)?;
     attach(&db, "app", &(uri(snapshot) + "?mode=ro&immutable=1"))?;
-    // An app without an entry or a change does not have these tables.
-    for (table, columns) in [("learn_taken", "run,number"), ("learn_changed", "word,revision")] {
-        let source = if exists(&db, "app", table)? { format!("SELECT {columns} FROM app.{table}") } else { "SELECT '',0 WHERE 0".into() };
-        run(&db, &format!("CREATE TEMP VIEW the_{table}({columns}) AS {source}"))?;
-    }
+    // An app without a change does not have this table.
+    let source = if exists(&db, "app", "learn_changed")? { "SELECT word,revision FROM app.learn_changed" } else { "SELECT '',0 WHERE 0" };
+    run(&db, &format!("CREATE TEMP VIEW the_learn_changed(word,revision) AS {source}"))?;
     let number = |db: &Connection, sql: &str| match count(db, sql) {
         Err(1) => Ok(0), // The table or the row does not exist.
         result => result,
     };
     let generation = number(&db, "SELECT max(0,CAST(value AS INTEGER)) FROM app.metadata WHERE key='generation'")?;
     let revision = number(&db, &format!("SELECT CAST(value AS INTEGER) FROM app.lime_core WHERE key='{REVISION}'"))?;
-    let there = match exists(&db, "app", "lime_core")? {
-        true => {
-            let mut stmt = db.query(c"SELECT value FROM app.lime_core WHERE key='learning_name'", &[])?;
-            if stmt.next()? { Some(stmt.text(0)?) } else { None }
-        }
-        false => None,
-    };
+    let there = value_in_copy(&db, NAME)?;
     let mut theirs = forget::markers(&db, "app")?;
     let there_taken = all_taken(&db, "app")?;
-    let cleared = match exists(&db, "app", "lime_core")? {
-        true => {
-            let sql = CString::new(format!("SELECT value FROM app.lime_core WHERE key='{CLEARED}'")).map_err(|_| 1)?;
-            let mut stmt = db.query(&sql, &[])?;
-            Cleared::parse(if stmt.next()? { Some(stmt.text(0)?) } else { None })
-        }
-        false => None,
-    };
-    let id = wide(format!("{generation}-{revision}-{id}"));
+    let cleared = Cleared::parse(value_in_copy(&db, CLEARED)?);
+    // `TAKING` has the identity as its first word.
+    let state: String = String::from_utf16_lossy(&value_in_copy(&db, STATE)?.unwrap_or_default()).split(' ').collect();
+    let id = wide(format!("{generation}-{revision}-{state}-{id}"));
     let mut more = false;
     db.write(|db| {
         prepare(db, &KEYBOARD_TABLES)?;
@@ -1097,9 +1217,10 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             db.execute(c"DELETE FROM main.learn_waiting WHERE generation<>CAST(? AS INTEGER)", &[&wide(generation)])?;
             unset(db, SENT)?;
             let own = common::generation(db)?;
-            new_generation(db, own.saturating_add(1))?;
+            new_generation(db, after(own)?)?;
             unset(db, DONE)?;
             run(db, "DELETE FROM main.learn_decided")?;
+            run(db, "DELETE FROM main.learn_rejected")?;
             // The generation of a reset or of a restore is its time. A later decision stays.
             if exists(db, "main", pairs::TABLE)? {
                 db.execute(c"DELETE FROM main.pair_decision WHERE time<=CAST(? AS INTEGER)", &[&wide(generation)])?;
@@ -1163,7 +1284,11 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
                 }
                 row.uses = 0;
             }
-            if second { drop_old(db, row)? } else { merge(db, row, reset, revision)? }
+            // The copy has the count from before the rejection.
+            if row.context.is_empty() && rejected(db, &row.word, revision)? {
+                row.uses = 0;
+            }
+            if second { drop_old(db, row, &there_taken)? } else { merge(db, row, reset, revision, &there_taken)? }
         }
         let full = part.len() == limits().0;
         let last = part.into_iter().last().map(|row| [row.context, row.word]).unwrap_or(place);
@@ -1182,6 +1307,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
                 unset(db, key)?;
             }
             db.execute(c"DELETE FROM main.learn_decided WHERE revision<=CAST(? AS INTEGER)", &[&wide(revision)])?;
+            db.execute(c"DELETE FROM main.learn_rejected WHERE revision<=CAST(? AS INTEGER)", &[&wide(revision)])?;
             set(db, TAKEN, &id)?;
         }
         step("take")
@@ -1190,27 +1316,44 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
     Ok(more)
 }
 
-/// The waiting uses of this phrase or pair that the copy does not have
-fn pending(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<i32> {
-    let mut stmt = db.query(
-        c"SELECT min(total(w.uses),1000000) FROM main.learn_waiting AS w LEFT JOIN temp.the_learn_taken AS t ON t.run=w.run
-        WHERE w.context=? AND w.word=? AND w.kind=1 AND w.number>coalesce(t.number,0)",
-        &[context, word],
-    )?;
-    stmt.next()?;
-    Ok(stmt.int(0))
+/// The value of a key in the copy of the app
+fn value_in_copy(db: &Connection, key: &str) -> Result<Option<Vec<u16>>> {
+    if !exists(db, "app", "lime_core")? {
+        return Ok(None);
+    }
+    let sql = CString::new(format!("SELECT value FROM app.lime_core WHERE key='{key}'")).map_err(|_| 1)?;
+    let mut stmt = db.once(&sql)?;
+    Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
 }
 
-/// The keyboard has a change of the user for this phrase that the app will accept. A copy with the revision -1 is from
-/// another file.
-fn waits(db: &mut Connection, word: &[u16], revision: i32) -> Result<bool> {
-    db.query(
-        c"SELECT 1 FROM main.learn_waiting AS w LEFT JOIN temp.the_learn_taken AS t ON t.run=w.run
-        LEFT JOIN temp.the_learn_changed AS c ON c.word=w.word
-        WHERE w.word=? AND w.kind<>1 AND w.number>coalesce(t.number,0) AND (w.revision>=coalesce(c.revision,0) OR CAST(? AS INTEGER)<0)",
-        &[word, &wide(revision)],
-    )?
-    .next()
+/// The keyboard has a change of the user for this phrase that the app will accept, with the rule of `receive`. A copy with the revision
+/// -1 is from another file.
+fn waits(db: &mut Connection, word: &[u16], revision: i32, taken: &Taken) -> Result<bool> {
+    let mut last = None;
+    let mut stmt = db.query(c"SELECT run,number,revision FROM main.learn_waiting WHERE word=? AND kind IN (2,3)", &[word])?;
+    while stmt.next()? {
+        if stmt.int(1) > taken.number(&stmt.text(0)?) {
+            last = last.max(Some(stmt.int(2)));
+        }
+    }
+    drop(stmt);
+    let Some(last) = last else { return Ok(false) };
+    if revision < 0 {
+        return Ok(true);
+    }
+    let (own, there) = (phrases::time(db, "main", word)?, phrases::time(db, "app", word)?);
+    if own > 0 && there > 0 {
+        // With equal times, the removal wins.
+        let sql = c"SELECT 1 FROM app.ngram WHERE word=? AND customorder=-2 AND substr(context,1,1)='@'";
+        return Ok(own > there || own == there && !db.query(sql, &[word])?.next()?);
+    }
+    let mut stmt = db.query(c"SELECT revision FROM temp.the_learn_changed WHERE word=?", &[word])?;
+    Ok(last >= if stmt.next()? { stmt.int(0) } else { 0 })
+}
+
+/// The app has a rejection of the user in the keyboard for this phrase, but a copy with this revision is from before it.
+fn rejected(db: &mut Connection, word: &[u16], revision: i32) -> Result<bool> {
+    db.query(c"SELECT 1 FROM main.learn_rejected WHERE word=? AND revision>CAST(? AS INTEGER)", &[word, &wide(revision)])?.next()
 }
 
 /// The app has a change of the user in the keyboard for this phrase, but a copy with this revision is from before it.
@@ -1219,8 +1362,8 @@ fn decided(db: &mut Connection, word: &[u16], revision: i32) -> Result<bool> {
 }
 
 /// Bring one row of the copy with this revision into the file of the keyboard.
-fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<()> {
-    let uses = row.uses.saturating_add(pending(db, &row.context, &row.word)?).min(1_000_000);
+fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32, taken: &Taken) -> Result<()> {
+    let uses = forget::with_waiting(db, &row.context, &row.word, taken, row.uses)?;
     if reset {
         db.query(c"UPDATE main.ngram SET userscore=0 WHERE context=? AND word=?", &[&row.context, &row.word])?.finish()?;
     }
@@ -1234,13 +1377,17 @@ fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<(
         drop(stmt);
         if same && !reset {
             raise_time(db, &row.word, row.time)?;
-        } else if !waits(db, &row.word, revision)? && !decided(db, &row.word, revision)? {
+        } else if !waits(db, &row.word, revision, taken)? && !decided(db, &row.word, revision)? {
             // `transfer` did not see this new file of the app yet. It compares the times later.
             if revision < 0 {
                 let time = phrases::time(db, "main", &row.word)?;
                 if time > row.time || time == row.time && row.order != BLOCKED && blocked(db, &row.word)? {
                     return Ok(());
                 }
+            }
+            // The decision that waits here lost. Its entry would get the time of the decision of the app.
+            if decision(db, &row.word)?.is_some_and(|own| own != (row.order == BLOCKED)) {
+                db.query(c"DELETE FROM main.learn_waiting WHERE word=? AND kind IN (2,3)", &[&row.word])?.finish()?;
             }
             clear_marks(db, &row.word, if row.order == BLOCKED { 0 } else { BLOCKED })?;
             mark(db, &row.context, &row.word, row.order)?;
@@ -1259,7 +1406,7 @@ fn merge(db: &mut Connection, row: &Row, reset: bool, revision: i32) -> Result<(
 }
 
 /// After a restore or a reset of the app: remove what the copy does not have, except the new changes of the user.
-fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
+fn drop_old(db: &mut Connection, row: &Row, taken: &Taken) -> Result<()> {
     // A row of the model without data of the user says nothing.
     let mut stmt = db.query(
         c"SELECT customorder FROM app.ngram WHERE context=? AND word=? AND (userscore<>0 OR customorder IS NOT NULL)",
@@ -1268,14 +1415,14 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
     let (there, order) = if stmt.next()? { (true, stmt.int(0)) } else { (false, 0) };
     drop(stmt);
     if !there {
-        let uses = pending(db, &row.context, &row.word)?;
+        let uses = forget::with_waiting(db, &row.context, &row.word, taken, 0)?;
         db.query(
             c"UPDATE main.ngram SET userscore=CAST(? AS INTEGER) WHERE context=? AND word=?",
             &[&wide(uses), &row.context, &row.word],
         )?
         .finish()?;
     }
-    if row.order != 0 && order == 0 && !(is_mark(row) && waits(db, &row.word, 0)?) {
+    if row.order != 0 && order == 0 && !(is_mark(row) && waits(db, &row.word, 0, taken)?) {
         db.query(c"UPDATE main.ngram SET customorder=NULL WHERE context=? AND word=?", &[&row.context, &row.word])?.finish()?;
     }
     db.query(
@@ -1287,22 +1434,22 @@ fn drop_old(db: &mut Connection, row: &Row) -> Result<()> {
     if is_mark(row) && decision(db, &row.word)?.is_none() { phrases::set_time(db, &row.word, 0) } else { Ok(()) }
 }
 
-/// Remove all learning. The rows of the model stay. The generation shows that older entries, batches, and copies are invalid.
+/// Remove all learning: the uses of the phrases, the pairs, and the places in the lists of the codes, the added and the removed phrases,
+/// the imported lists, and the decisions about the pairs. The rows of the model stay. The generation shows that older entries, batches,
+/// and copies are invalid.
 pub fn reset(path: &str) -> Result<()> {
     let mut db = open(path)?;
     db.write(|db| {
-        // The places stay, because they are the order that the user made. A mark in such a row is a decision about a phrase, so it goes.
-        run(db, &format!("DELETE FROM main.ngram WHERE basescore IS NULL AND (userscore=0 OR NOT {})", uses::IS_PLACE))?;
-        run(db, &format!("UPDATE main.ngram SET userscore=0 WHERE userscore<>0 AND NOT {}", uses::IS_PLACE))?;
-        run(db, "UPDATE main.ngram SET customorder=NULL WHERE customorder IS NOT NULL")?;
+        run(db, "DELETE FROM main.ngram WHERE basescore IS NULL")?;
+        run(db, "UPDATE main.ngram SET userscore=0,customorder=NULL WHERE userscore<>0 OR customorder IS NOT NULL")?;
         // These tables have words of the user. No entry from before the reset needs them.
-        for table in ["learn_changed", "learn_files", "learn_decided", phrases::TIMES, pairs::TABLE] {
+        for table in ["learn_changed", "learn_files", "learn_decided", "learn_rejected", phrases::TIMES, pairs::TABLE] {
             if exists(db, "main", table)? {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
         restart(db, 0)?;
-        forget::drop_phrases(db)?;
+        forget::drop_changes(db)?;
         converter::forget(db)?;
         step("reset")
     })
@@ -1318,6 +1465,7 @@ pub fn forget_table(path: &str, table: &str) -> Result<()> {
         }
         prepare(db, &[CORE])?;
         forget::forget(db, table)?;
+        changed(db)?;
         step("forget table")
     })
 }
@@ -1349,6 +1497,7 @@ impl Correction<'_> {
                 Some(table) => self.record(db, table)?,
                 None => self.pair(db)?,
             }
+            changed(db)?;
             step("move")
         })
     }
@@ -1421,6 +1570,7 @@ pub fn change_count(path: &str, table: &str, code: &[u16], word: &[u16], count: 
         }
         common::current(db, generation)?;
         prepare(db, &[CORE])?;
+        changed(db)?;
         let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[&place.0, &place.1])?;
         before = if stmt.next()? { stmt.int(0) } else { 0 };
         drop(stmt);
@@ -1429,9 +1579,24 @@ pub fn change_count(path: &str, table: &str, code: &[u16], word: &[u16], count: 
     Ok(before)
 }
 
+/// The generation of the live file before a restore takes its place. A missing or a damaged file has none, and then the clock gives a
+/// larger number than the file had. A file that another program locks, or that this process cannot read, is an error: the restored copy
+/// could get the same number, and the old entries would count.
+fn last_generation(live: &str) -> Result<i32> {
+    if std::fs::metadata(live).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(0);
+    }
+    let read = Connection::open(live, true).and_then(|mut db| {
+        db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        common::generation(&mut db)
+    });
+    // SQLITE_CORRUPT and SQLITE_NOTADB
+    if read.is_err_and(|error| matches!(error & 255, 11 | 26)) { Ok(0) } else { read }
+}
+
 /// Prepare a restored copy before it takes the place of the live file.
 pub fn restored(copy: &str, live: &str) -> Result<()> {
-    let last = Connection::open(live, true).and_then(|mut db| common::generation(&mut db)).unwrap_or(0);
+    let last = last_generation(live)?;
     let mut db = open(copy)?;
     db.write(|db| {
         restart(db, last)?;
@@ -1456,12 +1621,13 @@ pub fn adopt(path: &str) -> Result<()> {
         }
         let (generation, revision, app) = (common::generation(db)?, get_number(db, REVISION)?, get(db, NAME)?);
         // The lists of the app about its keyboards, and the waiting entries
-        for table in ["learn_waiting", "learn_decided", "learn_taken", "learn_changed", "learn_files"] {
+        for table in ["learn_waiting", "learn_decided", "learn_rejected", "learn_taken", "learn_changed", "learn_files"] {
             if exists(db, "main", table)? {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
-        for key in [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
+        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, APP_NAME, LOST, REVISION, TAKEN, DONE, STATE];
+        for key in keys.into_iter().chain(PAIRS_PLACE).chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;
@@ -1477,15 +1643,17 @@ pub fn adopt(path: &str) -> Result<()> {
 /// larger than the one of each earlier file, also if this file is gone.
 fn restart(db: &mut Connection, last: i32) -> Result<()> {
     let own = common::generation(db)?;
-    new_generation(db, own.max(last).max(common::clock()).saturating_add(1))?;
+    new_generation(db, after(own.max(last).max(common::clock()))?)?;
     if exists(db, "main", "learn_waiting")? {
         run(db, "DELETE FROM main.learn_waiting")?;
     }
     if exists(db, "main", "lime_core")? {
-        for key in [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
+        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE];
+        for key in keys.into_iter().chain(PAIRS_PLACE).chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;
+        changed(db)?;
     }
     Ok(())
 }

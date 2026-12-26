@@ -65,8 +65,8 @@ type Key = (Vec<u16>, Vec<u16>);
 #[derive(Default)]
 pub struct Learning {
     rows: HashMap<Key, i32>,
-    /// The places in the lists, with the context of `uses::order`. The user cannot delete them, so they need no state. The
-    /// reports do not count them.
+    /// The places in the lists, with the context of `uses::order`. A larger score than in `ngram` always counts, so they need no state,
+    /// but they have a base, see `places_key`. The reports do not count them.
     places: HashMap<Key, i32>,
     /// The pairs that the user made or moved up and never used
     own: HashSet<Key>,
@@ -439,14 +439,32 @@ fn write_identity(db: &mut Connection) -> Result<()> {
 }
 
 /// A reset removed the learning from `ngram`. The scores in the tables stay, because they also give the order of the words
-/// there. Keep the present scores as a base, so that only a later use counts, and mark the file as converted. The base never gets
-/// smaller. The caller owns the transaction.
+/// there. Keep the present scores as a base, also for the places in the lists, so that only a later use counts, and mark the file as
+/// converted. The base never gets smaller. The caller owns the transaction.
 pub fn forget(db: &mut Connection) -> Result<()> {
     if common::filled(db, "main", "related")? {
         // The reset removed the decisions about the pairs too.
         State::default().write_key(db, DELETED)?;
     }
-    let rows = Learning::read_all(db)?;
+    let mut rows = Learning::read_all(db)?;
+    // `read_tables` reads the copy of the user only without a row in the table. A later deletion of the table must not bring it back.
+    for table in TABLES {
+        let user = format!("{table}_user");
+        if common::exists(db, "main", &user)? && common::filled(db, "main", table)? {
+            rows.read_table(db, "main", &user, table)?;
+        }
+    }
+    let mut places: BTreeMap<String, Vec<(u64, i32)>> = BTreeMap::new();
+    for (key, score) in &rows.places {
+        if let Some((table, _)) = uses::place(&key.0) {
+            places.entry(table).or_default().push((hash(key), *score));
+        }
+    }
+    for (table, scores) in places {
+        let mut base = State::read_key(db, &places_key(&table))?.unwrap_or_default();
+        base.add(scores.into_iter());
+        base.write_key(db, &places_key(&table))?;
+    }
     if rows.rows.is_empty() && rows.own.is_empty() {
         return Ok(());
     }
@@ -499,7 +517,7 @@ fn keep_as_base(db: &mut Connection, rows: &Learning, wanted: impl Fn(&Key) -> b
     state.write(db)
 }
 
-/// The key of the scores of a table at the last deletion of its places, in the form of `State`
+/// The key of the scores of a table at the last deletion of its places or at the last reset, in the form of `State`
 fn places_key(table: &str) -> String {
     format!("lime_forgotten_scores/{table}")
 }

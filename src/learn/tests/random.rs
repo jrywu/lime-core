@@ -112,23 +112,9 @@ impl World {
         seen == NO_APP || seen >= generation(&self.app)
     }
 
-    /// The revision of the app that a change in the keyboard has when it arrives there
-    fn revision(&self) -> i32 {
-        let (mut keyboard, mut app) = (open_file(&self.keyboard), open_file(&self.app));
-        let (at, revision) = seen(&mut keyboard).unwrap();
-        let (known, there) = (get(&mut keyboard, APP_NAME).unwrap(), app_name(&mut app).unwrap());
-        let last = if exists(&app, "main", "lime_core").unwrap() { get_number(&mut app, REVISION).unwrap() } else { 0 };
-        let other = at != NO_APP && (at != common::generation(&mut app).unwrap() || known.is_some() && known != there);
-        if other { 0 } else { revision.min(last) }
-    }
-
-    /// The app has a new file, and the keyboard sent nothing to it yet. The next transfer sends each mark with its time.
-    fn new_file(&self) -> bool {
-        let (mut keyboard, mut app) = (open_file(&self.keyboard), open_file(&self.app));
-        let (at, _) = seen(&mut keyboard).unwrap();
-        let (known, there) = (get(&mut keyboard, APP_NAME).unwrap(), app_name(&mut app).unwrap());
-        let generation = common::generation(&mut app).unwrap();
-        at != NO_APP && (at > generation || at == generation && known.is_some() && known != there)
+    fn rejection_waits(&self, word: &str) -> bool {
+        let db = open_file(&self.keyboard);
+        exists(&db, "main", "learn_waiting").unwrap() && count(&db, &format!("SELECT count(*) FROM learn_waiting WHERE kind=4 AND word='{word}'")).unwrap() > 0
     }
 
     /// The keyboard has a part of the old rows.
@@ -166,9 +152,9 @@ impl World {
         for (all, own) in self.truth.uses.iter_mut().zip(own.uses) {
             *all += own;
         }
-        for (all, own) in self.truth.marks.iter_mut().zip(own.marks) {
-            // The first change of a keyboard without an app has the revision 0.
-            if own != 0 && *all == 0 {
+        for ((all, own), word) in self.truth.marks.iter_mut().zip(own.marks).zip(DECIDED) {
+            let later = time_of(&self.keyboard, word) > time_of(&self.app, word);
+            if own != 0 && later {
                 *all = own;
             }
         }
@@ -218,6 +204,20 @@ impl World {
                 }
                 format!("learn {words:?}")
             }
+            // The rounding makes the count of a restored phone inexact.
+            40..43 if !self.restores_phones => {
+                // The user did not want the phrase that was first. Both files must halve its count one time.
+                let (one, other) = (self.numbers.below(COUNTED.len()), self.numbers.below(COUNTED.len()));
+                let follows = self.follows();
+                let generation = generation(&self.keyboard);
+                let use_ = Use { word: wide(COUNTED[one]), generation, known: true, rejected: Some(wide(COUNTED[other])), ..Use::default() };
+                assert_eq!(apply(&self.keyboard, &[use_], true, Switches::ON), Ok(true));
+                if follows {
+                    self.truth.uses[one] += 1;
+                    self.truth.uses[other] /= 2;
+                }
+                format!("learn {one}, reject {other}")
+            }
             40..46 => {
                 // A use of a removed word changes no mark.
                 learn(&self.keyboard, &[DECIDED[decided]]);
@@ -225,27 +225,16 @@ impl World {
             }
             46..54 => {
                 let word = DECIDED[decided];
-                let known = {
-                    let mut app = open_file(&self.app);
-                    if exists(&app, "main", "learn_changed").unwrap() {
-                        let mut stmt = app.query(c"SELECT revision FROM learn_changed WHERE word=?", &[&wide(word)]).unwrap();
-                        if stmt.next().unwrap() { stmt.int(0) } else { 0 }
-                    } else {
-                        0
-                    }
-                };
                 let follows = self.follows();
                 change(&self.keyboard, word, once, Side::Keyboard);
-                let revision = self.revision();
-                // The app has a change that the keyboard did not see. Then the change in the app counts. In a new file of the app, the
-                // later change counts.
-                self.holds[decided] = follows && (revision >= known || self.new_file()) && !self.uncertain;
+                // The later decision counts, also if the keyboard did not see an earlier one in the app.
+                self.holds[decided] = follows && !self.uncertain;
                 if self.uncertain {
                     self.truth.marks[decided] = i32::MIN;
                 } else if self.holds[decided] {
                     self.truth.marks[decided] = if once { BLOCKED } else { phrases::ADDED };
                 }
-                format!("keyboard {decided} {once}, revision {revision}, app {known}")
+                format!("keyboard {decided} {once}")
             }
             54..60 => {
                 change(&self.app, DECIDED[decided], once, Side::App);
@@ -371,9 +360,10 @@ impl World {
         for i in (0..DECIDED.len()).filter(|&i| self.holds[i]) {
             assert_eq!(mark_of(&self.keyboard, DECIDED[i]), self.truth.marks[i], "the decision {i}");
         }
-        // No use counts two times.
+        // No use counts two times. The app has the count from before a rejection that waits in the keyboard.
         let app = content(&self.app);
-        assert!((0..COUNTED.len()).all(|i| app.uses[i] <= self.truth.uses[i]), "app {app:?}, {:?}", self.truth);
+        let waits = COUNTED.map(|word| self.rejection_waits(word));
+        assert!((0..COUNTED.len()).all(|i| waits[i] || app.uses[i] <= self.truth.uses[i]), "app {app:?}, {:?}", self.truth);
         if self.follows() && !self.clears() && self.seen() != NO_APP {
             let keyboard = content(&self.keyboard);
             assert!((0..COUNTED.len()).all(|i| keyboard.uses[i] <= self.truth.uses[i]), "keyboard {keyboard:?}, {:?}", self.truth);

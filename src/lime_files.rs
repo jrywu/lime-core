@@ -16,11 +16,12 @@ use crate::progress::{Active, Callback, Phase, tell};
 use crate::renew;
 use crate::sqlite::Connection;
 use std::ffi::c_void;
-use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
 impl Utf8 {
     /// A text that is not empty. `name` is for the error.
@@ -109,28 +110,97 @@ fn run(
     }
 }
 
-/// A new empty folder in the temporary folder of the host. Drop deletes it.
-struct Folder(PathBuf);
+/// A new empty folder in the temporary folder of the host. Drop deletes it. A stopped process leaves its folder, which has words of the
+/// user, and the next call with the same parent deletes it.
+struct Folder {
+    path: PathBuf,
+    /// This process holds a lock on this file as long as it uses the folder.
+    in_use: Option<File>,
+}
+
+const FOLDER: &str = "lime-core-";
+const IN_USE: &str = "in-use";
+/// A folder without a lock is in use for this time at most.
+const LONGEST_WORK: Duration = Duration::from_secs(3600);
 
 impl Folder {
     fn new(parent: &Path) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        sweep(parent, SystemTime::now());
         loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = parent.join(format!("lime-core-{}-{id}", std::process::id()));
+            let path = parent.join(format!("{FOLDER}{}-{id}", std::process::id()));
             match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self(path)),
-                // A stopped process can leave a folder with this name.
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Ok(()) => {
+                    let mut folder = Self { path, in_use: None };
+                    let file = File::create(folder.file(IN_USE))?;
+                    // Not each system and each kind of volume has locks. Then the age of the folder decides.
+                    let _ = file.try_lock();
+                    folder.in_use = Some(file);
+                    return Ok(folder);
+                }
+                // A folder of a stopped process can have this name.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
             }
         }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.path.join(name)
     }
 }
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // Windows does not delete an open file.
+        self.in_use = None;
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Delete the folders of stopped processes. An error changes nothing, because the next call tries again.
+fn sweep(parent: &Path, now: SystemTime) {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str().and_then(|name| name.strip_prefix(FOLDER)?.split_once('-')).is_some_and(|(process, id)| digits(process) && digits(id));
+        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) && !in_use(&entry.path(), now) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn in_use(folder: &Path, now: SystemTime) -> bool {
+    match File::open(folder.join(IN_USE)).map(|file| file.try_lock()) {
+        Ok(Ok(())) => false,
+        Ok(Err(TryLockError::WouldBlock)) => true,
+        // The other process did not make the file yet, or this place has no locks.
+        _ => fs::metadata(folder).and_then(|data| data.modified()).is_ok_and(|time| now.duration_since(time).unwrap_or_default() < LONGEST_WORK),
+    }
+}
+
+/// Give a complete file its name. This never replaces a file.
+fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Another program, for example a virus scanner, can hold a new file for a short time.
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match crate::files::move_new(from, to) {
+                Err(e) if std::time::Instant::now() < end && !to.exists() && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    match fs::hard_link(from, to) {
+        Ok(()) => fs::remove_file(from),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists || to.symlink_metadata().is_ok() => Err(ErrorKind::AlreadyExists.into()),
+        // Some volumes of Android have no second name for a file.
+        Err(_) => fs::rename(from, to),
     }
 }
 
@@ -251,6 +321,9 @@ fn update_learning(database: &Path, report: &Reporter) -> Result<()> {
     tell(Phase::Learning, 0, 1)?;
     common::complete_open(&mut db)?;
     let found = converter::update(&mut db)?;
+    if found.added + found.changed > 0 {
+        db.write(crate::learn::changed)?;
+    }
     let mut line = Line::new("ngram", Outcome::Merged);
     (line.added, line.changed) = (found.added, found.changed);
     line.leave(found.left, "only-in-tables");
@@ -266,6 +339,7 @@ fn convert(database: &Path, report: &Reporter) -> Result<()> {
     let mut line = Line::new("ngram", Outcome::Merged);
     let more = match converter::convert(&mut db)? {
         Some((counts, added, changed)) => {
+            db.write(crate::learn::changed)?;
             (line.added, line.changed) = (added, changed);
             counts.words()
         }
@@ -296,7 +370,7 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     let total = manifest.files.iter().map(|f| f.size).sum();
     tell(Phase::Package, 0, total)?;
     let folder = Folder::new(temp)?;
-    let pack = folder.0.join("package/package.db");
+    let pack = folder.file("package/package.db");
     for file in &manifest.files {
         if file.path == manifest.database {
             check::unpack(&reader, file, &pack)?;
@@ -326,6 +400,7 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
         Some(learned) => merge::join_lime(&mut db, text(&pack)?, learned)?,
         None => merge::merge_into_lime(&mut db, text(&pack)?)?,
     };
+    db.write(crate::learn::changed)?;
     db.close()?;
     closed(database)?;
     let mut counts = String::new();
@@ -461,7 +536,7 @@ pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
             first_model::forget(db)?;
         }
         // A restore starts a new generation. The exchange on iOS then begins again, and it needs no old state.
-        let exchange = ["learn_waiting", "learn_decided", "learn_taken", "learn_changed", "learn_files"];
+        let exchange = ["learn_waiting", "learn_decided", "learn_rejected", "learn_taken", "learn_changed", "learn_files"];
         for table in ["quick", "quick_keys"].into_iter().chain(exchange) {
             common::run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
         }
@@ -477,8 +552,12 @@ fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Repor
         return fail(Code::Argument, "The paths are equal.");
     }
     let Some(parent) = output.parent() else { return fail(Code::Argument, "path") };
+    // Never replace a file. The host selects a new name.
+    if output.symlink_metadata().is_ok() {
+        return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
+    }
     let folder = Folder::new(parent)?;
-    let lime = &folder.0.join("lime.db");
+    let lime = &folder.file("lime.db");
     copy_of_user(database, lime)?;
     let db = Connection::open(text(lime)?, true)?;
     let version = number(&db, c"PRAGMA user_version")?;
@@ -497,47 +576,49 @@ fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Repor
     }
     // The function writes each file and reads it again.
     tell(Phase::Package, 0, 2 * total)?;
-    // Never replace a file. The host selects a new name.
-    let file = OpenOptions::new().read(true).write(true).create_new(true).open(output)?;
-    let result = (|| {
-        let mut writer = Writer::new(file);
-        let mut items = Vec::new();
-        for (name, role, path, pack) in inputs {
-            let (size, sha256) = writer.add(name, &mut File::open(path)?, pack)?;
-            items.push(package::Item { path: name.into(), role: role.into(), size, sha256 });
-        }
-        let manifest = Manifest {
-            product: package::LIME.into(),
-            platform: std::env::consts::OS.into(),
-            version: String::new(),
-            created: check::now(),
-            database: "databases/lime.db".into(),
-            schema: SCHEMA.into(),
-            schema_version: version,
-            ngram_schema,
-            ngram_data: 0,
-            model: false,
-            converter,
-            tables,
-            files: items,
-        };
-        writer.add(package::MANIFEST, &mut &manifest.write()[..], true)?;
-        writer.finish()?;
-        // Report success only for a package that a restore can read.
-        let reader = Reader::open(File::open(output)?)?;
-        if Manifest::read(&reader)? != manifest {
-            return fail(Code::Damaged, package::MANIFEST);
-        }
-        for file in &manifest.files {
-            check::check(&reader, file, &mut std::io::sink())?;
-            report.send(PART_PACKAGE, DONE, &file.path, [0; 3], "");
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(output);
+    // The package gets its name when it is complete, so a stop leaves no file that looks like a backup.
+    let package = &folder.file("package.limedb");
+    let file = OpenOptions::new().read(true).write(true).create_new(true).open(package)?;
+    let mut writer = Writer::new(file.try_clone()?);
+    let mut items = Vec::new();
+    for (name, role, path, pack) in inputs {
+        let (size, sha256) = writer.add(name, &mut File::open(path)?, pack)?;
+        items.push(package::Item { path: name.into(), role: role.into(), size, sha256 });
     }
-    result
+    let manifest = Manifest {
+        product: package::LIME.into(),
+        platform: std::env::consts::OS.into(),
+        version: String::new(),
+        created: check::now(),
+        database: "databases/lime.db".into(),
+        schema: SCHEMA.into(),
+        schema_version: version,
+        ngram_schema,
+        ngram_data: 0,
+        model: false,
+        converter,
+        tables,
+        files: items,
+    };
+    writer.add(package::MANIFEST, &mut &manifest.write()[..], true)?;
+    writer.finish()?;
+    // Report success only for a package that a restore can read.
+    let reader = Reader::open(File::open(package)?)?;
+    if Manifest::read(&reader)? != manifest {
+        return fail(Code::Damaged, package::MANIFEST);
+    }
+    for file in &manifest.files {
+        check::check(&reader, file, &mut std::io::sink())?;
+    }
+    drop(reader);
+    // Without this, a loss of power could leave an empty file with the final name.
+    file.sync_all()?;
+    drop(file);
+    publish(package, output)?;
+    for file in &manifest.files {
+        report.send(PART_PACKAGE, DONE, &file.path, [0; 3], "");
+    }
+    Ok(())
 }
 
 #[unsafe(no_mangle)]

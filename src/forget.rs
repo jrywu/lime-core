@@ -33,8 +33,34 @@ const MOVED: &str = "lime_moved/";
 
 /// The context and the word
 type Place = (Vec<u16>, Vec<u16>);
-/// The number of the last entry of each run that the file of the app has
-pub type Taken = HashMap<Vec<u16>, i32>;
+
+/// The number of the last entry of each run that the file of the app has. For the runs that the app forgot, it has only the time of the
+/// last one of each keyboard file, with the key of `file_of`.
+#[derive(Default)]
+pub struct Taken(HashMap<Vec<u16>, i32>);
+
+impl Taken {
+    pub fn insert(&mut self, run: Vec<u16>, number: i32) {
+        self.0.insert(run, number);
+    }
+
+    /// An entry of a forgotten run counts as taken. A use that never arrived is better lost than counted two times. The run of a version
+    /// before 0.8.7 has no time, so its entries count.
+    pub fn number(&self, run: &[u16]) -> i32 {
+        let find = |key: &[u16]| self.0.get(key).copied();
+        let forgotten = || file_of(run).is_some_and(|(file, time)| find(&file).is_some_and(|last| time <= last));
+        find(run).unwrap_or_else(|| if forgotten() { i32::MAX } else { 0 })
+    }
+}
+
+/// The key of the keyboard file in this run, `*` and the name of the file, and the time of the run
+pub fn file_of(run: &[u16]) -> Option<(Vec<u16>, i32)> {
+    const NAME: usize = 16;
+    let end = run.iter().rposition(|&ch| ch == u16::from(b'-'))?;
+    let time = String::from_utf16_lossy(&run[end + 1..]).parse().ok()?;
+    let name = &run[end.checked_sub(NAME)?..end];
+    Some(([&[u16::from(b'*')], name].concat(), time))
+}
 
 /// The user corrected a place, a phrase, or a pair, so its uses belong to the new one.
 #[derive(Clone, Debug, PartialEq)]
@@ -255,18 +281,19 @@ pub fn keep_bases(db: &mut Connection, rows: impl IntoIterator<Item = Place>) ->
     converter::forget_rows(db, &others)
 }
 
-/// Give the place or the phrase this count, and set its marker. `waiting` has the uses that still wait: they stay, and they count too. With
-/// `None`, delete all waiting uses. The caller calls `keep_bases`, owns the transaction, and `lime_core` exists.
-fn give(db: &mut Connection, place: &Place, change: (i32, i32), waiting: Option<i32>) -> Result<()> {
+/// Give the place or the phrase the count of `change`, and set its marker. `with_waiting` is the count after the entries that still wait:
+/// they stay, and they count too. With `None`, delete these entries. The caller calls `keep_bases`, owns the transaction, and `lime_core`
+/// exists.
+fn give(db: &mut Connection, place: &Place, change: (i32, i32), with_waiting: Option<i32>) -> Result<()> {
     let (context, word) = place;
     db.execute(
         c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
         ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore",
-        &[context, word, &wide(change.1.saturating_add(waiting.unwrap_or(0)).min(1_000_000))],
+        &[context, word, &wide(with_waiting.unwrap_or(change.1).min(1_000_000))],
     )?;
     drop_empty(db, place)?;
-    if waiting.is_none() && common::exists(db, "main", "learn_waiting")? {
-        db.execute(c"DELETE FROM main.learn_waiting WHERE kind=1 AND context=? AND word=?", &[context, word])?;
+    if with_waiting.is_none() && common::exists(db, "main", "learn_waiting")? {
+        db.execute(c"DELETE FROM main.learn_waiting WHERE kind IN (1,4) AND context=? AND word=?", &[context, word])?;
     }
     write_place(db, place, change)
 }
@@ -320,7 +347,8 @@ pub fn transfer(db: &mut Connection, old: &Place, new: &Place) -> Result<()> {
     keep_bases(db, [old.clone(), new.clone()])
 }
 
-/// The waiting uses of the old pair, phrase, or place belong to the new one. The caller owns the transaction.
+/// The waiting uses of the old pair, phrase, or place belong to the new one. A rejection was about the old phrase, so it stays there. The
+/// caller owns the transaction.
 pub fn move_waiting(db: &Connection, Move { old, new }: &Move) -> Result<()> {
     if !common::exists(db, "main", "learn_waiting")? {
         return Ok(());
@@ -328,11 +356,11 @@ pub fn move_waiting(db: &Connection, Move { old, new }: &Move) -> Result<()> {
     db.execute(c"UPDATE main.learn_waiting SET context=?,word=? WHERE kind=1 AND context=? AND word=?", &[&new.0, &new.1, &old.0, &old.1])
 }
 
-/// The places, the phrases, and the pairs with a use that waits
+/// The places, the phrases, and the pairs with a use or a rejection that waits
 fn waiting(db: &mut Connection) -> Result<HashSet<Place>> {
     let mut found = HashSet::new();
     if common::exists(db, "main", "learn_waiting")? {
-        let mut stmt = db.query(c"SELECT DISTINCT context,word FROM main.learn_waiting WHERE kind=1", &[])?;
+        let mut stmt = db.query(c"SELECT DISTINCT context,word FROM main.learn_waiting WHERE kind IN (1,4)", &[])?;
         while stmt.next()? {
             found.insert((stmt.text(0)?, stmt.text(1)?));
         }
@@ -358,16 +386,27 @@ fn follow_move(db: &mut Connection, one: &Move, waiting: &mut HashSet<Place>) ->
     Ok(())
 }
 
-/// The uses of this row that wait and that the app does not have
-fn pending(db: &mut Connection, (context, word): &Place, taken: &Taken) -> Result<i32> {
-    let mut stmt = db.query(c"SELECT run,number,uses FROM main.learn_waiting WHERE kind=1 AND context=? AND word=?", &[context, word])?;
-    let mut uses = 0i32;
+/// The count of a row after the uses and the rejections that wait here and that the app does not have. `count` is the one of the app.
+pub fn with_waiting(db: &mut Connection, context: &[u16], word: &[u16], taken: &Taken, mut count: i32) -> Result<i32> {
+    let sql = c"SELECT run,number,uses,kind FROM main.learn_waiting WHERE kind IN (1,4) AND context=? AND word=? ORDER BY number";
+    let mut stmt = db.query(sql, &[context, word])?;
     while stmt.next()? {
-        if stmt.int(1) > taken.get(&stmt.text(0)?).copied().unwrap_or(0) {
-            uses = uses.saturating_add(stmt.int(2));
+        if stmt.int(1) > taken.number(&stmt.text(0)?) {
+            // See `uses::add` and `uses::reject`.
+            count = if stmt.int(3) == 1 { count.saturating_add(stmt.int(2)).min(1_000_000) } else { count / 2 };
         }
     }
-    Ok(uses)
+    Ok(count)
+}
+
+/// The count of a row before all entries that wait here. After them, it is `count` again, or one more, because a rejection rounds down.
+pub fn before_waiting(db: &mut Connection, context: &[u16], word: &[u16], mut count: i32) -> Result<i32> {
+    let sql = c"SELECT uses,kind FROM main.learn_waiting WHERE kind IN (1,4) AND context=? AND word=? ORDER BY number DESC";
+    let mut stmt = db.query(sql, &[context, word])?;
+    while stmt.next()? {
+        count = if stmt.int(1) == 1 { count.saturating_sub(stmt.int(0)).max(0) } else { count.saturating_mul(2).min(1_000_000) };
+    }
+    Ok(count)
 }
 
 /// Make the later changes of the other file here too. `taken` is from the file of the app: a use that it has is in its counts already.
@@ -389,8 +428,8 @@ pub fn follow(db: &mut Connection, other: &Markers, taken: &Taken) -> Result<()>
         // After a move, the waiting uses are right. After another change, for example of an older version, they are from before it.
         let moved = other.moves.get(&change.0).is_some_and(|one| one.has(place));
         let waits = match (moved, waiting.contains(place)) {
-            (true, true) => Some(pending(db, place, taken)?),
-            (true, false) => Some(0),
+            (true, true) => Some(with_waiting(db, &place.0, &place.1, taken, change.1)?),
+            (true, false) => Some(change.1),
             _ => None,
         };
         give(db, place, change, waits)?;
@@ -460,14 +499,13 @@ fn drop_moves(db: &mut Connection, gone: impl Fn(i32, &Move) -> bool) -> Result<
     Ok(())
 }
 
-/// Forget the markers and the moves of the phrases and of the pairs, because a reset removes their counts. The caller owns the
-/// transaction.
-pub fn drop_phrases(db: &mut Connection) -> Result<()> {
+/// Forget the markers of the places and of the phrases, and all moves, because a reset removes the counts. A marker of a table has no text
+/// of the user, and it stays. The caller owns the transaction.
+pub fn drop_changes(db: &mut Connection) -> Result<()> {
     if !common::exists(db, "main", "lime_core")? {
         return Ok(());
     }
-    db.execute(c"DELETE FROM main.lime_core WHERE key GLOB 'lime_place/'||char(9)||'*'", &[])?;
-    drop_moves(db, |_, one| one.table().is_none_or(|table| table.is_empty()))
+    db.execute(c"DELETE FROM main.lime_core WHERE key GLOB 'lime_place/*' OR key GLOB 'lime_moved/*'", &[])
 }
 
 /// Give the tables of a package the counts of the changed places, because DIME 2.0 reads the scores there. See

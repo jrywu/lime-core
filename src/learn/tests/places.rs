@@ -215,7 +215,7 @@ fn the_user_sets_the_count_of_one_place() {
     let old = common::generation(&mut open_file(&path)).unwrap();
     reset(&path).unwrap();
     assert_eq!(change_count(&path, "array", &wide("a"), &wide("日"), 1, old), Err(common::OUTDATED));
-    assert_eq!(places(&path), ["@#array/a|日|5", "@#array/a|月|1", "@#array/ab|明日|7"]);
+    assert_eq!(places(&path), [""; 0]);
 }
 
 #[test]

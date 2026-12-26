@@ -671,10 +671,11 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let use_one = || Use { word: "天氣".encode_utf16().collect(), generation: 0, known: true, ..Default::default() };
     learn::transfer(&path, &copy).unwrap();
     learn::apply(&path, &[use_one(), use_one()], true, crate::uses::Switches::ON).unwrap();
-    let state = || ["SELECT * FROM lime_core ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
+    // Each change of the learning gives the file a new random state.
+    let state = || ["SELECT * FROM lime_core WHERE key<>'learning_state' ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
-    assert_eq!((before[0].len(), before[1].len()), (7, 2));
+    assert_eq!((before[0].len(), before[1].len()), (8, 2));
     let calls: [&dyn Fn() -> FileResult; 4] = [
         &|| f.convert(&mut Seen::default()),
         &|| f.merge(&mut Seen::default()),
@@ -1702,6 +1703,57 @@ fn a_merge_and_a_package_keep_the_decisions_about_pairs() {
     let entry = reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap();
     reader.extract(entry, &mut File::create(f.path("package.db")).unwrap()).unwrap();
     assert_eq!(own("package.db"), wanted);
+}
+
+/// A stopped process leaves no file with the name of a backup. Its folder has the words of the user, and the next call deletes it.
+#[test]
+fn a_package_gets_its_name_when_it_is_complete() {
+    struct Outer(Fixture, usize);
+    unsafe extern "C" fn no_file_yet(context: *mut c_void, _: i32, _: u64, _: u64) -> i32 {
+        let outer = unsafe { &mut *context.cast::<Outer>() };
+        assert!(!Path::new(&outer.0.path("out.limedb")).exists());
+        outer.1 += 1;
+        0
+    }
+    let mut outer = Outer(Fixture::new(), 0);
+    let f = &outer.0;
+    assert_eq!(f.convert(&mut Seen::default()), OK);
+    fs::create_dir(f.path("backups")).unwrap();
+    let folder = |name: &str| {
+        let path = PathBuf::from(f.path("backups")).join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("package.limedb"), b"half").unwrap();
+        path
+    };
+    // A folder of a stopped process, one of another process at work, one of an earlier version, and two that are not ours
+    let (stopped, busy, old) = (folder("lime-core-1-0"), folder("lime-core-1-1"), folder("lime-core-1-2"));
+    let others = [folder("lime-core-notes"), folder("lime-core-1-2-3")];
+    File::create(stopped.join(IN_USE)).unwrap();
+    let lock = File::create(busy.join(IN_USE)).unwrap();
+    lock.try_lock().unwrap();
+    let output = f.path("backups/one.limedb");
+    let (lime, target, first) = (f.path("lime.db"), f.path("out.limedb"), Utf8::view(&output));
+    let none = || Utf8 { data: std::ptr::null(), size: 0 };
+    assert_eq!(unsafe { lime_package_write(Utf8::view(&lime), none(), first, None, None, std::ptr::null_mut()) }, OK);
+    assert_eq!((stopped.exists(), busy.exists(), old.exists()), (false, true, true));
+    // The folder of an earlier version has no lock, so its age decides.
+    let parent = PathBuf::from(f.path("backups"));
+    sweep(&parent, SystemTime::now() + 2 * LONGEST_WORK);
+    drop(lock);
+    assert_eq!((busy.exists(), old.exists()), (true, false));
+    sweep(&parent, SystemTime::now());
+    assert!(!busy.exists() && others.iter().all(|path| path.join("package.limedb").exists()));
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 3);
+
+    let context = (&raw mut outer).cast();
+    assert_eq!(unsafe { lime_package_write(Utf8::view(&lime), none(), Utf8::view(&target), Some(no_file_yet), None, context) }, OK);
+    assert!(outer.1 > 3 && Path::new(&target).exists());
+    // Another program made a file with this name during the work.
+    let (from, to) = (outer.0.path("from.txt"), outer.0.path("to.txt"));
+    fs::write(&from, b"new").unwrap();
+    fs::write(&to, b"old").unwrap();
+    assert!(publish(Path::new(&from), Path::new(&to)).is_err());
+    assert_eq!((fs::read(&from).unwrap(), fs::read(&to).unwrap()), (b"new".to_vec(), b"old".to_vec()));
 }
 
 #[test]

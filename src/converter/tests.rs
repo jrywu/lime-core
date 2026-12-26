@@ -398,7 +398,7 @@ fn the_order_of_each_list_stays() {
 
 /// A reset keeps the places, as it keeps the scores of the tables.
 #[test]
-fn a_reset_keeps_the_places() {
+fn a_reset_removes_the_places() {
     let folder = Fixture::new();
     let mut db = files(&folder);
     add(&db, "cj", &[("a", "日", 3), ("a", "曰", 9), ("ab", "明", 0), ("abc", "明日", 2)]);
@@ -408,7 +408,16 @@ fn a_reset_keeps_the_places() {
     let path = folder.path("lime.db");
     assert_eq!(places(&open(&path)), ["@#cj/a|日|3", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
     crate::learn::reset(&path).unwrap();
-    assert_eq!(places(&open(&path)), ["@#cj/a|日|3", "@#cj/a|曰|9", "@#cj/abc|明日|2"]);
+    // The scores in the input table stay, but they do not count again. Only the uses after them are new.
+    let mut db = open(&path);
+    for _ in 0..2 {
+        update(&mut db).unwrap();
+        assert_eq!(places(&db), [""; 0]);
+        assert_eq!(rows(&db, "SELECT code,word,score FROM cj ORDER BY rowid"), ["a|日|3", "a|曰|9", "ab|明|0", "abc|明日|2"]);
+    }
+    run(&db, "UPDATE cj SET score=11 WHERE word='曰'").unwrap();
+    update(&mut db).unwrap();
+    assert_eq!(places(&db), ["@#cj/a|曰|2"]);
 }
 
 /// The user deleted the learned places of one table. Its old scores do not bring them back.

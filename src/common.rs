@@ -181,6 +181,16 @@ pub(crate) fn clock() -> i32 {
     time.saturating_sub(1_577_836_800).clamp(1, LAST_TIME as u64) as i32
 }
 
+/// The same without an effect on the pretended time of a test
+#[cfg(feature = "backup")]
+pub(crate) fn seconds() -> i32 {
+    #[cfg(test)]
+    if let Some(time) = PRETENDED_TIME.get() {
+        return time;
+    }
+    clock()
+}
+
 /// Run one statement that is not a constant.
 pub(crate) fn run(db: &Connection, sql: &str) -> Result<()> {
     db.execute(&CString::new(sql).map_err(|_| 1)?, &[])

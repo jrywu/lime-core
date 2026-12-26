@@ -277,8 +277,8 @@ fn a_correction_before_a_reset_or_a_restore() {
             assert_eq!(state(keyboard), state(app), "{table} {restore}");
             let markers = forget::markers(&open_file(app), "main").unwrap();
             assert_eq!(forget::markers(&open_file(keyboard), "main").unwrap(), markers);
-            // A reset keeps the places, and so their moves too.
-            assert_eq!(markers.moves.len(), usize::from(!restore && !table.is_empty()), "{table} {restore}");
+            // A reset removes the places, and so their moves too. The backup is from before the move.
+            assert_eq!(markers.moves.len(), 0, "{table} {restore}");
             let before = counts(keyboard, table, &[old])[0];
             assert_eq!(before, i32::from(restore));
             pick(keyboard, table, old);

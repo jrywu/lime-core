@@ -210,8 +210,8 @@ pub fn picked(db: &mut Connection, first: &[u16], word: &[u16], kind: i32) -> Re
 
 /// The user did not want this phrase, although it was the first result for the keys. It keeps half of its uses, rounded down.
 /// So one correction is enough after one accidental pick, also if the model does not have the accidental phrase, and a large count
-/// of LIME 6 does not hide a new phrase for a long time. On iOS, a copy of the app brings the larger count
-/// back, because the exchange never lowers a count.
+/// of LIME 6 does not hide a new phrase for a long time. On iOS, the keyboard sends the rejection to the app, see `Kind::Reject` in
+/// src/learn.rs.
 #[cfg(feature = "backup")]
 pub fn reject(db: &mut Connection, word: &[u16]) -> Result<()> {
     db.query(c"UPDATE main.ngram SET userscore=userscore/2 WHERE context='' AND word=? AND userscore>0", &[word])?.finish()
