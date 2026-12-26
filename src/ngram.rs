@@ -15,10 +15,11 @@ mod tests;
 
 const EXACT: &CStr = c"SELECT basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=? AND word=?
     AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
+// The order is the one of the table, and a session can read a view with two parts in place of the table (see `first_model`).
 const FOLLOWING: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL)) ORDER BY word";
 const RANGE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>? AND word<?
-    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL))";
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL)) ORDER BY word";
 // The marks are in the rows with keys. The first two statements use the index on `customorder` and leave out Phrase.cin.
 const BLOCKED: &CStr = c"SELECT word FROM ngram WHERE customorder=-2 AND substr(context,1,1)='@'";
 const MARKED: &CStr = c"SELECT word FROM ngram WHERE customorder=-1 AND substr(context,1,1)='@'";

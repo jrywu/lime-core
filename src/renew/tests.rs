@@ -255,6 +255,32 @@ fn the_pause_follows_the_last_write() {
 }
 
 /// The number of these texts in the bytes of a file
+/// The first model of LIME: the size of the parts follows the time of the last write.
+#[test]
+fn the_parts_of_the_first_model_follow_the_disk() {
+    let ms = Duration::from_millis;
+    // The sizes for a disk with this time for each commit and for 1,000 rows
+    let sizes = |commit: u64, rows: u64, follows: bool| {
+        let mut pace = Pace::new(PART, PAUSE, follows);
+        (0..8).map(|_| {
+            let (part, write) = (pace.part, ms(commit + rows * pace.part as u64 / 1000));
+            let pause = pace.next(write);
+            assert_eq!(pause, if follows { write.max(ms(5)) } else { pause_after(write, PAUSE) });
+            part
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(3, 0, true), [4000, 8000, 16000, 20000, 20000, 20000, 20000, 20000], "fast");
+    assert_eq!(sizes(5, 6, true)[..4], [4000, 4000, 4000, 4000], "between the two limits");
+    assert_eq!(sizes(5, 40, true), [4000, 2000, 1000, 1000, 1000, 1000, 1000, 1000], "slow rows");
+    // The time is in the commit. Small parts would need more time and would not help.
+    assert_eq!(sizes(90, 2, true), [4000, 2000, 4000, 4000, 4000, 4000, 4000, 4000], "slow commits");
+    // An update and DIME keep the size and the pauses.
+    for (commit, rows) in [(3, 0), (5, 40), (90, 2)] {
+        assert_eq!(sizes(commit, rows, false), [PART; 8]);
+    }
+    assert_eq!((PART, PAUSE), (4000, ms(15)));
+}
+
 fn found(path: &str, texts: impl Iterator<Item = String>) -> usize {
     let data = fs::read(path).unwrap();
     // Each text has 25 bytes or more, so a set of the parts is faster than a search for each text.

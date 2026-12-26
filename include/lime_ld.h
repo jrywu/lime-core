@@ -108,7 +108,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
- * Changes in version 0.8.6: no structure and no function changed. Each lime.db gets one form, see lime_convert_files.
+ * Changes in version 0.8.6: no structure and no function changed. Each lime.db gets one form, see lime_convert_files. While
+ * lime_model_renew brings the first model, the sessions use the model of the supplied file, see "The first start" below.
  * Changes in version 0.8.5: no structure and no function changed. A sign such as % or ° counts in the pairs, and only punctuation and
  * spaces do not. After lime_learning_move, no older copy of the app brings an old pair back, and the keyboard follows many corrections fast.
  * lime_pair_clear also deletes the texts of the corrections of pairs.
@@ -139,8 +140,36 @@ typedef struct {
 /* Open a session. Another table, another keyboard, or another file needs a new session. `session` is null after an
  * error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: its table `ngram` has
  * another form. A session works at once with a file of LIME 6, also without `ngram`, and while lime_model_renew adds the model.
- * Until the first model is complete, the list has the rows of the table and the learning, no phrase of the model, and no
- * joined phrase (LIME_LD_BUILT). */
+ *
+ * The first start after an update from LIME 6
+ * The live file has no model yet, and lime_model_renew needs some time to bring it. From the start of this call, each session and
+ * each handle of lime_next.h reads the model from the supplied file and the data of the user from the live file. The lists, 快拼, and
+ * the next words are then the same as after the work. An open session follows in its next search, also in another process. A pick goes
+ * into the live file, and the next search has it. Only the state of lime_ld_quick stays, see there.
+ *
+ * The order of the calls is the same on Android and iOS. Do them in a worker, one after the other:
+ *   1. Put the supplied file in its last place.
+ *   2. Correct the column code3r of the table "phonetic" if this is short. If it is long, do it after step 4.
+ *   3. Call lime_convert_files. On iOS with the exchange, lime_learning_update does it.
+ *   4. Call lime_model_renew_with and LIME_RENEW_WITHOUT_RELATED. All platforms need this option, because the result without it is another
+ *      table `related`.
+ *   5. On iOS with the exchange, call lime_learning_update.
+ *   6. After LIME_OK of step 4, LIME can delete the supplied file if it does not need it again. An open session closes it in its next
+ *      search. Until then, Windows does not delete it.
+ * The keyboard can open its session before, during, or after these steps. After an error or a stop, start again with step 3.
+ *
+ * Conditions for the supplied file from step 4 until LIME_OK:
+ *   - It is a normal file with a path, not a part of an APK, and it has the journal mode DELETE.
+ *   - It stays at its place, and no program changes it. lime-core only reads it and makes no other file beside it.
+ *   - Each process that searches can read it with the same path. On iOS, the app and the keyboard are two processes with different
+ *     folders. So the file must be in the container of the app group.
+ * If a process cannot open the file, or if the file is missing, damaged, or has another version of the model, the search gives no error.
+ * Until the first model is complete, the list then has the rows of the table and the learning, no phrase of the model, and no
+ * joined phrase (LIME_LD_BUILT). The same is true before the start of step 4.
+ *
+ * lime-core keeps the path of the supplied file in lime.db during the work and removes it at the end. It can contain the name of a
+ * user. No package has it, and lime_learning_restored and lime_merge_files remove it. LIME MUST NOT write lime.db itself into a backup or a
+ * log. */
 LimeResult lime_ld_open(const LimeLdOptions *options, LimeLd **session);
 
 /* The options of lime_ld_open_table. The fields with the same names as in LimeLdOptions have the same meaning. */
@@ -179,7 +208,7 @@ LimeResult lime_ld_open_table(const LimeLdTable *options, LimeLd **session);
  * with `quick` 0. lime_ld_quick tells the state, and it stays the same for the whole session:
  *   LIME_LD_QUICK_OFF       `quick` is 0, or the table is not "phonetic".
  *   LIME_LD_QUICK_READY     The list has 快拼.
- *   LIME_LD_QUICK_NO_INDEX  The file has no index that this version can read, or the index is damaged. After
+ *   LIME_LD_QUICK_NO_INDEX  The file had no index that this version can read, or the index is damaged. After
  *                           lime_model_renew, open a new session to get the state READY. LIME can use its own
  *                           search for 快拼.
  * If only a part of the index is damaged, the state can be READY. The codes in this part then have no phrases of the model.

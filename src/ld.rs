@@ -7,6 +7,7 @@ use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word}
 use crate::common;
 use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::{Entry, Result, Rows};
+use crate::first_model::{self, SuppliedFile};
 use crate::keys::{Keyboard, remap};
 use crate::model::{Model, Phrases};
 use crate::ngram;
@@ -20,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 /// The callback of the host returned an error or "busy". SQLite does not use these values.
 pub const HOST: i32 = -4;
@@ -31,6 +33,8 @@ const STOPPED: i32 = 9;
 const CODES: usize = 4096;
 /// The addition to the score of a known phrase of the phonetic table. LIME_CORE_LD_QP.md has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
+/// While the first model comes in, the shares of the readings can be this old. Each part of the work changes the file.
+const SHARES: Duration = Duration::from_secs(2);
 
 /// A stop that another thread can ask for. It is valid for the searches that started before it.
 #[derive(Clone, Default)]
@@ -55,12 +59,14 @@ impl Stop {
 }
 
 /// What a session can use of `ngram`. LIME searches at once after an update from LIME 6, before the model is there.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Content {
     /// The model and the learning
     Complete,
-    /// lime_model_renew did not write the first model completely yet. Some phrases could be there and better ones not, so the
-    /// session sees only the rows of the user.
+    /// lime_model_renew works on the first model. The session reads the model from the supplied file until the end.
+    Supplied(SuppliedFile),
+    /// lime_model_renew did not write the first model completely yet, and no supplied file is known. Some phrases could be there and
+    /// better ones not, so the session sees only the rows of the user.
     Learned,
     /// The table is not there. The session has only the table of the input method.
     Nothing,
@@ -70,21 +76,23 @@ impl Content {
     fn read(db: &Connection) -> Result<Self> {
         Ok(if !common::exists(db, "main", "ngram")? {
             Self::Nothing
-        } else if common::ngram_schema(db)? != 0 && common::ngram_data(db)? == 0 {
-            Self::Learned
+        } else if first_model::wanted(db)? {
+            SuppliedFile::read(db)?.map_or(Self::Learned, Self::Supplied)
         } else {
             Self::Complete
         })
     }
 
     /// A temporary view hides the table from this connection. No transaction may be open, because its end would remove the view.
-    fn show(self, db: &Connection) -> Result<()> {
+    /// The result tells if the connection shows a complete model. `trusted`: the supplied file had no error before.
+    fn show(&self, db: &Connection, trusted: bool) -> Result<bool> {
         // See Connection::open: a connection that only reads cannot make a temporary view.
         let only_reads = db.number(c"PRAGMA query_only")?;
         db.execute(c"PRAGMA query_only=OFF", &[])?;
-        let made = db.execute(c"DROP VIEW IF EXISTS temp.ngram", &[]).and_then(|()| match self {
+        let made = first_model::hide(db).and_then(|()| match self {
             Self::Complete => Ok(()),
-            Self::Learned => db.execute(c"CREATE TEMP VIEW ngram AS SELECT context,word,NULL AS basescore,userscore,customorder
+            Self::Supplied(source) if trusted && source.show(db) => Ok(()),
+            Self::Learned | Self::Supplied(_) => db.execute(c"CREATE TEMP VIEW ngram AS SELECT context,word,NULL AS basescore,userscore,customorder
                 FROM main.ngram WHERE userscore<>0 OR customorder IS NOT NULL", &[]),
             Self::Nothing => db.execute(c"CREATE TEMP VIEW ngram AS SELECT '' AS context,'' AS word,NULL AS basescore,0 AS userscore,
                 NULL AS customorder WHERE 0", &[]),
@@ -92,7 +100,8 @@ impl Content {
         if only_reads != 0 {
             db.execute(c"PRAGMA query_only=ON", &[])?;
         }
-        made
+        made?;
+        Ok(*self == Self::Complete || first_model::shown(db)?)
     }
 }
 
@@ -103,6 +112,10 @@ pub(crate) struct Files {
     model: Model,
     /// What the connection shows of `ngram`. It is none after an error in `show`, so the next search does it again.
     content: Option<Content>,
+    /// The connection shows a complete model.
+    complete: bool,
+    /// The supplied file of `content` had no error in a search.
+    trusted: bool,
     /// The state of the model that the index belongs to
     version: [i32; 2],
     /// The host wants 快拼.
@@ -119,13 +132,13 @@ impl Files {
         let db = Connection::open(database, true)?;
         db.execute(c"PRAGMA busy_timeout=100", &[])?;
         let content = Content::read(&db)?;
-        content.show(&db)?;
+        let complete = content.show(&db, true)?;
         // An error here shows a table of another form.
         let mut model = Model::with(db, true, PathBuf::new())?;
         (model.placed, model.keep) = (false, false);
-        let index = if quick && content == Content::Complete { quick::Index::open(&mut model.db)? } else { None };
+        let index = if quick && complete { quick::Index::open(&mut model.db, content != Content::Complete)? } else { None };
         let (stop, version, learned_version) = (Stop::default(), [-1; 2], [-2; 2]);
-        Ok(Self { stop, model, content: Some(content), version, quick, index, learned: Vec::new(), learned_version })
+        Ok(Self { stop, model, content: Some(content), complete, trusted: true, version, quick, index, learned: Vec::new(), learned_version })
     }
 
     /// Start to read one state of the database.
@@ -138,10 +151,10 @@ impl Files {
             }
             // The first model can be complete now, or a restore took it away.
             let content = Content::read(&self.model.db)?;
-            if self.content == Some(content) {
+            if self.content.as_ref() == Some(&content) {
                 // A renewal of the model can have changed or removed the index.
-                let quick = self.quick && content == Content::Complete;
-                self.index = if quick { quick::Index::open(&mut self.model.db)? } else { None };
+                let quick = self.quick && self.complete;
+                self.index = if quick { quick::Index::open(&mut self.model.db, content != Content::Complete)? } else { None };
                 self.version = self.model.state();
                 break;
             }
@@ -150,12 +163,29 @@ impl Files {
             if tries == 0 {
                 return Err(5); // SQLITE_BUSY. The next search asks again.
             }
-            self.content = None;
-            content.show(&self.model.db)?;
+            (self.content, self.trusted) = (None, true);
+            self.complete = content.show(&self.model.db, true)?;
             self.content = Some(content);
         }
         // `blocked` can come before the first row.
         self.model.read_blocked()
+    }
+
+    /// After an error in a search: stop the use of the supplied file, and return true if the search can start again. The live file
+    /// is good without it. A busy file, a stop, and an error of the host are no error of the file.
+    pub(crate) fn distrust(&mut self, error: i32) -> bool {
+        let other = error < 0 || [5, 6, 7, STOPPED].contains(&(error & 255));
+        let Some(content @ Content::Supplied(_)) = &self.content else { return false };
+        if other || !self.complete || !self.trusted {
+            return false;
+        }
+        let _ = self.model.end();
+        let shown = content.show(&self.model.db, false);
+        (self.complete, self.trusted, self.index, self.version) = (false, false, None, [-1; 2]);
+        if shown.is_err() {
+            self.content = None;
+        }
+        shown.is_ok()
     }
 
     fn read_generation(&mut self) -> Result<i32> {
@@ -379,6 +409,7 @@ pub struct Session {
     /// The shares of the readings in 注音, and the state of the data that they belong to
     shares: Option<Arc<Shares>>,
     checked: Option<([i32; 2], i32)>,
+    read_at: Instant,
     /// The most results of a list
     pub most: usize,
     /// The Chinese characters directly before the input. Only the search uses them.
@@ -400,6 +431,7 @@ impl Session {
             table: 0,
             shares,
             checked: None,
+            read_at: Instant::now(),
             most: usize::MAX,
             before: Word::new(),
         })
@@ -449,6 +481,19 @@ impl Session {
     }
 
     fn results(&mut self, host: &mut impl Host, keys: &str) -> Result<Vec<Found>> {
+        let result = self.results_once(host, keys);
+        match result {
+            Err(error) if self.files.distrust(error) => {
+                // The results until now can have rows of the damaged file.
+                let new = || Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
+                (self.search, self.plain) = (new(), new());
+                self.results_once(host, keys)
+            }
+            result => result,
+        }
+    }
+
+    fn results_once(&mut self, host: &mut impl Host, keys: &str) -> Result<Vec<Found>> {
         let longest = self.cache.longest;
         let keyboard = self.options.keyboard;
         let keys = remap(keyboard, keys);
@@ -490,7 +535,12 @@ impl Session {
     /// here takes no result away, and the next search tries it again.
     fn read_shares(&mut self) {
         let now = Some((self.files.version, self.table));
-        if self.options.phonetic && self.checked != now {
+        // The work on the first model changes the file many times, but not the table of the input method.
+        let bringing = matches!(self.files.content, Some(Content::Supplied(_)))
+            && self.read_at.elapsed() < SHARES
+            && self.checked.is_some_and(|(_, table)| table == self.table);
+        if self.options.phonetic && self.checked != now && !bringing {
+            self.read_at = Instant::now();
             let shares = Shares::read(&mut self.files.model.db);
             self.checked = if shares.is_ok() { now } else { None };
             self.shares = shares.unwrap_or(None);
@@ -512,7 +562,7 @@ impl Session {
             self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
         }
         // Without the model, no score tells which words fit together, and a pick would teach the phrase.
-        let build = self.options.build && self.files.content == Some(Content::Complete);
+        let build = self.options.build && self.files.complete;
         let mut list = if build { self.search.candidates() } else { self.search.known_candidates() };
         if !self.options.phonetic {
             let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();

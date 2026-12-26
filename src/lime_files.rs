@@ -9,6 +9,7 @@ use crate::common;
 use crate::converter::{self, Learning};
 use crate::failure::{Code, Failure, Result, fail};
 pub(crate) use crate::ffi::{FileResult, INTERNAL, Utf8};
+use crate::first_model;
 use crate::merge::{self, Line, Outcome};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::progress::{Active, Callback, Phase, tell};
@@ -316,6 +317,8 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
     // bring back deleted phrases. Thus the conversion always comes first.
     let converted = converter::convert(&mut db)?;
+    // No restored file has the path of the supplied file. The next `lime_model_renew` writes it again.
+    first_model::forget_if(&mut db, |_| true)?;
     let mut lines = match &learned {
         Some(learned) => merge::join_lime(&mut db, text(&pack)?, learned)?,
         None => merge::merge_into_lime(&mut db, text(&pack)?)?,
@@ -398,6 +401,20 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
         check_list(&db)?;
     }
     db.close()?;
+    // A search needs the model from now on, and the checks need some time.
+    let mut db = open_live(database)?;
+    first_model::tell(&mut db, text(supplied)?)?;
+    db.close()?;
+    let result = renew_checked(database, supplied, options, report);
+    // The supplied file or the live file is not usable. After each other error, the next call continues, and the searches still have the
+    // supplied file.
+    if result.as_ref().is_err_and(|error| matches!(error.code, Code::OtherSchema | Code::Damaged | Code::Unsafe | Code::NotBackup)) {
+        let _ = open_live(database).and_then(|db| Ok(first_model::forget(&db)?));
+    }
+    result
+}
+
+fn renew_checked(database: &Path, supplied: &Path, options: u32, report: &Reporter) -> Result<()> {
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
@@ -435,6 +452,8 @@ pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
         }
         if common::exists(db, "main", "metadata")? {
             common::run(db, "DELETE FROM main.metadata WHERE key IN ('ngram_data','quick')")?;
+            // The path of a file on this device
+            first_model::forget(db)?;
         }
         // A restore starts a new generation. The exchange on iOS then begins again, and it needs no old state.
         let exchange = ["learn_waiting", "learn_decided", "learn_taken", "learn_changed", "learn_files"];
@@ -517,7 +536,7 @@ fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Repor
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_convert_files(
+pub(crate) unsafe extern "C" fn lime_convert_files(
     database: Utf8,
     progress: Option<Callback>,
     report: Option<Report>,

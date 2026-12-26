@@ -242,7 +242,10 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  *   numbers are equal, the call only writes the list of the supplied pairs.
  * - The change has many short transactions. After an error or a stop, `database` is usable, with old and new
  *   scores, and the next call continues.
- * - The index of 快拼 (see lime_ld_quick) goes with the model. During the change, a search has no 快拼. If `supplied` has the
+ * - If `database` has no complete model yet, the sessions use the model of `supplied` during the change. LIME MUST keep this file at its
+ *   place until LIME_OK, also after an error or a stop. lime_ld.h has the conditions and the order of the calls, see
+ *   "The first start". Only the first model has parts that follow the speed of the disk, from 500 to 20,000 rows.
+ * - The index of 快拼 (see lime_ld_quick) goes with the model. During the change from an older model, a search has no 快拼. If `supplied` has the
  *   index and `database` with the same model does not, the function adds it.
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);

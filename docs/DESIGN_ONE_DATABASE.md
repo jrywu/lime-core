@@ -169,7 +169,7 @@ The present exchange has tests for each stop. It can stay with these changes: it
 
 **First installation:** LIME copies the supplied `lime.db`.
 
-**Update from LIME 6:** the file has the tables and no model. A worker adds the rows of `ngram` in short transactions. Until the end, 連打 and the next words work without the model, and LIME can use its tables. `ngram_data` gets its number at the end, so a stopped update continues at the next start.
+**Update from LIME 6:** the file has the tables and no model. A worker adds the rows of `ngram` in short transactions. During this work, the sessions use the model of the supplied file, see section 5.1. `ngram_data` gets its number at the end, so a stopped update continues at the next start.
 
 **New version of the model:** `lime_model_renew` compares 4,000 rows at a time and writes only the differences. DIME uses the same code.
 
@@ -186,6 +186,37 @@ The present exchange has tests for each stop. It can stay with these changes: it
 | Model into a LIME 6 file | 7.8 s without pauses, 151 writes | 71 ms | 4.1 MB to 23.7 MB | Not measured |
 
 The learned word, the used word, and the removed row of the test were correct after the renewal. The index of 快拼 needs about 4 MB more. It was not in this measurement.
+
+### 5.1 The first model: the sessions read the supplied file
+
+The work on the first model takes some seconds on a PC and can take longer on a phone. The user types during this time. The supplied file has the same model, so the sessions read it there.
+
+**The way.** `lime_model_renew` writes the key `model_file` into `metadata` of the live file before its checks. The value is the number of the model and the path of the supplied file. A session that finds this key attaches the supplied file. Temporary views then show the rows of the user from the live file and the other rows from the supplied file. Each statement of the search stays the same. The transaction that writes `ngram_data` also removes the key, and the next search reads only the live file.
+
+**The key exists only while the first model is incomplete.** During a change from an older complete model, each session keeps the older model as before.
+
+**A session checks the file each time it attaches it.** These cases are no error, and the session works without a model until the end of the work:
+
+- The file is missing, or this process cannot open it.
+- The file has no complete model, or the number of the model is not the number in the key.
+- A page of the file is damaged. The search that finds it starts again without the file.
+
+**After an error or a stop,** the key stays, and the next call continues. If the supplied file or the live file is not usable, `lime_model_renew` removes the key.
+
+**The supplied file is only read.** SQLite opens it with `mode=ro` and `immutable=1`. So it makes no journal and no lock beside the file, and the folder needs no write permission.
+
+**Privacy.** The path can contain the name of a user. No message and no package has it. These functions remove it: `lime_package_write` in the copy, `lime_learning_restored`, and `lime_merge_files`. `lime_convert_files` removes it if the file does not exist on the device. SQLite writes zeros over the removed row.
+
+**The size of a part follows the disk.** This is only for the first model of LIME. DIME, and each update of an older model, keep 4,000 rows and their pauses.
+
+| Rule | Value |
+|---|---|
+| First part | 4,000 rows |
+| A write is faster than 20 ms | The next part has two times the rows, 20,000 at most. |
+| A write is slower than 50 ms | The next part has half of the rows, 500 at least. If a smaller part does not help, the size goes back. |
+| Pause after a write | The time of the write, 5 ms at least and 1 s at most |
+
+**Measured on one PC, not on a phone** (release build, file of LIME 6.1.38, the search asks again after 80 ms): the open session has the model 0.1 to 0.7 s after the start of the call. The work takes 3 to 4 s with this typing. The longest search takes 87 ms, and 124 ms without the time between the searches. A search after the work takes 1 to 22 ms. The times on a phone are not known.
 
 **Space.** The supplied file stays in the application, and the live file is a second copy. On Android this is about the same as today, because the model file is also a copy. On the iPhone, the supplied file and two live files need about 75 to 85 MB. This is an estimate from the sizes above.
 

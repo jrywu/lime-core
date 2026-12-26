@@ -341,6 +341,7 @@ fn copy_live(
             // A reader of the package must not use a part of a table.
             common::remove_unfinished(&mut copy)?;
             common::remove_supplied(&mut copy)?;
+            crate::first_model::forget(&copy)?;
             // The copy also has the deleted rows of the live database. The package must not contain their text.
             match copy.execute(c"VACUUM", &[]) {
                 Err(e) if e & 255 == 13 => return Err(e.into()),

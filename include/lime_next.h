@@ -25,7 +25,7 @@ typedef struct LimeNext LimeNext;
 /* Open lime.db. One handle is enough for all tables of LIME. It needs no session of lime_ld.h.
  * `next` is null after an error. LIME_SQLITE with the SQLite code 14: the file does not exist. LIME_OTHER_SCHEMA: its
  * table `ngram` has another form. A file without it, or without a complete model, is no error: there are fewer next words until
- * the model is complete. LIME_OLD_SQLITE: see lime_sqlite_version. */
+ * lime_model_renew starts. During its work, the handle uses the model of the supplied file, see lime_ld_open. LIME_OLD_SQLITE: see lime_sqlite_version. */
 LimeResult lime_next_open(LimeUtf8 database, LimeNext **next);
 
 /* A pair that LIME has in its own table: the user or LIME wrote it. The supplied rows of `related` are not necessary, because

@@ -1434,6 +1434,8 @@ pub fn restored(copy: &str, live: &str) -> Result<()> {
     let mut db = open(copy)?;
     db.write(|db| {
         restart(db, last)?;
+        // The path of a file on another device, or of a file that is not there any more
+        crate::first_model::forget(db)?;
         step("restored")
     })
 }

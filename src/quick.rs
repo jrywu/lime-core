@@ -21,7 +21,9 @@ pub const BEFORE_FIRST_KEY: usize = 3;
 /// The form of the index that this version can read
 const VERSION: &[u16] = &[b'1' as u16];
 
-const FORM: &CStr = c"SELECT value FROM metadata WHERE key='quick'";
+const FORM: &CStr = c"SELECT value FROM main.metadata WHERE key='quick'";
+/// The same for the supplied file, see `first_model`
+const SUPPLIED_FORM: &CStr = c"SELECT value FROM supplied.metadata WHERE key='quick'";
 const WORDS: &CStr = c"SELECT words FROM quick WHERE code=?";
 const KEYS: &CStr = c"SELECT keys FROM quick_keys WHERE word=?";
 
@@ -42,8 +44,9 @@ pub struct Index {
 
 impl Index {
     /// Without an index that this version can read, the result is none.
-    pub fn open(model: &mut Connection) -> Result<Option<Self>> {
-        let form = model.query(FORM, &[]).and_then(|mut stmt| Ok(stmt.next()?.then(|| stmt.text(0)).transpose()?));
+    /// `supplied`: the connection shows the index of the supplied file.
+    pub fn open(model: &mut Connection, supplied: bool) -> Result<Option<Self>> {
+        let form = model.query(if supplied { SUPPLIED_FORM } else { FORM }, &[]).and_then(|mut stmt| Ok(stmt.next()?.then(|| stmt.text(0)).transpose()?));
         let mut index = Self::default();
         // One read of each table shows a missing or damaged one.
         let tables = |index: &mut Self, model: &mut Connection| -> Result<()> {

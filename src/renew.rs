@@ -39,6 +39,55 @@ pub(crate) fn pause_after(write: Duration, shortest: Duration) -> Duration {
     (write * 2).min(LONGEST_PAUSE).max(shortest)
 }
 
+/// The size of the parts and the pauses between them.
+///
+/// Usually both are fixed. The first model of LIME has no reader that needs the old rows, and a search uses the supplied file until the end, so
+/// the work can be faster. On a fast disk, large parts need fewer commits. On a slow disk, a part gets smaller, so that a
+/// search waits less than 100 ms for the file.
+struct Pace {
+    part: usize,
+    pause: Duration,
+    follows: bool,
+    smallest: usize,
+    /// The size and the time before the last change to a smaller part
+    before: Option<(usize, Duration)>,
+}
+
+impl Pace {
+    const LARGEST: usize = 20_000;
+    const SHORT: Duration = Duration::from_millis(20);
+    const LONG: Duration = Duration::from_millis(50);
+    /// Another connection gets the file at least for this time.
+    const LEAST: Duration = Duration::from_millis(5);
+
+    fn new(part: usize, pause: Duration, follows: bool) -> Self {
+        Self { part, pause, follows, smallest: 500, before: None }
+    }
+
+    /// Select the next size after a write with this time, and return the pause.
+    fn next(&mut self, write: Duration) -> Duration {
+        if !self.follows {
+            return pause_after(write, self.pause);
+        }
+        match self.before.take() {
+            // The time does not depend on the rows, for example because the disk is slow at each commit. Smaller parts only make
+            // the work longer.
+            Some((part, time)) if write * 4 > time * 3 => (self.part, self.smallest) = (part, part),
+            _ if write > Self::LONG && self.part / 2 >= self.smallest => {
+                self.before = Some((self.part, write));
+                self.part /= 2;
+            }
+            _ if write < Self::SHORT => self.part = (self.part * 2).clamp(self.part, Self::LARGEST.max(self.part)),
+            _ => {}
+        }
+        write.clamp(Self::LEAST, LONGEST_PAUSE)
+    }
+
+    fn wrote(&mut self, write: Duration) {
+        std::thread::sleep(self.next(write));
+    }
+}
+
 /// The result of one step, in rows
 #[derive(Debug, Default)]
 #[cfg_attr(not(any(test, feature = "backup")), allow(dead_code))]
@@ -83,7 +132,7 @@ fn tell(_done: u64, _total: u64) -> Result<()> {
     Ok(())
 }
 
-fn number(db: &Connection, schema: &str, key: &str) -> Result<i32> {
+pub(crate) fn number(db: &Connection, schema: &str, key: &str) -> Result<i32> {
     match count(db, &format!("SELECT CAST(value AS INTEGER) FROM {schema}.metadata WHERE key='{key}'")) {
         Err(1) => Ok(0), // The table or the row does not exist.
         result => result,
@@ -91,7 +140,7 @@ fn number(db: &Connection, schema: &str, key: &str) -> Result<i32> {
 }
 
 /// The database has the current form of the model tables.
-fn has_model(db: &Connection, schema: &str) -> Result<bool> {
+pub(crate) fn has_model(db: &Connection, schema: &str) -> Result<bool> {
     let known = match count(db, &format!("PRAGMA {schema}.user_version"))? {
         NGRAM_SCHEMA => true,
         // A LIME database without a model has the same number.
@@ -103,7 +152,7 @@ fn has_model(db: &Connection, schema: &str) -> Result<bool> {
 }
 
 /// A database of LIME without a model, for example from LIME 6, or from a stopped call
-fn accepts_model(db: &Connection) -> Result<bool> {
+pub(crate) fn accepts_model(db: &Connection) -> Result<bool> {
     let ready = !common::exists(db, "main", "ngram")? || number(db, "main", "ngram_schema")? == NGRAM_SCHEMA;
     Ok(ready && count(db, "PRAGMA main.user_version")? == VERSION && common::exists(db, "main", "related")?)
 }
@@ -235,6 +284,7 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool,
         return Err(1);
     }
     let empty = !has_model(&db, "main")?;
+    let mut pace = Pace::new(part, pause, lime && work.old == 0);
     if empty && !(lime && accepts_model(&db)?) {
         return Err(1);
     }
@@ -248,11 +298,11 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool,
     let old_free = count(&db, "PRAGMA main.freelist_count")?;
     let mut result = Renewal::default();
     if work.ngram {
-        renew_ngram(&mut db, part, pause, &mut result)?;
+        renew_ngram(&mut db, &mut pace, &mut result)?;
         step("ngram");
     }
     if work.index {
-        renew_index(&mut db, part, pause)?;
+        renew_index(&mut db, &mut pace)?;
         step("index");
     }
     let mut left = false;
@@ -272,6 +322,8 @@ fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration, lime: bool,
             run(db, "DELETE FROM main.metadata WHERE key='related_data'")?;
         }
         run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('ngram_data','{}')", work.new.max(work.old)))?;
+        #[cfg(feature = "backup")]
+        crate::first_model::forget(db)?;
         step("number");
         Ok(())
     })?;
@@ -392,7 +444,7 @@ fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime:
 
 /// Replace the index of 快拼 with the one of the seed. The database has no value `quick` before it. Without an index in the
 /// seed, the tables go away.
-fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> {
+fn renew_index(db: &mut Connection, pace: &mut Pace) -> Result<()> {
     let form = index(db, "seed")?;
     for (table, key, value) in [("quick", "code", "words"), ("quick_keys", "word", "keys")] {
         if form == 0 {
@@ -401,7 +453,7 @@ fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> 
         }
         run(db, &format!("CREATE TABLE IF NOT EXISTS main.{table}({key} TEXT PRIMARY KEY, {value} TEXT NOT NULL) WITHOUT ROWID"))?;
         let sql = |text: String| std::ffi::CString::new(text).map_err(|_| 1);
-        let end = sql(format!("SELECT {key} FROM seed.{table} WHERE {key}>? ORDER BY {key} LIMIT 1 OFFSET {}", part - 1))?;
+        let end = sql(format!("SELECT {key} FROM seed.{table} WHERE {key}>? ORDER BY {key} LIMIT 1 OFFSET CAST(? AS INTEGER)"))?;
         // The last part has no end. A text is always smaller than a blob.
         let new = format!("FROM seed.{table} AS s WHERE {key}>?1 AND {key}<=coalesce(nullif(?2,''),x'')
             AND NOT EXISTS(SELECT 1 FROM main.{table} AS m WHERE m.{key}=s.{key} AND m.{value}=s.{value})");
@@ -413,8 +465,9 @@ fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> 
         let mut start = Vec::new();
         loop {
             let last = {
+                let limit: Vec<_> = (pace.part - 1).to_string().encode_utf16().collect();
                 let mut stmt = db.once(&end)?;
-                stmt.bind(&[&start])?;
+                stmt.bind(&[&start, &limit])?;
                 if stmt.next()? { stmt.text(0)? } else { Vec::new() }
             };
             let different = {
@@ -428,8 +481,9 @@ fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> 
                     db.execute(&remove, &[&start, &last])?;
                     db.execute(&put, &[&start, &last])
                 })?;
+                let write = begin.elapsed();
                 step("index part");
-                std::thread::sleep(pause_after(begin.elapsed(), pause));
+                pace.wrote(write);
             }
             if last.is_empty() {
                 break;
@@ -443,7 +497,7 @@ fn renew_index(db: &mut Connection, part: usize, pause: Duration) -> Result<()> 
     run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('quick','{form}')"))
 }
 
-fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut Renewal) -> Result<()> {
+fn renew_ngram(db: &mut Connection, pace: &mut Pace, result: &mut Renewal) -> Result<()> {
     let total = count(db, "SELECT count(*) FROM seed.ngram")? as u64;
     for name in ["put", "gone"] {
         run(db, &format!("CREATE TEMP TABLE {name}(context TEXT, word TEXT, basescore REAL, PRIMARY KEY(context,word)) WITHOUT ROWID"))?;
@@ -452,6 +506,7 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut R
     let (mut start, mut done) = ([Vec::new(), Vec::new()], 0);
     loop {
         tell(done.min(total), total)?;
+        let part = pace.part;
         let limit: Vec<_> = (part - 1).to_string().encode_utf16().collect();
         let end = {
             let mut stmt = db.query(
@@ -508,7 +563,7 @@ fn renew_ngram(db: &mut Connection, part: usize, pause: Duration, result: &mut R
             run(db, "DELETE FROM temp.put")?;
             run(db, "DELETE FROM temp.gone")?;
             step("part");
-            std::thread::sleep(pause_after(write, pause));
+            pace.wrote(write);
         }
         done += part as u64;
         match end {

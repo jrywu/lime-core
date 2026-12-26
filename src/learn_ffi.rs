@@ -72,7 +72,7 @@ unsafe extern "C" fn lime_ld_finish(ld: *const Ld, options: i32, output: *mut *m
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_batch(database: Utf8, options: i32, output: *mut *mut Batch) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_batch(database: Utf8, options: i32, output: *mut *mut Batch) -> FileResult {
     run(|| {
         if output.is_null() {
             return fail(Code::Argument, "batch");
@@ -91,7 +91,7 @@ unsafe fn open_batch<'a>(batch: *mut Batch) -> Result<&'a mut Batch> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8, picked: i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf8, picked: i32) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
         let word: Vec<u16> = if phrase.is_empty() { Vec::new() } else { phrase.text("phrase")?.encode_utf16().collect() };
@@ -171,7 +171,7 @@ pub(crate) fn file(path: Utf8) -> Result<PathBuf> {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_apply(database: Utf8, batch: *mut Batch, waiting: i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_apply(database: Utf8, batch: *mut Batch, waiting: i32) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
         let path = file(database)?;
@@ -185,7 +185,7 @@ unsafe extern "C" fn lime_learn_apply(database: Utf8, batch: *mut Batch, waiting
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_free(batch: *mut Batch) {
+pub(crate) unsafe extern "C" fn lime_learn_free(batch: *mut Batch) {
     if !batch.is_null() {
         drop(unsafe { Box::from_raw(batch) });
     }
@@ -250,7 +250,7 @@ unsafe extern "C" fn lime_learning_move(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learning_restored(copy: Utf8, live: Utf8) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learning_restored(copy: Utf8, live: Utf8) -> FileResult {
     run(|| {
         let (copy, live) = (file(copy)?, live.path()?);
         if copy == live {

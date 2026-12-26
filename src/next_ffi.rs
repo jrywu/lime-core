@@ -87,8 +87,15 @@ unsafe extern "C" fn lime_next_words(
             let mut files = lock(&handle.0);
             // A panic of an earlier call can have left the transaction open.
             files.end();
-            let found = files.begin().and_then(|()| next::find(&mut *files, &units, last as usize, &own, limit as usize));
-            files.end();
+            let find = |files: &mut Files| {
+                let found = files.begin().and_then(|()| next::find(files, &units, last as usize, &own, limit as usize));
+                files.end();
+                found
+            };
+            let mut found = find(&mut files);
+            if found.as_ref().is_err_and(|&error| files.distrust(error)) {
+                found = find(&mut files);
+            }
             found?
         };
         // No lock is active, so the host can call each function in the callback.

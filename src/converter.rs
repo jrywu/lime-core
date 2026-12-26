@@ -333,6 +333,7 @@ const LIME_TABLE: &str = "lime_core";
 /// read comes before the lock. A score that LIME writes after it is new for the next `update`.
 /// Return None if the conversion is complete already. DIME does not use this function.
 pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
+    crate::first_model::forget_missing(db)?;
     if converted(db)? {
         common::complete_open(db)?;
         return Ok(None);

@@ -73,6 +73,8 @@ mod emoji_use;
 mod ffi;
 #[cfg(all(windows, feature = "backup"))]
 mod files;
+#[cfg(feature = "backup")]
+mod first_model;
 #[cfg(all(test, any(windows, target_vendor = "apple", feature = "backup")))]
 mod fixture;
 #[cfg(feature = "backup")]
