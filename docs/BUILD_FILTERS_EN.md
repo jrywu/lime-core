@@ -52,6 +52,7 @@ DIME 2.0 does not have these filters.
 | M-06 Events, places, and offices | 28 new words from the news, for example 新北市政府, 臺中市政府, 丹娜絲颱風, and 卓院長. 20 of them had no row in the model. | Names of offices and places are useful words. The filter also made errors: 跨縣市, 青年返鄉, and 業務專區. |
 | C-01 Codes that start with z | 497 rows of `cj` and 1,496 rows of `cj5`. Most of them are symbols, for example ※ with `za`. | Another step put the 497 rows of `cj` back, so the filter had no effect in DIME. |
 | C-02 Second codes with a z inside | 2 rows of `cj` and 1 row of `cj5`, for example `viyuz` of 𢇖. | The codes do no harm. |
+| C-03 Repeated x codes of version 5 | 18,716 of the 132,441 source rows. 棋 has `dtmc` and `xdtmc`, and `xdtmc` was left out. So the files of LIME missed 1,687 rows in `cj5plus`, 17,423 in `cj5plus-full`, 734 in `cj5plus-hkscs`, and 216 in `cj5plus-big5`. DIME does not have `cj5`. | The codes are a part of version 5. They give one character directly when several characters share a code. |
 | C-07 Private-use characters | 11,577 pairs of 注音 with characters that have no fixed meaning. It had an effect only on two files that are not published. | The 注音 table of DIME 2.0 and `phonetic.limedb` of LIME keep these characters. The same characters must not have two results. |
 
 **Without M-01,** the model has 387 more words, and 391 readings have a higher score. No row is gone, and no score is lower. `related` has 104 new rows, and 12 rows are gone because of the limits.
@@ -59,6 +60,8 @@ DIME 2.0 does not have these filters.
 **Without M-04 and M-06,** the model has 35 more words, and 5 words are gone: 小撇步, 立即通知, 資訊透明, 開幕儀式, and 非必要. No filter looks at these 5 words. They now miss a number in M-13 by a small amount. The contact lines are a part of the limit in M-07, so the last articles of some sources are not used now. 小撇步 and 開幕儀式 have 11 places in place of 12, and the other three have a connection of 1.99 in place of 2. All 5 can be typed, selected, and learned.
 
 **Without C-01 and C-02,** `cj` of DIME has two more codes: `viyuz` for 𢇖 and `yzylm` for 𣥒. They come last. No other row changes its place.
+
+**Without C-03,** the four `cj5plus` files of LIME have the additional rows in the table above. There is no additional character. The new rows are at the end of the file, with the `basescore` -1. A code that starts with x can now show a new character first: `xaaaa` gave 曰 first, which has the shorter code `xa`, and now gives 𣊭, which has the code `xaaaa`. The present candidates keep their order among themselves, and each present complete code keeps its first candidate. These files are only for LIME 7. LIME 6 keeps its 倉頡五代 file.
 
 **The `related` table that LIME 6 supplies still comes from an earlier model.** That model used M-01. So in LIME 6, the supplied data does not suggest 萬安 after 蔣. The name can still be typed and selected. The new `related` table is for LIME 7.
 
@@ -87,7 +90,7 @@ LIME uses the same model.
 
 Script: [build_phrase_db.py](https://github.com/jrywu/DIME/blob/0baf567/scripts/build_phrase_db.py). It also contains all lists that these filters use. The line numbers are for this version.
 
-<!-- RELEASE: change the links to the DIME commit 0baf567 and to the lime-core commit 5d77eb5 into links to the tags of the release. These commits are not public yet. Check the line numbers. -->
+<!-- RELEASE: change the links to the DIME commit 0baf567 and to the lime-core commit 92e966f into links to the tags of the release. These commits are not public yet. Check the line numbers. -->
 ### Filters by name, news, or content
 
 #### M-02 Names of persons in news
@@ -232,7 +235,7 @@ These filters do not look at the meaning of a word.
 
 `related` has 93,396 rows. It uses only the model, and no row of the old next words of LIME.
 
-Script: [build_related_table.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_related_table.py).
+Script: [build_related_table.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_related_table.py).
 
 #### R-02 Limits for the number of suggestions
 
@@ -287,18 +290,7 @@ Scripts: [lime_values.py](../scripts/lime_values.py), [build_hanconvert_text.py]
 
 The tables of 行列 and 注音 in DIME 2.0 have each row of their `.cin` source files. There is no filter. The table of 大易 is not supplied. DIME uses the file of Windows.
 
-Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_cangjie_tables.py). The source for version 3 (`cj`) has 116,455 rows, and the source for version 5 (`cj5`) has 132,441 rows.
-
-#### C-03 Repeated x codes of version 5
-
-<!-- SCRIPT lime-core, tables -->
-- **Leaves out:** an x code of `cj5` that repeats a plain code. 棋 has `dtmc` and `xdtmc`, and `xdtmc` is left out. The x codes in the old 倉頡五代 file of LIME come back, for example `xsu` of 已. DIME does not have `cj5`.
-- **Number:** the rule takes 18,716 of the 132,441 source rows. This counts the rule alone, before the choice of the character set and before the old codes come back. The files of LIME miss 1,687 rows in `cj5plus`, 17,423 in `cj5plus-full`, 734 in `cj5plus-hkscs`, and 216 in `cj5plus-big5`. Each file keeps the x codes of the old file for its characters: 1,603 in `cj5plus` and `cj5plus-full`, 908 in `cj5plus-hkscs`, and 659 in `cj5plus-big5`. 〇 is the only character that has only an x code, and it keeps this code.
-- **Reason:** the plain code already gives the character.
-- **Without it:** `cj5plus` has 5% more rows and `cj5plus-full` has 15% more. There is no additional character.
-- **Judgement: useful.**
-- **Place:** line 221.
-- **For the user:** each character still has a code. A person who uses one of the missing x codes must use the plain code.
+Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_cangjie_tables.py). The source for version 3 (`cj`) has 116,455 rows, and the source for version 5 (`cj5`) has 132,441 rows.
 
 #### C-04 Old codes without a license
 
@@ -319,15 +311,15 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 
   | Set | Characters that stay | `cj`: out | `cj`: stay | `cj5`: out | `cj5`: stay |
   |---|---|---:|---:|---:|---:|
-  | Full | All | 0 | 118,443 | 0 | 113,739 |
-  | Small | The basic plane of Unicode, and the characters of HKSCS-2004 (the additional characters of Hong Kong) | 82,114 | 36,329 | 79,540 | 34,199 |
-  | HKSCS | Big5 and HKSCS-2004 | 96,489 | 21,954 | 93,540 | 20,199 |
-  | Big5 | Big5 | 101,987 | 16,456 | 98,697 | 15,042 |
+  | Full | All | 0 | 118,443 | 0 | 132,455 |
+  | Small | The basic plane of Unicode, and the characters of HKSCS-2004 (the additional characters of Hong Kong) | 82,114 | 36,329 | 95,276 | 37,179 |
+  | HKSCS | Big5 and HKSCS-2004 | 96,489 | 21,954 | 110,846 | 21,609 |
+  | Big5 | Big5 | 101,987 | 16,456 | 116,733 | 15,722 |
 
 - **Reason:** many phones have no font for these characters and show an empty box. A smaller file is also faster.
 - **Without it:** each person must download the full file.
 - **Judgement: useful, if the full file is also available.**
-- **Place:** line 97, `SETS`, used by `build`.
+- **Place:** line 99, `SETS`, used by `build`.
 - **For the user:** with a smaller file, 倉頡 cannot give the characters that are left out. The full file can.
 
 #### C-06 Phrases in the 注音 table of LIME
@@ -338,10 +330,10 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 - **Reason:** the size of the file.
 - **Without it:** there are three times the phrases.
 - **Judgement: useful.** No published file uses it at present.
-- **Place:** lines 29, 30, and 73 of [build_phonetic_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_phonetic_tables.py).
+- **Place:** lines 29, 30, and 73 of [build_phonetic_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_phonetic_tables.py).
 - **For the user:** the characters can be typed one by one.
 
-**Steps for the files of LIME that do not look at the meaning** ([pack_lime_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/pack_lime_tables.py)): 314 pairs of the earlier `phonetic.zip` of LIME are not in the new `phonetic.limedb`. The earlier `cjhk.zip` has 22 damaged rows. The script removes the private-use mark from them and keeps the clean symbol. In `phoneticcomplete`, 10,187 pairs have a wrong reading. They and most new readings have the score 0, so they come last. [phrase_corrections.tsv](https://github.com/jrywu/lime-core/blob/5d77eb5/data/phrase_corrections.tsv) changes the order of a few phrases by hand.
+**Steps for the files of LIME that do not look at the meaning** ([pack_lime_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/pack_lime_tables.py)): 314 pairs of the earlier `phonetic.zip` of LIME are not in the new `phonetic.limedb`. The earlier `cjhk.zip` has 22 damaged rows. The script removes the private-use mark from them and keeps the clean symbol. In `phoneticcomplete`, 10,187 pairs have a wrong reading. They and most new readings have the score 0, so they come last. [phrase_corrections.tsv](https://github.com/jrywu/lime-core/blob/92e966f/data/phrase_corrections.tsv) changes the order of a few phrases by hand.
 
 ---
 

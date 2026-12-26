@@ -54,6 +54,7 @@ DIME 2.0 沒有下列規則。
 | M-06 事件、地名和機關 | 新聞的 28 個新詞，例如「新北市政府、臺中市政府、丹娜絲颱風、卓院長」。其中 20 個在模型裡沒有資料列。 | 機關和地名是有用的詞語。這項規則也有誤判：「跨縣市、青年返鄉、業務專區」。 |
 | C-01 z 開頭的字碼 | 三代 497 列，五代 1,496 列。多半是符號，例如 `za` 的「※」。 | 另一個步驟會把三代的 497 列加回來，所以這項規則對 DIME 沒有作用。 |
 | C-02 含有 z 的第二個字碼 | 三代 2 列，五代 1 列，例如「𢇖」的 `viyuz`。 | 這些字碼沒有害處。 |
+| C-03 五代重複的 x 碼 | 來源 132,441 列中的 18,716 列，例如「棋」有 `dtmc` 和 `xdtmc`，以前略過 `xdtmc`。LIME 的檔案因此少了：`cj5plus` 1,687 列、`cj5plus-full` 17,423 列、`cj5plus-hkscs` 734 列、`cj5plus-big5` 216 列。DIME 沒有 `cj5`。 | 這些字碼是五代的一部分，可以在同碼字中直接找到一個字。 |
 | C-07 私人使用區的字 | 注音表中 11,577 組沒有固定意思的字。它只影響兩個沒有發布的檔案。 | DIME 2.0 的注音碼表和 LIME 的 `phonetic.limedb` 都保留這些字。同一種字不應有兩種結果。 |
 
 **移除 M-01 之後，** 模型增加 387 個詞語，391 個讀音的分數提高，沒有任何一列消失或降低分數。`related` 增加 104 列、減少 12 列，因為列數有上限。
@@ -61,6 +62,8 @@ DIME 2.0 沒有下列規則。
 **移除 M-04 和 M-06 之後，** 模型增加 35 個詞語，減少 5 個：「小撇步、立即通知、資訊透明、開幕儀式、非必要」。沒有規則針對這 5 個詞語。它們現在略低於 M-13 的條件。聯絡資料的行也計入 M-07 的上限，所以部分來源最後的幾篇文章現在沒有使用。「小撇步、開幕儀式」出現 11 次，條件是 12 次。其他三個的結合程度是 1.99，條件是 2。這 5 個詞語都可以輸入、選取和學習。
 
 **移除 C-01 和 C-02 之後，** DIME 的 `cj` 增加兩個字碼：「𢇖」的 `viyuz` 和「𣥒」的 `yzylm`。它們排在最後。其他資料列的位置不變。
+
+**移除 C-03 之後，** LIME 的四個 `cj5plus` 檔案增加上表的列數，沒有增加任何字。新的列排在檔案最後，`basescore` 是 -1。以 x 開頭的字碼現在可能先列出新的字：輸入 `xaaaa`，以前先列出「曰」，它的字碼是較短的 `xa`；現在先列出「𣊭」，它的字碼就是 `xaaaa`。原有候選字之間的順序不變，原有的完整字碼仍有相同的第一個候選字。這些檔案只用於 LIME 7，LIME 6 保留它的倉頡五代檔案。
 
 **LIME 6 發布的 `related` 仍然由較早的模型產生。** 那個模型使用 M-01。所以在 LIME 6 輸入「蔣」之後，隨附資料不會建議「萬安」。名字仍可輸入和選取。新的 `related` 用於 LIME 7。
 
@@ -89,7 +92,7 @@ LIME 使用同一個模型。
 
 程式：[build_phrase_db.py](https://github.com/jrywu/DIME/blob/0baf567/scripts/build_phrase_db.py)。各項規則使用的清單都在這個程式裡。下列行號指這個版本。
 
-<!-- RELEASE: change the links to the DIME commit 0baf567 and to the lime-core commit 5d77eb5 into links to the tags of the release. These commits are not public yet. Check the line numbers. -->
+<!-- RELEASE: change the links to the DIME commit 0baf567 and to the lime-core commit 92e966f into links to the tags of the release. These commits are not public yet. Check the line numbers. -->
 ### 依人名、新聞或內容的規則
 
 #### M-02 新聞中的人名
@@ -234,7 +237,7 @@ LIME 使用同一個模型。
 
 `related` 有 93,396 列。它只使用模型的資料，不使用舊的 LIME 聯想字。
 
-程式：[build_related_table.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_related_table.py)。
+程式：[build_related_table.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_related_table.py)。
 
 #### R-02 建議的數量上限
 
@@ -289,18 +292,7 @@ LIME 使用同一個模型。
 
 DIME 2.0 的行列和注音碼表和來源的 `.cin` 檔案逐列相同，沒有過濾。大易碼表不隨附。DIME 使用 Windows 內建的檔案。
 
-倉頡的程式：[build_cangjie_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_cangjie_tables.py)。三代的來源有 116,455 列，五代有 132,441 列。
-
-#### C-03 五代重複的 x 碼
-
-<!-- SCRIPT lime-core, tables -->
-- **略過什麼：** 五代中重複一般字碼的 x 碼，例如「棋」有 `dtmc` 和 `xdtmc`，略過 `xdtmc`。LIME 舊的倉頡五代檔案已有的 x 碼會加回來，例如「已」的 `xsu`。DIME 沒有 `cj5`。
-- **數量：** 這條規則從來源的 132,441 列中略過 18,716 列。這個數字只計算規則本身，還沒有選字集，也還沒有加回舊字碼。LIME 的檔案實際少了：`cj5plus` 1,687 列、`cj5plus-full` 17,423 列、`cj5plus-hkscs` 734 列、`cj5plus-big5` 216 列。每個檔案都保留舊檔案中屬於它的字的 x 碼：`cj5plus` 和 `cj5plus-full` 各 1,603 個、`cj5plus-hkscs` 908 個、`cj5plus-big5` 659 個。唯一只有 x 碼的字是「〇」，它的字碼保留。
-- **理由：** 一般字碼已經可以找到這個字。
-- **沒有時：** `cj5plus` 多 5% 的列，`cj5plus-full` 多 15% 的列，沒有增加任何字。
-- **必要性：有用。**
-- **位置：** 第 221 行。
-- **對使用者的影響：** 每個字仍有字碼。習慣使用這些略過的 x 碼的人，要改用一般字碼。
+倉頡的程式：[build_cangjie_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_cangjie_tables.py)。三代的來源有 116,455 列，五代有 132,441 列。
 
 #### C-04 沒有授權的舊字碼
 
@@ -321,15 +313,15 @@ DIME 2.0 的行列和注音碼表和來源的 `.cin` 檔案逐列相同，沒有
 
   | 字集 | 保留的字 | `cj` 略過 | `cj` 保留 | `cj5` 略過 | `cj5` 保留 |
   |---|---|---:|---:|---:|---:|
-  | 完整 | 全部 | 0 | 118,443 | 0 | 113,739 |
-  | 小 | Unicode 基本平面，以及 HKSCS-2004（香港增補字符集）的字 | 82,114 | 36,329 | 79,540 | 34,199 |
-  | HKSCS | Big5 和 HKSCS-2004 | 96,489 | 21,954 | 93,540 | 20,199 |
-  | Big5 | Big5 | 101,987 | 16,456 | 98,697 | 15,042 |
+  | 完整 | 全部 | 0 | 118,443 | 0 | 132,455 |
+  | 小 | Unicode 基本平面，以及 HKSCS-2004（香港增補字符集）的字 | 82,114 | 36,329 | 95,276 | 37,179 |
+  | HKSCS | Big5 和 HKSCS-2004 | 96,489 | 21,954 | 110,846 | 21,609 |
+  | Big5 | Big5 | 101,987 | 16,456 | 116,733 | 15,722 |
 
 - **理由：** 許多手機沒有這些字的字型，會顯示空白方框。較小的檔案也較快。
 - **沒有時：** 每個人都要下載完整的檔案。
 - **必要性：有用，只要完整的檔案也可以下載。**
-- **位置：** 第 97 行 `SETS`，`build` 使用。
+- **位置：** 第 99 行 `SETS`，`build` 使用。
 - **對使用者的影響：** 小檔案的使用者無法用倉頡輸入略過的字。完整的檔案可以。
 
 #### C-06 LIME 的注音詞表
@@ -340,10 +332,10 @@ DIME 2.0 的行列和注音碼表和來源的 `.cin` 檔案逐列相同，沒有
 - **理由：** 檔案大小。
 - **沒有時：** 詞數是現在的三倍。
 - **必要性：有用。** 目前沒有發布的檔案使用它。
-- **位置：** [build_phonetic_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/build_phonetic_tables.py) 第 29、30 和 73 行。
+- **位置：** [build_phonetic_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/build_phonetic_tables.py) 第 29、30 和 73 行。
 - **對使用者的影響：** 可以逐字輸入。
 
-**LIME 的檔案中與意思無關的步驟**（[pack_lime_tables.py](https://github.com/jrywu/lime-core/blob/5d77eb5/scripts/pack_lime_tables.py)）：LIME 舊的 `phonetic.zip` 有 314 組不在新的 `phonetic.limedb`。舊的 `cjhk.zip` 有 22 列損壞的資料，程式刪除其中的私人使用區標記，保留正確的符號。`phoneticcomplete` 有 10,187 組讀音錯誤，這些讀音和多數新讀音的分數是 0，所以排在最後；[phrase_corrections.tsv](https://github.com/jrywu/lime-core/blob/5d77eb5/data/phrase_corrections.tsv) 以人工調整少數詞語的順序。
+**LIME 的檔案中與意思無關的步驟**（[pack_lime_tables.py](https://github.com/jrywu/lime-core/blob/92e966f/scripts/pack_lime_tables.py)）：LIME 舊的 `phonetic.zip` 有 314 組不在新的 `phonetic.limedb`。舊的 `cjhk.zip` 有 22 列損壞的資料，程式刪除其中的私人使用區標記，保留正確的符號。`phoneticcomplete` 有 10,187 組讀音錯誤，這些讀音和多數新讀音的分數是 0，所以排在最後；[phrase_corrections.tsv](https://github.com/jrywu/lime-core/blob/92e966f/data/phrase_corrections.tsv) 以人工調整少數詞語的順序。
 
 ---
 
