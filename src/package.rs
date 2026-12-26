@@ -541,7 +541,8 @@ impl Manifest {
         if paths.contains(&MANIFEST.to_string()) || paths.len() + 1 != package.entries.len() {
             return fail(Code::Damaged, MANIFEST);
         }
-        if !paths.contains(&result.database) {
+        // The safety copy of a computer without a database has the tables and the settings, and an empty path here.
+        if !result.database.is_empty() && !paths.contains(&result.database) {
             return fail(Code::Damaged, "database");
         }
         Ok(result)
