@@ -285,12 +285,13 @@ The comment in [many_pairs.rs](../src/ld_ffi/tests/many_pairs.rs) says how to re
 
 ## 13. The state in DIME 2.0
 
-DIME 2.0 contains an earlier state of lime-core. All rows have the same types and the same meaning, so DIME 2.0 and LIME 7 can read the data of each other. These points are different:
+DIME 2.0 contains lime-core at the commit 2139258. It is an earlier state of lime-core with some corrections of version 0.8.7. DIME 2.0 and LIME 7 can read the data of each other. These points are different:
 
 | Point | DIME 2.0 | This version |
 |---|---|---|
 | Added phrase in 智慧選字 | The score -1.5 for its keys | At least -2.5 |
 | One corrected character in 注音 and 二碼 | The full effect | The small effect of section 5 |
 | Spoken tones of 一 and 不 | No rule, so the share of the reading counts | [The rule of section 3.2](DESIGN_ONE_ENGINE.md#32-the-spoken-tones-of-一-and-不) |
-| Selections in the table `cj` | The column `score` | The row `@#cj/code`. An upgrade copies the old numbers. |
+| Selections in the table `cj` | The column `score`. DIME reads the rows in the supplied order, so no candidate moves. | The row `@#cj/code`. An upgrade copies the old numbers. |
+| Deleted and added pairs | The next words obey the decisions in `pair_decision`, and a merge keeps them. No function writes a decision. | `lime_pairs.h` has the functions that write a decision. |
 | Rejected phrase | It keeps its count in the row with the empty context | The same in 智慧選字. In 連打, the count is halved. |
