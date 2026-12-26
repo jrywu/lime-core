@@ -292,13 +292,13 @@ Script for 倉頡: [build_cangjie_tables.py](https://github.com/jrywu/lime-core/
 #### C-03 Repeated x codes of version 5
 
 <!-- SCRIPT lime-core, tables -->
-- **Leaves out:** an x code of `cj5` that repeats a plain code. 已 has `su` and `xsu`, and `xsu` is left out.
-- **Number:** 18,716 rows. 〇 is the only character that has only an x code, and it keeps this code.
+- **Leaves out:** an x code of `cj5` that repeats a plain code. 棋 has `dtmc` and `xdtmc`, and `xdtmc` is left out. The x codes in the old 倉頡五代 file of LIME come back, for example `xsu` of 已. DIME does not have `cj5`.
+- **Number:** the rule takes 18,716 of the 132,441 source rows. This counts the rule alone, before the choice of the character set and before the old codes come back. The files of LIME miss 1,687 rows in `cj5plus`, 17,423 in `cj5plus-full`, 734 in `cj5plus-hkscs`, and 216 in `cj5plus-big5`. Each file keeps the x codes of the old file for its characters: 1,603 in `cj5plus` and `cj5plus-full`, 908 in `cj5plus-hkscs`, and 659 in `cj5plus-big5`. 〇 is the only character that has only an x code, and it keeps this code.
 - **Reason:** the plain code already gives the character.
-- **Without it:** the table is 16% larger and has no additional character.
+- **Without it:** `cj5plus` has 5% more rows and `cj5plus-full` has 15% more. There is no additional character.
 - **Judgement: useful.**
 - **Place:** line 221.
-- **For the user:** each character still has a code. A person who uses x codes must use the plain code.
+- **For the user:** each character still has a code. A person who uses one of the missing x codes must use the plain code.
 
 #### C-04 Old codes without a license
 
