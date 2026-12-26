@@ -955,6 +955,75 @@ fn a_new_database_during_the_restore_gets_a_safety_copy() {
     assert_eq!((computer.uses("天氣"), computer.uses("乙")), (-1, 1));
 }
 
+/// The user selects a word during the restore, and the second safety package fails. The database must stay, because no safety
+/// package has this selection.
+#[test]
+fn a_restore_stops_if_the_newest_state_is_not_safe() {
+    let first = Computer::new(&[("天氣", 40)]);
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    let computer = Computer::new(&[("甲", 1)]);
+    let (data, held) = (computer.path("data"), Cell::new(None));
+    let other = move |name: &str| match name {
+        "generation-staged" => learn(&data.join("lime.db"), "乙"),
+        // Another program, for example a virus scanner, holds the copy.
+        "late-copied" => {
+            let copy = fs::read_dir(&data).unwrap().map(|entry| entry.unwrap().path().join("late.db")).find(|path| path.is_file());
+            held.set(Some(OpenOptions::new().read(true).share_mode(0).open(copy.unwrap()).unwrap()));
+        }
+        _ => {}
+    };
+    let (result, lines) = with_other(other, || computer.restore(&file));
+    assert_eq!((computer.uses("甲"), computer.uses("乙"), computer.uses("天氣")), (1, 1, -1), "{result:?} {lines:?}");
+    assert!(result.is_err());
+    assert_eq!(lines[0], "Safety Done safety.limedb");
+    assert!(lines[1].starts_with("Safety Failed Backup"), "{lines:?}");
+    // The next restore works.
+    computer.restore(&file).0.unwrap();
+    assert_eq!((computer.uses("甲"), computer.uses("天氣")), (-1, 40));
+}
+
+/// A process can stop directly after the replacement. The package with the newest state is complete before it.
+#[test]
+fn the_newest_state_is_safe_before_the_replacement() {
+    let first = Computer::new(&[("天氣", 40)]);
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    let computer = Computer::new(&[("甲", 1)]);
+    let (live, folder) = (computer.path("data/lime.db"), computer.path("data/Backup"));
+    let (sender, seen) = std::sync::mpsc::channel();
+    let other = move |name: &str| match name {
+        "generation-staged" => learn(&live, "乙"),
+        "database-written" => sender.send(names(&folder)).unwrap(),
+        _ => {}
+    };
+    // Each package has a copy too, and the replacement is the last one.
+    let saved = with_other(other, || computer.restore(&file).0.map(|()| seen.try_iter().last().unwrap())).unwrap();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let newest = names(&computer.path("data/Backup"));
+    assert_eq!(newest.len(), 1);
+    assert!(saved.contains(&newest[0]));
+    computer.restore(&computer.path("data/Backup").join(&newest[0])).0.unwrap();
+    assert_eq!((computer.uses("甲"), computer.uses("乙")), (1, 1));
+}
+
+/// A name alone does not show that lime-core made a file.
+#[test]
+fn a_backup_deletes_no_file_of_the_user() {
+    let computer = Computer::new(&[("天氣", 40)]);
+    let output = computer.path("documents");
+    let folder = computer.path("data/staging-1-2");
+    for path in [&output, &folder] {
+        fs::create_dir(path).unwrap();
+    }
+    let own = format!("one.limedb.{}.tmp", std::process::id());
+    let files = [folder.join("notes.txt"), output.join("old.limedb.2024.tmp"), output.join("one.limedb.2024.tmp"), output.join(own)];
+    files.iter().for_each(|path| fs::write(path, b"a text of the user").unwrap());
+    computer.backup(&output.join("one.limedb")).0.unwrap();
+    let lost: Vec<_> = files.iter().filter(|path| fs::read(path).ok().as_deref() != Some(b"a text of the user")).map(|path| path.file_name().unwrap()).collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
 /// A computer without a database can have own tables and settings. The restore replaces them.
 #[test]
 fn the_safety_copy_does_not_need_a_database() {

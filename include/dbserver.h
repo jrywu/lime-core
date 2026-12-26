@@ -94,6 +94,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 // If such a package is damaged, the text of the error ends with the name of the journal and one of these words.
 // A package for DIME can lack the supplied rows of the model. The restore then takes them from Profile::seed. If the seed is
 // missing or has no model, lime_restore_open gives Code::Upgrade with the detail "supplied model", and nothing changes.
+// The user can select a word in another application during the restore. Then a second safety backup has this word, and it is on the
+// disk before the database changes. If a safety backup fails, the report has Part::Safety with Status::Failed, and the database stays.
 // After an error, the live database has its old data. If the result is Code::Ok, the report contains the
 // result for each table and each settings file. The name of the safety backup is the path of the new
 // file. The detail "damaged" means that a restore refuses it. Only a restore without a failed file deletes old safety backups.
