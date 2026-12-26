@@ -106,7 +106,7 @@ The repository contains no dictionary and no language model. The library contain
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has functions for UTF-16. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The other headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has functions for UTF-16. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
@@ -422,7 +422,7 @@ The minimum Windows version is Windows 10. The workflow runs the tests on no rea
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Only Windows has their C functions. [docs/DESIGN_MACOS_DESKTOP.md](docs/DESIGN_MACOS_DESKTOP.md) says what a desktop program on macOS can use. All systems have the functions of `lime_version.h`, `lime_text.h`, and `lime_emoji.h`. The feature `backup` adds `lime_files.h` and `lime_phrases.h`. The features `backup` and `continuous` together add `lime_ld.h`, `lime_learn.h`, `lime_next.h`, and `lime_pairs.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
+The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Windows and Apple systems export their C functions. On Apple systems, import [lime_smart.h](include/lime_smart.h) for UTF-16 text and paths. [docs/DESIGN_MACOS_DESKTOP.md](docs/DESIGN_MACOS_DESKTOP.md) says what a desktop program on macOS can use. All systems have the functions of `lime_version.h`, `lime_text.h`, and `lime_emoji.h`. The feature `backup` adds `lime_files.h` and `lime_phrases.h`. The features `backup` and `continuous` together add `lime_ld.h`, `lime_learn.h`, `lime_next.h`, and `lime_pairs.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
 
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
 - [src/model.rs](src/model.rs) gives the first copy of a profile its name with `MoveFileW` on Windows, with `renamex_np` on Apple systems, and with a hard link on Linux. All of them fail if the name exists, so they never replace a file. Android does not permit a hard link in an app, so this function always fails there.

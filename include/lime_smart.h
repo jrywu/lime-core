@@ -197,6 +197,18 @@ enum { LimeDeskTableStateFailed = -1, LimeDeskTableStateMissing, LimeDeskTableSt
 // function gives only the state.
 LimeDeskTableState lime_model_table_rows(LimeDeskModel*, const LimeDeskTableSource*, size_t count, LimeDeskTableSearch, LimeDeskText text, LimeDeskTableVisit,
     void* context);
+// For one input table, use lime_model_table_rows with count 1, order 0 and supplied 0.
+// Use Exact for a literal code, Pattern for * and ?, and Word for reverse lookup.
+// For 行列30, pass mapped lowercase keys. A final apostrophe selects 行列詞庫 in Convert or Preview.
+// Never send phrase rows to learning or other input methods. Convert and Preview accept * and ?.
+// Preview uses 簡碼 for one or two literal keys. Keep each place. U+2394 marks an empty slot.
+// Special takes two literal keys. SpecialWord finds the 特別碼 of a word. Use a hint only for a unique result.
+// Word searches the base and extension tables. Extensions 0, 1, 2, 3 end at A, B, D, J respectively.
+// The table index follows the order array, array_ext_b, array_ext_cd, array_ext_ej.
+// Use lime_model_table_rows with array40 for 行列40. The same result and callback rules apply.
+enum { LimeDeskArrayConvert, LimeDeskArrayPreview, LimeDeskArraySpecial, LimeDeskArraySpecialWord, LimeDeskArrayWord };
+LimeDeskTableState lime_model_array_rows(LimeDeskModel*, int mode, int extensions, LimeDeskText text,
+    LimeDeskTableVisit, void* context);
 // Give one value of a table in `im`, such as "imkeys" or "imkeynames", to the visitor. Returns 1, or 0 if the table does not
 // have this value, or -1 after a failure.
 int lime_model_table_info(LimeDeskModel*, LimeDeskText name, LimeDeskText title, void (*visit)(void* context, LimeDeskText value), void* context);

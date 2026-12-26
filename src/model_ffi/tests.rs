@@ -214,3 +214,46 @@ fn the_counts_of_a_phone_move_no_row_on_a_desktop() {
     common::run(&db, "INSERT INTO ngram(context,word,userscore) VALUES('@#cj/ab','冐',50),('@#cj/ab','门',90),('@#cj/abc','暝',70)").unwrap();
     assert_eq!(lists(), before);
 }
+
+
+#[test]
+fn array_desktop_uses_the_same_reader_for_all_tables() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let db = open(&path);
+    common::create(&db, |_| Ok(())).unwrap();
+    common::create_desktop(&db).unwrap();
+    for sql in [
+        "INSERT INTO array(code,word,basescore) VALUES('ab','二',1),('ab','一',8)",
+        "INSERT INTO array_shortcode(code,position,word) VALUES('ab',2,'三'),('ab',1,'⎔')",
+        "INSERT INTO array_special(code,position,word) VALUES('xy',1,'四')",
+        "INSERT INTO array_phrase(code,position,word) VALUES('ab',1,'天氣')",
+        "INSERT INTO array_ext_b(code,position,word) VALUES('ab',1,'𠀀')",
+        "INSERT INTO array_ext_cd(code,position,word) VALUES('ab',1,'𪜀')",
+        "INSERT INTO array_ext_ej(code,position,word) VALUES('ab',1,'𫠠')",
+    ] {
+        common::run(&db, sql).unwrap();
+    }
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let mut search = |mode, extensions, text: &str| {
+        let mut found = Rows::new();
+        let context = (&raw mut found).cast();
+        let state = unsafe {
+            lime_model_array_rows(&mut model, mode, extensions, Text::view(&wide(text)), Some(on_table_row), context)
+        };
+        assert_eq!(state, 1);
+        found
+    };
+    assert_eq!(search(0, 0, "ab"), ["ab一", "ab二"]);
+    common::run(&db, "INSERT INTO ngram(context,word,userscore) VALUES('@#array/ab','二',99)").unwrap();
+    assert_eq!(search(0, 0, "ab"), ["ab一", "ab二"]);
+    assert_eq!(search(0, 1, "a?"), ["ab一", "ab二", "ab𠀀"]);
+    assert_eq!(search(1, 2, "a*"), ["ab一", "ab二", "ab𠀀", "ab𪜀"]);
+    assert_eq!(search(0, 3, "ab"), ["ab一", "ab二", "ab𠀀", "ab𪜀", "ab𫠠"]);
+    assert_eq!(search(1, 3, "ab"), ["ab⎔", "ab三"]);
+    assert_eq!(search(2, 0, "xy"), ["xy四"]);
+    assert_eq!(search(3, 0, "四"), ["xy四"]);
+    assert_eq!(search(4, 3, "𠀀"), ["ab𠀀"]);
+    assert_eq!(search(0, 3, "ab'"), ["ab天氣"]);
+    assert_eq!(search(0, 3, "a?'"), ["ab天氣"]);
+}

@@ -122,6 +122,27 @@ pub enum State {
     Missing,
 }
 
+/// 行列30 uses a separate table for each extension group. The apostrophe ends a phrase code.
+pub fn array_query(mode: i32, extensions: i32, text: &[u16]) -> Option<(Vec<Source>, Search, &[u16])> {
+    const TABLES: [&str; 4] = ["array", "array_ext_b", "array_ext_cd", "array_ext_ej"];
+    let main = TABLES.get(..=usize::try_from(extensions).ok()?)?;
+    let pattern = text.iter().any(|&key| key == b'*' as u16 || key == b'?' as u16);
+    let search = if pattern { Search::Pattern } else { Search::Exact };
+    let (names, search, text): (&[&str], _, _) = match mode {
+        0 | 1 if text.last() == Some(&(b'\'' as u16)) && text.len() > 1 => {
+            (&["array_phrase"], search, &text[..text.len() - 1])
+        }
+        1 if !pattern && (1..=2).contains(&text.len()) => (&["array_shortcode"], search, text),
+        0 | 1 if !text.is_empty() => (main, search, text),
+        2 if !pattern && text.len() == 2 => (&["array_special"], Search::Exact, text),
+        3 => (&["array_special"], Search::Word, text),
+        4 => (main, Search::Word, text),
+        _ => return None,
+    };
+    let sources = names.iter().map(|name| Source::new(name, Order::Table, false)).collect::<Option<_>>()?;
+    Some((sources, search, text))
+}
+
 /// Tell if each table has all its rows.
 pub fn state(db: &mut Connection, sources: &[Source]) -> Result<State> {
     for source in sources {

@@ -24,7 +24,9 @@ The library for macOS with the features `backup` and `continuous` has these C fu
 | A backup package, and the merge of a package of DIME | `lime_package_write`, `lime_merge_files` |
 | 繁簡 conversion, emoji | [lime_text.h](../include/lime_text.h), [lime_emoji.h](../include/lime_emoji.h) |
 
-The Rust code of 智慧選字, of the store of DIME, of the session, and of the search in `cj`, `dayi`, and all other tables also compiles on macOS, and its tests run there. These parts have no C functions on macOS.
+Import [lime_smart.h](../include/lime_smart.h) for the model, 智慧選字 and the desktop session. These functions use UTF-16 for text and paths. [The Swift test](../tests/smart.swift) reads a candidate, recalculates the graph and accepts a commit.
+
+Use `lime_model_table_rows` with one source and order 0 for exact codes, patterns and reverse lookup. For 行列30, `lime_model_array_rows` selects the tables for 簡碼, 特別碼, extensions and 行列詞庫. The host maps keys before lookup and converts 繁簡 after selection. Keep all rows in order. For private input, omit the context, use a read-only model and skip all learning.
 
 ## 3. What is different on macOS
 
@@ -36,11 +38,8 @@ The Rust code of 智慧選字, of the store of DIME, of the session, and of the 
 
 ## 4. Limits
 
-- 智慧選字 has no C interface for macOS. The host cannot use the units, the menu, and the cursor of `session.h` and `selection.h`.
-- There is no C function for a simple search in one table, for a wildcard, or for the codes of a word. On macOS, only the session of 連打 reads the tables.
 - `dbserver.h` exists only on Windows. LIME for macOS has the functions for a package and a merge, but no function for a restore with a safety backup.
 - No function imports or exports one table.
 - The settings of DIME and LIME have no common names. They do not go from one product to the other.
 - lime-core supplies no 大易 table. DIME makes it from a file of Windows.
-- 二碼模式 exists only in DIME.
 - GitHub has no computer with macOS 13. It builds the library for macOS 13, and the tests run on newer versions, on Apple processors and on Intel.

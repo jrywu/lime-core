@@ -34,9 +34,11 @@ jobs:
           INSERT INTO metadata VALUES('model','3');
           PRAGMA user_version=3;
           INSERT INTO ngram VALUES('','天',-2,0,NULL);
+          CREATE TABLE [array](_id INTEGER PRIMARY KEY,code TEXT,word TEXT,basescore INTEGER);
+          INSERT INTO [array] VALUES(1,'a','天',1);
           SQL
           swiftc -import-objc-header include/lime_smart.h tests/smart.swift target/debug/liblime_core.a -lsqlite3 -o "$RUNNER_TEMP/smart"
           "$RUNNER_TEMP/smart" "$db" | grep -x 天
       - name: Test the C functions
         run: |
-          cargo test --locked --features backup,continuous model_ffi:: selection_ffi:: session::
+          cargo test --locked --features backup,continuous -- model_ffi:: selection_ffi:: session:: reader::

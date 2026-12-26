@@ -594,18 +594,47 @@ unsafe extern "C" fn lime_model_table_rows(
         let source = |s: &TableSource| Source::new(&String::from_utf16_lossy(s.name.units()), Order::for_desktop(s.order)?, s.supplied != 0);
         let sources: Vec<_> = sources.iter().map(source).collect::<Option<_>>().ok_or(phrases::MISUSE)?;
         let search = reader::Search::from_number(search).ok_or(phrases::MISUSE)?;
-        let state = m.read(|m| match visit {
-            Some(visit) => reader::rows(&mut m.db, &sources, search, &[text.units()], |row| {
-                let (code, word) = (Text::view(row.code), Text::view(row.word));
-                let row = TableRow { table: row.table, text: row.text, id: row.id, place: row.place, score: row.score, base: row.base, code, word };
-                unsafe { visit(context, &row) != 0 }
-            }),
-            None => reader::state(&mut m.db, &sources),
-        })?;
-        result = i32::from(state == reader::State::Complete);
+        result = table_rows(m, &sources, search, text, visit, context)?;
         Ok(())
     });
     result
+}
+
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_array_rows(
+    ptr: *mut Model,
+    mode: i32,
+    extensions: i32,
+    text: Text,
+    visit: Option<VisitRow>,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    let mut result = -1;
+    call(ptr, false, |m| {
+        let (sources, search, query) = reader::array_query(mode, extensions, text.units()).ok_or(phrases::MISUSE)?;
+        result = table_rows(m, &sources, search, Text::view(query), visit, context)?;
+        Ok(())
+    });
+    result
+}
+
+fn table_rows(
+    m: &mut Model,
+    sources: &[Source],
+    search: reader::Search,
+    text: Text,
+    visit: Option<VisitRow>,
+    context: *mut std::ffi::c_void,
+) -> Result<i32> {
+    let state = m.read(|m| match visit {
+        Some(visit) => reader::rows(&mut m.db, sources, search, &[text.units()], |row| {
+            let (code, word) = (Text::view(row.code), Text::view(row.word));
+            let row = TableRow { table: row.table, text: row.text, id: row.id, place: row.place, score: row.score, base: row.base, code, word };
+            unsafe { visit(context, &row) != 0 }
+        }),
+        None => reader::state(&mut m.db, sources),
+    })?;
+    Ok(i32::from(state == reader::State::Complete))
 }
 
 #[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
