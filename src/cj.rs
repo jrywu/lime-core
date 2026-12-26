@@ -111,13 +111,13 @@ impl Model {
 
     /// 智慧選字 selects with the language model. It can prefer an added row only if the model knows the word. Also, a phrase
     /// ends at a code that has only marks, such as 、, or characters that `selection` does not know. A Chinese character in
-    /// this list would join the text on both sides. Such rows are left out, except if the code has no other row, or if the
-    /// user selected the word with this code.
+    /// this list would join the text on both sides. Such rows are left out, except if the code has no other row.
+    /// The selections change nothing here, so a count from a phone cannot change a sentence.
     fn cj_supplied(&mut self, source: &Source, text: &[u16], mut visit: impl FnMut(i32, &[u16], &[u16])) -> Result<()> {
         let (mut others, mut chinese, mut added) = (false, false, Vec::new());
         reader::one(&mut self.db, source, reader::Search::Exact, text, &mut |row| {
             if row.base < 0 {
-                added.push((row.id, row.score, row.code.to_vec(), row.word.to_vec()));
+                added.push((row.id, row.code.to_vec(), row.word.to_vec()));
             } else {
                 others = true;
                 chinese |= single(row.word);
@@ -125,9 +125,9 @@ impl Model {
             }
             true
         })?;
-        for (id, score, code, word) in added {
+        for (id, code, word) in added {
             let joins = !chinese && single(&word);
-            if !others || score > 0 || !joins && ngram::exact(&mut self.db, &[], &word)?.base <= -100.0 {
+            if !others || !joins && ngram::exact(&mut self.db, &[], &word)?.base <= -100.0 {
                 visit(id, &code, &word);
             }
         }
