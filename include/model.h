@@ -87,9 +87,9 @@ int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t cou
 // The duty of the host: word and the last commit are texts that the user picked from a list of the host. Never give a text that the user
 // typed letter by letter, and nothing from a password field. The library cannot see the difference.
 // Typed: the user committed the word directly after the text before. The word gets one use after the last character, and one use
-// after the last two characters. Each text of a list counts, for example OK, 3C, 1234, or an emoji. A text of punctuation and spaces
-// only starts and ends no pair. 智慧選字 does not use these pairs. This function does not know the last commit, so it counts nothing if
-// before has no Chinese character at its end.
+// after the last two characters. Each text of a list counts, for example OK, 3C, 1234, %, or an emoji. A text of punctuation and spaces
+// only starts and ends no pair, and also no text that starts with @ ~ * + - or !#e/. 智慧選字 does not use these pairs. This function
+// does not know the last commit, so it counts nothing if before has no Chinese character at its end.
 int lime_model_next_typed(Model*, Text before, Text word, int generation);
 // Picked: the user picked a result from the list. Do not call it for the first result. characters and kind are the values before
 // and kind of the result.

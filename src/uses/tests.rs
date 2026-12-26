@@ -100,6 +100,45 @@ fn each_picked_text_counts_after_the_last_commit() {
     assert_eq!(list(&mut model, "，", 1), [""; 0]);
 }
 
+/// A sign such as % or ° is a text as each other one. Only punctuation and spaces are no word.
+#[test]
+fn a_picked_sign_counts_and_punctuation_does_not() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let mut model = Model::open(&path, "", false, false).unwrap();
+    let signs = [
+        "%", "％", "‰", "＋", "－１", "=", "＝", "±", "°", "℃", "※", "→", "★", "×", "㈱", "©", "®", "§", "¶", "•", "†", "′", "″", "$", "＄", "￥", "¥", "£", "¢",
+        "€", "NT$", "#", "＃", "&", "＆", "＊", "＠", "/", "／", "＼", "<", ">", "＜", "＞", "|", "｜", "^", "^_^", "`", "〒", "〓", "〃", "﹪", "﹢", "﹟", "%。",
+    ];
+    for sign in signs {
+        let last = sign.chars().count();
+        assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(sign), 0, ANY_GENERATION), Ok(true), "{sign}");
+        assert_eq!(model.picked_next(&wide(sign), last, &wide("店"), 0, ANY_GENERATION), Ok(true), "{sign}");
+        let list = model.next(&wide(&format!("好{sign}")), last, &[], 10).unwrap();
+        assert_eq!(list.iter().map(|one| String::from_utf16(&one.text).unwrap()).collect::<Vec<_>>(), ["店"], "{sign}");
+    }
+    let list = model.next(&wide("天氣"), 2, &[], 100).unwrap();
+    let mut found: Vec<_> = list.iter().map(|one| String::from_utf16(&one.text).unwrap()).collect();
+    found.sort();
+    let mut wanted = signs.map(String::from).to_vec();
+    wanted.sort();
+    assert_eq!(found, wanted);
+
+    let marks = "，。、；：？！…‥—–‧·・．「」『』（）〔〕【】《》〈〉｛｝［］〝〞“”‘’«»‹›¿¡﹏＿～〜,.;:?!\"'()[]{}_︰﹐﹔﹙﹚｡､｢｣‼⁉";
+    for mark in marks.chars().map(String::from).chain(["……", "——", "：）", "。　", "\u{3000}", "\u{a0}", "\u{200b}"].map(String::from)) {
+        assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(&mark), 0, ANY_GENERATION), Ok(false), "{mark}");
+        assert_eq!(model.picked_next(&wide(&mark), mark.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{mark}");
+    }
+    // An open point: these texts start as the internal rows of `ngram`, or they are the marks for the start and the end of a sentence.
+    for text in ["@", "~", "*", "+", "-", "+1", "@a", "!#e/"] {
+        assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(text), 0, ANY_GENERATION), Ok(false), "{text}");
+        assert_eq!(model.picked_next(&wide(text), text.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{text}");
+    }
+    for text in ["^^", "$$", "^#a"] {
+        assert_eq!(model.picked_next(&wide(text), text.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{text}");
+    }
+}
+
 #[test]
 fn a_pick_counts_as_a_word_or_as_a_pair() {
     let folder = Fixture::new();
