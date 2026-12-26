@@ -445,7 +445,7 @@ fn unknown_data_of_a_later_lime_is_in_the_report() {
             "Rows Partial ngram partial unknown-mark={number} unknown-column={} only-in-tables=1 phrases=0 pairs=0 characters=0 long=0 signs=0",
             number * 2
         );
-        assert_eq!(found, [ngram.as_str(), "Rows Ignored later_pairs unknown-table"], "{place:?}");
+        assert_eq!(found, [ngram.as_str(), "Rows Ignored other-tables unknown-table tables=1"], "{place:?}");
     }
     // A column in a table of LIME
     let folder = Folder::new();

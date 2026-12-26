@@ -367,6 +367,9 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
         return fail(Code::SameProduct, package::LIME);
     }
     check::check_version(&manifest)?;
+    if manifest.database.is_empty() {
+        return fail(Code::NoDatabase, "package");
+    }
     let total = manifest.files.iter().map(|f| f.size).sum();
     tell(Phase::Package, 0, total)?;
     let folder = Folder::new(temp)?;

@@ -98,15 +98,18 @@ impl Fixture {
         let mut writer = Writer::new(file);
         let mut files = Vec::new();
         for (path, role, data) in [
-            ("databases/dime.sqlite", "database", fs::read(self.path(database)).unwrap()),
+            ("databases/dime.sqlite", "database", fs::read(self.path(database)).unwrap_or_default()),
             ("preferences/windows/DayiConfig.ini", "dayi-settings", b"A = 1".to_vec()),
         ] {
+            if role == "database" && database.is_empty() {
+                continue;
+            }
             let (size, sha256) = writer.add(path, &mut &data[..], true).unwrap();
             files.push(package::Item { path: path.into(), role: role.into(), size, sha256 });
         }
         let manifest = Manifest {
             product: product.into(), platform: "windows".into(), version: "2".into(), created: check::now(),
-            database: "databases/dime.sqlite".into(), schema: SCHEMA.into(), schema_version: 105, ngram_schema: 3,
+            database: if database.is_empty() { "" } else { "databases/dime.sqlite" }.into(), schema: SCHEMA.into(), schema_version: 105, ngram_schema: 3,
             ngram_data: 1, model: true, converter: String::new(), tables: Vec::new(), files,
         };
         writer.add(package::MANIFEST, &mut &manifest.write()[..], true).unwrap();
@@ -215,6 +218,18 @@ fn rollback_journal(clean: &[u8]) -> Vec<u8> {
         result.extend(sum.to_be_bytes());
     }
     result
+}
+
+/// The safety copy of a computer without a database has the settings and no database. There is nothing to merge.
+#[test]
+fn a_package_without_a_database() {
+    let f = Fixture::new();
+    let before = fs::read(f.path("lime.db")).unwrap();
+    for (product, code) in [("DIME", 2), ("LIME", 6)] {
+        f.write_package("", product);
+        assert_eq!(f.merge(&mut Seen::default()), FileResult { code, sqlite: 0 }, "{product}");
+        assert!(fs::read(f.path("lime.db")).unwrap() == before);
+    }
 }
 
 /// SQLite leaves a journal that is not hot next to the file, for example from the mode TRUNCATE or from a restore of LIME for

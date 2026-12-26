@@ -38,7 +38,8 @@ typedef struct { int32_t code; int32_t sqlite; } LimeResult;
 enum {
     LIME_OK = 0,
     LIME_BUSY = 1,             /* The callback of the host is busy. Only for lime_ld.h. */
-    LIME_NO_DATABASE = 2,      /* The file does not exist. For lime_learning_settle and lime_learn.h. */
+    LIME_NO_DATABASE = 2,      /* The file does not exist. For lime_learning_settle and lime_learn.h. For lime_merge_files: the
+                                * package has no database, for example the safety copy of a new computer with DIME. */
     LIME_IO = 3,
     LIME_DISK_FULL = 4,
     LIME_NOT_BACKUP = 5,       /* The file is not a backup package. */
