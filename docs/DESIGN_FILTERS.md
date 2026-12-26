@@ -14,7 +14,7 @@ A **filter** changes the data between two steps and knows nothing about the sear
 | 繁簡 | Text | `lime_han_convert_words` and the other functions of [lime_text.h](../include/lime_text.h) |
 | Full-width characters | Text | The host |
 
-**There is no filter for words.** No program screens words while a user types. Only the user can remove a word. [ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist) has the rule.
+**There is no filter for words.** lime-core screens no word while a user types. Only the user can remove a word. [ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist) has the rule.
 
 ## 2. The fixed steps
 
@@ -139,7 +139,7 @@ On 許氏, `l` is ㄌ, ㄥ, or ㄦ. The keyboard has fewer keys than 注音 has 
 
 | Filter | Tests |
 |---|---|
-| Key maps | In [src/keys.rs](../src/keys.rs): each key gives one key, and examples. In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `the_keyboard_changes_the_typed_keys`. In [src/codes.rs](../src/codes.rs): the readings of 許氏 and 倚天 26. |
+| Key maps | In [src/keys.rs](../src/keys.rs): each key gives one key, and examples. In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `the_keyboard_changes_the_typed_keys`. In [src/continuous/tests.rs](../src/continuous/tests.rs): the readings of 許氏 and 倚天 26. |
 | Emoji | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#12-tests) |
 | Blocked phrases | In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `a_removed_phrase_does_not_come_back` |
 | 繁簡 | [DESIGN_HAN.md](DESIGN_HAN.md#9-tests) |
