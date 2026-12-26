@@ -380,6 +380,14 @@ impl<'a> DbCopy<'a> {
         Ok(Self { api: &to.api, raw })
     }
 
+    /// Lock the target, so no other program can write it until the end of the copy. The target does not change.
+    pub fn lock(&mut self) -> Result<()> {
+        match unsafe { (self.api.backup_step)(self.raw, 0) } {
+            DONE => Ok(()), // The source is empty.
+            rc => check(rc),
+        }
+    }
+
     /// Copy the pages. After a busy error, the caller can try again.
     pub fn run(&mut self) -> Result<()> {
         match unsafe { (self.api.backup_step)(self.raw, -1) } {

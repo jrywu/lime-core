@@ -213,17 +213,68 @@ impl Drop for Staging {
 
 /// Copy all pages in one transaction. Try again for a limited time if a file is busy.
 fn copy_database(from: &Connection, to: &mut Connection) -> Result<()> {
+    copy_after(from, to, || Ok(()))
+}
+
+/// `before` runs while the target has its old content and a lock, so no other program can write the target after it. After an
+/// error, the target stays.
+fn copy_after(from: &Connection, to: &mut Connection, before: impl FnOnce() -> Result<()>) -> Result<()> {
     let end = Instant::now() + busy_wait();
     let mut copy = DbCopy::new(from, to)?;
-    loop {
-        match copy.run() {
+    let patient = |work: &mut dyn FnMut() -> crate::sqlite::Result<()>| loop {
+        match work() {
             Err(5 | 6) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
-            Err(e) => return Err(e.into()),
-            Ok(()) => break,
+            result => return result,
         }
-    }
+    };
+    patient(&mut || copy.lock())?;
+    before()?;
+    patient(&mut || copy.run())?;
     step("database-written");
     Ok(copy.finish()?)
+}
+
+/// Find a change of the live database by another program, for example a selection that DIME learned in an application.
+struct Watch {
+    live: Option<PathBuf>,
+    /// The start of the file has the counter of the changes. SQLite raises it with each change, except with a write-ahead log.
+    /// DIME never uses this log. Then each database counts as changed.
+    header: Vec<u8>,
+}
+
+impl Watch {
+    fn new(live: Option<&Path>) -> Result<Self> {
+        Ok(Self { live: live.map(Path::to_path_buf), header: live.map_or(Ok(Vec::new()), Self::header)? })
+    }
+
+    fn header(live: &Path) -> Result<Vec<u8>> {
+        let mut header = Vec::new();
+        match File::open(live).and_then(|file| file.take(100).read_to_end(&mut header)) {
+            Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) => fail(Code::DatabaseBusy, "live database"),
+            result => Ok(result.map(|_| header)?),
+        }
+    }
+
+    /// Bytes 18 and 19 are 2 in a database with a write-ahead log.
+    fn has_log(&self) -> bool {
+        self.header.get(18) == Some(&2)
+    }
+
+    /// Copy the live database if another program changed it after `new`. The caller holds the lock of SQLite for writes, so the
+    /// file is complete.
+    fn keep_change(&self, live: &Path, target: &Path) -> Result<bool> {
+        let now = Self::new(Some(live))?;
+        if now.has_log() {
+            // Only SQLite knows the content of the log. It permits readers during a change.
+            copy_database(&Connection::open(text(live)?, true)?, &mut Connection::create(text(target)?)?)?;
+        } else if now.live == self.live && now.header == self.header {
+            return Ok(false);
+        } else {
+            fs::copy(live, target)?;
+            File::options().write(true).open(target)?.sync_all()?;
+        }
+        Ok(true)
+    }
 }
 
 /// The files of a damaged live database. While this value exists, no application can open them for
@@ -304,8 +355,7 @@ impl Seized {
 /// Copy the database of the profile. Return the schema version, or None if no database exists.
 /// `exact` refuses a database that a restore refuses. The safety backup keeps it, because it is the
 /// only copy. The code `LiveDatabase` means that SQLite cannot read the live database.
-fn snapshot(profile: &Profile, target: &Path, exact: bool) -> Result<Option<(i32, bool)>> {
-    let live = profile.live();
+fn snapshot(profile: &Profile, live: Option<&Path>, target: &Path, exact: bool) -> Result<Option<(i32, bool)>> {
     match copy_live(profile, live, target, exact) {
         Err(Failure { code: Code::Damaged, detail, .. }) if live.is_some() => fail(Code::LiveDatabase, &detail),
         result => result,
@@ -447,19 +497,26 @@ struct Package {
     seized: Option<Seized>,
 }
 
+/// The path of the database in a package that has none
+const NO_DATABASE: &str = "";
+
 /// The caller holds the lock. `exact` is false for the safety backup. That package also keeps the
-/// files of a live database that SQLite cannot read.
+/// files of a live database that SQLite cannot read. Without a database, it still keeps the tables and the settings.
 fn write_package(
     profile: &Profile,
+    live: Option<&Path>,
     staging: &Staging,
     output: &Path,
     exact: bool,
     report: Report,
 ) -> Result<Package> {
     let database = staging.file("backup.db");
-    let (version, good, seized) = match (snapshot(profile, &database, exact), profile.live()) {
+    let (version, good, seized) = match (snapshot(profile, live, &database, exact), live) {
         (Ok(Some((version, good))), _) => (version, good, None),
-        (Ok(None), _) => return fail(Code::NoDatabase, "database"),
+        (Ok(None), _) if exact || !profile.items.iter().any(|item| item.path.exists()) => {
+            return fail(Code::NoDatabase, "database");
+        }
+        (Ok(None), _) => (0, true, None),
         (Err(Failure { code: Code::LiveDatabase, .. }), Some(live)) if !exact => {
             (0, false, Some(Seized::new(live, staging)?))
         }
@@ -484,11 +541,12 @@ fn write_package(
             let side = SIDES.iter().find(|s| path.to_string_lossy().ends_with(**s)).unwrap_or(&"");
             add(&format!("{DATABASE}{side}"), &format!("{DATABASE_ROLE}{side}"), &mut &*file)?;
         }
-    } else {
+    } else if database.exists() {
         add(DATABASE, DATABASE_ROLE, &mut File::open(&database)?)?;
     }
+    let has_database = seized.is_some() || database.exists();
     let detail = if good { "" } else { "damaged" };
-    report(Part::Database, Status::Done, DATABASE, detail);
+    report(Part::Database, if has_database { Status::Done } else { Status::Absent }, DATABASE, detail);
     for item in &profile.items {
         // Read the file one time. The package and the comparison then use the same content.
         let mut data = Vec::new();
@@ -507,17 +565,17 @@ fn write_package(
     }
     let common = version == common::VERSION;
     let tables = if good && common { describe_tables(&database)? } else { Vec::new() };
-    let checked = if good { Some(Connection::open(text(&database)?, true)?) } else { None };
+    let checked = if good && has_database { Some(Connection::open(text(&database)?, true)?) } else { None };
     let manifest = Manifest {
         product: profile.product.clone(),
         platform: "windows".to_string(),
         version: profile.version.clone(),
         created: now(),
-        database: DATABASE.to_string(),
+        database: if has_database { DATABASE } else { NO_DATABASE }.to_string(),
         schema: if common { SCHEMA } else { MODEL_SCHEMA }.to_string(),
         schema_version: version,
         ngram_schema: if common { common::NGRAM_SCHEMA } else { version },
-        model: true,
+        model: has_database,
         ngram_data: checked.as_ref().map_or(Ok(0), common::ngram_data)?,
         converter: checked.as_ref().map_or(Ok(String::new()), converter::identity)?,
         tables,
@@ -564,7 +622,7 @@ pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
         });
     }
     let staging = Staging::new(profile.folder())?;
-    write_package(profile, &staging, output, true, report)?.pending.publish(output)?;
+    write_package(profile, profile.live(), &staging, output, true, report)?.pending.publish(output)?;
     report(Part::Package, Status::Done, &output.to_string_lossy(), "");
     Ok(())
 }
@@ -752,6 +810,8 @@ impl Prepared {
                 }
                 e
             })?)
+        } else if manifest.database == NO_DATABASE {
+            None
         } else {
             prepare_database(&staging.file(PREPARED), &manifest, &profile.seed)?;
             None
@@ -768,11 +828,15 @@ impl Prepared {
         })
     }
 
+    fn has_database(&self) -> bool {
+        self.manifest.database != NO_DATABASE
+    }
+
     /// List the content of the package without a change.
     pub fn describe(&self, report: Report) {
         let m = &self.manifest;
         report(Part::Package, Status::Done, &m.created, &format!("{} {}", m.product, m.version));
-        report(Part::Database, Status::Done, &m.database, "");
+        report(Part::Database, if self.has_database() { Status::Done } else { Status::Absent }, &m.database, "");
         for (index, _) in &self.items {
             let item = &self.profile.items[*index];
             report(item.part, Status::Done, &item.name, "");
@@ -782,15 +846,15 @@ impl Prepared {
         }
     }
 
-    /// Write a new safety backup with the date and time in its name.
-    fn write_safety(&self) -> Result<(PathBuf, Package)> {
+    /// Write a new safety backup of `live` with the date and time in its name.
+    fn write_safety(&self, live: Option<&Path>) -> Result<(PathBuf, Package)> {
         let profile = &self.profile;
         let folder = &profile.safety;
         fs::create_dir_all(folder)?;
         let staging = Staging::new(profile.folder())?;
         let stamp = files::stamp();
         let target = folder.join(files::safety_name(&stamp, 1));
-        let mut package = write_package(profile, &staging, &target, false, &mut |_, _, _, _| ())?;
+        let mut package = write_package(profile, live, &staging, &target, false, &mut |_, _, _, _| ())?;
         // A deleted name must not come back, because the names show the age.
         let used = files::safety_backups(folder).into_iter().filter(|((s, _), _)| *s == stamp);
         let next = used.map(|((_, n), _)| n + 1).max().unwrap_or(1);
@@ -815,40 +879,52 @@ impl Prepared {
         let profile = &self.profile;
         let _lock = profile.lock()?;
         tidy(profile, Some(self.input));
-        let (safety, seized) = match self.write_safety() {
-            Ok((path, package)) => {
-                let detail = if package.good { "" } else { "damaged" };
-                report(Part::Safety, Status::Done, &path.to_string_lossy(), detail);
-                (Some(path), package.seized)
-            }
-            // A computer without a database has no learning to keep.
-            Err(Failure { code: Code::NoDatabase, .. }) => {
-                report(Part::Safety, Status::Absent, "", "");
-                (None, None)
-            }
+        let watch = Watch::new(profile.live());
+        let mut say = |path: &Path, good: bool| {
+            report(Part::Safety, Status::Done, &path.to_string_lossy(), if good { "" } else { "damaged" });
+        };
+        let mut safety = match self.write_safety(profile.live()) {
+            Ok((path, package)) => Some((path, package)),
+            // This computer has no data to keep.
+            Err(Failure { code: Code::NoDatabase, .. }) => None,
             Err(e) => {
                 report(Part::Safety, Status::Failed, &profile.safety.to_string_lossy(), &e.detail);
                 return Err(e);
             }
         };
         step("safety-written");
-        match &seized {
-            None if self.learned.is_some() => self.merge_database(report)?,
-            // The damaged database has no learning that a merge can keep. A DIME backup can replace it.
-            Some(_) if self.learned.is_some() => return fail(Code::LiveDatabase, "live database"),
-            None => self.restore_database(profile.live())?,
-            Some(files) => {
-                let moved = files.move_away(&self.staging)?;
-                step("damaged-moved");
-                // The new database gets the current name, also after the damage of `Phrase.db`.
-                if let Err(e) = self.restore_database(None) {
-                    Seized::put_back(&moved);
-                    return Err(e);
-                }
+        let seized = safety.as_mut().and_then(|(_, package)| package.seized.take());
+        // The user can need the path also after an error. A complete copy can take the place of this one.
+        let result = if self.learned.is_none() { self.replace_database(watch?, seized.as_ref()) } else { Ok(None) };
+        let late = match &result {
+            Ok(Some(late)) => self.write_safety(Some(late)).ok(),
+            _ => None,
+        };
+        if let Some((path, package)) = &safety {
+            if late.is_some() && seized.is_none() {
+                files::remove(path, Some(self.input));
+            } else {
+                say(path, package.good);
             }
         }
+        if let Some((path, package)) = &late {
+            say(path, package.good);
+        }
+        let safety = late.or(safety).map(|(path, _)| path);
+        if safety.is_none() {
+            report(Part::Safety, Status::Absent, "", "");
+        }
+        result?;
+        if self.learned.is_some() {
+            // The damaged database has no learning that a merge can keep. A DIME backup can replace it.
+            if seized.is_some() {
+                return fail(Code::LiveDatabase, "live database");
+            }
+            // A merge keeps each change of another program.
+            self.merge_database(report)?;
+        }
         drop(seized);
-        report(Part::Database, Status::Done, &self.manifest.database, "");
+        report(Part::Database, if self.has_database() { Status::Done } else { Status::Absent }, &self.manifest.database, "");
         step("database-restored");
         let mut complete = true;
         // An error in one file does not cancel the others.
@@ -960,7 +1036,27 @@ impl Prepared {
         Ok(())
     }
 
-    fn restore_database(&self, live: Option<&Path>) -> Result<()> {
+    /// Another program can change the live database after `watch`, for example with a selection of the user. The safety copy does not
+    /// have this change. Then return a copy of the database from the moment before the replacement.
+    fn replace_database(&self, watch: Watch, seized: Option<&Seized>) -> Result<Option<PathBuf>> {
+        // A safety copy without a database brings the tables and the settings back. The database stays.
+        if !self.has_database() {
+            return Ok(None);
+        }
+        let Some(files) = seized else {
+            return self.restore_database(self.profile.live(), &watch);
+        };
+        let moved = files.move_away(&self.staging)?;
+        step("damaged-moved");
+        // The new database gets the current name, also after the damage of `Phrase.db`.
+        let result = self.restore_database(None, &watch);
+        if result.is_err() {
+            Seized::put_back(&moved);
+        }
+        result
+    }
+
+    fn restore_database(&self, live: Option<&Path>, watch: &Watch) -> Result<Option<PathBuf>> {
         let path = self.staging.file(PREPARED);
         let mut staged = Connection::open(text(&path)?, false)?;
         let live = match live {
@@ -972,8 +1068,8 @@ impl Prepared {
                 drop(staged);
                 step("first-database");
                 match files::move_new(&path, database) {
-                    Ok(()) => return Ok(()),
-                    // DIME can make its first copy at the same time. Then write into that copy.
+                    Ok(()) => return Ok(None),
+                    // DIME can make its first copy at the same time. Then write into that copy. It can already have learning.
                     Err(_) if database.is_file() => {}
                     Err(e) => return Err(e.into()),
                 }
@@ -997,7 +1093,12 @@ impl Prepared {
         // Only the holder of the lock changes this number, so the live database never had it.
         model::set_generation(&mut staged, old + 1)?;
         step("generation-staged");
-        copy_database(&staged, &mut db)
+        let (late, mut changed) = (self.staging.file("late.db"), false);
+        copy_after(&staged, &mut db, || {
+            changed = watch.keep_change(live, &late)?;
+            Ok(())
+        })?;
+        Ok(changed.then_some(late))
     }
 }
 

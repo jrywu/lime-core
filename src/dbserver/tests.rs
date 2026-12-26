@@ -13,6 +13,15 @@ mod safety;
 thread_local! {
     /// The number of pages that the live database can have. It imitates a full disk.
     static PAGES: Cell<i32> = const { Cell::new(0) };
+    static OTHER: Cell<Option<Box<dyn FnMut(&str)>>> = const { Cell::new(None) };
+}
+
+/// Run `work` at each step of `task`.
+fn with_other<T>(work: impl FnMut(&str) + 'static, task: impl FnOnce() -> T) -> T {
+    OTHER.set(Some(Box::new(work)));
+    let result = task();
+    OTHER.set(None);
+    result
 }
 
 pub fn limit(db: &Connection) {
@@ -25,6 +34,11 @@ pub fn limit(db: &Connection) {
 
 /// A child process stops at the step that the parent selects.
 pub fn step(name: &str) {
+    // The work of another program at this moment. It must not start itself again.
+    if let Some(mut work) = OTHER.take() {
+        work(name);
+        OTHER.set(Some(work));
+    }
     if std::env::var("LIME_STOP_AT").is_ok_and(|at| at == name) {
         std::process::abort();
     }
@@ -879,6 +893,95 @@ fn learning_and_reads_follow_a_restore() {
     model.end().unwrap();
     assert_eq!(computer.uses("天氣"), 41);
     computer.restore(&file).0.unwrap();
+    assert_eq!(computer.uses("天氣"), 40);
+}
+
+/// A selection that DIME learns in another application, with an own connection
+fn learn(live: &Path, word: &str) {
+    let mut model = Model::open(live.to_str().unwrap(), "", false, false).unwrap();
+    model.learn(&[(&[], &wide(word))], 1, ANY_GENERATION).unwrap();
+}
+
+/// The user sees such a selection as learned. A restore replaces the database, so the safety copy must have the selection.
+#[test]
+fn the_safety_copy_has_each_selection_before_the_replacement() {
+    let first = Computer::new(&[("天氣", 40)]);
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    for (moment, log) in [("backup-copied", false), ("safety-written", false), ("generation-staged", false),
+        ("backup-copied", true), ("safety-written", true), ("generation-staged", true)]
+    {
+        let computer = Computer::new(&[("甲", 1)]);
+        let live = computer.path("data/lime.db");
+        if log {
+            open(&live).query(c"PRAGMA journal_mode=WAL", &[]).unwrap().finish().unwrap();
+        }
+        let (target, mut done) = (live.clone(), false);
+        let other = move |name: &str| {
+            if name == moment && !std::mem::replace(&mut done, true) {
+                learn(&target, "乙");
+            }
+        };
+        let (result, lines) = with_other(other, || computer.restore(&file));
+        result.unwrap();
+        assert_eq!((computer.uses("天氣"), computer.uses("乙")), (40, -1), "{moment}");
+        assert_eq!(lines[..2], ["Safety Done safety.limedb", "Database Done dime.sqlite"], "{moment}");
+        // The restore keeps only the complete safety copy.
+        let copies = names(&computer.path("data/Backup"));
+        assert_eq!(copies.len(), 1, "{moment}");
+        computer.restore(&computer.path("data/Backup").join(&copies[0])).0.unwrap();
+        assert_eq!((computer.uses("甲"), computer.uses("乙"), computer.uses("天氣")), (1, 1, -1), "{moment} {log}");
+    }
+}
+
+/// DIME makes its first database during the restore, and the user selects a word.
+#[test]
+fn a_new_database_during_the_restore_gets_a_safety_copy() {
+    let first = Computer::new(&[("天氣", 40)]);
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    let computer = Computer::new(&[]);
+    let (live, seed) = (computer.path("data/lime.db"), computer.path("installed/lime.db"));
+    let other = move |name: &str| {
+        if name == "first-database" && !live.exists() {
+            fs::copy(&seed, &live).unwrap();
+            learn(&live, "乙");
+        }
+    };
+    with_other(other, || computer.restore(&file)).0.unwrap();
+    assert_eq!((computer.uses("天氣"), computer.uses("乙")), (40, -1));
+    let copies = names(&computer.path("data/Backup"));
+    assert_eq!(copies.len(), 1);
+    computer.restore(&computer.path("data/Backup").join(&copies[0])).0.unwrap();
+    assert_eq!((computer.uses("天氣"), computer.uses("乙")), (-1, 1));
+}
+
+/// A computer without a database can have own tables and settings. The restore replaces them.
+#[test]
+fn the_safety_copy_does_not_need_a_database() {
+    let first = Computer::new(&[("天氣", 40)]);
+    first.write("Dayi.cin", b"new table");
+    first.write("DayiConfig.ini", b"new settings");
+    let file = first.path("one.limedb");
+    first.backup(&file).0.unwrap();
+    let computer = Computer::new(&[]);
+    fs::remove_file(computer.path("installed/lime.db")).unwrap();
+    computer.write("Dayi.cin", b"my table");
+    computer.write("DayiConfig.ini", b"my settings");
+    let (result, lines) = computer.restore(&file);
+    result.unwrap();
+    assert_eq!(lines[..2], ["Safety Done safety.limedb", "Database Done dime.sqlite"]);
+    assert_eq!((computer.read("Dayi.cin"), computer.uses("天氣")), (b"new table".to_vec(), 40));
+    // The safety copy brings the files back. It has no database, so the present one stays.
+    let copies = names(&computer.path("data/Backup"));
+    let safety = computer.path("data/Backup").join(&copies[0]);
+    let mut lines = Vec::new();
+    Prepared::open(computer.profile(), &safety).unwrap().describe(&mut |p, s, n, d| lines.push(line(p, s, n, d)));
+    assert_eq!(lines[1..], ["Database Absent", "Table Done Dayi.cin", "Settings Done DayiConfig.ini"]);
+    let (result, lines) = computer.restore(&safety);
+    result.unwrap();
+    assert_eq!(lines, ["Safety Done safety.limedb", "Database Absent", "Table Done Dayi.cin", "Settings Done DayiConfig.ini"]);
+    assert_eq!((computer.read("Dayi.cin"), computer.read("DayiConfig.ini")), (b"my table".to_vec(), b"my settings".to_vec()));
     assert_eq!(computer.uses("天氣"), 40);
 }
 

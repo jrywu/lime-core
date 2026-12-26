@@ -19,7 +19,8 @@ enum class Status
     Kept,      // A table of the user is not in the package. It stays.
     Ignored,   // The package has a file that this version does not know.
     Supplied,  // The installer supplies this table. The backup does not contain it.
-    Absent,    // The computer has no database. A safety backup is not possible.
+    Absent,    // Database: the package has no database, because the computer had none at the time of the safety backup. A restore
+               // keeps the present database. Safety: there was no data to save.
     Partial    // Only with Part::Rows: some rows of the package did not get into the table. See below.
 };
 enum class Code
