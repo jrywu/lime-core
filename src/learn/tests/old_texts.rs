@@ -154,6 +154,139 @@ fn an_empty_list_leaves_no_text_of_a_moved_pair() {
     }
 }
 
+/// The user deletes a pair and brings it back, or corrects it there and back, and then empties the list. The empty list removes the second
+/// decision, so the keyboard must not keep the first one.
+#[test]
+fn a_pair_that_came_back_before_an_empty_list_counts_again() {
+    let (table, [a, b, _]) = KINDS[2];
+    for with_moves in [true, false] {
+        for keyboard_waits in [true, false] {
+            let folder = Fixture::new();
+            let [keyboard, app] = &files(&folder);
+            pick(keyboard, table, a);
+            exchange(&folder, keyboard, app);
+            if with_moves { correct(app, table, a, b).unwrap() } else { decide(app, a, true) }
+            exchange(&folder, keyboard, app);
+            if with_moves { correct(app, table, b, a).unwrap() } else { decide(app, a, false) }
+            clear_pairs(app, Side::App, -1).unwrap();
+            // A deletion in the keyboard that the app does not have yet stays. It is some seconds later. In one second, each deletion wins.
+            TIME.set(Some(common::clock() + 10));
+            let (first, second) = (wide("後"), wide("來"));
+            if keyboard_waits {
+                PairChange { first: &first, second: &second, removed: true, added: false, side: Side::Keyboard, generation: -1 }.write(keyboard).unwrap();
+                send(keyboard, app);
+            }
+            bring(&folder, app, keyboard);
+            pick(keyboard, table, a);
+            for _ in 0..2 {
+                exchange(&folder, keyboard, app);
+            }
+            TIME.set(None);
+            for path in [keyboard, app] {
+                assert_eq!(counts(path, table, &[a, b]), [1, 0], "{with_moves} {keyboard_waits} {path}");
+                assert_eq!(pairs::is_removed(&mut open_file(path), &first, &second), Ok(keyboard_waits));
+            }
+            assert_eq!(state(keyboard), state(app));
+        }
+    }
+}
+
+/// The user empties the list and then corrects a pair, all in one second or with the clock put back. The keyboard gets the correction
+/// from a transfer. A copy from between the two does not remove it again.
+#[test]
+fn a_correction_after_an_empty_list_stays_with_an_older_copy() {
+    let (table, [a, b, c]) = KINDS[2];
+    for back in [0, 100] {
+        for before in [true, false] {
+            let folder = Fixture::new();
+            let [keyboard, app] = &files(&folder);
+            let start = common::clock();
+            TIME.set(Some(start));
+            pick(keyboard, table, a);
+            exchange(&folder, keyboard, app);
+            if before {
+                correct(app, table, c, b).unwrap();
+                exchange(&folder, keyboard, app);
+            }
+            clear_pairs(app, Side::App, -1).unwrap();
+            let copy = folder.path("between.db");
+            std::fs::copy(app, &copy).unwrap();
+            TIME.set(Some(start - back));
+            correct(app, table, a, b).unwrap();
+            send(keyboard, app);
+            pick(keyboard, table, b);
+            all(|| take(&copy, keyboard)).unwrap();
+            // Nothing counts a use of the old text. The first pick of the new text came before the keyboard knew the empty list, so it is gone.
+            pick(keyboard, table, a);
+            pick(keyboard, table, b);
+            assert_eq!(counts(keyboard, table, &[a, b]), [0, 1], "{back} {before}");
+            for _ in 0..2 {
+                exchange(&folder, keyboard, app);
+            }
+            TIME.set(None);
+            assert_eq!(counts(app, table, &[a, b]), [0, 1], "{back} {before}");
+            assert_eq!(state(keyboard), state(app));
+        }
+    }
+}
+
+/// The app deleted this pair, and the keyboard picks it before it knows that. The app does not count these uses. After an empty list, the
+/// keyboard does not count them either.
+#[test]
+fn uses_of_a_deleted_pair_do_not_count_after_an_empty_list() {
+    let (table, [a, b, _]) = KINDS[2];
+    let folder = Fixture::new();
+    let [keyboard, app] = &files(&folder);
+    pick(keyboard, table, a);
+    exchange(&folder, keyboard, app);
+    decide(app, a, true);
+    clear_pairs(app, Side::App, -1).unwrap();
+    // A new phrase gives the keyboard the revision of the app, but not its empty list.
+    learn(keyboard, &["天氣"]);
+    send(keyboard, app);
+    for row in [a, a, b] {
+        pick(keyboard, table, row);
+    }
+    let revision = number(keyboard, "SELECT min(revision) FROM learn_waiting WHERE context<>''");
+    assert_eq!(revision, number(app, "SELECT value FROM lime_core WHERE key='learning_revision'"));
+    for _ in 0..2 {
+        bring(&folder, app, keyboard);
+        assert_eq!(counts(keyboard, table, &[a, b]), [0, 1]);
+        send(keyboard, app);
+    }
+    assert_eq!(counts(app, table, &[a, b]), [0, 1]);
+    assert_eq!(state(keyboard), state(app));
+}
+
+/// The keyboard deletes a pair while the app empties its list. No order of the work loses this deletion.
+#[test]
+fn a_deletion_in_the_keyboard_stays_after_an_empty_list() {
+    let deletion = |path: &str| {
+        let (first, second) = (wide("天"), wide("氣"));
+        PairChange { first: &first, second: &second, removed: true, added: false, side: Side::Keyboard, generation: -1 }.write(path).unwrap();
+    };
+    for order in ["copy", "send", "copy of before"] {
+        let folder = Fixture::new();
+        let [keyboard, app] = &files(&folder);
+        pick(keyboard, "", KINDS[2].1[0]);
+        exchange(&folder, keyboard, app);
+        clear_pairs(app, Side::App, -1).unwrap();
+        let copy = folder.path("before.db");
+        std::fs::copy(app, &copy).unwrap();
+        deletion(keyboard);
+        match order {
+            "copy" => bring(&folder, app, keyboard),
+            "send" => send(keyboard, app),
+            _ => { send(keyboard, app); all(|| take(&copy, keyboard)).unwrap() }
+        }
+        exchange(&folder, keyboard, app);
+        for path in [keyboard, app] {
+            assert_eq!(pairs::is_removed(&mut open_file(path), &wide("天"), &wide("氣")), Ok(true), "{order} {path}");
+        }
+        assert_eq!(state(keyboard), state(app));
+    }
+}
+
 /// The list of the rows to send stops at a pair, and then the user empties the list. This place has no text either.
 #[test]
 fn an_empty_list_leaves_no_place_of_a_stopped_transfer() {

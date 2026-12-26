@@ -15,6 +15,7 @@
 //! A merge of a package and a restore do not read the markers. The user starts them on purpose, so they can bring the rows back.
 use crate::common;
 use crate::converter;
+use crate::learn;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
 use crate::uses::{self, IS_PLACE};
@@ -293,7 +294,7 @@ pub fn change(db: &mut Connection, row: &Place, count: i32) -> Result<()> {
 pub fn keep_move(db: &mut Connection, old: &Place, new: &Place) -> Result<i32> {
     let own = markers(db, "main")?;
     let one = Move { old: old.clone(), new: new.clone() };
-    let last = [own.moves.last_key_value().map_or(0, |(time, _)| *time), own.set(old).0, own.set(new).0, one.table().map_or(0, |table| own.deleted(&table))];
+    let last = [own.moves.last_key_value().map_or(0, |(time, _)| *time), own.set(old).0, own.set(new).0, one.table().map_or(0, |table| own.deleted(&table)), learn::cleared_time(db)?];
     let time = common::clock().max(last.into_iter().fold(0, i32::max).saturating_add(1));
     one.write(db, time)?;
     Ok(time)
@@ -432,10 +433,15 @@ pub fn replace(db: &mut Connection, other: &Markers) -> Result<()> {
     other.places.iter().try_for_each(|(place, &change)| write_place(db, place, change))
 }
 
-/// The user emptied the list of the pairs, so no text of a moved pair stays. The moves in `later` came after it.
-pub fn drop_pairs(db: &mut Connection, later: &Markers) -> Result<()> {
+/// The time of the last move in the file
+pub fn last_move(db: &mut Connection) -> Result<i32> {
+    Ok(markers(db, "main")?.moves.last_key_value().map_or(0, |(time, _)| *time))
+}
+
+/// The user emptied the list of the pairs at this time, so no text of a moved pair stays. The moves in `later` came after it.
+pub fn drop_pairs(db: &mut Connection, later: &Markers, until: i32) -> Result<()> {
     let own = markers(db, "main")?;
-    let gone = own.moves.iter().filter(|&(&time, one)| one.is_pair() && !later.knows(time, one));
+    let gone = own.moves.iter().filter(|&(&time, one)| one.is_pair() && time <= until && !later.knows(time, one));
     let gone: HashSet<_> = gone.map(|(&time, _)| time).collect();
     drop_moves(db, |time, _| gone.contains(&time))
 }

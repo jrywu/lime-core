@@ -74,6 +74,8 @@ const SENT: &str = "learning_sent";
 const DONE: &str = "learning_done";
 /// A number for the last change of a pair decision that the app does not have. It is missing if the app has all of them.
 const PAIRS: &str = "learning_pairs";
+/// The time of the first decision about a pair in the keyboard that the app does not have. 0: each decision can be such a one.
+const PAIRS_SINCE: &str = "learning_pairs_since";
 /// The number of entries after the last join
 const JOINED: &str = "learning_joined";
 /// The number of the last change of the user in the app, or of the last transfer with such a change
@@ -455,9 +457,10 @@ impl Cleared {
 
     /// The keyboard follows the app. Only the uses after it stay, and they still wait. `app` has the moves after it. The caller owns the
     /// transaction.
-    fn follow(&self, db: &mut Connection, app: &Markers) -> Result<()> {
+    fn follow(&self, db: &mut Connection, app: &Markers, same_app: bool) -> Result<()> {
         pairs::clear(db, self.time)?;
-        forget::drop_pairs(db, app)?;
+        // The copy can be from before a move that a transfer brought already.
+        forget::drop_pairs(db, app, if same_app { self.time } else { i32::MAX })?;
         converter::forget_pairs(db)?;
         let mut stmt = db.query(c"SELECT number,context,word,uses,revision FROM main.learn_waiting WHERE kind=1 AND context<>''", &[])?;
         let mut waiting = Vec::new();
@@ -468,12 +471,17 @@ impl Cleared {
         for (number, context, word, uses, revision) in waiting.iter().filter(|one| pairs::is_context(&one.1)) {
             if *revision < self.revision {
                 db.execute(c"DELETE FROM main.learn_waiting WHERE number=CAST(? AS INTEGER)", &[&wide(number)])?;
-            } else {
+            } else if !pairs::is_removed(db, context, word)? {
                 uses::add(db, context, word, *uses)?;
             }
         }
         self.write(db)
     }
+}
+
+/// The time of the last empty list. Each later move or decision has a later time.
+pub fn cleared_time(db: &mut Connection) -> Result<i32> {
+    Ok(Cleared::read(db)?.map_or(0, |last| last.time))
 }
 
 /// Empty the list of the pairs of the user. LIME can learn each pair again. Only a pair that the user deleted stays away.
@@ -485,8 +493,11 @@ pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
             return Err(1);
         }
         common::current(db, generation)?;
+        // Later than each decision and each move until now, also if the clock went back
+        let last = pairs::last_time(db)?.max(forget::last_move(db)?).max(cleared_time(db)?);
+        let time = common::clock().max(last.saturating_add(1)).min(common::LAST_TIME);
         pairs::clear(db, common::LAST_TIME)?;
-        forget::drop_pairs(db, &Markers::default())?;
+        forget::drop_pairs(db, &Markers::default(), i32::MAX)?;
         converter::forget_pairs(db)?;
         if side == Side::App {
             prepare(db, &APP_TABLES)?;
@@ -494,16 +505,23 @@ pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
             set(db, REVISION, &wide(revision))?;
             // The place of a transfer that is not complete can have the texts of a pair. The next transfer sends these rows again.
             run(db, "DELETE FROM main.learn_files WHERE complete=0")?;
-            Cleared { revision, time: common::clock(), name }.write(db)?;
+            Cleared { revision, time, name }.write(db)?;
         }
         step("clear pairs")
     })
 }
 
-/// The app needs the decisions about the pairs.
-fn pairs_wait(db: &mut Connection) -> Result<()> {
+/// The app needs the decisions about the pairs from this time on.
+fn pairs_wait(db: &mut Connection, since: i32) -> Result<()> {
+    let since = since.min(unsent_since(db)?);
+    set(db, PAIRS_SINCE, &wide(since))?;
     let next = get_number(db, PAIRS)?.wrapping_add(1).max(1);
     set(db, PAIRS, &wide(next))
+}
+
+/// Each decision in the keyboard from before this time is also in the app, or the app had it and removed it with an empty list.
+fn unsent_since(db: &mut Connection) -> Result<i32> {
+    if get(db, PAIRS)?.is_none() { Ok(i32::MAX) } else { get_number(db, PAIRS_SINCE) }
 }
 
 /// A decision of the user about a pair in the next words. `added`: write it also for a pair without a row.
@@ -521,10 +539,11 @@ impl PairChange<'_> {
         let mut db = open(path)?;
         db.write(|db| {
             common::current(db, self.generation)?;
+            let now = common::clock();
             let changed = pairs::decide(db, self.first, self.second, self.removed, self.removed || self.added)?;
             if changed && self.side == Side::Keyboard {
                 prepare(db, &KEYBOARD_TABLES)?;
-                pairs_wait(db)?;
+                pairs_wait(db, now)?;
             }
             step("pair")
         })
@@ -535,16 +554,17 @@ impl PairChange<'_> {
 /// is necessary. `lime_learn_take` brings the decisions of the app back.
 fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) -> Result<()> {
     keyboard.execute(c"BEGIN", &[])?;
-    let read = get(keyboard, PAIRS).and_then(|number| Ok((pairs::all(keyboard)?, number, Cleared::read(keyboard)?)));
+    let read = get(keyboard, PAIRS).and_then(|number| Ok((pairs::all(keyboard)?, number, Cleared::read(keyboard)?, unsent_since(keyboard)?)));
     keyboard.execute(c"ROLLBACK", &[])?;
-    let (list, Some(number), followed) = read? else { return Ok(()) };
+    let (list, Some(number), followed, since) = read? else { return Ok(()) };
     for part in list.chunks(limits().0) {
         app.write(|db| {
             common::current(db, generation)?;
             match Cleared::read(db)?.filter(|last| Some(last) != followed.as_ref()) {
-                // The keyboard does not know yet that the user emptied the list, so it still has added pairs from before.
+                // The keyboard does not know yet that the user emptied the list, so it still has added pairs from before. It can also
+                // have a deletion that the user took back before that.
                 Some(last) => {
-                    let part: Vec<_> = part.iter().filter(|one| one.removed || one.time > last.time).cloned().collect();
+                    let part: Vec<_> = part.iter().filter(|one| one.removed && one.time >= since || one.time > last.time).cloned().collect();
                     pairs::take(db, &part)?
                 }
                 None => pairs::take(db, part)?,
@@ -557,6 +577,7 @@ fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) 
         // A decision during this work waits for the next call.
         if get(db, PAIRS)?.as_ref() == Some(&number) {
             unset(db, PAIRS)?;
+            unset(db, PAIRS_SINCE)?;
         }
         step("pairs done")
     })
@@ -642,7 +663,7 @@ fn raise(db: &mut Connection, row: &Row, uses: i32) -> Result<()> {
 /// The keyboard belongs to an app now. Its entries without an app belong to it too.
 fn link(db: &mut Connection, generation: i32) -> Result<()> {
     set(db, APP, &wide(format!("{generation} 0")))?;
-    pairs_wait(db)?;
+    pairs_wait(db, 0)?;
     db.execute(c"UPDATE main.learn_waiting SET generation=CAST(? AS INTEGER) WHERE generation=-1", &[&wide(generation)])
 }
 
@@ -662,7 +683,7 @@ fn new_app(db: &mut Connection, old: i32, generation: i32) -> Result<()> {
         set(db, LOST, &name)?;
     }
     unset(db, APP_NAME)?;
-    pairs_wait(db)?;
+    pairs_wait(db, 0)?;
     // This file can know the keyboard already, for example an older file of a restored phone. With a new name, it gets all rows.
     unset(db, NAME)?;
     run(db, "DELETE FROM main.learn_decided")?;
@@ -691,7 +712,7 @@ fn send_again(keyboard: &mut Connection, app: &mut Connection, name: &[u16]) -> 
     }
     keyboard.write(|db| {
         unset(db, DONE)?;
-        pairs_wait(db)?;
+        pairs_wait(db, 0)?;
         run(db, "DELETE FROM main.learn_decided")?;
         step("again")
     })
@@ -1093,7 +1114,15 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             forget::follow(db, &theirs, &there_taken)?;
         }
         if let Some(cleared) = cleared.as_ref().filter(|last| !old_pairs && Some(*last) != followed.as_ref()) {
-            cleared.follow(db, &theirs)?;
+            let same_app = old == generation && get(db, APP_NAME)? == there;
+            // With the decisions first, a waiting use of a pair that the app deleted does not count.
+            pairs::merge(db, "app")?;
+            cleared.follow(db, &theirs, same_app)?;
+            // The empty list also removed each decision that brought a deleted pair back. A later decision can be missing in this copy.
+            if same_app {
+                let before = unsent_since(db)?.min(cleared.time.saturating_add(1));
+                pairs::drop_missing(db, "app", before)?;
+            }
         }
         let own = forget::markers(db, "main")?;
         let newer = forget::newer_pairs(&own, &theirs);
@@ -1429,7 +1458,7 @@ pub fn adopt(path: &str) -> Result<()> {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
-        for key in [NAME, SENT, JOINED, PAIRS, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, APP_NAME, LOST, REVISION, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;
@@ -1450,7 +1479,7 @@ fn restart(db: &mut Connection, last: i32) -> Result<()> {
         run(db, "DELETE FROM main.learn_waiting")?;
     }
     if exists(db, "main", "lime_core")? {
-        for key in [NAME, SENT, JOINED, PAIRS, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
+        for key in [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE].into_iter().chain(TAKING) {
             unset(db, key)?;
         }
         name(db)?;

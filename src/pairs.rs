@@ -105,7 +105,7 @@ pub fn decide(db: &mut Connection, first: &[u16], second: &[u16], removed: bool,
     if !always && last.is_none_or(|last| last.0 == removed) {
         return Ok(false);
     }
-    let (now, last) = (common::clock(), last.map_or(0, |last| last.1));
+    let (now, last) = (common::clock(), last.map_or(0, |last| last.1).max(crate::learn::cleared_time(db)?));
     let time = if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now };
     set(db, &Decision { first: first.into(), second: second.into(), removed, time })?;
     Ok(true)
@@ -178,6 +178,25 @@ pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
         }
     }
     Ok(changes)
+}
+
+/// The time of the last decision in the file
+#[cfg(feature = "backup")]
+pub fn last_time(db: &mut Connection) -> Result<i32> {
+    if !exists(db, "main", TABLE)? {
+        return Ok(0);
+    }
+    common::count(db, &format!("SELECT coalesce(max({TIME}),0) FROM main.{TABLE}"))
+}
+
+/// Remove the decisions from before this time that the attached file does not have. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn drop_missing(db: &Connection, from: &str, before: i32) -> Result<()> {
+    if !exists(db, "main", TABLE)? {
+        return Ok(());
+    }
+    let missing = if exists(db, from, TABLE)? { format!("AND (first,second) NOT IN (SELECT first,second FROM {from}.{TABLE})") } else { String::new() };
+    run(db, &format!("DELETE FROM main.{TABLE} WHERE {TIME}<{before} {missing}"))
 }
 
 /// The context is the first text of a pair, or of a typed pair, see `uses::typed`. The other rows of `ngram` have no context or another
