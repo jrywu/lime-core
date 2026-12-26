@@ -560,14 +560,14 @@ We tested 注音, 倉頡, and 行列 30 with the engine of DIME 2.0, copies of `
 
 | Tested words | Number in the test | First result of 智慧選字 after one selection | Then 聯想字 has the rest of the word after its first character |
 |---|---:|---:|---:|
-| The 508 words that the earlier M-01 left out | 503, 508, 508 | All | 454, 457, 457 |
+| The 508 words that the earlier M-01 left out | 503, 508, 508 | All | 502, 507, 507 |
 | Public persons: 蔣萬安, 蕭美琴, 盧秀燕, 侯友宜, 鄭麗文, 沈伯洋, 徐巧芯 | 7, 7, 7 | All | All |
 | The 26 words that M-14 leaves out | 26, 26, 26 | All | All |
 | 1,000 random words that M-15 leaves out | 996, 1,000, 1,000 | All | All |
 | The 1,176 words in the lists of the fourth model. 165 of them are not words of the model | 1,174, 1,176, 1,176 | All | All |
 
 - The test of 注音 has 11 fewer words, because a character is not in the default character set, or the table does not have the reading.
-- 聯想字 shows at most 50 suggestions. After one use, 49 to 51 names with a common surname are not in the first 50 yet. They are on the places 51 to 84.
+- 聯想字 shows at most 50 suggestions. After one use, 葛天氏 is on place 51, so it is not in the first 50 yet. For these 508 words, the test looks at each word alone, without other learned words in the database. If all of them are used one time in the same database, 454 to 457 are in the first 50, because many names with the same surname compete.
 - For the first two lines, we also tested an added phrase and an own list of 聯想詞. After that, each word is in the list of 智慧選字.
 - After the user types one of these words after 今天 one time, 聯想字 shows it after 今天. Before the test, none of them was there. So DIME also learns a word pair that the data does not have.
 
