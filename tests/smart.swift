@@ -17,12 +17,12 @@ func typeWord(_ path: String) -> String {
     var word = ""
     withText("a") { key in
         let status = withUnsafeMutablePointer(to: &word) { output in
-            lime_model_array_rows(model, 0, 0, key, output, { context, row in
+            lime_model_array_rows(model, 0, 0, key, { context, row in
                 let value = row!.pointee.word
                 let units = UnsafeBufferPointer(start: value.data, count: value.size)
                 context!.assumingMemoryBound(to: String.self).pointee = String(decoding: units, as: UTF16.self)
                 return 0
-            })
+            }, output)
         }
         precondition(status == 1 && !word.isEmpty)
         withText(word) { candidate in
