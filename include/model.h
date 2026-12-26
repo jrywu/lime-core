@@ -1,6 +1,7 @@
 ﻿#pragma once
 
-// Internal Windows ABI. Model owns one connection and serializes access.
+// Internal Windows ABI. Model owns one connection and has no lock. Only one thread at a time can use a Model, also for
+// lime_model_close. Different threads can use different Models of the same file.
 // Input strings and arrays stay valid until return. Lengths count UTF-16 units.
 namespace LimeStore
 {
@@ -119,7 +120,8 @@ int lime_model_cj_ready(Model*);
 // Codes: a pattern with * and ?, sorted by code. Pattern: the same, with the most common characters first.
 // Word: the codes of a word, see TableSearch.
 // A row with a basescore below 0 is an added row. In Codes, the added rows come last. Supplied leaves out an added row that
-// 智慧選字 could prefer to another row of the code. A selection of the user gives the row its usual place.
+// 智慧選字 could prefer to another row of the code. In the other searches, a selection of the user gives
+// the row its usual place. Supplied does not look at the selections.
 // The visitor must not throw or use the model. Returns 0 after a failure.
 enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
 int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
