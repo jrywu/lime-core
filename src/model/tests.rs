@@ -88,6 +88,31 @@ fn upgrade_preserves_personal_rows_and_rolls_back_on_error() {
     }
 }
 
+/// Another program locks the database. Each call returns soon, so DIME can show the text without the database.
+#[test]
+fn a_locked_database_gives_an_answer_soon() {
+    let tmp = Fixture::new();
+    let file = tmp.database("profile.db");
+    let mut reader = Model::open(&file, "", false, false).unwrap();
+    let mut other = Model::open(&file, "", false, false).unwrap();
+    other.db.execute(c"BEGIN EXCLUSIVE", &[]).unwrap();
+    let fastest = |call: &mut dyn FnMut()| {
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                call();
+                start.elapsed().as_millis()
+            })
+            .min()
+            .unwrap()
+    };
+    let read = fastest(&mut || assert!(reader.begin().is_err()));
+    let open = fastest(&mut || assert!(Model::open(&file, "", false, false).is_err()));
+    other.end().unwrap();
+    reader.begin().unwrap();
+    assert!(read < 100 && open < 170, "read {read} ms, open {open} ms");
+}
+
 #[test]
 fn cache_invalidation_and_failed_writes() {
     let tmp = Fixture::new();
@@ -107,7 +132,7 @@ fn cache_invalidation_and_failed_writes() {
     assert_eq!(reader.db.number(c"PRAGMA busy_timeout"), Ok(1000));
     reader.db.execute(c"BEGIN IMMEDIATE", &[]).unwrap();
     let mut busy = Model::open(&file, "", false, false).unwrap();
-    assert_eq!(busy.db.number(c"PRAGMA busy_timeout"), Ok(30));
+    assert_eq!(busy.db.number(c"PRAGMA busy_timeout"), Ok(0));
     assert!(busy.sync(&wide("𠀀"), &[&wide("天")]).is_err());
     reader.end().unwrap();
     busy.sync(&wide("𠀀"), &[&wide("天"), &wide("天")]).unwrap();

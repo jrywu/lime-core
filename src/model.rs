@@ -13,6 +13,11 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// The longest time that `Model::open` waits for a locked database. SQLite waits much longer than its own limit: on Windows
+/// one attempt with a limit of 30 ms takes about 270 ms. So the model counts the time, and the caller repeats a failed read.
+const LONGEST_OPEN: Duration = Duration::from_millis(60);
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -249,9 +254,16 @@ impl Model {
             initialize(file, Path::new(seed)).map_err(|_| 14)?;
         }
         let mut db = Connection::open(path, read_only)?;
-        db.execute(c"PRAGMA busy_timeout=30", &[])?;
+        db.execute(c"PRAGMA busy_timeout=0", &[])?;
+        let start = Instant::now();
+        let schema = loop {
+            match db.number(c"PRAGMA user_version") {
+                Err(5) if start.elapsed() < LONGEST_OPEN => std::thread::sleep(Duration::from_millis(1)),
+                answer => break answer?,
+            }
+        };
         if !read_only
-            && matches!(db.number(c"PRAGMA user_version")?, 1 | 2)
+            && matches!(schema, 1 | 2)
             && Path::new(seed).is_file()
         {
             // A failed optional upgrade leaves the old model available.
