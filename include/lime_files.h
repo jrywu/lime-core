@@ -138,7 +138,10 @@ LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, voi
  * For a removed phrase and a deleted pair, the later decision counts. If the copy is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
- * it. If the process stops, a folder with the name lime-core-<numbers> can stay. LIME can delete it.
+ * it. If the process stops, a folder with the name lime-core-<numbers> can stay. The next call with the same folder deletes it. LIME can also
+ * delete it.
+ * This version does not use some tables of a package from a later version. They have one line together: the name "other-tables",
+ * LIME_STATUS_IGNORED, and "unknown-table tables=<number>". No name of an unknown table is in the report.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
  * gets a new number and keeps its place, as in lime_related_update. The deletions of the package have no effect. */
 LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
@@ -247,7 +250,8 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  *   "The first start". Only the first model has parts that follow the speed of the disk, from 500 to 20,000 rows.
  * - The index of 快拼 (see lime_ld_quick) goes with the model. During the change from an older model, a search has no 快拼. If `supplied` has the
  *   index and `database` with the same model does not, the function adds it.
- * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. */
+ * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. This is also the result for a
+ * `supplied` without a model or without the number `ngram_data`, for example an empty file. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);
 
 /* The same with options.
@@ -259,10 +263,13 @@ enum { LIME_RENEW_WITHOUT_RELATED = 1 };
 LimeResult lime_model_renew_with(LimeUtf8 database, LimeUtf8 supplied, uint32_t options, LimeProgress, LimeReport, void *context);
 
 /* Write a backup of LIME. `settings` is the file lime_prefs.json. Its size can be 0 for no settings.
- * `output` must not exist. The package is not encrypted.
+ * The package is not encrypted.
  * The package has one database: the tables, and the rows of `ngram` with data of the user. It has no supplied row of the model and no
- * index of 快拼, and no table of the exchange on iOS (learn_*), because a restore begins the exchange again. `database` can be the live file, and the package has its state of one moment. The function writes a temporary
- * copy in a new folder next to `output`. It needs free space for two copies of the database.
+ * index of 快拼, and no table of the exchange on iOS (learn_*), because a restore begins the exchange again. `database` can be the live file, and the package has its state of one moment. The function works
+ * in a new folder lime-core-<numbers> next to `output`. It needs free space for two copies of the database. The package gets the name
+ * `output` when it is complete and checked, so a stop leaves no incomplete file with this name. The next call with an `output` in the
+ * same folder deletes the folder of a stopped process.
+ * An existing `output` stays, and the result is LIME_IO.
  * To restore a package of version 0.8.0 completely: take databases/lime.db as the private copy, call lime_learning_restored,
  * put the copy in the place of the live file, and call lime_model_renew.
  * iOS has two databases (lime_learn.h). Always give the file of the app as `database`. A restore replaces the file of the

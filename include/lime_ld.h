@@ -108,6 +108,12 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - LimeLdOptions has the field `database` in place of `model` and `learning`, and the new field `near_codes`.
  * - LimeLdResult has the new field `code`, so each result is longer.
  * - lime_ld_open_table and LimeLdTable are new.
+ * Changes in version 0.8.7: no structure and no function changed.
+ * - lime_learning_reset also erases the counts of the rows in the tables.
+ * - A rejection in the keyboard of iOS reaches the app, and the later decision about a phrase counts, see lime_learn_transfer.
+ * - lime_learning_restored and lime_model_renew give an error in cases that they accepted before, see there.
+ * - lime_package_write gives the backup its name when it is complete.
+ * - lime_pair_remove and lime_pair_allow accept each pair of lime_pair_list.
  * Changes in version 0.8.6: no structure and no function changed. Each lime.db gets one form, see lime_convert_files. While
  * lime_model_renew brings the first model, the sessions use the model of the supplied file, see "The first start" below.
  * Changes in version 0.8.5: no structure and no function changed. A sign such as % or ° counts in the pairs, and only punctuation and
@@ -155,14 +161,19 @@ typedef struct {
  *      table `related`.
  *   5. On iOS with the exchange, call lime_learning_update.
  *   6. After LIME_OK of step 4, LIME can delete the supplied file if it does not need it again. An open session closes it in its next
- *      search. Until then, Windows does not delete it.
+ *      search. Until then, Windows does not delete it. LIME does not delete a file in the bundle.
  * The keyboard can open its session before, during, or after these steps. After an error or a stop, start again with step 3.
  *
  * Conditions for the supplied file from step 4 until LIME_OK:
  *   - It is a normal file with a path, not a part of an APK, and it has the journal mode DELETE.
- *   - It stays at its place, and no program changes it. lime-core only reads it and makes no other file beside it.
- *   - Each process that searches can read it with the same path. On iOS, the app and the keyboard are two processes with different
- *     folders. So the file must be in the container of the app group.
+ *   - It stays at its place, and no program changes it. lime-core only reads it and makes no other file beside it. LIME writes a newer
+ *     supplied file under another name and then renames it. Never write over the old file: an open session would read pages of two models.
+ *   - Each process that searches can read it with the same path. The file and its folder need no write permission. On iOS, the app and
+ *     the keyboard are two processes with different folders. Two places are possible: the container of the app group, or the lime.db in
+ *     the bundle of the app (LimeIME.app/lime.db), if the keyboard extension can read it there. Always give the path in the bundle of
+ *     the app, also in the keyboard.
+ *   - An update of the app can change the path of its bundle. So start again with step 3 at the next start of LIME if step 4 did not
+ *     return LIME_OK. Until step 4, the lists have no phrase of the model.
  * If a process cannot open the file, or if the file is missing, damaged, or has another version of the model, the search gives no error.
  * Until the first model is complete, the list then has the rows of the table and the learning, no phrase of the model, and no
  * joined phrase (LIME_LD_BUILT). The same is true before the start of step 4.

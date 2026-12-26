@@ -49,7 +49,8 @@ typedef struct LimeLearnBatch LimeLearnBatch; /* The uses of some inputs. It nee
  * One pick for all keys that is the first result of the list teaches nothing if the table, the model, or the learning has the
  * phrase. The user only confirmed the order. An unknown phrase that lime-core built counts, also as the first result. With
  * LIME_LEARN_KNOWN_ONLY it does not count.
- * If the user did not take the first result for the same keys, the batch also halves the count of this first result.
+ * If the user did not take the first result for the same keys, the batch also halves the count of this first result, rounded down.
+ * On iOS, lime_learn_transfer brings this to the app: its count gets the half too, one time.
  * With a text of lime_ld_before, it is the first result without this text, see lime_ld_before in lime_ld.h.
  * - `options` has the switches of the user.
  * - `dropped` gets the number of phrases that the session lost, because more than 64 waited. It can be null.
@@ -124,11 +125,15 @@ void lime_learn_free(LimeLearnBatch *batch);
 /* On iOS, the app and the keyboard have one lime.db each, with the same tables. The keyboard writes only its own file. These
  * functions exchange the learning in `ngram`. They read only rows with data of the user. The rows of the model stay as they are.
  *
- * Bring at most 500 waiting changes of the keyboard to the file of the app. `more` gets 1 if more wait: call it again.
+ * Bring at most 500 waiting changes of the keyboard to the file of the app. `more` gets 1 if more wait: call it again. The decisions of
+ * the user about pairs come first, also at most 500 in one call.
  * - LIME holds its lock for the two files (keyboard.flush.lock) during the call, because the app can replace its file.
- * - Each change counts one time, also after a stop and after a restore of the phone.
- * - An added or removed phrase keeps the time of the change. If the app has a newer decision from a backup, the change has no
- *   effect, and lime_learn_take brings this decision to the keyboard.
+ * - Each change counts one time, also after a stop and after a restore of the phone. The app keeps the numbers of the last 2,000 runs of
+ *   the keyboards, and for the older runs one time for each keyboard. In one very rare case, a use is lost: an old file of the keyboard
+ *   comes back beside a newer file of the app, and the app does not have the number of its run any more. No use counts two times.
+ * - An added or removed phrase keeps the time of the change. The later decision counts, also if the user made the other one in the other
+ *   program and this program did not see it. If the app has the later one, lime_learn_take brings it to the keyboard. With equal
+ *   times, the removal counts.
  * - The first calls for an unknown app bring all learned phrases, 500 in each call.
  * - After a restore or a reset of the app, the older changes of the keyboard are dropped. Call lime_learn_take then. Until it
  *   is complete, this function sends nothing, `more` is 0, and the new changes wait. Otherwise the removed phrases would
@@ -147,13 +152,24 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
  *   of the app, the keyboard gets exactly the phrases of the app and its own new changes.
  * - A copy from before a restore or a reset, or from a file that the app lost, changes nothing. If the app has a new file
  *   after an earlier restore or reset, the keyboard takes its copies only after a lime_learn_transfer.
- * - If the keyboard has this copy already, the function changes nothing. It knows a copy by its size, the time of its last write, and
- *   the state of the app in it. It does not read the complete file. Do not set the time of a copy to an older time. */
+ * - The first call for a copy brings all decisions about pairs. 10,000 of them need less than 0.1 seconds on a PC.
+ * - A copy from before a rejection (see lime_ld_finish) does not bring the larger count back.
+ * - If the keyboard has this copy already, the function changes nothing. Each change of the learning in the app writes a new random text
+ *   into the file. The function compares this text, the size, and the time of the last write. It does not read the complete file. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 
-/* Remove all learning from `ngram`. The rows of the model stay. The scores in the tables of LIME stay too, but
- * lime_convert_files and lime_learning_update count only the uses after the reset. On iOS, call it for the file of the app. The keyboard follows with
- * lime_learn_take. Older batches and waiting changes have no effect after it.
+/* Erase all learning of the user:
+ * - the uses of the phrases, and the phrases that the user added or removed
+ * - the imported lists of phrases
+ * - the uses of the pairs, and the decisions about pairs: added and deleted
+ * - the counts of the rows in the tables, see lime_learn_place and lime_learn_word. The lists with `sort` 1 then have the supplied order
+ *   again.
+ * - the corrections of 智慧選字
+ * The rows of the model stay. The input tables do not change, so a row that the user added there stays, with its score. LIME itself
+ * decides what happens to its tables. lime_convert_files and lime_learning_update count only a larger score from now on.
+ * lime_pair_clear in lime_pairs.h empties only the list of the pairs.
+ * On iOS, call it for the file of the app. The keyboard follows with the next lime_learn_take and then erases the same, also its counts of
+ * the rows in the tables. Older batches and waiting changes have no effect after it.
  * One limit: the reset uses the clock of the phone. If the clock was wrong at a reset or a restore, and the app then got a new
  * file, a reset before the next lime_learn_transfer can have no effect in the keyboard. The keyboard then sends its phrases
  * again. A second reset after the transfer works. */
@@ -219,8 +235,12 @@ LimeResult lime_learning_move(LimeUtf8 database, LimeUtf8 table, LimeUtf8 old_fi
                               LimeUtf8 new_first, LimeUtf8 new_second, int32_t generation);
 
 /* Restore: call it for the restored copy of lime.db, before the copy replaces the live file. Older batches and
- * waiting changes have no effect then. `live` is the present file. It can be missing. Without this call, changes from
- * before the restore come back. The import of a table, a conversion, and a merge do not need it. */
+ * waiting changes have no effect then. `live` is the present file. Without this call, changes from
+ * before the restore come back. The import of a table, a conversion, and a merge do not need it.
+ * - `live` can be missing or damaged. If it is there but nobody can read it now, for example because another program has a lock, the
+ *   result is the error, and the copy does not change. Then do not replace the live file, and try again.
+ * - The function reads the generation of `live`, see lime_phrase_generation, and gives the copy a larger one. LIME_SQLITE with the code 18:
+ *   no larger number exists. Only a damaged number in the file can cause this. A reset gives the same error. */
 LimeResult lime_learning_restored(LimeUtf8 copy, LimeUtf8 live);
 
 /* Only for iOS: make the first file of the keyboard, or a new one for a damaged file, from a complete copy of the file of the app.

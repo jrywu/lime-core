@@ -32,6 +32,10 @@ enum { LIME_PAIR_ADDED = 1, LIME_PAIR_KEYBOARD = 2, LIME_PAIR_APP = 4 };
 
 /* Delete a pair from the next words, also a pair of the model. It stays away until the user adds it: only lime_pair_allow brings it
  * back. A later use with lime_learn_pair has no effect. The uses from before stay in the file. LIME_PAIR_ADDED gives LIME_ARGUMENT.
+ * On iOS, the uses of the keyboard from after a deletion in the app do not count in the app. If the user allows the pair again, the
+ * keyboard can have a larger count of it than the app.
+ * This function and lime_pair_allow accept the two texts of each pair of lime_pair_list, also texts that are longer than 64 characters
+ * or that have control characters. A merge can bring such a pair.
  * For a result of lime_next_words, `first` is the last `before` characters of the text, and `second` is the result. */
 LimeResult lime_pair_remove(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, int32_t options, int32_t generation);
 
