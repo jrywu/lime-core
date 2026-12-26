@@ -1198,8 +1198,9 @@ fn unusual_tables_do_not_stop_the_others() {
         assert_eq!(line(&lines, table).unwrap().0, Outcome::Failed, "{table}");
     }
     // A table without rows has no data of the user.
-    let ignored: Vec<_> = lines.iter().filter(|l| l.outcome == Outcome::Ignored).map(|l| l.table.as_str()).collect();
-    assert_eq!(ignored, ["a \" b", "new ] table"]);
+    // The name of a table can have a text of the user, so the report has only the number.
+    let ignored: Vec<_> = lines.iter().filter(|l| l.outcome == Outcome::Ignored).map(|l| (l.table.as_str(), l.words())).collect();
+    assert_eq!(ignored, [("other-tables", ("unknown-table", "tables=2".to_string()))]);
     assert_eq!(line(&lines, "ez"), Some((Outcome::Added, true)));
     assert_eq!(left(&lines, "dictionary"), [(1, "not-usable")]);
     assert_eq!(all(&computer, "dictionary"), ["hello|0|3"]);

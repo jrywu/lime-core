@@ -485,7 +485,11 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
     Ok(())
 }
 
-/// The package has a table with rows, and this version does not know the table.
+/// The name of the line for the tables that this version does not know
+pub const OTHER_TABLES: &str = "other-tables";
+
+/// The package has tables with rows that this version does not know. All of them have one line with their number. A name comes from the
+/// package, so it can have each text, and the report does not show it.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
     // On iOS, the tables learn_* have the state of the exchange between the app and the keyboard. The uses are in `ngram` too.
     const OTHER: [&str; 21] = [
@@ -495,6 +499,7 @@ pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Resul
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;
+    let mut tables = 0;
     while stmt.next()? {
         let name = String::from_utf16_lossy(&stmt.text(0)?);
         let table = name.strip_suffix("_user").unwrap_or(&name);
@@ -508,10 +513,15 @@ pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Resul
         if known || count(db, &format!("SELECT EXISTS(SELECT 1 FROM {schema}.{})", quoted(&name))) == Ok(0) {
             continue;
         }
-        let line = Line::new(&name.chars().take(64).collect::<String>(), Outcome::Ignored);
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
+        tables += 1;
+    }
+    let mut line = Line::new(OTHER_TABLES, Outcome::Ignored);
+    line.note(tables, "tables");
+    // A package can have two databases with the same tables.
+    match lines.iter_mut().find(|line| line.table == OTHER_TABLES) {
+        Some(known) if known.notes[0].0 < tables => *known = line,
+        None if tables > 0 => lines.push(line),
+        _ => {}
     }
     Ok(())
 }

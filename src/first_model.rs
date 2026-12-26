@@ -8,6 +8,8 @@
 //! processes. The entry exists only while the first model is incomplete. The path can contain the name of a user, so no package and no
 //! restored file has it, and no message shows it. A session trusts no entry: it checks the file before it uses it.
 use crate::common::{self, exists, run};
+use crate::converter;
+use crate::pairs;
 use crate::renew;
 use crate::sqlite::{Connection, Result};
 use std::ffi::CString;
@@ -26,22 +28,32 @@ pub fn wanted(db: &Connection) -> Result<bool> {
 
 /// Tell the sessions the file before the work starts. Without a table for the model, the live file gets an empty one. Nothing
 /// changes if the live file has a complete model or if the supplied file has none.
+///
+/// The user can have deleted supplied pairs in LIME 6. The decisions about them come in the same transaction, so no session and no
+/// package shows such a pair. The caller calls `Deleted::keep` first.
 pub fn tell(db: &mut Connection, path: &str) -> Result<()> {
     let path = std::path::absolute(path).ok().and_then(|path| path.to_str().map(String::from)).ok_or(14)?;
-    let number = match Connection::open(&path, true) {
-        Ok(supplied) if renew::has_model(&supplied, "main") == Ok(true) => common::ngram_data(&supplied)?,
+    let supplied = match Connection::open(&path, true) {
+        Ok(supplied) if renew::has_model(&supplied, "main") == Ok(true) => supplied,
         _ => return Ok(()),
     };
+    let number = common::ngram_data(&supplied)?;
     let new = !exists(db, "main", "ngram")? && renew::accepts_model(db)?;
     if number < 1 || !new && !wanted(db)? {
         return Ok(());
     }
     let entry: Vec<_> = format!("{number} {path}").encode_utf16().collect();
+    // A damaged page gives an error here. The checks of the caller find it too, and they have a better message.
+    let deleted = match converter::Deleted::in_model(db, &supplied) {
+        Err(11 | 26) => return Ok(()),
+        deleted => deleted?,
+    };
     db.write(|db| {
         if new {
             common::add_ngram(db)?;
             common::complete(db)?;
         }
+        pairs::hide(db, deleted.iter())?;
         db.query(c"INSERT INTO main.metadata(key,value) SELECT 'model_file',?1 WHERE NOT EXISTS(SELECT 1 FROM main.metadata WHERE key='model_file' AND value=?1)
             ON CONFLICT(key) DO UPDATE SET value=excluded.value", &[&entry])?.finish()
     })
@@ -89,6 +101,18 @@ impl SuppliedFile {
         let entry = String::from_utf16_lossy(&stmt.text(0)?);
         Ok(entry.split_once(' ').and_then(|(number, path)| Some(Self { number: number.parse().ok()?, path: path.into() })))
     }
+}
+
+/// The model of the supplied file has this word, but the live file does not have it yet. A file that is not usable has no word.
+pub fn has_word(db: &Connection, word: &[u16]) -> Result<bool> {
+    let Some(source) = SuppliedFile::read(db)? else { return Ok(false) };
+    let look = || -> Result<bool> {
+        let mut supplied = Connection::open(&source.path, true)?;
+        Ok(renew::has_model(&supplied, "main")?
+            && common::ngram_data(&supplied)? == source.number
+            && supplied.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()?)
+    };
+    Ok(look().unwrap_or(false))
 }
 
 #[cfg(feature = "continuous")]

@@ -270,6 +270,59 @@ fn an_error_keeps_the_path_and_a_wrong_supplied_file_does_not() {
     assert_eq!((entry(&live).len(), new_lists(&live)), (0, before));
 }
 
+/// A supplied file always has a model with a number. A call with another file must not look like a complete one.
+#[test]
+fn a_supplied_file_without_a_model_is_an_error() {
+    for sql in ["", "DELETE FROM metadata WHERE key='ngram_data'", "UPDATE metadata SET value='?' WHERE key='ngram_data'", "DELETE FROM ngram", "DROP TABLE ngram"] {
+        for complete in [false, true] {
+            let (folder, live, supplied) = files(1);
+            if complete {
+                assert_eq!(bring(&live, &supplied), OK);
+            } else {
+                stopped(&live, &supplied);
+            }
+            let before = rows(&open(&live), "SELECT count(*),count(basescore) FROM ngram");
+            let bad = folder.path("bad.db");
+            if sql.is_empty() {
+                // For example, the disk was full when the host copied the file.
+                fs::write(&bad, []).unwrap();
+            } else {
+                fs::copy(&supplied, &bad).unwrap();
+                run(&open(&bad), sql).unwrap();
+            }
+            assert_eq!(bring(&live, &bad), FileResult { code: crate::failure::Code::OtherSchema as i32, sqlite: 0 }, "{sql} {complete}");
+            assert_eq!((entry(&live).len(), rows(&open(&live), "SELECT count(*),count(basescore) FROM ngram")), (0, before), "{sql} {complete}");
+            assert_eq!(bring(&live, &supplied), OK);
+        }
+    }
+}
+
+/// The model has the wrong word, but the live file does not have this row yet. A correction leaves the uses of the phrase, as after the
+/// work.
+#[test]
+fn a_correction_knows_the_words_of_the_supplied_file() {
+    for start in [false, true] {
+        let (_folder, live, supplied) = files(1);
+        for _ in 0..3 {
+            pick(&live, "台灣加油");
+            pick(&live, "植物");
+        }
+        if start {
+            stopped(&live, &supplied);
+        } else {
+            assert_eq!(bring(&live, &supplied), OK);
+        }
+        for (code, word) in [("56j4", "植物"), ("w96", "台灣加油")] {
+            let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+            let (code, word, new) = (units(code), units(word), units("新詞"));
+            let correction = crate::learn::Correction { table: Some("phonetic"), old: [&code, &word], new: [&code, &new], generation: -1 };
+            correction.write(&live).unwrap();
+        }
+        let found = rows(&open(&live), "SELECT word,userscore FROM ngram WHERE userscore>0 AND context='' ORDER BY word");
+        assert_eq!(found, ["天器|5", "新詞|3", "植物|3"], "{start}");
+    }
+}
+
 /// A page of the supplied file is damaged, and only a search finds it. The session continues without the file.
 #[test]
 fn a_damaged_page_takes_only_the_model_away() {

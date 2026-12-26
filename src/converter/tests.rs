@@ -732,6 +732,46 @@ fn a_new_model_hides_the_pairs_that_the_user_deleted_before() {
     }
 }
 
+/// While the first model comes in, a session shows the supplied model. A pair that the user deleted in LIME 6 is not there, and a package
+/// of this time has the deletion.
+#[test]
+fn a_deleted_pair_does_not_come_back_during_the_first_model() {
+    use crate::ffi::{FileResult, Utf8};
+    use crate::next_ffi::tests::next_words;
+    let folder = Fixture::new();
+    let mut db = file_of_lime_6(&folder, &supplied(0), 1);
+    let (live, model) = (folder.path("lime.db"), folder.path("supplied.db"));
+    run(&db, "INSERT INTO metadata(key,value) VALUES('ngram_data','1')").unwrap();
+    std::fs::copy(&live, &model).unwrap();
+    for sql in ["DROP TABLE ngram", "DELETE FROM metadata", "DELETE FROM related WHERE _id IN (3,46)"] {
+        run(&db, sql).unwrap();
+    }
+    assert_eq!(convert(&mut db).unwrap().unwrap().0.deleted, 2);
+    drop(db);
+    let deleted: Vec<_> = [2, 45].map(|i| supplied(0)[i].clone()).into();
+    let shown = move |path: &str| deleted.iter().filter(|(first, second, _)| next_words(path, first).contains(second)).count();
+    assert_eq!(shown(&model), 2);
+    let (file, copy) = (live.clone(), folder.path("package.db"));
+    let seen = std::rc::Rc::new(Cell::new(0));
+    let count = seen.clone();
+    let result = crate::renew::tests::with_hook(
+        move |_| {
+            assert!(!next_words(&file, &supplied(0)[2].0).is_empty());
+            assert_eq!(shown(&file), 0);
+            let _ = std::fs::remove_file(&copy);
+            crate::lime_files::copy_of_user(std::path::Path::new(&file), std::path::Path::new(&copy)).unwrap();
+            assert_eq!(removed_pairs(&open(&copy)).len(), 2);
+            count.set(count.get() + 1);
+        },
+        || unsafe { crate::lime_files::lime_model_renew_with(Utf8::view(&live), Utf8::view(&model), 1, None, None, std::ptr::null_mut()) },
+    );
+    assert_eq!(result, FileResult { code: 0, sqlite: 0 });
+    assert!(seen.get() > 2);
+    let mut wanted: Vec<_> = [2, 45].map(|i| supplied(0)[i].clone()).map(|row| row.0 + &row.1).into();
+    wanted.sort();
+    assert_eq!(removed_pairs(&open(&live)), wanted);
+}
+
 /// If the list is not certain, no pair counts as deleted.
 #[test]
 fn an_uncertain_list_gives_no_deletion() {

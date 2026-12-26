@@ -1393,7 +1393,8 @@ impl Correction<'_> {
 
 /// The model or an input table has this word.
 fn has_source(db: &mut Connection, word: &[u16]) -> Result<bool> {
-    if db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()? {
+    let supplied = db.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()?;
+    if supplied || crate::first_model::has_word(db, word)? {
         return Ok(true);
     }
     for table in common::TABLES.into_iter().chain([common::ARRAY40]).chain(common::PLACED) {

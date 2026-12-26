@@ -5,7 +5,7 @@ use crate::check::text;
 use crate::failure::{Code, fail};
 use crate::ld_ffi::run;
 use crate::learn::{PairChange, Side, clear_pairs};
-use crate::learn_ffi::{file, pair};
+use crate::learn_ffi::file;
 use crate::lime_files::{FileResult, Utf8};
 use crate::pairs;
 use crate::sqlite::Connection;
@@ -26,6 +26,15 @@ pub struct View {
 
 type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
 
+/// Two texts with all their characters. lime_pair_list can give each text of a row, also one with a control character.
+fn texts(first: Utf8, second: Utf8) -> crate::failure::Result<[Vec<u16>; 2]> {
+    let read = |text: &Utf8| text.bytes().and_then(|bytes| std::str::from_utf8(bytes).ok()).map(|text| text.encode_utf16().collect());
+    match [read(&first), read(&second)] {
+        [Some(first), Some(second)] => Ok([first, second]),
+        _ => fail(Code::Argument, "pair"),
+    }
+}
+
 fn change(database: Utf8, first: Utf8, second: Utf8, options: i32, generation: i32, removed: bool) -> FileResult {
     run(|| {
         let side = match options & !ADDED {
@@ -38,9 +47,13 @@ fn change(database: Utf8, first: Utf8, second: Utf8, options: i32, generation: i
         if added && removed {
             return fail(Code::Argument, "options");
         }
-        let (first, second) = pair(first, second)?;
-        let change = PairChange { first: &first, second: &second, removed, added, side, generation };
-        Ok(change.write(text(&file(database)?)?)?)
+        let ([first, second], path) = (texts(first, second)?, file(database)?);
+        let mut db = Connection::open(text(&path)?, true)?;
+        db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        let Some(first) = pairs::texts(&mut db, &first, &second, added)? else { return fail(Code::Argument, "pair") };
+        db.close()?;
+        let change = PairChange { first, second: &second, removed, added, side, generation };
+        Ok(change.write(text(&path)?)?)
     })
 }
 

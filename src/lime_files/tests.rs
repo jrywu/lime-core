@@ -1596,8 +1596,8 @@ fn a_new_model_for_a_database_with_the_model() {
         f.call(seen, |p, c| unsafe { lime_model_renew(p("lime.db"), Utf8::view(&supplied), Some(on_progress), Some(on_report), c) })
     };
     f.package();
-    // LIME without a model
-    assert_eq!(renew(&mut Seen::default(), "dime.db"), OK);
+    // The model of a supplied file always has a number.
+    assert_eq!(renew(&mut Seen::default(), "dime.db").code, Code::OtherSchema as i32);
     sql_run(&f.open("dime.db"), "INSERT INTO metadata VALUES('ngram_data','2')").unwrap();
     assert_eq!(renew(&mut Seen::default(), "dime.db"), OK);
     assert_eq!(f.count("lime.db", "SELECT count(*) FROM ngram WHERE basescore IS NOT NULL AND userscore=0"), 2);

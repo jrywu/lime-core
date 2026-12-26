@@ -25,13 +25,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 impl Utf8 {
     /// A text that is not empty. `name` is for the error.
     pub(crate) fn text(&self, name: &str) -> Result<&str> {
-        if self.data.is_null() || self.size == 0 || self.size > isize::MAX as usize {
-            return fail(Code::Argument, name);
-        }
-        match std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.data, self.size) }) {
-            Ok(text) if !text.contains('\0') => Ok(text),
+        match self.bytes().and_then(|bytes| std::str::from_utf8(bytes).ok()) {
+            Some(text) if !text.contains('\0') => Ok(text),
             _ => fail(Code::Argument, name),
         }
+    }
+
+    /// None for an empty text
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+        let good = !self.data.is_null() && self.size != 0 && self.size <= isize::MAX as usize;
+        good.then(|| unsafe { std::slice::from_raw_parts(self.data, self.size) })
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -403,6 +406,8 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
     db.close()?;
     // A search needs the model from now on, and the checks need some time.
     let mut db = open_live(database)?;
+    // The new list of `related` hides which pairs the user deleted from the old one.
+    converter::Deleted::keep(&mut db)?;
     first_model::tell(&mut db, text(supplied)?)?;
     db.close()?;
     let result = renew_checked(database, supplied, options, report);
@@ -418,10 +423,10 @@ fn renew_checked(database: &Path, supplied: &Path, options: u32, report: &Report
     let mut db = Connection::open(text(supplied)?, true)?;
     check::check_objects(&mut db, false)?;
     check::check_pages(&mut db)?;
-    db.close()?;
-    // The new list of `related` hides which pairs the user deleted from the old one.
-    let mut db = open_live(database)?;
-    converter::Deleted::keep(&mut db)?;
+    // A supplied file always has a model with a number. Without this check, an empty file would look like one without news.
+    if !renew::has_model(&db, "main")? || common::ngram_data(&db)? < 1 {
+        return fail(Code::OtherSchema, "ngram");
+    }
     db.close()?;
     match renew::renew_lime(text(database)?, text(supplied)?, options & WITHOUT_RELATED != 0) {
         Ok(renewal) => renewal.iter().flat_map(renew::Renewal::lines).for_each(|line| report.line(&line, "")),

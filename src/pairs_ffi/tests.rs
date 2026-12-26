@@ -13,7 +13,7 @@ type Item = (String, String, i32, i32);
 
 unsafe extern "C" fn visit(context: *mut c_void, list: *const View, count: usize) {
     let output = unsafe { &mut *context.cast::<Vec<Item>>() };
-    let text = |text: &Utf8| text.text("").unwrap().to_string();
+    let text = |text: &Utf8| std::str::from_utf8(text.bytes().unwrap()).unwrap().to_string();
     let list = unsafe { std::slice::from_raw_parts(list, count) };
     output.extend(list.iter().map(|one| (text(&one.first), text(&one.second), one.uses, one.state)));
 }
@@ -141,6 +141,32 @@ fn wrong_input_has_stable_codes() {
     let old = unsafe { lime_pair_remove(Utf8::view(&database), Utf8::view("你"), Utf8::view("好"), 0, 77) };
     assert_eq!(old.code, Code::Outdated as i32);
     assert!(list(&database).is_empty());
+}
+
+/// A merge takes each text of a package. The user sees these pairs in the list, so LIME can also change them.
+#[test]
+fn each_decision_of_the_file_can_change() {
+    let (_folder, database) = model();
+    assert_eq!(allow(&database, "你", "OK", ADDED), OK);
+    let long = "長".repeat(65);
+    let db = open(&database);
+    for (first, second) in [("你", &long[..]), (&long, "好"), ("你", "a\nb"), ("你", "@x"), ("你", "x\0y"), ("3C店", "家"), ("店", "家")] {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        db.execute(c"INSERT INTO pair_decision VALUES(?,?,0,5)", &[&units(first), &units(second)]).unwrap();
+    }
+    let listed = |state: i32| list(&database).iter().filter(|one| one.ends_with(&format!("|{state}"))).count();
+    assert_eq!((listed(1), listed(2)), (8, 0));
+    for (first, second) in [("你", &long[..]), (&long, "好"), ("你", "a\nb"), ("你", "@x"), ("你", "x\0y"), ("3C店", "家")] {
+        assert_eq!(remove(&database, first, second, 0), OK);
+    }
+    // The pair 店 and 家 is another row.
+    assert_eq!((listed(1), listed(2)), (2, 6));
+    assert_eq!(allow(&database, "你", &long, 0), OK);
+    assert_eq!((listed(1), listed(2)), (3, 5));
+    // Without such a row, the texts have the usual rules.
+    let argument = FileResult { code: Code::Argument as i32, sqlite: 0 };
+    assert_eq!(remove(&database, "我", &long, 0), argument);
+    assert_eq!(allow(&database, "你", &long, ADDED), argument);
 }
 
 #[test]

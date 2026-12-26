@@ -376,6 +376,11 @@ impl Deleted {
         Ok(Self(State(places.into_iter().map(|place| (place, rows as i32)).collect())))
     }
 
+    /// The deleted pairs that this model has. `model` can be another file.
+    pub fn in_model(db: &Connection, model: &Connection) -> Result<Vec<Key>> {
+        Self(State::read_key(db, DELETED)?.unwrap_or_default()).pairs(model)
+    }
+
     /// The pairs of the model with these places: a row with a context, or two parts of a phrase. If two pairs fit one place, it is
     /// not certain which one the user deleted, so both stay.
     fn pairs(&self, db: &Connection) -> Result<Vec<Key>> {
@@ -421,7 +426,7 @@ impl Deleted {
 
     /// Hide the deleted pairs of a new model. A present decision stays.
     pub fn hide(db: &mut Connection) -> Result<()> {
-        let hidden = Self(State::read_key(db, DELETED)?.unwrap_or_default()).pairs(db)?;
+        let hidden = Self::in_model(db, db)?;
         if hidden.is_empty() { Ok(()) } else { db.write(|db| pairs::hide(db, hidden.iter())) }
     }
 }

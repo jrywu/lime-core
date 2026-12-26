@@ -51,6 +51,16 @@ pub fn first(committed: &[u16]) -> &[u16] {
     if fits && !end.is_empty() { end } else { committed }
 }
 
+/// The two texts of a pair that the host gives. A decision can have each text, because a merge takes all of them. The user must be able
+/// to change such a decision, so its texts stay as they are. A new pair has the rules of `first` and `valid`.
+#[cfg(feature = "backup")]
+pub fn texts<'a>(db: &mut Connection, given: &'a [u16], second: &[u16], added: bool) -> Result<Option<&'a [u16]>> {
+    if !added && find(db, given, second)?.is_some() {
+        return Ok(Some(given));
+    }
+    Ok(Some(first(given)).filter(|first| valid(first, second)))
+}
+
 /// Create the table. The caller owns the transaction.
 fn create(db: &Connection) -> Result<()> {
     run(
@@ -70,8 +80,11 @@ pub fn after(db: &mut Connection, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>
         }
         Ok(found)
     };
-    // The error 1 shows that the file has no table. Most files have none.
-    read().or_else(|error| if error == 1 { Ok(Vec::new()) } else { Err(error) })
+    // Most files have no table, and then there is no decision. Each other error is an error, also for a table in another form.
+    match read() {
+        Err(1) if !exists(db, "main", TABLE)? => Ok(Vec::new()),
+        result => result,
+    }
 }
 
 /// The decision about this pair and its time

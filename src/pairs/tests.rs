@@ -32,6 +32,18 @@ fn a_file_without_the_table_has_no_decisions() {
     assert_eq!(["電信", "隊", "後來", "民國"].map(|word| is_removed(&mut db, &wide("中華"), &wide(word)).unwrap()), [true, false, false, false]);
 }
 
+/// Only a missing table means that there is no decision. Another error could hide a deletion of the user.
+#[test]
+fn a_table_that_is_not_readable_is_an_error() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let mut db = open(&path);
+    run(&db, "CREATE TABLE pair_decision(first TEXT, second TEXT)").unwrap();
+    assert_eq!(after(&mut db, &wide("中華")), Err(1));
+    run(&db, "DROP TABLE pair_decision").unwrap();
+    assert_eq!(after(&mut db, &wide("中華")), Ok(vec![]));
+}
+
 #[test]
 fn a_decision_has_its_time_and_an_allowed_pair_needs_a_row() {
     let folder = Fixture::new();
