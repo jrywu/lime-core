@@ -743,6 +743,7 @@ fn a_new_model_hides_the_pairs_that_the_user_deleted_before() {
 
 /// While the first model comes in, a session shows the supplied model. A pair that the user deleted in LIME 6 is not there, and a package
 /// of this time has the deletion.
+#[cfg(feature = "continuous")]
 #[test]
 fn a_deleted_pair_does_not_come_back_during_the_first_model() {
     use crate::ffi::{FileResult, Utf8};
