@@ -23,6 +23,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
+          uname -m
           cargo build --locked --features backup,continuous
           xcrun vtool -show-build target/debug/liblime_core.dylib | grep -E '^ *minos 13\.0$'
       - name: Type a word with the Swift client
@@ -41,4 +42,7 @@ jobs:
           "$RUNNER_TEMP/smart" "$db" | grep -x 天
       - name: Test the C functions
         run: |
-          cargo test --locked --features backup,continuous -- model_ffi:: selection_ffi:: session:: reader::
+          cargo test --locked --features backup,continuous -- model_ffi:: selection_ffi:: session:: reader:: selection::
+      - name: Check DIME package reads and writes
+        run: |
+          cargo test --locked --features backup,continuous -- merge_a_backup_of_dime write_a_package_that_dime_can_read the_order_rows_come_back_from_dime a_package_from_after_the_change_has_the_new_count
