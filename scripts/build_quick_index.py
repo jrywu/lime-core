@@ -12,7 +12,7 @@
 #   quick(code, words)       For each short code, its phrases with 2 to 8 characters. The best phrase is first. A space
 #                            divides two phrases.
 #   quick_keys(word, keys)   For each character, the first keys of its codes.
-# docs/LIME_CORE_LD_QP.md, section 15.5, has the reasons and the measurements.
+# docs/DESIGN_LD_QP.md, section 6, has the reasons and the measurements.
 import argparse
 import os
 import sqlite3

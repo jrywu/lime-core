@@ -1,75 +1,117 @@
 ﻿# lime-core
 
-lime-core is the shared Rust core for the [DIME](https://github.com/jrywu/DIME) and [LIME](https://github.com/lime-ime/limeime) input methods. It contains the language model store, the smart selection engine, and the desktop composition session. Each host application supplies the key events, the candidates from its dictionaries, the file locations, and the user interface.
+lime-core is a part of two Chinese input methods: [DIME](https://github.com/jrywu/DIME) for Windows and [LIME](https://github.com/lime-ime/limeime) for Android and the iPhone. You do not install it. If you want to type Chinese, get DIME or LIME.
 
-DIME for Windows is the first client. DIME 2.0 has a commit of lime-core in the Git submodule `src/rust` and links the static library into `DIME.dll`. DIME 2.0 installers use the Rust session. DIME keeps the C++ project build for comparison. LIME 7 will use the core. The present version of the core is 0.7.0.
+**What it does for you**
 
-LIME macOS is planned. It lives in the limeime repository, and the LIME project is in charge of the app. DIME supports Windows only.
+- **It finds the right character.** It knows which words often come together, so it can select 天氣 for you.
+- **It learns from your choices.** If you correct a word or select another one, the next time is easier.
+- **It keeps your words when you change the computer or the phone.** DIME and LIME can read the backup of each other.
+- **It converts 繁體 and 簡體**, and it finds emoji for a word.
 
-This repository contains no dictionary and no language model. The library contains the 繁簡 table, which is made from the data of OpenCC. The emoji data is a separate file in the repository, made from the data of Unicode and emojibase.
+**Your data**
+
+- Everything that lime-core learns stays in one file on your device. lime-core has no network access and sends nothing.
+- It cannot see if a field has a password. DIME and LIME know this, and they save nothing there.
+- A backup contains words that you typed, and it is not encrypted. Keep it in a safe place.
+- No word is blocked. If you do not want to see a phrase, you can remove it in LIME. It stays away until you add it again.
+
+**中文說明：** lime-core 是 DIME（Windows）和 LIME（Android、iPhone）共用的輸入法核心，不必另外安裝。它負責選字、學習您的用詞、轉換繁簡和搜尋表情符號。學習的內容只存在您的裝置上，不會傳到網路。備份檔沒有加密，內含您輸入過的詞，請妥善保存。
+
+The other sections of this file are for developers. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the structure. Start there.
 
 ## Contents
 
+The repository contains no dictionary and no language model. The library contains the 繁簡 table, which is made from the data of OpenCC. The emoji data is a separate file, made from the data of Unicode and emojibase.
+
+**The search and the ranking**
+
 | Path | Content |
 |---|---|
-| [src/lib.rs](src/lib.rs) | The crate root and the text test interface |
-| [src/sqlite.rs](src/sqlite.rs) | The SQLite provider for each system |
-| [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs) | The model store and its C interface |
-| [src/dayi.rs](src/dayi.rs) | The Dayi table and its generated shortcuts in the LIME `dayi` table |
-| [src/cj.rs](src/cj.rs) | The searches in the 倉頡 table `cj`, and the count of a selected row |
-| [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql) | The common database of DIME and LIME: the tables and the upgrade |
-| [scripts/build_common_seed.py](scripts/build_common_seed.py), [tests/test_common_seed.py](tests/test_common_seed.py) | The script that makes the supplied common database, and its tests |
-| [scripts/build_artificial_model.py](scripts/build_artificial_model.py), [txt/artificial_model.sqlite](txt/artificial_model.sqlite), [tests/test_artificial_model.py](tests/test_artificial_model.py) | A small model for tests, the script that makes it from invented counts, and the check of the file |
-| [scripts/build_quick_index.py](scripts/build_quick_index.py), [txt/artificial_model_quick.sqlite](txt/artificial_model_quick.sqlite) | The script that adds the index of 快拼 to a copy of the supplied `lime.db` or of a model, and the artificial model with this index |
-| [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs) | The converter for old LIME learning, and the merge of a backup of the other product (feature `backup`) |
-| [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The C interface with file paths for LIME, and its progress and cancellation (feature `backup`) |
-| [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds, and their C interface for LIME |
-| [src/next.rs](src/next.rs), [src/next/weighed.rs](src/next/weighed.rs), [src/uses.rs](src/uses.rs), [src/pairs.rs](src/pairs.rs) | The next words (聯想字), their order in DIME, their learning, and the pairs that the user deleted or added |
-| [src/check.rs](src/check.rs), [src/failure.rs](src/failure.rs) | The checks of a package and the result codes (feature `backup`) |
-| [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time |
-| [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs) | Backup and restore, and their C interface (feature `backup`) |
-| [src/package.rs](src/package.rs) | The `.limedb` ZIP container and its manifest (feature `backup`) |
-| [src/keys.rs](src/keys.rs), [src/codes.rs](src/codes.rs), [src/continuous.rs](src/continuous.rs), [src/table.rs](src/table.rs) | The read-only search for 連打 (feature `continuous`) |
-| [src/ld.rs](src/ld.rs), [src/ld_ffi.rs](src/ld_ffi.rs), [src/typing.rs](src/typing.rs), [src/quick.rs](src/quick.rs), [include/lime_ld.h](include/lime_ld.h) | The 連打 search and 快拼 for LIME: the model, the learning file, and the table rows of the host, the typing session, and the C interface (features `backup` and `continuous`) |
-| [src/learn.rs](src/learn.rs), [src/learn_ffi.rs](src/learn_ffi.rs), [include/lime_learn.h](include/lime_learn.h) | The learning for LIME, the exchange between the two learning files of iOS, and the C interface (features `backup` and `continuous`) |
-| [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py) | The script that runs the examples of LIME and measures the time and the memory with real files. The files are not in the repository. |
-| [src/next.rs](src/next.rs), [src/next_ffi.rs](src/next_ffi.rs), [include/lime_next.h](include/lime_next.h) | The texts that can follow a committed text, and the C interface for LIME (features `backup` and `continuous`). DIME uses `lime_model_next` in `model.h`. |
-| [src/pairs.rs](src/pairs.rs), [src/pairs_ffi.rs](src/pairs_ffi.rs), [include/lime_pairs.h](include/lime_pairs.h) | The decisions of the user about the pairs of the next words, and the C interface for LIME (features `backup` and `continuous`) |
-| [scripts/evaluate_next_words.py](scripts/evaluate_next_words.py) | The script that compares the next words with the table `related` of LIME, and measures the time and the memory. The files are not in the repository. |
-| [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | The selection graph and its C interface |
-| [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [src/han/words.rs](src/han/words.rs), [include/lime_text.h](include/lime_text.h) | The 繁簡 conversion, its table, its words, and its C interface |
-| [src/han/words.bin](src/han/words.bin), [scripts/build_han_words.py](scripts/build_han_words.py), [src/han/words.txt](src/han/words.txt), [tests/test_han_words.py](tests/test_han_words.py), [txt/han_words_examples.txt](txt/han_words_examples.txt) | The words of the 繁簡 conversion, the script that makes them from OpenCC, the rules of lime-core, the check with another converter, and examples with the right result |
-| [scripts/build_han_table.py](scripts/build_han_table.py), [src/han/corrections.txt](src/han/corrections.txt), [tests/test_han_table.py](tests/test_han_table.py) | The script that makes the 繁簡 table from OpenCC, the accepted corrections, and the check with another converter |
-| [scripts/download_file.py](scripts/download_file.py) | The download for the build scripts of the 繁簡 and emoji data. It repeats a failed download. |
-| [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py), [scripts/lime_values.py](scripts/lime_values.py), [tests/test_hanconvert_text.py](tests/test_hanconvert_text.py) | The script that makes the 繁簡 file with scores for LIME 6, the rules of the scores, and the tests |
-| [src/han/scores.rs](src/han/scores.rs) | The same scores for an import in LIME 7, from the model file (feature `backup`) |
-| [src/emoji.rs](src/emoji.rs), [src/emoji/data.rs](src/emoji/data.rs), [include/lime_emoji.h](include/lime_emoji.h) | The search for emoji, the check of the emoji data, and the C interface |
-| [src/emoji/emoji.bin](src/emoji/emoji.bin), [scripts/build_emoji_data.py](scripts/build_emoji_data.py), [tests/test_emoji_data.py](tests/test_emoji_data.py), [txt/emoji_rows.txt](txt/emoji_rows.txt) | The emoji data for the hosts, the script that makes it, its test, and the same rows as text for the tests |
-| [txt/emoji_flag_cases.txt](txt/emoji_flag_cases.txt) | The test list for the search of flags, and for 臺 and 祕. The tests of a host can use it too. |
+| [src/search.rs](src/search.rs), [src/rank.rs](src/rank.rs), [src/spoken.rs](src/spoken.rs) | The search that 智慧選字 and 連打 share, the scores, and the spoken tones of 一 and 不 |
+| [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | 智慧選字: the graph, the menu, and the C interface |
+| [src/session.rs](src/session.rs) | The edits of the composition, and their C interface |
+| [src/continuous.rs](src/continuous.rs), [src/codes.rs](src/codes.rs), [src/keys.rs](src/keys.rs) | 連打: the list, the syllables and tones, and the key maps (feature `continuous`) |
+| [src/ld.rs](src/ld.rs), [src/ld/](src/ld/), [src/typing.rs](src/typing.rs), [src/ld_ffi.rs](src/ld_ffi.rs) | The session of 連打: the data, the typed keys, the picks, and the C interface (features `backup` and `continuous`) |
+| [src/quick.rs](src/quick.rs) | 快拼 (the same features) |
+| [src/next.rs](src/next.rs), [src/next/weighed.rs](src/next/weighed.rs), [src/next_ffi.rs](src/next_ffi.rs) | The next words (聯想字), their order, and the C interface for LIME |
+
+**The database and the learning**
+
+| Path | Content |
+|---|---|
+| [src/sqlite.rs](src/sqlite.rs) | The SQLite library of each system |
+| [src/common.rs](src/common.rs), [src/common/schema.sql](src/common/schema.sql), [src/common/desktop.sql](src/common/desktop.sql) | The tables of `lime.db`, their form, and the upgrade |
+| [src/model.rs](src/model.rs), [src/model_ffi.rs](src/model_ffi.rs), [src/ngram.rs](src/ngram.rs), [src/entry.rs](src/entry.rs) | The open database, its C interface, and the statements for the words |
+| [src/reader.rs](src/reader.rs), [src/table.rs](src/table.rs) | The rows of the input tables |
+| [src/dayi.rs](src/dayi.rs), [src/dayi2.rs](src/dayi2.rs), [src/cj.rs](src/cj.rs) | The table `dayi` with its shortcuts, 二碼模式, and the table `cj` |
+| [src/uses.rs](src/uses.rs), [src/chinese.rs](src/chinese.rs) | What counts as a use, and which texts a user can teach |
+| [src/phrases.rs](src/phrases.rs), [src/phrases_ffi.rs](src/phrases_ffi.rs) | The phrases that the user adds or removes, and their C interface for LIME |
+| [src/pairs.rs](src/pairs.rs), [src/pairs_ffi.rs](src/pairs_ffi.rs) | The pairs that the user deletes, adds, or used, and their C interface for LIME |
+| [src/learn.rs](src/learn.rs), [src/forget.rs](src/forget.rs), [src/learn_ffi.rs](src/learn_ffi.rs) | The learning of LIME, the exchange between the two files of the iPhone, the reset, and the C interface |
+| [src/renew.rs](src/renew.rs), [src/first_model.rs](src/first_model.rs) | New supplied rows, and the first model for a file of LIME 6 |
+
+**Files and backup (feature `backup`)**
+
+| Path | Content |
+|---|---|
+| [src/lime_files.rs](src/lime_files.rs), [src/progress.rs](src/progress.rs) | The functions with file paths for LIME, their progress, and the stop |
+| [src/converter.rs](src/converter.rs), [src/merge.rs](src/merge.rs), [src/merge/](src/merge/) | The conversion of the learning of LIME 6, and the merge of a backup of the other product |
+| [src/dbserver.rs](src/dbserver.rs), [src/dbserver_ffi.rs](src/dbserver_ffi.rs), [src/files.rs](src/files.rs) | Backup and restore of DIME |
+| [src/package.rs](src/package.rs), [src/check.rs](src/check.rs), [src/failure.rs](src/failure.rs) | The `.limedb` file and its manifest, the checks, and the result codes |
+| [src/maintenance.rs](src/maintenance.rs) | The lock for one backup, restore, or import at a time. Each build has it. |
+
+**繁簡, emoji, and common parts**
+
+| Path | Content |
+|---|---|
+| [src/han.rs](src/han.rs), [src/han/table.rs](src/han/table.rs), [src/han/words.rs](src/han/words.rs), [src/han/words.bin](src/han/words.bin) | The 繁簡 conversion, its table, and its words |
+| [src/han/corrections.txt](src/han/corrections.txt), [src/han/words.txt](src/han/words.txt) | The rules of lime-core for the table and for the words |
+| [src/han/scores.rs](src/han/scores.rs) | The scores of the characters for an import (feature `backup`) |
+| [src/emoji.rs](src/emoji.rs), [src/emoji/data.rs](src/emoji/data.rs), [src/emoji/emoji.bin](src/emoji/emoji.bin) | The search for emoji, the check of the data, and the data |
+| [src/emoji_use.rs](src/emoji_use.rs) | The use of emoji in the database of DIME |
+| [src/lib.rs](src/lib.rs), [src/ffi.rs](src/ffi.rs), [src/version.rs](src/version.rs) | The crate root with the text test interface, the types of the C interface, and the version |
+| [include/](include/) | The headers for C and C++ |
+
+**Scripts for the data**
+
+| Path | Content |
+|---|---|
+| [scripts/build_common_seed.py](scripts/build_common_seed.py) | Makes the supplied `lime.db` |
+| [scripts/build_quick_index.py](scripts/build_quick_index.py) | Adds the index of 快拼 to a copy of the supplied `lime.db` |
+| [scripts/build_related_base.py](scripts/build_related_base.py), [scripts/build_scj_scores.py](scripts/build_scj_scores.py) | Make the lists of the supplied pairs and of the supplied scores of `scj` for a merge |
+| [scripts/build_han_table.py](scripts/build_han_table.py), [scripts/build_han_words.py](scripts/build_han_words.py) | Make the 繁簡 table and the words from OpenCC |
+| [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py), [scripts/lime_values.py](scripts/lime_values.py) | Make the 繁簡 file with scores for LIME 6 |
+| [scripts/build_emoji_data.py](scripts/build_emoji_data.py) | Makes `emoji.bin` and [txt/emoji_rows.txt](txt/emoji_rows.txt) |
+| [scripts/build_artificial_model.py](scripts/build_artificial_model.py) | Makes [the small model for tests](txt/artificial_model.sqlite) from invented counts, also [with the index of 快拼](txt/artificial_model_quick.sqlite) |
+| [scripts/download_file.py](scripts/download_file.py) | The download for these scripts. It repeats a failed download. |
+
+**Tests and measurements**
+
+| Path | Content |
+|---|---|
+| `src/**/tests.rs`, [src/cases.rs](src/cases.rs) | The unit tests, and the reference cases of LIME |
+| [tests/](tests/) | The C++ client [binding.cpp](tests/binding.cpp), and the Python tests of the scripts |
+| [scripts/test_binding.ps1](scripts/test_binding.ps1) | Builds and runs all tests on Windows |
+| [scripts/compare_searches.py](scripts/compare_searches.py), [scripts/compare_selection.py](scripts/compare_selection.py), [scripts/compare_tables.py](scripts/compare_tables.py), [scripts/measure_search.py](scripts/measure_search.py) | Compare the results, the time, and the memory of two builds |
+| [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py), [scripts/evaluate_ld_core.py](scripts/evaluate_ld_core.py), [scripts/evaluate_next_words.py](scripts/evaluate_next_words.py) | Measure 連打 and the next words with real files. The files are not in the repository. |
+| [scripts/restore_safety_test.py](scripts/restore_safety_test.py) | Restores a database while other processes read and learn |
+| [scripts/measure_qp_codes.py](scripts/measure_qp_codes.py), [scripts/ld_qp_prototype/](scripts/ld_qp_prototype/), [scripts/run_ld_qp_reference.py](scripts/run_ld_qp_reference.py), [scripts/ld_qp_reference/](scripts/ld_qp_reference/) | The measurements before 連打 was built, and the run of the reference cases with the code of LIME 6 |
+| [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The reference cases of 連打 in LIME 6 |
+| [txt/emoji_flag_cases.txt](txt/emoji_flag_cases.txt), [txt/han_words_examples.txt](txt/han_words_examples.txt) | Test lists that a host can use too |
 | [txt/emoji_country_names.txt](txt/emoji_country_names.txt) | Other usual names in Taiwan for the flags of countries, for example 韓國. The library contains this list, and LIME 6 can read the file. |
-| [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion changes in LIME for Android |
-| [src/ffi.rs](src/ffi.rs) | The types of the C interface for LIME |
-| [src/session.rs](src/session.rs) | The composition edits and their C interface |
-| [include/](include/) | The headers for C and C++ callers |
-| [src/model/tests.rs](src/model/tests.rs), [src/dayi/tests.rs](src/dayi/tests.rs), [src/cj/tests.rs](src/cj/tests.rs) | The unit tests for the store and for the tables `dayi` and `cj` |
-| [src/dbserver/tests.rs](src/dbserver/tests.rs), [src/dbserver/tests/safety.rs](src/dbserver/tests/safety.rs) | The backup tests and the safety test with several processes |
-| [tests/binding.cpp](tests/binding.cpp) | A C++ client that loads the DLL and tests the text interface |
-| [scripts/test_binding.ps1](scripts/test_binding.ps1) | The script that builds and runs all tests on Windows |
-| [docs/LIME_CORE.md](docs/LIME_CORE.md), [docs/LIME_MACOS_PORT.md](docs/LIME_MACOS_PORT.md) | The core plan and the four-platform plan |
-| [docs/LIME_CORE_DBSERVER.md](docs/LIME_CORE_DBSERVER.md) | The plan for backup and restore from before the work, with its state and the result of the restore safety test |
-| [docs/LIME_CORE_LD_QP.md](docs/LIME_CORE_LD_QP.md) | 連打 (LD) and 快拼 (QP): the plan, the rules, the decisions, and the parts for LIME |
-| [docs/LIME_CORE_EMOJI_FILTERS.md](docs/LIME_CORE_EMOJI_FILTERS.md) | The design of the emoji and of the fixed filter steps for LIME and DIME. The 繁簡 conversion, the emoji, and the scores for an import are finished. The key filter has no code yet. |
-| [docs/LIME_LD_RESULTS.md](docs/LIME_LD_RESULTS.md) | The results of the search for LIME: differences, time, memory, and SQLite versions |
-| [docs/LD_QP.md](docs/LD_QP.md), [txt/ld_qp_cases.json](txt/ld_qp_cases.json) | The LD and QP behavior of LIME today and the reference cases |
+| [txt/han_changes_android.txt](txt/han_changes_android.txt) | The characters whose conversion is different from LIME 6 for Android |
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#11-all-documents) lists the documents.
 
 ## C interface
 
-All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The seven headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has a function for UTF-16, for DIME. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
+All exported functions use the C calling convention and the `lime_` prefix. Text is UTF-16, and each length counts UTF-16 code units. The headers for LIME use UTF-8 with a length in bytes. `lime_text.h` also has functions for UTF-16. The caller owns all input buffers and keeps them valid until the function returns. The functions catch a Rust panic and return an error value.
 
 | Header | Language | Functions | Purpose |
 |---|---|---|---|
 | [lime_version.h](include/lime_version.h) | C | `lime_core_version` | The version of the library. A host compares it with `LIME_CORE_VERSION` when it starts. Each build has it. |
-| [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It returns the `LIME_` status codes. |
+| [lime_core.h](include/lime_core.h) | C | `lime_text_create`, `lime_text_append`, `lime_text_copy`, `lime_text_release` | A test interface for handles, text buffers, and error codes. It has its own status codes. |
 | [model.h](include/model.h) | C++ | `lime_model_open`, `lime_model_upgrade`, `lime_model_close`, `lime_model_valid`, `lime_model_begin`, `lime_model_end`, `lime_model_lookup`, `lime_model_scan`, `lime_model_free_rows`, `lime_model_generation`, `lime_model_add`, `lime_model_learn`, `lime_model_sync`, `lime_model_next`, `lime_model_next_typed`, `lime_model_next_picked`, `lime_model_emoji_open`, `lime_model_emoji_use`, `lime_model_emoji_recent`, `lime_model_scores_open`, `lime_model_dayi_state`, `lime_model_dayi_rule`, `lime_model_dayi_store`, `lime_model_dayi_rows`, `lime_model_dayi2_rows`, `lime_dayi2_table`, `lime_dayi2_table_free`, `lime_dayi2_table_rows`, `lime_dayi2_mark`, `lime_dayi2_key`, `lime_model_cj_ready`, `lime_model_cj_rows`, `lime_model_table_rows`, `lime_model_table_info`, `lime_model_phrase_add`, `lime_model_phrase_remove`, `lime_model_phrase_state`, `lime_model_phrase_list` | The model store. One `Model` owns one SQLite connection. Only one thread at a time can use it, also for `lime_model_close`. |
 | [selection.h](include/selection.h) | C++ | `lime_graph_new`, `lime_graph_free`, `lime_graph_highest`, `lime_graph_fallback`, `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply`, `lime_graph_first`, `lime_graph_menu`, `lime_graph_current_menu`, `lime_graph_learning`, `lime_session_recalculate` | The selection graph. It ranks candidates, finds segment boundaries, builds the correction menu, and selects the records to learn. |
 | [session.h](include/session.h) | C++ | `lime_session_edit`, `lime_session_slot`, `lime_session_context`, `lime_session_begin`, `lime_session_finish` | The composition edits and the action identifiers. |
@@ -109,15 +151,15 @@ cargo test han::
 
 The scripts and the Python tests read the OpenCC files from GitHub and check their SHA-256. To work without a network, give the scripts a folder with the source of OpenCC, and set `LIME_OPENCC` to this folder for the tests.
 
-On one PC, a word of four characters needed less than 0.2 microseconds, 1,000 characters needed 11 microseconds, and 1,000,000 characters needed 12 milliseconds (x64, release build). With words, the numbers were 0.3 to 0.5 microseconds, 42 to 78 microseconds, and 42 to 80 milliseconds. No phone was measured. To measure again:
+[docs/DESIGN_HAN.md](docs/DESIGN_HAN.md#34-size-and-time) has the size and the time. To measure again:
 
 ```powershell
 cargo test --release measure_the_conversion -- --ignored --nocapture
 ```
 
-**LIME 6** does not use the library. [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py) makes one text file with the pairs of both directions and a score for each character. LIME 6 builds its database `hanconvertv2.db` from this file. The scores come from the language model of DIME, which is an input of the script. The model and the result are not in the repository. The header of the script has the format and the rules. `lime_values.py` is the same file as on the branch `jrywu/cangjie-tables`, which makes the 倉頡 and 注音 files of LIME.
+**LIME 6** does not use the library. [scripts/build_hanconvert_text.py](scripts/build_hanconvert_text.py) makes one text file with the pairs of both directions and a score for each character. LIME 6 builds its database `hanconvertv2.db` from this file. The scores come from the language model of DIME, which is an input of the script. The model and the result are not in the repository. The header of the script has the format and the rules. `lime_values.py` has the rules of the scores.
 
-**LIME 7** gets the same scores from the library. `lime_scores_open` reads the model file of the host one time and calculates them. The library has no scores. With the model of DIME, all 8,720 scores were equal to the file for LIME 6. The open needed 44 milliseconds on x64 and 66 milliseconds on x86. No phone was measured.
+**LIME 7** gets the same scores from the library. `lime_scores_open` reads the model in `lime.db` one time and calculates them. The library has no scores. With the model of DIME, all 8,720 scores were equal to the file for LIME 6. The open needed 44 milliseconds on x64 and 66 milliseconds on x86.
 
 ### Emoji
 
@@ -133,9 +175,9 @@ python tests\test_emoji_data.py
 cargo test --features backup emoji::
 ```
 
-The script and the Python test read the three files from the network. To work without a network, give the script a folder with these files, and set `LIME_EMOJI` to this folder for the test. The Rust tests compare the search with the search of SQLite in the same data, because LIME used it before (FTS4 on Android, FTS5 on the iPhone).
+The script and the Python test read the three files from the network. To work without a network, give the script a folder with these files, and set `LIME_EMOJI` to this folder for the test. The Rust tests compare the search with the search of SQLite in the same data, because LIME 6 uses it (FTS4 on Android, FTS5 on the iPhone).
 
-On one PC, the open needed 0.4 milliseconds, a search less than 8 microseconds on average, and the slowest search about 0.2 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. No phone was measured. To measure again:
+On one PC, the open needed 0.4 milliseconds, a search less than 8 microseconds on average, and the slowest search about 0.2 milliseconds (x64, release build). The session needs less than 1,000 bytes of memory. To measure again:
 
 ```powershell
 cargo test --release measure_the_emoji -- --ignored --nocapture
@@ -143,15 +185,15 @@ cargo test --release measure_the_emoji -- --ignored --nocapture
 
 ### Dayi table
 
-The host parses its source table, generates the three-code shortcuts, and calls `lime_model_dayi_store` one time for each version of the source. The source rows are first, in source order. The generated shortcuts follow them. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It also creates the `dayi_idx_code3r` index and writes the two-key code to `code3r`. It writes all rows, the metadata, and the version in one transaction. If the stored version is the same, the call keeps the rows. It replaces a table with a `dime-dayi-` or `dime-shortcut-` version, and it keeps the nonzero scores and the rows that a user added. If a `dayi` table contains rows and has another version or no version, the call returns 0 and does not change the table. `lime_model_dayi_state` gives the same decision without a write. `lime_model_dayi_rule` compares only the rule number in `dime-dayi-N-`, so the host does not need its source text. An empty table always needs an import.
+The host parses its source table, generates the three-code shortcuts, and calls `lime_model_dayi_store` one time for each version of the source. The source rows are first, in source order. The generated shortcuts follow them. The call creates the LIME v105 `dayi` table, the `dayi_idx_code` index, and the `im` table if they are missing. It also creates the `dayi_idx_code3r` index and writes the two-key code to `code3r`. It writes all rows, the metadata, and the version in one transaction. The rows `native` and `amount` of `im` have the number of the source rows, and the number of the source rows and shortcuts together. If the stored version is the same, the call keeps the rows. It replaces a table with a `dime-dayi-` or `dime-shortcut-` version, and it keeps the nonzero scores and the rows that a user added. If a `dayi` table contains rows and has another version or no version, the call returns 0 and does not change the table. `lime_model_dayi_state` gives the same decision without a write. `lime_model_dayi_rule` compares only the rule number in `dime-dayi-N-`, so the host does not need its source text. An empty table always needs an import.
 
-`lime_model_dayi_rows` calls a visitor for each match in source order. It searches an exact code, a shortcut, a code pattern with `*` and `?`, or a word. Only the shortcut search returns generated rows. The function returns 0 if the stored version is different or if it cannot read the table. The host must then ignore the visited rows and use its source table.
+`lime_model_dayi_rows` calls a visitor for each match in source order. It searches an exact code, a shortcut, a code pattern with `*` and `?`, or a word. Only the shortcut search returns generated rows. The function returns 0 if the stored version is different or if it cannot read the table. The host must then ignore the visited rows and use its source table. SQLite before 3.41 can make a temporary index for each search in this table. The results are the same, but a search can be slower.
 
 ### 倉頡 table
 
 The installed database supplies the rows of `cj`, and `lime_model_upgrade` copies them into a personal database that does not have this table. `lime_model_cj_ready` returns 1 if the table has rows. If it returns 0, the host can read the installed database.
 
-`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The library counts the selections of the user in `userscore`, in the row of `ngram` with the context `@#cj/` and the code. A phone uses this number for its lists. On a desktop, the number moves no row in any search. 智慧選字 uses the search `Supplied`.
+`lime_model_cj_rows` calls a visitor for each match. `basescore` holds the supplied order. The selections of the user are in `userscore`, in the row of `ngram` with the context `@#cj/` and the code. A phone uses this number for its lists. In DIME, the number moves no row in any search. 智慧選字 uses the search `Supplied`.
 
 A row with a `basescore` below 0 is an **added row**. The supplied table uses the value -1 for the codes that came later than the other ones. An added row never takes the place of another row:
 
@@ -162,7 +204,7 @@ A row with a `basescore` below 0 is an **added row**. The supplied table uses th
 
 A pair with the context `^#c/` and a code in `lime_model_learn` adds 1 to the number of selections of one row. This is one statement in the transaction of the learning. The host sends such a pair only for a character that the user selects from a list.
 
-DIME 2.0 counted the selections in the column `score` of `cj`. `lime_model_upgrade` copies these numbers into `ngram`. The larger number counts, so a user can go back to DIME 2.0 and come again. This part needs no supplied database.
+An older database can have the selections in the column `score` of `cj`. `lime_model_upgrade` copies these numbers into `ngram`. The larger number counts, so a user can go back to the older version and come again. This part needs no supplied database.
 
 ### Reverse lookup
 
@@ -182,7 +224,7 @@ The key `generation` in the table `metadata` is an integer. A restore and an imp
 
 ### Common database
 
-A common database has the tables of LIME version 105 and the model of DIME. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. `ngram_data` is the version of the supplied model rows. The number 105 alone does not show that a database has a model.
+A common database has the tables of LIME version 105, the model, and the learning. Its `user_version` is 105, and `metadata` has `ngram_schema` 3. `ngram_data` is the version of the supplied model rows. The number 105 alone does not show that a database has a model. [docs/DESIGN_ONE_DATABASE.md](docs/DESIGN_ONE_DATABASE.md) describes the format. This section describes the upgrade in DIME.
 
 `lime_model_upgrade` adds the LIME tables to a personal database of version 1, 2, or 3. It upgrades an old model first. It copies the supplied rows of each new table from the installed database. It keeps each existing table, all learning, and the `dayi` table of the user. Call this function from a worker. After a failure or a stop, the database is usable, and the host tries again later.
 
@@ -201,7 +243,7 @@ Then `lime_model_upgrade` compares `ngram_data`. If the installed database has a
 - After each write, the step waits two times as long as the write, but at least 15 ms and at most 1 second. So other processes can use the database most of the time on a slow disk too. All pauses together need less than about two minutes.
 - SQLite writes zeros over the deleted rows (`secure_delete`). At the end, the step also overwrites the pages that were free before it. SQLite can leave a copy of a few rows in the unused part of a page. A package does not contain them, because `lime_backup_create` runs `VACUUM` on its copy.
 - The step compares 4,000 rows at a time without a write lock, and then writes the differences in one short transaction. A stop leaves a mix of old and new scores. The next call continues, because `ngram_data` changes at the end.
-- With 509,252 old and 618,487 new rows and 93,301 pairs, it took 5 to 6 seconds on one PC. The longest write transaction for `ngram` had about 30 ms. The longest wait was 63 ms for a read and 171 ms for learning. A slow disk was not measured.
+- With 509,252 old and 618,487 new rows and 93,301 pairs, it took 5 to 6 seconds on one PC. The longest write transaction for `ngram` had about 30 ms. The longest wait was 63 ms for a read and 171 ms for learning.
 
 [scripts/build_common_seed.py](scripts/build_common_seed.py) makes the supplied database. Its header explains the inputs. The table `dayi` is always empty in this file. [scripts/build_scj_scores.py](scripts/build_scj_scores.py) makes `src/merge/scj_scores.bin`.
 
@@ -211,18 +253,20 @@ The file `maintenance.lock` in the folder of the database permits one backup, re
 
 ### Backup and restore
 
+This section describes `dbserver.h`, the backup of DIME. The section [Files of LIME](#files-of-lime) describes the backup of LIME.
+
 The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives the locations of the database, the safety backups, the settings files, and the user tables. It also gives the SHA-256 values of its supplied tables, so that a backup contains only tables of the user.
 
-`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. No entry ends in `.db` or `.limedb`, because the table import of released LIME for iOS takes such an entry. The manifest has format 2. A restore also reads format 1. It takes the path of the database from the manifest, so it also accepts the earlier name `databases/dime.db`.
+`lime_backup_create` copies the database with the backup function of SQLite and writes one `.limedb` file. The file is a ZIP file with a manifest, `databases/dime.sqlite`, the settings, and the tables. The file is not encrypted. No entry ends in `.db` or `.limedb`, because the table import of LIME 6 on the iPhone takes such an entry. The manifest has format 2. A restore also reads format 1. It takes the path of the database from the manifest, so it also accepts the earlier name `databases/dime.db`.
 
-`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. If a package for DIME lacks the supplied rows of the model, its copy gets them from the installed `lime.db`. Without this file, the restore refuses the package. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. It does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
+`lime_restore_open` copies the package to a temporary folder. It checks the ZIP structure, the manifest, the sizes, the hashes, and the database, and it upgrades an older database there. It does not change the profile. If a package for DIME lacks the supplied rows of the model, its copy gets them from the installed `lime.db`. Without this file, the restore refuses the package. `lime_restore_apply` writes a safety backup first. It then copies the checked database into the live `lime.db` through SQLite in one transaction. The safety backup and this copy use one lock for writers. So a selection in another application is in the safety backup, or it is refused, because the restore changes the generation. The restore does not replace a `lime.db` file that SQLite can read. After that, it replaces the settings and the tables. A callback reports the result of each part.
 
-**A LIME backup is merged.** A restore also accepts the backup of released LIME, which has no manifest, and the LIME formats with the learning in `databases/learning.sqlite` or in `ngram` of `databases/lime.db`. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
+**A LIME backup is merged.** A restore also accepts the backup of LIME 6, which has no manifest, and the packages of LIME 7. The learning of LIME 7 is in `ngram` of `databases/lime.db`. Test versions had it in `databases/learning.sqlite`, and a restore reads this file too. It upgrades the live database first if necessary. The merge is one transaction, and the generation stays the same.
 
 - Learned phrases and pairs of old LIME tables become rows of `ngram`. The largest score of a phrase counts. If the key `lime_learning` in `lime_core` has the same value as in the `metadata` of the learning, LIME converted the tables before. The restore then does not convert them again, because a deleted phrase would come back.
 - From `ngram` of LIME, DIME takes the uses, the learned pairs, the added phrases, and the removed phrases. A package can have `ngram` in both files, with or without the supplied rows of a model. The larger number of uses counts, so a use never counts two times. The supplied rows of DIME stay.
 - If one side added a phrase and the other side removed it, the newer decision wins. The table `phrase_time` has the times.
-- The report names each table with rows that this version does not know, and the number of rows with a value in an unknown column.
+- The report has one line, `other-tables`, for all tables with rows that this version does not know. It gives their number and no names, because a package can have each text as a name. The report also has the number of rows with a value in an unknown column.
 - A table that DIME does not use goes into the database with all rows and its `im` rows. DIME also keeps `cj`, `cj5`, and `dayi` of a LIME user, as `lime_cj`, `lime_cj5`, and `lime_dayi`. Each DIME backup contains these tables, and LIME puts them back.
 - The tables `cj` and `dayi` of DIME take the scores for the same code and word. `cj` also takes the learned rows of the user.
 - A later backup adds its new rows, also rows with the score 0. If its table has another source, DIME takes the new table and keeps the learned rows of the old one.
@@ -235,21 +279,41 @@ The Cargo feature `backup` adds the functions of `dbserver.h`. The host gives th
 
 The report has a line with `Part::Rows` for each table. It says "merged" only if the table took all rows. If not, the status is `Partial`, and the detail has the numbers and the reasons. Other numbers are only information, for example the supplied pairs of LIME, and the status stays `Done`. `dbserver.h` lists both kinds. In a test with a LIME database of 29 MB, the restore took 1.6 to 3.0 seconds with its safety backup. The longest read of another connection was 116 ms.
 
+**Why a restore writes into the live file.** SQLite does not permit a rename or a replacement of an open `lime.db`. So the restore writes the data in one transaction, and no application must close. [scripts/restore_safety_test.py](scripts/restore_safety_test.py) checked this with six processes that read and three that learn, on a database with 509,252 rows:
+
+| | Backup function of SQLite | Control: overwrite the file |
+|---|---|---|
+| Complete restores, and restores that the test stopped | 10 and 50 | 6 and 0 |
+| Mixed or damaged data | 0 | Yes, in both runs |
+| State after a stop | Always the old data | |
+| Restore time, and longest time without a read, 18 MB | 0.10 to 0.16 s, and 0.15 s | |
+| The same with 100 MB | 0.51 to 0.58 s, and 0.75 s | |
+
+A key can thus have a short delay during a restore. These cases have no test: a loss of power, a full disk, a network folder, and an antivirus program that holds the file.
+
+**Limits**
+
+- A table of the user that is not in the package stays, and the report names it.
+- The settings do not go from one product to the other.
+- There is no function for the backup of one table.
+
 ### Files of LIME
 
-LIME gives the paths of private copies to the functions of [lime_files.h](include/lime_files.h). The functions work in the calling thread and close each file. The databases then have the journal mode DELETE, and no other file is next to them. After an error, LIME deletes the copies. A callback gets the progress and can stop the work, also in a long SQL statement. `merge_into_lime` and `convert` do the work. LIME converts first. `lime_merge_files` also converts first if the learning file is not converted, so the wrong order cannot bring back deleted phrases.
+The functions of [lime_files.h](include/lime_files.h) work in the calling thread and close each file. The header says for each function if it takes the live file or a private copy. After an error, LIME deletes the private copies. A callback gets the progress and can stop the work, also in a long SQL statement.
+
+- LIME converts the learning of LIME 6 first (`lime_convert_files`). `lime_merge_files` also converts first if this is necessary, so the wrong order cannot bring back deleted phrases.
+- `lime_package_write` makes the backup in a private folder beside the output. It checks the package, and only then the file gets its name. So a stop never leaves an incomplete backup with this name. The function never replaces a file. A later call deletes the folders of stopped processes.
+- `lime_learning_settle` ends the work of a stopped process in the live file, for a copy of the file without SQLite.
 
 ### Phrases of the user
 
-A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. DIME 2.0 trial versions wrote 1 there, and such a row is also an added phrase. The mark -2 is a phrase that the user removed. The import order of Phrase.cin is only in rows with an empty context.
+A new phrase has 2 to 8 Chinese characters, each with its key. It is one row of `ngram`. The context is `@` and the keys. The mark is the number -1 in `customorder`. Trial versions of DIME wrote 1 there, and such a row is also an added phrase. The mark -2 is a phrase that the user removed. The import order of Phrase.cin is only in rows with an empty context.
 
 `lime_model_phrase_add` and `lime_phrase_add` write the mark and return the state before. `lime_model_phrase_remove` and `lime_phrase_remove` take it back and keep the scores. These functions accept each phrase of the list, also a phrase of an earlier version with one character or with punctuation. In the two-key mode, one newer correction of the same keys wins against an added phrase. The row then has the mark -3. The list still has the phrase, but the graph does not see it until the user selects or adds it again. A merge keeps a phrase that was added on one side.
 
 `lime_phrase_block` removes a phrase for the user. The mark blocks the text for all keys and all input methods. 連打 and 智慧選字 do not offer it, also if the model or a table has it, and a use does not bring it back. Only an add does. 智慧選字 can still give the same characters one by one, because each of them is a normal choice.
 
-The table `phrase_time` has the time of the last addition or removal of each phrase. LIME, DIME, and a merge write it. If the two sides of a merge have different decisions, the newer one wins. A decision without a time is from an earlier version and counts as older. With equal times, the removal wins. DIME 2.0 does not know the mark -2 and the table. It leaves such a phrase out of a merge ("unknown-mark"). An addition in DIME 2.0 has no time, so a removal in LIME 7 wins against it.
-
-A computer with a wrong clock can write a time in the future. A merge keeps this time as it is. The next decision of the user about this phrase then gets a time one second later, so the same backup cannot win again. `v0.6.0` and `v0.6.1` counted a time in the future as the time of the merge, and the same backup could win again.
+The table `phrase_time` has the time of the last addition or removal of each phrase. LIME, DIME, and a merge write it. If the two sides of a merge have different decisions, the newer one wins. A decision without a time is from an earlier version and counts as older. With equal times, the removal wins. A computer with a wrong clock can write a time in the future. A merge keeps this time as it is. The next decision of the user about this phrase then gets a time one second later, so the same backup cannot win again.
 
 `Model::learn` clears the uses of the other words with the same keys. Thus the keys of each table start with their own prefix:
 
@@ -263,9 +327,11 @@ A computer with a wrong clock can write a time in the future. A merge keeps this
 | `custom` | `Other`, the own table of the user | `#g/` |
 | Each other table, for example `cj5` | None | `#`, the name, and `/`, for example `#cj5/` |
 
-The functions of [lime_phrases.h](include/lime_phrases.h) take the name of the table, and the list gives it back. They accept only the known names. They refuse a key with the prefix of another table. A merge, a backup, and the list keep the rows with an unknown prefix. The list gives an empty name for them. The converter for old LIME learning writes rows without keys, so these rows have no prefix.
+The functions of [lime_phrases.h](include/lime_phrases.h) take the name of the table, and the list gives it back. `lime_phrase_add` needs the code of each character, so the host must know it. They accept only the known names. They refuse a key with the prefix of another table. A merge, a backup, and the list keep the rows with an unknown prefix. The list gives an empty name for them. The converter for old LIME learning writes rows without keys, so these rows have no prefix.
 
 ### Safety backups
+
+A restore always writes a safety backup first, also if the computer has no database. This package has the tables of the user and the settings, and no database. Its restore brings them back and keeps the present database. The report then says `Database Absent`. LIME cannot merge such a package, and `lime_merge_files` returns `LIME_NO_DATABASE`.
 
 Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
 
@@ -306,7 +372,7 @@ cargo test --target x86_64-pc-windows-msvc
 cargo test --all-features --target x86_64-pc-windows-msvc
 ```
 
-One test does random work with the two learning files of iOS. For a long run, set the number of sequences, and the start value of the first one:
+One test does random work with the two files of the iPhone. For a long run, set the number of sequences, and the start value of the first one:
 
 ```powershell
 $env:LIME_LEARN_SEQUENCES = 4500; $env:LIME_LEARN_START = 1
@@ -320,7 +386,7 @@ $env:LIME_TEST_SEED = '<path>'
 cargo test --release --features backup safety_with_the_supplied_database -- --ignored --nocapture
 ```
 
-[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. LIME can use this file for tests on GitHub. [txt/artificial_model_quick.sqlite](txt/artificial_model_quick.sqlite) has the same rows and the index of 快拼. After a change in the script, make the files again:
+[txt/artificial_model.sqlite](txt/artificial_model.sqlite) is a supplied model with a few words. All counts in it are invented. A host can use this file for its tests. [txt/artificial_model_quick.sqlite](txt/artificial_model_quick.sqlite) has the same rows and the index of 快拼. After a change in the script, make the files again:
 
 ```powershell
 python scripts\build_artificial_model.py
@@ -345,19 +411,18 @@ The tests that compare this core with the C++ implementation of DIME are in the 
 
 | Target | Status |
 |---|---|
-| `x86_64-pc-windows-msvc` | Built and tested |
-| `i686-pc-windows-msvc` | Built and tested |
-| `aarch64-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| `arm64ec-pc-windows-msvc` | Built. Not run on ARM hardware. |
-| Android (4 architectures, API 25), iOS (device and simulator) | Compiled and linked in the workflow, with all features. The tests run in an Android 7.1 emulator (x86_64) and in the iOS simulator (arm64). Not run on a device. |
-| macOS on arm64 and on Intel, macOS 13 or later | The tests of the same parts run in the workflow, on a newer macOS. The build for macOS 13 has no test on macOS 13. |
-| Linux | The tests of the same parts as for Android run in the workflow. |
+| `x86_64-pc-windows-msvc`, `i686-pc-windows-msvc` | Built and tested |
+| `aarch64-pc-windows-msvc`, `arm64ec-pc-windows-msvc` | They compile with [scripts/test_binding.ps1](scripts/test_binding.ps1). GitHub does not build them, and no test runs on ARM hardware with Windows. |
+| Android (4 architectures, API 25) | Compiled and linked in the workflow, with all features. The tests run in an Android 7.1 emulator (x86_64). |
+| iPhone (device and simulator, iOS 16.0) | Compiled and linked in the workflow, with all features. The tests run in the simulator (arm64). |
+| macOS on arm64 and on Intel, macOS 13 or later | The tests run in the workflow, on a newer macOS. The build for macOS 13 has no test on macOS 13. |
+| Linux | The tests run in the workflow. No product uses it. |
 
-The minimum Windows version is Windows 10.
+The minimum Windows version is Windows 10. The workflow runs the tests on no real phone.
 
 ## What is Windows-only
 
-The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Only Windows has their C functions. LIME for macOS gets its own header later. For another target than Windows, the crate contains the text test interface and the functions of `lime_text.h` and `lime_emoji.h`. With the feature `backup`, it also contains the functions of `lime_files.h` and `lime_phrases.h`. With the features `backup` and `continuous`, it also contains the functions of `lime_ld.h` and `lime_learn.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
+The store, the selection engine, and the session compile for each target with SQLite: Windows, Apple systems, and, with the feature `backup`, Android and Linux. Only Windows has their C functions. [docs/DESIGN_MACOS_DESKTOP.md](docs/DESIGN_MACOS_DESKTOP.md) says what a desktop program on macOS can use. All systems have the functions of `lime_version.h`, `lime_text.h`, and `lime_emoji.h`. The feature `backup` adds `lime_files.h` and `lime_phrases.h`. The features `backup` and `continuous` together add `lime_ld.h`, `lime_learn.h`, `lime_next.h`, and `lime_pairs.h`. The oldest SQLite that works is 3.34, and lime-core checks the version. The parts below are different on Windows or exist only there.
 
 - [src/sqlite.rs](src/sqlite.rs) loads `winsqlite3.dll` from the Windows system directory. On Apple systems it links the system library. On Android and Linux it includes its own copy (`libsqlite3-sys`). The backup function of SQLite is only in the Windows part.
 - [src/model.rs](src/model.rs) gives the first copy of a profile its name with `MoveFileW` on Windows, with `renamex_np` on Apple systems, and with a hard link on Linux. All of them fail if the name exists, so they never replace a file. Android does not permit a hard link in an app, so this function always fails there.
@@ -368,21 +433,17 @@ The store, the selection engine, and the session compile for each target with SQ
 
 ## Use in another project
 
-Add the repository as a Git submodule and pin it to a tagged commit.
+1. Add the repository as a Git submodule, and pin it to a tag or to a commit.
+2. Take the headers and the library from the same commit.
+3. Compare `lime_core_version()` with `LIME_CORE_VERSION` at the start of the program ([lime_version.h](include/lime_version.h)).
 
 ```powershell
 git submodule add https://github.com/jrywu/lime-core.git <path>
-git -C <path> switch --detach v0.7.0
+git -C <path> switch --detach <tag>
 git add .gitmodules <path>
 ```
 
-## Documents
-
-- [The architecture of lime-core](docs/ARCHITECTURE.md) describes the present structure, the state of each feature, and all other documents. Start there.
-- [lime-core for DIME and LIME](docs/LIME_CORE.md) contains the plan for the Windows replacement, the common database, and the test evidence.
-- [A shared Rust input engine for DIME and LIME](docs/LIME_MACOS_PORT.md) contains the plan for LIME macOS, Android, and iOS.
-
-These documents record the completed work and the plan for the remaining work.
+DIME has lime-core in the submodule `src/rust`. It links the static library into `DIME.dll`, and its settings program has a second build with the feature `backup`. To change lime-core from there, publish the change in this repository first. Then update the submodule in DIME, and run the tests of DIME.
 
 ## Third-party notices
 

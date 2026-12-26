@@ -1,18 +1,17 @@
 ﻿# 繁簡 conversion
 
-This document describes how lime-core converts a text between 繁體 and 簡體. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library. [DESIGN_FILTERS.md](DESIGN_FILTERS.md) has the place of the conversion between the pick and the output.
+This document describes the conversion of the output between 繁體 and 簡體, and the scores of characters for an import. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
 
-## 1. Purpose and state
+## 1. Purpose
 
-The user types with 繁體 candidates and sends 簡體 to the application, or the other way. DIME, LIME for Android, and LIME for the iPhone each had their own table, and the results were different. lime-core has one table for all.
+The user types with 繁體 candidates and sends 簡體 to the application, or the other way. lime-core has one table and one list of words for all products, so the result is the same everywhere.
 
-| Part | State |
+| Host | Functions |
 |---|---|
-| The table and `lime_han_convert`, `lime_han_convert_utf16` | Released in `v0.6.0` |
-| Scores for an import (`lime_scores_*`) | The same |
-| The file with scores for LIME 6 | The same. A script makes it. The library is not necessary. |
-| Use in DIME and in LIME 7 | Not built. No host calls these functions yet. |
-| Conversion of words: `lime_han_convert_words`, `lime_han_convert_words_utf16` | Released in `v0.7.0`. LIME will use it on both phones, also for 簡 to 繁 on the iPhone. DIME gets it in the version after 2.0. |
+| LIME 7 on the iPhone | `lime_han_convert_words` in both directions |
+| LIME 7 on Android | `lime_han_convert_words_utf16` in both directions |
+| DIME 2.0 | `lime_han_convert_utf16`, so it converts single characters |
+| LIME 6 | A file with one character for each row, which a script of lime-core makes |
 
 ## 2. The rule of the original text
 
@@ -32,7 +31,7 @@ Reasons:
 - 簡體 has fewer characters. 頭髮 and 發現 both have 发, so the original text cannot be found again.
 - The user can switch the setting at any time, and all learned words still work.
 
-The candidate list shows the original text, as LIME does today. Showing the converted text there is an [open decision](DESIGN_FILTERS.md#8-open-decisions).
+The candidate list shows the original text.
 
 ## 3. The table and the words
 
@@ -68,7 +67,7 @@ Each group in the file has its reason. There are three kinds:
 
 | Kind | Examples | Reason |
 |---|---|---|
-| 繁 to 簡, a pair that OpenCC does not have in this direction | 著 to 着, 簷 to 檐, 砲 to 炮, 搾 to 榨 | Without the row, the character stays 繁. LIME converts it today. |
+| 繁 to 簡, a pair that OpenCC does not have in this direction | 著 to 着, 簷 to 檐, 砲 to 炮, 搾 to 榨 | Without the row, the character stays 繁. The old table of LIME converted it. |
 | 簡 to 繁, another first choice | 干 to 乾, 钟 to 鐘, 湿 to 濕 | The words in the tables of LIME have this choice |
 | 簡 to 繁, no change | 台, 岩, 污 | The character is also normal 繁體. A text that is already 繁體 must not change. |
 
@@ -119,7 +118,7 @@ The project wrote each entry of `words.txt`. The dictionary of the 教育部 (�
 | One character, only for the conversion with words | 藉 to 借, 荧 to 螢, 余 to 余 | The words of the list have the other result, so the character alone is now right in more texts |
 | Each entry on the left with each one on the right | 頭, 長, 白 … before 发表 | Two words with a common character. 外头发表 must not become 外頭髮表. A new short word often needs such a rule: 配制 is 配製, but 分配制度 is 分配制度. |
 
-**A short word can break its neighbour.** The conversion reads from the left to the right, so a short word can take the first character of the next word. 手表 is 手錶, and 歌手表演 became 歌手錶演. The normal word 表演 has the same result as its single characters, so the library does not have it, and it cannot stop 手表. Version 0.7.0 has more rules for this:
+**A short word can break its neighbour.** The conversion reads from the left to the right, so a short word can take the first character of the next word. 手表 is 手錶, and 歌手表演 became 歌手錶演. The normal word 表演 has the same result as its single characters, so the library does not have it, and it cannot stop 手表. There are more rules for this:
 
 - A longer word starts at the same place as the short word, for example 手表演 and 染发生. It wins, because the longest word wins. This is the usual rule. The products make these words from the frequent beginnings of the next word: 发生, 发展, 系统, 台湾, 出口.
 - A short word that is rare in real text gets the other result: 群后 is 群後, 元后 is 元後, and 上签 is 上簽. The old meaning stays in a longer word: 上上签 is 上上籤.
@@ -134,13 +133,12 @@ To change a word: edit `words.txt` with a reason, run the script, change the num
 | | Single characters | With words |
 |---|---:|---:|
 | Read-only data | 55,608 bytes | 246,716 bytes more |
-| The library for DIME (x64, release) | 692,224 bytes | 991,232 bytes, the complete version 0.7.0 |
 | 4 characters | 0.2 µs | 0.3 µs (繁 to 簡), 0.5 µs (簡 to 繁) |
 | 1,000 characters | 11 µs | 42 µs, 78 µs |
 | 1,000,000 characters | 12 ms | 42 ms, 80 ms |
 | The first call, 4 characters | Less than 25 µs | Less than 75 µs |
 
-The times are from one PC (x64, release build), with the 30,725 rows of words. The library of version 0.7.0 also has other new functions, for example the next words. So the words are only a part of the difference in its size. **No phone was measured.** The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 584 KB. LIME permits about 1 MB for them on the iPhone.
+The times are from a PC (x64, release build), with the 30,725 rows of words. The data is a part of the library, and the library builds no index. So the start does not become longer. A call reserves its memory for the complete text and not for each character. The words, the table, and the emoji data together have 584 KB. LIME permits about 1 MB for them on the iPhone.
 
 ### 3.5 Quality
 
@@ -203,12 +201,12 @@ In 繁 to 簡, few errors remain. A character with two results in China, such as
 
 | Function | Text | For |
 |---|---|---|
-| `lime_han_convert` | UTF-8 | LIME, single characters |
-| `lime_han_convert_utf16` | UTF-16 | DIME, single characters |
-| `lime_han_convert_words` | UTF-8 | LIME, with words. From `v0.7.0`. |
-| `lime_han_convert_words_utf16` | UTF-16 | DIME, with words. From `v0.7.0`. |
+| `lime_han_convert` | UTF-8 | Single characters |
+| `lime_han_convert_utf16` | UTF-16 | Single characters |
+| `lime_han_convert_words` | UTF-8 | With words |
+| `lime_han_convert_words_utf16` | UTF-16 | With words |
 
-The two pairs have the same parameters, results, and errors. The old functions always give the results of the single characters, so an old host sees no difference.
+The two pairs have the same parameters, results, and errors. A host can change from the first pair to the second one, and only the name changes.
 
 The directions are `LIME_HAN_OFF` 0, `LIME_HAN_TO_SIMPLIFIED` 1, and `LIME_HAN_TO_TRADITIONAL` 2. LIME has the same numbers in its setting.
 
@@ -254,20 +252,17 @@ char *for_output(int32_t direction, LimeUtf8 text, size_t *size)
 6. Give the converted text to nothing else. Give the original text to `lime_emoji_search` too.
 7. Give a complete text to `lime_han_convert_words`, for example the complete picked phrase. Do not give it single characters.
 
-**DIME** has one function for its conversion, `GetSCFromTC`. `lime_han_convert_words_utf16` can replace the table behind it, so the callers stay the same.
-
-**The two phones** use `lime_han_convert_words` in both directions. Before this version, 簡 to 繁 on the iPhone kept the conversion of Apple, because it knows words. This reason is gone, and both phones now give the same result.
-
 **LIME 6** has one character for each row of its database. It cannot use words.
 
 ## 6. Scores for an import
 
-LIME gives a score to each row of an imported table that has none. The old numbers were in the same file as the old 繁簡 table. lime-core calculates new ones from the language model, so no file with scores is necessary.
+LIME gives a score to each row of an imported table that has none. lime-core calculates the scores from the language model in `lime.db`, so no file with scores is necessary.
 
 | Function ([lime_files.h](../include/lime_files.h), feature `backup`) | Effect |
 |---|---|
-| `lime_scores_open` | Reads all words of the model one time. It then closes the model. |
+| `lime_scores_open` | Reads all words of the model one time. It then closes `lime.db`. |
 | `lime_scores_get` | The score of one character. 0: unknown. |
+| `lime_scores_order` | Sorts the candidates of a search with `*` or `?`, the most common character first. DIME uses it with `lime_model_scores_open` of `model.h`. |
 | `lime_scores_close` | Frees the scores |
 
 The rules, in [src/han/scores.rs](../src/han/scores.rs) and in [scripts/build_hanconvert_text.py](../scripts/build_hanconvert_text.py):
@@ -280,11 +275,11 @@ The rules, in [src/han/scores.rs](../src/han/scores.rs) and in [scripts/build_ha
 #include "lime_files.h"
 
 /* In a worker, one time for each import. */
-int32_t score_of(LimeUtf8 model_path, LimeUtf8 character)
+int32_t score_of(LimeUtf8 database, LimeUtf8 character)
 {
     LimeScores *scores;
     int32_t score = 0;
-    if (lime_scores_open(model_path, &scores).code != LIME_OK) return 0;
+    if (lime_scores_open(database, &scores).code != LIME_OK) return 0;
     lime_scores_get(scores, character, &score);  /* call it for each row of the import */
     lime_scores_close(scores);
     return score;
@@ -293,6 +288,7 @@ int32_t score_of(LimeUtf8 model_path, LimeUtf8 character)
 
 - A text with several characters gives `LIME_ARGUMENT`. LIME gives a phrase the score 1 itself.
 - Without a usable model, LIME imports the table with the score 0.
+- With the real model, the open needs 44 ms on x64 and 66 ms on x86. It is necessary one time for each import. All 8,720 scores are equal to those of the file for LIME 6. The library also has scores for 63 characters above U+FFFF.
 - **LIME 6** has no lime-core. The script writes the same pairs and scores into one text file, and LIME 6 builds its database from it. Change the rules in both places together.
 
 These functions are in `lime_files.h` and not in `lime_text.h`, because `lime_text.h` promises that no function needs a file.
@@ -302,13 +298,13 @@ These functions are in `lime_files.h` and not in `lime_text.h`, because `lime_te
 | Choice | Reason | Rejected |
 |---|---|---|
 | OpenCC | Its source and its license are clear, and other people maintain it | The old tables of LIME and DIME. They gave some wrong first choices. For example, 发 became 髮 and 个 became 箇 in LIME for Android ([all changes](../txt/han_changes_android.txt)). |
-| Words win over single characters | 0.3% to 0.6% of the characters of a 簡 text were wrong without them | Only single characters. The old functions still do this. |
+| Words win over single characters | 0.3% to 0.6% of the characters of a 簡 text were wrong without them | Only single characters, as in `lime_han_convert` |
 | No change of the vocabulary | The user picked the word. The result has the same number of characters. | `TWPhrases.txt` of OpenCC, for example 软件 to 軟體. That is another decision about the product. |
 | The longest word from the left | One simple rule, and fast. From the right to the left, the number of errors was the same (914 and 906 in one test). | A calculation of the best cut of a sentence. It needs the frequency of each word, so more data. |
-| New functions for words | The old functions keep their results | A new meaning of the old functions, or an option for each call |
+| Two functions of their own for words | The functions for single characters keep their results | A new meaning of these functions, or an option for each call |
 | A list that stays in the library as sorted numbers | No start and no memory for an index | A tree or a hash table that the library builds at the start |
-| The table inside the library | No file, no start, no error at run time | A database, as in LIME today |
-| 87 corrections | Without them, results that are correct today would become worse | OpenCC without a change |
+| The table inside the library | No file, no start, no error at run time | A database, as in LIME 6 |
+| 87 corrections | Without them, some results of the old tables were better | OpenCC without a change |
 | Two calls for the size | The host owns the memory. No free function is necessary. | A text that the library allocates |
 
 ## 8. Limits
@@ -319,7 +315,6 @@ These functions are in `lime_files.h` and not in `lime_text.h`, because `lime_te
 - A character without a row does not change. A few rare 繁體 characters stay 繁體 because of rule 3 in 3.1.
 - 繁 to 簡 and back does not always give the same text.
 - The result has the forms of Taiwan, and not those of Hong Kong.
-- No phone was measured.
 
 ## 9. Tests
 
@@ -333,4 +328,3 @@ These functions are in `lime_files.h` and not in `lime_text.h`, because `lime_te
 | [tests/test_hanconvert_text.py](../tests/test_hanconvert_text.py) | The file for LIME 6 |
 | `src/han/scores/tests.rs` | The scores of the artificial model are equal to the ones of the Python script |
 
-[LIME_CORE_EMOJI_FILTERS.md](LIME_CORE_EMOJI_FILTERS.md#7-steps-and-tests) has the tests that the hosts must do before they use the functions.

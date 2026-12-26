@@ -1,7 +1,7 @@
 ﻿//! The learning of LIME: the phrases of the user in `ngram` of `lime.db`, and the exchange between the two files on iOS.
 //! A row of `ngram` belongs to the user if it has a use or a mark. All other rows are the model. The functions here read
 //! only rows of the user, and they never change or delete a `basescore`.
-//! docs/LIME_CORE_LD_QP.md, sections 15.2 and 15.3, has the rules.
+//! docs/DESIGN_LD_QP.md, section 5, has the rules.
 //!
 //! On iOS, the keyboard and the app have one learning file each. The keyboard saves each change two times in one
 //! transaction: in `ngram`, and as an entry in `learn_waiting`. `transfer` brings the entries to the app one time each.

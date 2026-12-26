@@ -1,4 +1,4 @@
-﻿// Throwaway prototype for docs/LIME_CORE_LD_QP.md. This is measurement code. It is not engine code.
+﻿// Throwaway prototype for the search in docs/DESIGN_LD_QP.md, section 3. This is measurement code. It is not engine code.
 // run_ld_qp_prototype.py exports the text files, compiles this file, and starts it.
 // The score formulas repeat src/selection.rs. The search over key ranges is new.
 use std::alloc::{GlobalAlloc, Layout, System};

@@ -1,5 +1,5 @@
 ﻿//! The typing session of 連打: the typed keys, the picks of one phrase, and the phrases that ended.
-//! docs/LIME_CORE_LD_QP.md, section 3, has the rules. This module writes nothing and does not search.
+//! docs/DESIGN_LD_QP.md, section 4, has the rules. This module writes nothing and does not search.
 //! ld_ffi.rs gives it a lock of its own, so a key never waits for a search.
 use crate::codes::Word;
 use crate::ld::{Found, LEARNED, MODEL, TABLE};

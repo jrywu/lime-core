@@ -1,6 +1,6 @@
 """Find the sample phrases of the prototype in the candidate list of LIME today.
 
-Purpose: supply the baseline for design B in docs/LIME_CORE_LD_QP.md. This is throwaway measurement code.
+Purpose: supply the numbers of LIME 6 for the choice of the search in docs/DESIGN_LD_QP.md, sections 3 and 9. This is throwaway measurement code.
 The script types each fourth sample phrase into the unmodified Android search classes.
 It uses the full tables of LIME commit be9fa5ad, without personal learning.
 A place is the position of the phrase in the list. The echo of the typed keys does not count.

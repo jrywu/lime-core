@@ -1,6 +1,6 @@
 """Measure LD and QP with all data in SQLite.
 
-Purpose: answer for docs/LIME_CORE_LD_QP.md which data can stay in the database. This is throwaway measurement code.
+Purpose: find which data of the search can stay in the database. docs/DESIGN_LD_QP.md, section 2, has the result. This is throwaway measurement code.
 The script builds the derived table code_index in %TEMP%. Each phrase has one row for its joined code
 without tones (kind 1) and one row for its QP code (kind 2). LD reads the rows for each end part of the input.
 It keeps the best 30 paths for each position in memory. It reports database size, build time, lookups,

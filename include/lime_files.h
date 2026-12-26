@@ -189,7 +189,7 @@ LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
  *   same is true for its pairs. A pair that is in both tables comes back only if an import brought it back.
  * - Both tables can be in one database, with the old or the new number for the common pairs.
  * An edit that has by chance the number of one of the tables is lost. This is only possible without a good list, so make
- * the first call before the user can edit a pair. docs/LIME_CORE_DBSERVER.md on the branch jrywu/ld-qp-spec has numbers.
+ * the first call before the user can edit a pair.
  *
  * For a table that the library does not know, the list is necessary. Without it, more than 1 in 10 pairs usually have a
  * number that no table has. The function then cannot find the edits of the user. A pair that looks edited gets the number

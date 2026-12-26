@@ -1,5 +1,5 @@
-﻿# The test list for the rules of LIME 7 and DIME for flags, and for 臺 and 祕. docs/LIME_CORE_EMOJI_FILTERS.md describes them,
-# section 2.1. LIME 6 does not have these rules. src/emoji/tests/flags.rs reads this file. The tests of a host can read it too.
+﻿# The test list for the rules of LIME 7 and DIME for flags, and for 臺 and 祕. docs/DESIGN_EMOJI.md describes them,
+# section 4. LIME 6 does not have these rules. src/emoji/tests/flags.rs reads this file. The tests of a host can read it too.
 # A separate calculation made the lists, and not the library.
 # Fields with a tab between them:
 #   the list: candidate or panel

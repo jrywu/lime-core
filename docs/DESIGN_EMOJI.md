@@ -1,22 +1,13 @@
 ﻿# Emoji
 
-> **Fixed rule of the owner: the unified model.** DIME 2 and LIME 7 have four things in common on every platform: (1) one **core** for every input method, without an old search or a repeated function beside it, (2) one **model**, the same data in `ngram`, (3) one **database**, the same schema and one `lime.db` with the tables, the model, and the learning, and (4) one **learned context**, with the same table, the same meaning of each count, and the same rules for learning. So a user can move everything that was learned between all products without a loss. Only the owner can allow a departure, before somebody builds it. [LIME_CORE.md](LIME_CORE.md#the-unified-model-a-fixed-rule-of-the-owner) has the complete rule.
+This document describes the emoji in lime-core: the data, the search, and the work that stays in the host. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
 
-This document describes the emoji in lime-core: the data, the search, and the work that stays in the host. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library. [LIME_CORE_EMOJI_FILTERS.md](LIME_CORE_EMOJI_FILTERS.md) has the measurements, the comparison with the earlier search of LIME, and the decisions.
-
-## 1. Purpose and state
+## 1. Purpose
 
 The user types 飛機 and gets ✈️ among the candidates. LIME also has a panel with groups, a search field, and the recent emoji. lime-core has one search and one set of data for all hosts.
 
-| Part | State |
-|---|---|
-| Data file, search, groups, recent emoji (`lime_emoji.h`) | Released in `v0.6.0` |
-| Places of the flags, 國旗, other names of countries, 臺 and 祕 | The same. Only for LIME 7 and DIME. |
-| The merge of the use counts, also for unknown emoji | The same |
-| Use in LIME 7 and DIME | Not built. No host calls these functions yet. |
-| Use counts in the store of DIME | Designed, not built |
-| Emoji with one color in DIME, off at first | Decided by the owner, not built |
-| Emoji with color in DIME, skin tones | Later work, no design |
+- LIME uses the functions of [lime_emoji.h](../include/lime_emoji.h) with the data file.
+- DIME uses the same search with the rows of `lime.db`, and it counts the uses with two functions of [model.h](../include/model.h). [Section 7](#7-emoji-in-dime) describes the differences.
 
 ## 2. Who does what
 
@@ -52,7 +43,7 @@ flowchart LR
 | Sorts by the last use | Saves the uses |
 | | Panel, drawing, first emoji of an empty recent page |
 
-lime-core opens no file and no database for emoji. So the functions work in each build and each process, also in an app container.
+The functions of `lime_emoji.h` open no file and no database. So they work in each build and each process, also in an app container.
 
 ## 3. The data
 
@@ -88,8 +79,10 @@ lime-core opens no file and no database for emoji. So the functions work in each
 | Android | An asset without compression, mapped with `FileChannel.map` | No |
 | iPhone | A file of the keyboard, as mapped `NSData` | No |
 | Windows | A resource, with `LockResource` | No |
+| DIME | No file. `lime_model_emoji_open` makes the session from the table `emoji_data` of `lime.db`. | Yes, 281 KB |
 
-The library does not contain the file, because not each program needs it. The bytes must stay valid until `lime_emoji_close`.
+- The library does not contain the file, because not each program needs it. The bytes must stay valid until `lime_emoji_close`.
+- The table `emoji_data` and the file have the same rows. A test compares all rows, words, and places.
 
 ## 4. The search
 
@@ -133,20 +126,34 @@ These rules are for LIME 7 and DIME. LIME 6 takes only the list of the other nam
 
 - An emoji that the user picked before, and that matches the whole word, stays the first one.
 - Capital letters and accents have no effect. Punctuation around the name and after its first word also has none. So `「日本」` and Timor-Leste work, but `日-本` does not.
-- A flag that the device cannot show gets no place. If the device shows no flag of a country, 國旗 finds nothing. This is so in DIME.
+- A flag that the device cannot show gets no place. If the device shows no flag of a country, 國旗 finds nothing.
 - 國旗 has the order of the letters of the flags, and a recent flag comes first. So 🇹🇼 is one of the first eight only after the user picked it.
 - The other usual names are 19 rows in [emoji_country_names.txt](../txt/emoji_country_names.txt). The library contains the file. The rows 臺灣 and 祕魯 have no effect there, because rule 1 finds them already. LIME 6 needs them.
 - **Only the complete word counts**, for the names and for 國旗. All other words that start with 國 stay the same.
 
 **Why place 2:** the first emoji often fits better than the flag. The name of 🗾 is exactly 日本.
 
-**Why a list and no search words:** a search also takes the first character of a word. With 中華民國 as a search word, a user who picked 🇹🇼 before would see it for 中午 too. [The filter document](LIME_CORE_EMOJI_FILTERS.md#21-search-rules) has all names, examples, and measurements.
+**Why a list and no search words:** a search also takes the first character of a word. With the names as search words, a user who picked 🇹🇼 before would get another list for 402 words with 中, and 中午 would begin with 🇹🇼. After a pick of 🇰🇷, 1,061 words with 大 would change. With 國旗 as a search word of the 262 flags, 223 of 137,048 words of the LIME tables would get another list, for example 國中 and 國語.
+
+**The effect of the rules for flags is small.** Of these 137,048 words, 92 get another list than in LIME 6: 國旗, nine names of the data, seven names of the list, and 75 words with 臺 or 祕. Examples, if nobody used an emoji:
+
+| Text | LIME 6 | With these rules |
+|---|---|---|
+| 日本 | 🗾 🏣 🎎 👘 🔰 ➰ ➿ 🎌 | 🗾 🇯🇵 🏣 🎎 👘 🔰 ➰ ➿ |
+| 美國 | 🇺🇲 🇺🇸 💅 🧜 | 🇺🇸 🇺🇲 💅 🧜 |
+| 國旗 | 🫅 🐉 🥘 🏞️ | 🇦🇨 🇦🇩 🇦🇪 🇦🇫 |
+| 臺灣 | Nothing | 🧋 🇹🇼 🕎 |
+| 韓國 | Nothing | 🇰🇷 |
 
 ### 4.4 Speed and the length of the text
 
-The words are sorted, so a search finds its first word directly. The session stores nothing between two searches. The [README](../README.md#emoji) has the times on one PC. No phone was measured.
+The words are sorted, so a search finds its first word directly. The session stores nothing between two searches. The [README](../README.md#emoji) has the times.
 
 **The host limits the length of the text**, for example to 100 characters. The library has no limit. The time of a search grows with the length, and a user can paste a long text into the search field of the panel. A text of 300 KB can need almost half a second.
+
+### 4.5 Comparison with SQLite
+
+The tests search the same data with FTS4, as LIME 6 on Android does, and with FTS5, as LIME 6 on the iPhone does. They compare 40,448 searches with each. The panel gives the same lists. The candidates have the same emoji, and only their order is different, because of section 4.2 and 4.3. `AND`, `OR`, and `NOT` are normal words here. In the FTS5 search of LIME 6, they cause an error.
 
 ## 5. "Can this device show it?"
 
@@ -156,9 +163,9 @@ An older system has a font without the newer emoji. The user would see an empty 
 |---|---|
 | Android | `Paint.hasGlyph` with the complete emoji |
 | iPhone | Core Text gives exactly one glyph, and it is not the "missing" one |
-| DIME | The rules of [section 7](#7-emoji-in-dime) |
+| DIME | The emoji font has a glyph for each part |
 
-- Ask in a worker. The host can store the answers for the next start.
+- Ask in a worker, because `can_show` has 1,914 questions. The host can store the answers for the next start.
 - **Throw the stored answers away** after an update of the application and after an update of the system. Compare the build number, and not only the version. On Android, this is `Build.FINGERPRINT`.
 - From Android 12, the emoji font can change without a new build number. Ask again after some days.
 - An emoji that the device cannot show keeps its use count.
@@ -167,9 +174,11 @@ An older system has a font without the newer emoji. The user would see an empty 
 
 ## 6. Use counts
 
-The table `emoji_user` in `lime.db` has the emoji, the time of the last use, and the number of uses. **It stays there.** LIME writes it with its own SQLite. For DIME, see [section 7](#7-emoji-in-dime). lime-core gets only the last uses with `lime_emoji_set_used`.
+The table `emoji_user` in `lime.db` has the emoji, the time of the last use, and the number of uses. LIME writes it with its own SQL. For DIME, see [section 7](#7-emoji-in-dime). lime-core gets only the last uses with `lime_emoji_set_used`.
 
-Reasons: nothing moves, so nothing can be lost. The backups contain the table already, and LIME 6 can read it.
+LIME 6 can read the same table, and each backup contains it.
+
+LIME on Android counts an emoji from the candidate bar as used. LIME on the iPhone does not count it. Each phone keeps the behavior of LIME 6.
 
 **Backup and other versions**
 
@@ -178,27 +187,25 @@ Reasons: nothing moves, so nothing can be lost. The backups contain the table al
 | LIME 7 restores a backup of LIME 6 | The counts are there. The old tables `emoji_data` and `emoji_fts` are ignored. |
 | LIME 6 opens a database of LIME 7 | It fills its own tables again. It keeps the counts, but it deletes those of an emoji that it does not know. |
 | A merge between LIME and DIME | The larger count and the later time stay. The counts are never added, because the same use can be in both files. A second merge changes nothing. |
-| An emoji that the data does not have | It is in no list, but its row stays. A later version can know it. |
+| An emoji that the data does not have | It is in no list, but its row stays. |
 
-**The iPhone needs one change.** `emoji_user` has a reference to `emoji_data`, which does not have the new emoji. If foreign keys are on, SQLite refuses the first use of such an emoji. GRDB has them on, so LIME must set `foreignKeysEnabled = false`. Android has them off.
+**The iPhone needs one setting.** `emoji_user` has a reference to `emoji_data`, which does not have the new emoji. If foreign keys are on, SQLite refuses the first use of such an emoji. GRDB has them on, so LIME must set `foreignKeysEnabled = false`. Android has them off.
 
 ## 7. Emoji in DIME
 
-Nothing of this section is built. The owner decided these points:
-
-- DIME first shows emoji in one color, with a setting that is off at first. Its candidate windows draw with GDI, which has no color for emoji.
-- DIME leaves out the flags that consist of letters, and the keycaps. In one color, a flag shows only two letters, and a keycap is broken. `can_show` answers 0 for them.
-- DIME counts the uses, so LIME and DIME share the recent emoji in a backup.
-
-In DIME, lime-core has the only connection to `lime.db`. So DIME needs two functions of the model that do not exist yet. [Section 2.3 of the filter document](LIME_CORE_EMOJI_FILTERS.md#23-use-counts) has their design, and [its section 3](LIME_CORE_EMOJI_FILTERS.md#3-emoji-in-dime-with-a-one-color-window) has the rules for the window.
-
-An emoji is no word: no learning, no added phrase, and no related words. It ends the context for 智慧選字.
+- A setting shows emoji after the words of the candidate list. It is off at first. At most eight emoji come, and the selection keys of the words do not change.
+- `lime_model_emoji_open` makes the session. It reads the table `emoji_data` one time, so DIME can close the database after it.
+- The emoji have the order of Unicode, and a use moves none of them. This is the rule for a [desktop](ARCHITECTURE.md#13-the-order-of-the-candidates). So DIME does not call `lime_emoji_set_used`.
+- `lime_model_emoji_use` counts a use in `emoji_user`. After the restore of a backup in LIME, these uses give the order there. [src/emoji_use.rs](../src/emoji_use.rs) has the function. In an app container, DIME can only read `lime.db`, so nothing counts there.
+- The candidate window draws an emoji in one color. A flag of a country shows two letters. The list has it, because the application can draw the complete picture.
+- An emoji is no word: no learning, no added phrase, and it ends the context for 智慧選字. In the [next words](DESIGN_NEXT_WORD.md), it counts as each other text that the user picked from a list.
 
 ## 8. C interface
 
 | Function | Purpose | Thread |
 |---|---|---|
 | `lime_emoji_open` | Check the data and start a session | Worker |
+| `lime_model_emoji_open` (DIME, `model.h`) | Start a session with the rows of `lime.db` | Worker |
 | `lime_emoji_filter` | Ask `can_show` for each emoji | Worker |
 | `lime_emoji_set_used` | Replace the list of the last uses | Each |
 | `lime_emoji_search` | Find emoji for a text | Each |
@@ -242,7 +249,7 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 3. Limit the length of the text, for example to 100 characters.
 4. In DIME, do not search with the typed keys. They are table keys and no English word.
 5. Put the emoji after the words, or at a fixed place. The keys for the selection of the words should not change.
-6. After a pick: send the emoji, save the use in `emoji_user`, and call `lime_emoji_set_used` again.
+6. After a pick: send the emoji and save the use in `emoji_user`. LIME then calls `lime_emoji_set_used` again.
 7. Do not delete the row of an unknown emoji.
 8. An error or no result means "no emoji". The search for words goes on.
 
@@ -250,18 +257,18 @@ void emoji_for(LimeEmoji *session, LimeUtf8 text, void *list)
 
 | Choice | Reason | Rejected |
 |---|---|---|
-| Read-only bytes | No copy into `lime.db`, no refresh before a search, no second SQLite | A SQLite file with FTS, as in LIME today. FTS4 on Android and FTS5 on the iPhone also differ in special cases, for example the word `NOT`. |
-| The host gives the uses | One owner for each file. See [the data files](ARCHITECTURE.md#51-files). | The uses in `learning.db`. They would be missing in the backups of LIME 6. |
+| A search without SQLite | No refresh before a search. The result is the same on each system. | A search with FTS, as in LIME 6. FTS4 on Android and FTS5 on the iPhone also differ in special cases, for example the word `NOT`. |
+| The uses stay in `emoji_user` | LIME 6 reads the same table | A new table. It would be missing in LIME 6. |
 | The host answers `can_show` | Only the host knows the font | A list of versions for each system. A phone can get a new font without a new version. |
 | The larger count in a merge | A second restore changes nothing | Add both counts |
 | Rules for the flags in the search | No other word changes | More search words, for example 國旗 for each flag. They change the emoji of normal words such as 國中. |
 
 ## 11. Limits
 
-- No skin tones.
+- No skin tones. The Unicode list has 2,030 more emoji with them.
+- DIME draws the emoji in one color.
 - The panel search finds only the beginning of a word, and not its middle.
 - Names with an unclear meaning are not in the list of the other names, for example 朝鮮 and 馬其頓.
-- `can_show` has 1,914 questions. The time on a phone is not measured.
 
 ## 12. Tests
 

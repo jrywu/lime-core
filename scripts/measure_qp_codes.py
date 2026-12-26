@@ -1,6 +1,6 @@
 """Measure the QP codes that the built-in phrases of an ngram model would give.
 
-Purpose: count QP codes and collisions for one open decision in docs/LD_QP.md.
+Purpose: count QP codes and collisions for docs/DESIGN_LD_QP.md, section 6.4.
 The script opens each database read-only. It writes nothing.
 A QP code is the first key of each syllable. The key set is the standard phonetic keyboard.
 The `@reading` contexts of the model give the syllables of each phrase.

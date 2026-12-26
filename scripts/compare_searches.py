@@ -1,6 +1,6 @@
 """Compare the results of two builds of lime-core: the complete lists of 連打 and 快拼, and the next words.
 
-Purpose: a step of docs/DESIGN_ONE_ENGINE.md must not change a result. The script makes a copy of the model in %TEMP%,
+Purpose: a change of the common search (docs/DESIGN_ONE_ENGINE.md, section 6) must not change a result. The script makes a copy of the model in %TEMP%,
 adds random data of a user (uses, pairs, and the marks of added, replaced, and removed phrases), and sends the same calls to
 both libraries. It prints each kind of call with the number of the lists that are different. It removes the copy.
 It works on Windows only. Build both libraries with the features `backup` and `continuous`. The script reads the version of each

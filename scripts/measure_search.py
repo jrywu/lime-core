@@ -1,6 +1,6 @@
 """Measure the time for one key and the memory of the searches of two builds of lime-core.
 
-Purpose: a step of docs/DESIGN_ONE_ENGINE.md, section 8, must not make a search slower. The script types the same random texts key
+Purpose: a change of the common search (docs/DESIGN_ONE_ENGINE.md, section 6) must not make a search slower. The script types the same random texts key
 by key into 連打 (注音 without tones, and one input of about 200 keys) and into 智慧選字 (注音). Each library runs in its own
 process, one after the other and several times. It prints the median, the 95 % value and the slowest time for one key, and the
 memory that the process has more after the long input. It also prints the time to open a session of 連打, the first time and the

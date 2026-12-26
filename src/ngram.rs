@@ -93,7 +93,7 @@ pub fn blocked(db: &mut Connection) -> Result<Words> {
 }
 
 /// The phrases that the user added. A trial version of DIME wrote a place, which is a positive number. `placed` tells if
-/// these phrases count too. LIME does not read them yet: docs/DESIGN_ONE_ENGINE.md, difference C.
+/// these phrases count too.
 pub fn added(db: &mut Connection, placed: bool) -> Result<Words> {
     let mut found = words(db.query(MARKED, &[])?)?;
     if placed {

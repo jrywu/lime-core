@@ -1,13 +1,13 @@
 """Compare the 連打 search of lime-core with the prototype, and measure its places, time, and memory.
 
-Purpose: the numbers in docs/LIME_CORE_LD_QP.md, section 13. The script writes to %TEMP% only and removes its files.
+Purpose: check a change of the search or of the model. The script writes to %TEMP% only and removes its files.
 It copies the model and adds the LIME tables of commit be9fa5ad. Nothing of these tables goes into the repository.
 
 Use:
   python scripts/evaluate_ld_core.py --lime PATH_TO_LIMEIME --model COPY_OF_LIME_DB [--before OLDER_MODEL]
 
 --lime    the LIME repository
---model   a DIME model database with the change of txt/ld_qp/build_phrase_db_scores.patch
+--model   a DIME model database
 --before  the model before the change. The script then also compares 智慧選字 and 二碼模式 with both models.
 --part    run only one part: compare, places, extra (one more tone key), between (Space between syllables), time, or selection
           learned (only with --part and --before): a lower limit for the base score of a learned phrase. It downloads UD Chinese-GSD.

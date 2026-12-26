@@ -1,5 +1,5 @@
 ﻿//! The reference cases of LIME in txt/ld_qp_cases.json, for the tests only.
-//! LIME ran these cases on Android. docs/LD_QP.md describes the format.
+//! LIME ran these cases on Android. The field `about` of the file describes the format.
 use crate::keys::Keyboard;
 use serde_json::Value;
 

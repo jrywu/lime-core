@@ -22,7 +22,8 @@
  *   The file must then be in the mode DELETE, or SQLite must have left its files `-wal` and `-shm` beside it. Otherwise SQLite
  *   cannot read a file in the mode WAL, and each call gives LIME_SQLITE. An app that writes in the mode WAL keeps the file open
  *   or keeps these two files, as the SQLite of Apple systems does.
- * - lime-core gets the rows of the input method from the callback below. The search does not read their tables.
+ * - A session of lime_ld_open gets the rows of the input method from the callback below. A session of lime_ld_open_table reads the
+ *   table itself.
  *
  * Threads:
  * - A session can be used in each thread, but one call at a time does the work. A second search of another thread waits

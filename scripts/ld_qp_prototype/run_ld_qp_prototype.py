@@ -1,6 +1,6 @@
 """Measure LD and QP with single-character tables and the shared language model.
 
-Purpose: supply the numbers for design B in docs/LIME_CORE_LD_QP.md. This is throwaway measurement code.
+Purpose: supply the numbers for the choice of the search in docs/DESIGN_LD_QP.md, sections 3 and 9. This is throwaway measurement code.
 The script opens the databases read-only. It writes text files to %TEMP% and removes them.
 It compiles decoder.rs with rustc and runs it on one core.
 

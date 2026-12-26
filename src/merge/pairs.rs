@@ -5,7 +5,7 @@
 //! is unchanged if its two words and its `basescore` are in the list.
 //!
 //! An update writes the list of the supplied rows into the table `lime_related_base` of the database. A list has no text.
-//! docs/LIME_CORE_DBSERVER.md on the branch of the documents describes the format.
+//! scripts/build_related_base.py describes the format.
 //!
 //! A database can also have no list, a damaged list, or a list that does not describe its rows. For this case, the
 //! library has the lists of the released tables, see `KNOWN`. The table that fits best is the origin of the rows. An

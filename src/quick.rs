@@ -1,5 +1,5 @@
 ﻿//! 快拼: each key is the first key of one character. The index of the model file has the phrases of each short code.
-//! scripts/build_quick_index.py makes the index. docs/LIME_CORE_LD_QP.md, section 15.5, has the rules.
+//! scripts/build_quick_index.py makes the index. docs/DESIGN_LD_QP.md, section 6, has the rules.
 use crate::codes::{self, SPACE, Word};
 use crate::continuous::{Candidate, Kind};
 use crate::entry::{Entry, Result};
@@ -183,7 +183,7 @@ pub fn compose(
 
     // The results of 連打 for all keys come first. If the user can also be in the middle of 連打, its first results stay in their
     // places. This is so if the first syllable has two or more keys, or if all keys are complete codes. Otherwise the character
-    // for the first key follows the first phrases, as in 連打. LIME_LD_RESULTS.md has the measurement.
+    // for the first key follows the first phrases, as in 連打. docs/DESIGN_LD_QP.md, section 6.2, has the measurement.
     // A row of the table with the short code of the first keys is no result of 連打. Without the exception, an unfinished phrase
     // follows the phrases. Otherwise `gru01` would give 時間表 before 時間, because 時間 takes fewer keys.
     let front = |one: &Candidate| one.keys < keys && !one.cuts.is_empty();

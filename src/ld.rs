@@ -31,7 +31,7 @@ const STOPPED: i32 = 9;
 /// The table keeps the rows of this number of codes at most between two inputs. A search without a common first key is a
 /// new input too, because the host can forget the end of an input.
 const CODES: usize = 4096;
-/// The addition to the score of a known phrase of the phonetic table. LIME_CORE_LD_QP.md has the measurement.
+/// The addition to the score of a known phrase of the phonetic table. docs/DESIGN_LD_QP.md, section 3.3, has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
 /// While the first model comes in, the shares of the readings can be this old. Each part of the work changes the file.
 const SHARES: Duration = Duration::from_secs(2);

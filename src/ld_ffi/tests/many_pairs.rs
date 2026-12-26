@@ -1,5 +1,24 @@
 ﻿//! The time of each function with many pairs of the user in a copy of the common `lime.db`. docs/ONE_LEARNING_RULE.md, section 12,
 //! has the results.
+//!
+//! On this PC: set LIME_PAIRS_SEED to a common `lime.db`, and run the ignored test `how_fast_are_many_pairs` with all features.
+//!
+//! On a phone, a test build of LIME can do a short measurement:
+//! 1. Copy `lime.db` to a test file. Never use the live file, because the statements add wrong pairs.
+//! 2. Measure the calls of step 4 with this file.
+//! 3. Add about 96,000 pairs with these statements. With `%2` in place of `%10`, there are about five times as many.
+//!    ```sql
+//!    CREATE TEMP TABLE w AS SELECT word FROM ngram WHERE context='' AND basescore IS NOT NULL
+//!      AND length(word)<=4 AND word>='一' ORDER BY basescore DESC LIMIT 1000;
+//!    INSERT OR IGNORE INTO ngram(context,word,userscore)
+//!      SELECT a.word,b.word,1 FROM w AS a,w AS b WHERE (a.rowid+b.rowid)%10=0;
+//!    ```
+//! 4. Measure each call 50 times, and write down the median and the largest time: `lime_ld_search` for the keys `su3cl3`, key by
+//!    key; `lime_next_words` after 的 and after 今天; `lime_learn_batch`, `lime_learn_pair` and `lime_learn_apply` for one pair. On
+//!    iOS, also measure `lime_learn_transfer` and `lime_learn_take` one time until `more` is 0, and the longest single call.
+//! 5. Compare the two results. The number of pairs is no problem if a search is less than 5 ms slower and if no key waits for
+//!    `lime_learn_apply`.
+//! 6. Delete the test file.
 use super::*;
 use crate::common::count;
 use crate::learn_ffi::tests::{learn_pair, take_copy, transfer};

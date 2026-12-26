@@ -1,6 +1,6 @@
 ﻿//! The input, the rules, and the lists of 連打. search.rs has the search. The user types the codes of several characters without an end key.
 //! The search considers each way to divide the keys, and the language model ranks the results.
-//! docs/LIME_CORE_LD_QP.md defines the behavior.
+//! docs/DESIGN_LD_QP.md, section 3, defines the behavior.
 //!
 //! The search reads only. The result depends on the keys and the data only. The work for the earlier
 //! keys stays in memory, and it has the same content as a new search for these keys.
@@ -963,7 +963,7 @@ impl Search {
         let more = joined;
         if !whole && typed_tone && !near.is_empty() {
             // The user often picks the characters that start the first phrases. The first character of the table stays
-            // first, because it is the most frequent one. LIME_LD_RESULTS.md has the measurement.
+            // first, because it is the most frequent one. docs/DESIGN_LD_QP.md, section 3.3, has the measurement.
             // A phrase whose first character takes another number of keys starts with another reading of it.
             let same = |c: &&Candidate| c.cuts.first().is_none_or(|&keys| keys == near[0].keys);
             let known = phrases.iter().filter(|c| c.kind != Kind::Joined).filter(same);

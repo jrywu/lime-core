@@ -6,7 +6,7 @@
 //!
 //! Another table can have an order without this meaning, for example the first table of LIME 6 or an imported one. `FACTS` finds out
 //! which order a table has. One edit of the user does not change the answer. The version in `im` and the scores have no effect, because a user or another program can change them.
-//! docs/DESIGN_ONE_ENGINE.md, section 8.4, has the measurement.
+//! docs/DESIGN_ONE_ENGINE.md, section 3.1, has the measurement.
 use crate::codes::Row;
 use crate::common;
 use crate::entry::Result;
