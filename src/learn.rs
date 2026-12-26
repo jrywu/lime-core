@@ -453,9 +453,11 @@ impl Cleared {
         set(db, CLEARED, &[&wide(format!("{} {} ", self.revision, self.time))[..], &self.name].concat())
     }
 
-    /// The keyboard follows the app. Only the uses after it stay, and they still wait. The caller owns the transaction.
-    fn follow(&self, db: &mut Connection) -> Result<()> {
+    /// The keyboard follows the app. Only the uses after it stay, and they still wait. `app` has the moves after it. The caller owns the
+    /// transaction.
+    fn follow(&self, db: &mut Connection, app: &Markers) -> Result<()> {
         pairs::clear(db, self.time)?;
+        forget::drop_pairs(db, app)?;
         converter::forget_pairs(db)?;
         let mut stmt = db.query(c"SELECT number,context,word,uses,revision FROM main.learn_waiting WHERE kind=1 AND context<>''", &[])?;
         let mut waiting = Vec::new();
@@ -484,11 +486,14 @@ pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
         }
         common::current(db, generation)?;
         pairs::clear(db, common::LAST_TIME)?;
+        forget::drop_pairs(db, &Markers::default())?;
         converter::forget_pairs(db)?;
         if side == Side::App {
             prepare(db, &APP_TABLES)?;
             let (name, revision) = (name(db)?, get_number(db, REVISION)? + 1);
             set(db, REVISION, &wide(revision))?;
+            // The place of a transfer that is not complete can have the texts of a pair. The next transfer sends these rows again.
+            run(db, "DELETE FROM main.learn_files WHERE complete=0")?;
             Cleared { revision, time: common::clock(), name }.write(db)?;
         }
         step("clear pairs")
@@ -727,6 +732,11 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let cleared = Cleared::read(&mut app)?;
     let theirs = forget::markers(&app, "main")?;
     let there_taken = all_taken(&app, "main")?;
+    // A move of a pair comes with its two decisions. Otherwise the keyboard still counts the old pair, and the app does not.
+    let mut moved = Vec::new();
+    for (first, second) in forget::newer_pairs(&theirs, &forget::markers(&keyboard, "main")?) {
+        moved.extend(pairs::find(&mut app, &first, &second)?.map(|(removed, time)| pairs::Decision { first, second, removed, time }));
+    }
     let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
     keyboard.write(|db| {
@@ -760,7 +770,12 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
             unset(db, SENT)?;
         } else {
             forget::follow(db, &theirs, &there_taken)?;
+            pairs::take(db, &moved)?;
             own = forget::markers(db, "main")?;
+            // The keyboard follows an empty list of the pairs only with `take`. Until then, the app must not get the old moves again.
+            if cleared.is_some() && Cleared::read(db)? != cleared {
+                own = std::mem::take(&mut own).without_old_pairs(&theirs);
+            }
         }
         step("name")
     })?;
@@ -772,6 +787,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
         app.write(|db| {
             common::current(db, generation)?;
             prepare(db, &[CORE])?;
+            same_markers(db, &theirs)?;
             forget::follow(db, &own, &there_taken)?;
             step("follow")
         })?;
@@ -1023,7 +1039,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         }
         false => None,
     };
-    let theirs = forget::markers(&db, "app")?;
+    let mut theirs = forget::markers(&db, "app")?;
     let there_taken = all_taken(&db, "app")?;
     let cleared = match exists(&db, "app", "lime_core")? {
         true => {
@@ -1048,6 +1064,13 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             return Ok(());
         }
         let other = old != NO_APP && old != generation;
+        // The copy is from before the user emptied the list of the pairs, and the keyboard followed that already. A file of the app
+        // has no name before its first exchange or change. The empty list gives it one, so a copy without a name is older.
+        let followed = Cleared::read(db)?;
+        let old_pairs = !other && followed.as_ref().is_some_and(|last| there.as_ref().is_none_or(|name| *name == last.name) && revision < last.revision);
+        if old_pairs {
+            theirs = std::mem::take(&mut theirs).without_pairs();
+        }
         if other {
             // The new generation comes first. An entry that the user learns during this work belongs to it and stays.
             db.execute(c"DELETE FROM main.learn_waiting WHERE generation<>CAST(? AS INTEGER)", &[&wide(generation)])?;
@@ -1062,21 +1085,18 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             }
             // The tables of the keyboard have the uses from before it.
             converter::forget(db)?;
-            forget::replace(db, &theirs, &there_taken)?;
+            forget::replace(db, &theirs)?;
         } else {
             if old == NO_APP {
                 link(db, generation)?;
             }
             forget::follow(db, &theirs, &there_taken)?;
         }
-        let own = forget::markers(db, "main")?;
-        // The copy is from before the user emptied the list of the pairs, and the keyboard followed that already. A file of the app
-        // has no name before its first exchange or change. The empty list gives it one, so a copy without a name is older.
-        let followed = Cleared::read(db)?;
-        let old_pairs = !other && followed.as_ref().is_some_and(|last| there.as_ref().is_none_or(|name| *name == last.name) && revision < last.revision);
         if let Some(cleared) = cleared.as_ref().filter(|last| !old_pairs && Some(*last) != followed.as_ref()) {
-            cleared.follow(db)?;
+            cleared.follow(db, &theirs)?;
         }
+        let own = forget::markers(db, "main")?;
+        let newer = forget::newer_pairs(&own, &theirs);
         let known = if old == generation { get(db, APP_NAME)? } else { None };
         // `transfer` did not see this new file of the app yet. The revisions of the two files
         // cannot be compared, so each change of the user in this keyboard stays.
@@ -1108,7 +1128,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         for row in part.iter_mut().filter(|row| !old_pairs || !pairs::is_context(&row.context)) {
             // The copy is from before a deletion or a change of this place by the user, so its uses say nothing. A mark is a decision
             // about a phrase, and it still counts.
-            if forget::is_old(&row.context, &row.word, &theirs, &own) {
+            if forget::is_old(&row.context, &row.word, &theirs, &own) || newer.contains(&(row.context.clone(), row.word.clone())) {
                 if !is_mark(row) {
                     continue;
                 }
@@ -1334,7 +1354,7 @@ impl Correction<'_> {
         step("pair moved")?;
         if converter::converted(db)? {
             // The host can keep the old score in the corrected row of `related`.
-            converter::forget_rows(db, |(context, word)| [&context[..], &word[..]] == self.new)?;
+            forget::keep_bases(db, [(new_first.to_vec(), new_second.to_vec())])?;
         }
         pairs::decide(db, first, second, true, true)?;
         pairs::decide(db, new_first, new_second, false, true)?;

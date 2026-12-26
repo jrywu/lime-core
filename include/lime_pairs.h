@@ -41,7 +41,8 @@ LimeResult lime_pair_allow(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, i
 
 /* Empty the list: forget the uses of all pairs, and the pairs that the user added. The rows in which DIME counts the text that the
  * user typed after another text are such uses too, so they also leave the file and the next backup. This is no deletion. LIME can learn each pair
- * again, and the pairs of the model stay in the next words. A pair that the user deleted with lime_pair_remove stays away. The
+ * again, and the pairs of the model stay in the next words. A pair that the user deleted with lime_pair_remove stays away. This is also so
+ * for the old pair of a lime_learning_move. So the file keeps the texts of these pairs, and only of these. The
  * phrases, their uses, the corrections of 智慧選字, and the tables of LIME do not change.
  * `options` is 0 for one file, or LIME_PAIR_APP for the file of the app on iOS. The keyboard then follows with lime_learn_take, and
  * its waiting uses from before have no effect. A use in the keyboard can be lost until lime_learn_take reads a copy from after this

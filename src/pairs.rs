@@ -75,7 +75,7 @@ pub fn after(db: &mut Connection, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>
 }
 
 /// The decision about this pair and its time
-fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, i32)>> {
+pub fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, i32)>> {
     if !exists(db, "main", TABLE)? {
         return Ok(None);
     }

@@ -420,7 +420,7 @@ fn renew_model(database: &Path, supplied: &Path, options: u32, report: &Reporter
 
 /// Write a copy of the live database without the supplied rows of the model, its index, and the state of the exchange on iOS. The copy is of one
 /// moment, also while other connections write. `lime_model_renew` brings the supplied rows back.
-fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
+pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
     let db = open_live(database)?;
     let path: Vec<_> = text(copy)?.encode_utf16().collect();
     db.execute(c"VACUUM main INTO ?", &[&path])?;

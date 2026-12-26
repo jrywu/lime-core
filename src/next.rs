@@ -150,15 +150,25 @@ pub fn other(first: &[u16]) -> bool {
         && !crate::ngram::boundary(first)
 }
 
+/// A mark that divides or encloses the words of a text: the marks of 標點符號 in each form, for example half width, full width, or
+/// vertical, and the ones of Western texts. A sign such as %, +, °, ※, or $ is no such mark.
+fn punctuation(ch: char) -> bool {
+    matches!(ch, '!' | '"' | '\'' | '(' | ')' | ',' | '-' | '.' | ':' | ';' | '?' | '[' | ']' | '_' | '{' | '}' | '~' | '¡' | '«' | '·' | '»' | '¿'
+        | '\u{2010}'..='\u{201f}' | '\u{2024}'..='\u{2027}' | '‹' | '›' | '‼' | '‽' | '⁇'..='⁉'
+        | '、' | '。' | '〈'..='】' | '〔'..='〟' | '〰' | '・' | '\u{fe10}'..='\u{fe19}' | '\u{fe30}'..='\u{fe44}' | '\u{fe47}'..='\u{fe4f}' | '\u{fe50}'..='\u{fe5e}'
+        | '！' | '＂' | '＇' | '（' | '）' | '，' | '－' | '．' | '：' | '；' | '？' | '［' | '］' | '＿' | '｛' | '｝' | '～' | '｟'..='･')
+}
+
+/// A space, or a character that has no form of its own, for example U+200B
+fn space(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+}
+
 /// Is this text a word that the learning of pairs can count? A text of punctuation and spaces only is no word. It starts and ends no
-/// pair. Each other text of a list is one, for example OK, 3C, 1234, or an emoji.
+/// pair. Each other text of a list is one, for example OK, 3C, 1234, %, or an emoji.
 pub fn is_word(text: &[u16]) -> bool {
-    let sign = |ch: char| {
-        ch.is_whitespace() || ch.is_ascii_punctuation()
-            || !ch.is_alphanumeric() && matches!(ch, '\u{a1}'..='\u{bf}' | '\u{2000}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{fe10}'..='\u{fe6f}' | '\u{ff00}'..='\u{ff65}')
-    };
     let Ok(chars) = char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
-    chars.len() <= LONGEST && !chars.iter().all(|&ch| sign(ch)) && is_text(text)
+    chars.len() <= LONGEST && !chars.iter().all(|&ch| punctuation(ch) || space(ch)) && is_text(text)
 }
 
 /// The program shows each text that the user used or added, with each character and each meaning. Only the internal data of `ngram` is

@@ -9,6 +9,8 @@
 //!
 //! A move also has a key of its own, with the old row, the new row, and its time, because the uses that wait in the keyboard belong to
 //! the new row now. The keyboard follows each move that it does not know, in the order of the times. An older version ignores these keys.
+//! A pair has no marker, so its moves also show which copies are too old for it, see `newer_pairs`. An empty list of the pairs removes the
+//! keys of all pairs.
 //!
 //! A merge of a package and a restore do not read the markers. The user starts them on purpose, so they can bring the rows back.
 use crate::common;
@@ -16,7 +18,7 @@ use crate::converter;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
 use crate::uses::{self, IS_PLACE};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
 
 /// The start of the key in `lime_core`. The name of the table follows. include/lime_learn.h has this text too.
@@ -43,6 +45,10 @@ pub struct Move {
 impl Move {
     fn has(&self, place: &Place) -> bool {
         self.old == *place || self.new == *place
+    }
+
+    fn is_pair(&self) -> bool {
+        self.table().is_none()
     }
 
     /// Both rows are in the lists of this table. A phrase has an empty name, and a pair has none.
@@ -96,6 +102,34 @@ impl Markers {
     /// The time and the count of a place. The larger pair is the later change.
     fn set(&self, place: &Place) -> (i32, i32) {
         self.places.get(place).copied().unwrap_or((0, 0))
+    }
+
+    fn knows(&self, time: i32, one: &Move) -> bool {
+        self.moves.get(&time) == Some(one)
+    }
+
+    /// Without the moves of pairs from before the user emptied the list. `app` is the file with the empty list, so it has only later ones.
+    pub fn without_old_pairs(mut self, app: &Self) -> Self {
+        self.moves.retain(|&time, one| !one.is_pair() || app.knows(time, one));
+        self
+    }
+
+    pub fn without_pairs(self) -> Self {
+        self.without_old_pairs(&Self::default())
+    }
+}
+
+impl Markers {
+    /// The moves of the other file that this file does not know. The deletion of a table came before each move of its places that counts.
+    fn unknown_moves<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a i32, &'a Move)> {
+        other.moves.iter().filter(|&(&time, one)| time > one.table().map_or(0, |table| self.deleted(&table)) && !self.knows(time, one))
+    }
+
+    /// The later changes of the other file. A place from before the deletion of its table is gone.
+    fn unknown_places<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a Place, &'a (i32, i32))> {
+        other.places.iter().filter(|&(place, change)| {
+            change.0 > table_of(&place.0).map_or(i32::MAX, |table| self.deleted(&table)) && *change > self.set(place)
+        })
     }
 }
 
@@ -170,6 +204,13 @@ pub fn is_old(context: &[u16], word: &[u16], own: &Markers, other: &Markers) -> 
     })
 }
 
+/// The pairs that a move of `own` changed, but `copy` is from before it. The row of such a pair in the copy says nothing. The places and
+/// the phrases have a marker, see `is_old`.
+pub fn newer_pairs(own: &Markers, copy: &Markers) -> HashSet<Place> {
+    let later = own.moves.iter().filter(|&(&time, one)| one.is_pair() && !copy.knows(time, one));
+    later.flat_map(|(_, one)| [one.old.clone(), one.new.clone()]).collect()
+}
+
 /// Delete the places and the waiting uses of the table, and set its marker. The phrases with their keys in this table stay.
 /// The caller owns the transaction, and `lime_core` exists.
 fn delete(db: &mut Connection, table: &str, time: i32) -> Result<()> {
@@ -186,7 +227,7 @@ fn delete(db: &mut Connection, table: &str, time: i32) -> Result<()> {
         run(&format!("DELETE FROM main.learn_waiting WHERE kind=1 AND context>=? AND context<? AND {IS_PLACE}"))?;
     }
     db.execute(c"DELETE FROM main.lime_core WHERE key>=? AND key<?", &[&places[0], &places[1]])?;
-    drop_moves(db, |one| one.table().is_some_and(|name| name == table))?;
+    drop_moves(db, |_, one| one.table().is_some_and(|name| name == table))?;
     write_table(db, table, time)
 }
 
@@ -199,19 +240,24 @@ pub fn forget(db: &mut Connection, table: &str) -> Result<()> {
     delete(db, table, common::clock().max(last.saturating_add(1)))
 }
 
-/// The old score of a place or of a phrase in the tables must not bring a larger count back.
-fn keep_base(db: &mut Connection, row: &Place) -> Result<()> {
-    match uses::place(&row.0) {
-        Some((table, code)) => converter::forget_place(db, &table, &code, &row.1),
-        None => converter::forget_rows(db, |key| key == row),
+/// The old scores of these places, phrases, and pairs in the tables must not bring a larger count back. This reads the tables one time for
+/// all rows.
+pub fn keep_bases(db: &mut Connection, rows: impl IntoIterator<Item = Place>) -> Result<()> {
+    let (mut places, mut others): (BTreeMap<String, Vec<Place>>, _) = (BTreeMap::new(), HashSet::new());
+    for row in rows {
+        match uses::place(&row.0) {
+            Some((table, code)) => places.entry(table).or_default().push((code, row.1)),
+            None => _ = others.insert(row),
+        }
     }
+    places.iter().try_for_each(|(table, places)| converter::forget_some_places(db, table, places))?;
+    converter::forget_rows(db, &others)
 }
 
 /// Give the place or the phrase this count, and set its marker. `waiting` has the uses that still wait: they stay, and they count too. With
-/// `None`, delete all waiting uses. The caller owns the transaction, and `lime_core` exists.
+/// `None`, delete all waiting uses. The caller calls `keep_bases`, owns the transaction, and `lime_core` exists.
 fn give(db: &mut Connection, place: &Place, change: (i32, i32), waiting: Option<i32>) -> Result<()> {
     let (context, word) = place;
-    keep_base(db, place)?;
     db.execute(
         c"INSERT INTO main.ngram(context,word,userscore) VALUES(?,?,CAST(? AS INTEGER))
         ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore",
@@ -238,7 +284,8 @@ pub fn change(db: &mut Connection, row: &Place, count: i32) -> Result<()> {
     let own = markers(db, "main")?;
     let table = table_of(&row.0).ok_or(1)?;
     let last = own.set(row).0.max(own.deleted(&table));
-    give(db, row, (common::clock().max(last.saturating_add(1)), count), None)
+    give(db, row, (common::clock().max(last.saturating_add(1)), count), None)?;
+    keep_bases(db, [row.clone()])
 }
 
 /// Write a move for the other file, and return its time. It is later than each earlier move and than each change of the two rows. The
@@ -264,11 +311,12 @@ pub fn transfer(db: &mut Connection, old: &Place, new: &Place) -> Result<()> {
     };
     let Some(uses) = find(old)? else {
         // The host can keep the old score in the corrected record. A file from before the conversion still needs it.
-        return if converter::converted(db)? { keep_base(db, new) } else { Ok(()) };
+        return if converter::converted(db)? { keep_bases(db, [new.clone()]) } else { Ok(()) };
     };
     let sum = uses.saturating_add(find(new)?.unwrap_or(0)).min(1_000_000);
     give(db, new, (time, sum), None)?;
-    give(db, old, (time, 0), None)
+    give(db, old, (time, 0), None)?;
+    keep_bases(db, [old.clone(), new.clone()])
 }
 
 /// The waiting uses of the old pair, phrase, or place belong to the new one. The caller owns the transaction.
@@ -279,10 +327,25 @@ pub fn move_waiting(db: &Connection, Move { old, new }: &Move) -> Result<()> {
     db.execute(c"UPDATE main.learn_waiting SET context=?,word=? WHERE kind=1 AND context=? AND word=?", &[&new.0, &new.1, &old.0, &old.1])
 }
 
-/// Make the move of the other file here too, with all uses that this file has.
-fn follow_move(db: &mut Connection, one: &Move) -> Result<()> {
-    move_waiting(db, one)?;
+/// The places, the phrases, and the pairs with a use that waits
+fn waiting(db: &mut Connection) -> Result<HashSet<Place>> {
+    let mut found = HashSet::new();
+    if common::exists(db, "main", "learn_waiting")? {
+        let mut stmt = db.query(c"SELECT DISTINCT context,word FROM main.learn_waiting WHERE kind=1", &[])?;
+        while stmt.next()? {
+            found.insert((stmt.text(0)?, stmt.text(1)?));
+        }
+    }
+    Ok(found)
+}
+
+/// Make the move of the other file here too, with all uses that this file has. `waiting` has the rows with a waiting use.
+fn follow_move(db: &mut Connection, one: &Move, waiting: &mut HashSet<Place>) -> Result<()> {
     let Move { old, new } = one;
+    if waiting.remove(old) {
+        move_waiting(db, one)?;
+        waiting.insert(new.clone());
+    }
     let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &[&old.0, &old.1])?;
     let uses = if stmt.next()? { stmt.int(0) } else { 0 };
     drop(stmt);
@@ -291,21 +354,11 @@ fn follow_move(db: &mut Connection, one: &Move) -> Result<()> {
         db.execute(c"UPDATE main.ngram SET userscore=0 WHERE context=? AND word=?", &[&old.0, &old.1])?;
         drop_empty(db, old)?;
     }
-    // The old scores in the tables must not count again. A file from before the conversion still needs them.
-    if converter::converted(db)? {
-        match one.table() {
-            Some(_) => [old, new].into_iter().try_for_each(|row| keep_base(db, row))?,
-            None => converter::forget_rows(db, |key| one.has(key))?,
-        }
-    }
     Ok(())
 }
 
 /// The uses of this row that wait and that the app does not have
 fn pending(db: &mut Connection, (context, word): &Place, taken: &Taken) -> Result<i32> {
-    if !common::exists(db, "main", "learn_waiting")? {
-        return Ok(0);
-    }
     let mut stmt = db.query(c"SELECT run,number,uses FROM main.learn_waiting WHERE kind=1 AND context=? AND word=?", &[context, word])?;
     let mut uses = 0i32;
     while stmt.next()? {
@@ -319,29 +372,37 @@ fn pending(db: &mut Connection, (context, word): &Place, taken: &Taken) -> Resul
 /// Make the later changes of the other file here too. `taken` is from the file of the app: a use that it has is in its counts already.
 /// The caller owns the transaction, and `lime_core` exists.
 pub fn follow(db: &mut Connection, other: &Markers, taken: &Taken) -> Result<()> {
+    follow_deletions(db, other)?;
+    let own = markers(db, "main")?;
+    let (mut waiting, mut changed) = (waiting(db)?, Vec::new());
+    // The old scores in the tables must not count again. A file from before the conversion still needs the ones of a move.
+    let converted = converter::converted(db)?;
+    for (&time, one) in own.unknown_moves(other) {
+        follow_move(db, one, &mut waiting)?;
+        one.write(db, time)?;
+        if converted {
+            changed.extend([one.old.clone(), one.new.clone()]);
+        }
+    }
+    for (place, &change) in own.unknown_places(other) {
+        // After a move, the waiting uses are right. After another change, for example of an older version, they are from before it.
+        let moved = other.moves.get(&change.0).is_some_and(|one| one.has(place));
+        let waits = match (moved, waiting.contains(place)) {
+            (true, true) => Some(pending(db, place, taken)?),
+            (true, false) => Some(0),
+            _ => None,
+        };
+        give(db, place, change, waits)?;
+        changed.push(place.clone());
+    }
+    keep_bases(db, changed)
+}
+
+fn follow_deletions(db: &mut Connection, other: &Markers) -> Result<()> {
     let own = markers(db, "main")?;
     for (table, &time) in &other.tables {
         if time > own.deleted(table) {
             delete(db, table, time)?;
-        }
-    }
-    // The deletion of a table came before each move of its places that is still here.
-    let own = markers(db, "main")?;
-    for (time, one) in &other.moves {
-        let deleted = one.table().map_or(0, |table| own.deleted(&table));
-        if *time > deleted && own.moves.get(time) != Some(one) {
-            follow_move(db, one)?;
-            one.write(db, *time)?;
-        }
-    }
-    for (place, &change) in &other.places {
-        // A place from before the deletion of its table is gone.
-        let deleted = table_of(&place.0).map_or(i32::MAX, |table| own.deleted(&table));
-        if change.0 > deleted && change > own.set(place) {
-            // After a move, the waiting uses are right. After another change, for example of an older version, they are from before it.
-            let moved = other.moves.get(&change.0).is_some_and(|one| one.has(place));
-            let waiting = if moved { Some(pending(db, place, taken)?) } else { None };
-            give(db, place, change, waiting)?;
         }
     }
     Ok(())
@@ -349,18 +410,44 @@ pub fn follow(db: &mut Connection, other: &Markers, taken: &Taken) -> Result<()>
 
 /// This file takes the state of another file after a reset or a restore. The markers are then the same, also if they were
 /// larger here. The caller owns the transaction, and `lime_core` exists.
-pub fn replace(db: &mut Connection, other: &Markers, taken: &Taken) -> Result<()> {
-    follow(db, other, taken)?;
+///
+/// `learn::take` gives each row the count of the copy, and `converter::forget` keeps the scores of all phrases and pairs as the base. So a
+/// long history of moves needs only work for the uses that wait, and for the old scores of the places.
+pub fn replace(db: &mut Connection, other: &Markers) -> Result<()> {
+    follow_deletions(db, other)?;
+    let own = markers(db, "main")?;
+    let mut waiting = waiting(db)?;
+    let mut changed: Vec<_> = own.unknown_places(other).map(|(place, _)| place.clone()).collect();
+    for (_, one) in own.unknown_moves(other) {
+        if waiting.remove(&one.old) {
+            move_waiting(db, one)?;
+            waiting.insert(one.new.clone());
+        }
+        changed.extend([one.old.clone(), one.new.clone()]);
+    }
+    keep_bases(db, changed.into_iter().filter(|(context, _)| uses::place(context).is_some()))?;
     db.execute(c"DELETE FROM main.lime_core WHERE key GLOB 'lime_forgotten/*' OR key GLOB 'lime_place/*' OR key GLOB 'lime_moved/*'", &[])?;
     other.tables.iter().try_for_each(|(table, &time)| write_table(db, table, time))?;
     other.moves.iter().try_for_each(|(&time, one)| one.write(db, time))?;
     other.places.iter().try_for_each(|(place, &change)| write_place(db, place, change))
 }
 
+/// The user emptied the list of the pairs, so no text of a moved pair stays. The moves in `later` came after it.
+pub fn drop_pairs(db: &mut Connection, later: &Markers) -> Result<()> {
+    let own = markers(db, "main")?;
+    let gone = own.moves.iter().filter(|&(&time, one)| one.is_pair() && !later.knows(time, one));
+    let gone: HashSet<_> = gone.map(|(&time, _)| time).collect();
+    drop_moves(db, |time, _| gone.contains(&time))
+}
+
 /// Delete the keys of these moves.
-fn drop_moves(db: &mut Connection, gone: impl Fn(&Move) -> bool) -> Result<()> {
+fn drop_moves(db: &mut Connection, gone: impl Fn(i32, &Move) -> bool) -> Result<()> {
+    if !common::exists(db, "main", "lime_core")? {
+        return Ok(());
+    }
     for (time, value) in rows(db, "main", MOVED)? {
-        if Move::parse(&value).is_some_and(|one| gone(&one)) {
+        let number = String::from_utf16_lossy(&time).parse();
+        if Move::parse(&value).is_some_and(|one| number.is_ok_and(|number| gone(number, &one))) {
             db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&[&wide(MOVED)[..], &time].concat()])?;
         }
     }
@@ -374,7 +461,7 @@ pub fn drop_phrases(db: &mut Connection) -> Result<()> {
         return Ok(());
     }
     db.execute(c"DELETE FROM main.lime_core WHERE key GLOB 'lime_place/'||char(9)||'*'", &[])?;
-    drop_moves(db, |one| one.table().is_none_or(|table| table.is_empty()))
+    drop_moves(db, |_, one| one.table().is_none_or(|table| table.is_empty()))
 }
 
 /// Give the tables of a package the counts of the changed places, because DIME 2.0 reads the scores there. See

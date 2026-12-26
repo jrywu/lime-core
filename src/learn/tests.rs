@@ -17,6 +17,7 @@ thread_local! {
 
 mod corrections;
 mod moves;
+mod old_texts;
 mod places;
 mod random;
 

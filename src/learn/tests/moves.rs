@@ -3,8 +3,8 @@ use super::corrections::correct;
 use super::*;
 
 /// One correction with the table of the record: a place and its phrase, a place only, and a pair
-type Row = [&'static str; 2];
-const KINDS: [(&str, [Row; 3]); 3] = [
+pub type Row = [&'static str; 2];
+pub const KINDS: [(&str, [Row; 3]); 3] = [
     ("cj", [["ab", "錯詞"], ["ac", "對詞"], ["ad", "好詞"]]),
     ("cj", [["ba", "對詞"], ["bb", "對詞"], ["bc", "對詞"]]),
     ("", [["錯", "字"], ["對", "字"], ["好", "字"]]),
@@ -15,7 +15,7 @@ fn context(table: &str, row: Row) -> String {
 }
 
 /// The user picks this row in the keyboard: the place and the phrase of a record, or the pair.
-fn pick(path: &str, table: &str, row: Row) {
+pub fn pick(path: &str, table: &str, row: Row) {
     let generation = common::generation(&mut open_file(path)).unwrap();
     let one = |context: String| Use { context: wide(context), word: wide(row[1]), generation, known: true, ..Use::default() };
     let mut uses = vec![one(context(table, row))];
@@ -26,7 +26,7 @@ fn pick(path: &str, table: &str, row: Row) {
 }
 
 /// The uses of the rows, and then the ones of the phrases of these rows
-fn counts(path: &str, table: &str, rows: &[Row]) -> Vec<i32> {
+pub fn counts(path: &str, table: &str, rows: &[Row]) -> Vec<i32> {
     let of = |context: String, word: &str| {
         number(path, &format!("SELECT coalesce((SELECT userscore FROM ngram WHERE context='{context}' AND word='{word}'),0)"))
     };
@@ -34,7 +34,7 @@ fn counts(path: &str, table: &str, rows: &[Row]) -> Vec<i32> {
     rows.iter().map(|row| of(context(table, *row), row[1])).chain(phrases).collect()
 }
 
-fn files(folder: &Fixture) -> [String; 2] {
+pub fn files(folder: &Fixture) -> [String; 2] {
     let files = ["keyboard.db", "app.db"].map(|name| file(folder, name));
     for path in &files {
         common::create_tables(&open_file(path)).unwrap();
@@ -43,7 +43,7 @@ fn files(folder: &Fixture) -> [String; 2] {
     files
 }
 
-fn exchange(folder: &Fixture, keyboard: &str, app: &str) {
+pub fn exchange(folder: &Fixture, keyboard: &str, app: &str) {
     send(keyboard, app);
     bring(folder, app, keyboard);
 }
@@ -395,7 +395,9 @@ fn a_correction_during_a_transfer_loses_nothing() {
 }
 
 /// Random work with three records, compared with a simple model: a use in the keyboard goes to the record where all later corrections put
-/// its text. The keyboard sees the corrections late, takes older copies, and stops at any place.
+/// its text. The keyboard sees the corrections late, takes older copies, and stops at any place. Two of three sequences have records, and
+/// the user deletes their places. The others have pairs, and the user empties their list. A use between the empty list and the next copy
+/// can be lost, so `maybe` has these uses.
 #[test]
 fn random_corrections_agree_with_a_simple_model() {
     let option = |name: &str| std::env::var(name).ok().map(|text| text.parse::<u64>().unwrap());
@@ -421,12 +423,17 @@ fn random_corrections_agree_with_a_simple_model() {
 
 fn random_corrections(start: u64, log: &mut Vec<String>) {
     let mut numbers = random::Numbers::new(start);
-    let (table, rows) = KINDS[0];
+    let (table, rows) = if start % 3 == 0 { KINDS[2] } else { KINDS[0] };
+    let pairs = table.is_empty();
     let folder = Fixture::new();
     let [keyboard, app] = &files(&folder);
     LIMITS.set(Some((2 + numbers.below(4), 6 + 4 * numbers.below(2) as i32, RUNS)));
     // The places and the phrases of the three records
-    let (mut places, mut phrases) = ([0; 3], [0; 3]);
+    let (mut places, mut phrases, mut maybe) = ([0; 3], [0; 3], [0; 3]);
+    // The first text of a correction is a deleted pair. A use of it does not count until another correction makes the pair again.
+    let deleted = |moves: &[(usize, usize)], row: usize| {
+        moves.iter().fold(false, |gone, &(old, new)| if row == new { false } else { gone || row == old })
+    };
     // The corrections and the deletions of the app, and how many of them the keyboard knows
     let (mut moves, mut deletions, mut known, mut knows_deletions) = (Vec::<(usize, usize)>::new(), 0, 0, 0);
     let mut copies: Vec<(String, usize, i32)> = Vec::new();
@@ -440,10 +447,18 @@ fn random_corrections(start: u64, log: &mut Vec<String>) {
                 let row = numbers.below(3);
                 pick(keyboard, table, rows[row]);
                 let last = moves[known..].iter().fold(row, |at, &(old, new)| if at == old { new } else { at });
-                phrases[last] += 1;
-                // A deletion that the keyboard does not know yet takes this use away.
-                if knows_deletions == deletions {
-                    places[last] += 1;
+                if pairs {
+                    if knows_deletions < deletions {
+                        maybe[last] += 1;
+                    } else if !deleted(&moves[..known], row) {
+                        places[last] += 1;
+                    }
+                } else {
+                    phrases[last] += 1;
+                    // A deletion that the keyboard does not know yet takes this use away.
+                    if knows_deletions == deletions {
+                        places[last] += 1;
+                    }
                 }
                 log.push(format!("pick {row}"));
             }
@@ -451,7 +466,7 @@ fn random_corrections(start: u64, log: &mut Vec<String>) {
                 let old = numbers.below(3);
                 let new = (old + 1 + numbers.below(2)) % 3;
                 correct(app, table, rows[old], rows[new]).unwrap();
-                for list in [&mut places, &mut phrases] {
+                for list in [&mut places, &mut phrases, &mut maybe] {
                     list[new] += list[old];
                     list[old] = 0;
                 }
@@ -459,8 +474,8 @@ fn random_corrections(start: u64, log: &mut Vec<String>) {
                 log.push(format!("correct {old} {new}"));
             }
             60..63 => {
-                forget_table(app, table).unwrap();
-                places = [0; 3];
+                if pairs { clear_pairs(app, Side::App, -1).unwrap() } else { forget_table(app, table).unwrap() }
+                (places, maybe) = ([0; 3], [0; 3]);
                 deletions += 1;
                 log.push("delete".into());
             }
@@ -487,16 +502,24 @@ fn random_corrections(start: u64, log: &mut Vec<String>) {
                 let (all_moves, all_deletions) = old.as_ref().map_or((moves.len(), deletions), |(_, moves, deletions)| (*moves, *deletions));
                 if result.is_ok() || stop > 1 {
                     known = known.max(all_moves);
-                    knows_deletions = knows_deletions.max(all_deletions);
+                    // A transfer does not bring the empty list of the pairs.
+                    if !pairs || old.is_some() {
+                        knows_deletions = knows_deletions.max(all_deletions);
+                    }
                 }
                 log.push(format!("exchange, copy {:?}, stop {stop}, {result:?}", old.map(|one| one.1)));
             }
         }
         let found = counts(app, table, &rows);
-        assert!(found[..3].iter().sum::<i32>() <= places.iter().sum() && found[3..].iter().sum::<i32>() <= phrases.iter().sum(), "{found:?} {places:?} {phrases:?}");
+        assert!(found[..3].iter().sum::<i32>() <= places.iter().chain(&maybe).sum() && found[3..].iter().sum::<i32>() <= phrases.iter().sum(), "{found:?} {places:?} {phrases:?}");
     }
     (0..2).for_each(|_| exchange(&folder, keyboard, app));
-    let wanted: Vec<_> = places.into_iter().chain(phrases).collect();
+    if pairs {
+        let found = counts(app, table, &rows);
+        assert!((0..3).all(|row| (places[row]..=places[row] + maybe[row]).contains(&found[row])), "{found:?} {places:?} {maybe:?}");
+        places.copy_from_slice(&found);
+    }
+    let wanted: Vec<_> = places.into_iter().chain(phrases.into_iter().filter(|_| !pairs)).collect();
     assert_eq!((counts(keyboard, table, &rows), counts(app, table, &rows)), (wanted.clone(), wanted));
     assert_eq!(number(keyboard, "SELECT count(*) FROM learn_waiting"), 0);
     assert_eq!(forget::markers(&open_file(keyboard), "main"), forget::markers(&open_file(app), "main"));

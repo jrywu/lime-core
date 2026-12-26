@@ -73,6 +73,12 @@ pub struct Learning {
     skipped: Counts,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read the scores of all tables, and how many times the ones of `related`
+    pub static READS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
 /// The number of Unicode characters, or None for text that `ngram` cannot hold.
 fn characters(text: &[u16]) -> Option<usize> {
     let mut count = 0;
@@ -151,12 +157,26 @@ impl Learning {
     /// Read all scores. The number of columns is different on Android and iOS.
     fn read_all(db: &Connection) -> Result<Self> {
         let mut result = Self::default();
+        result.read_tables(db)?;
+        result.read_related(db)?;
+        Ok(result)
+    }
+
+    fn read_tables(&mut self, db: &Connection) -> Result<()> {
+        #[cfg(test)]
+        READS.set(READS.get() + 1);
         for table in TABLES {
             // `<table>_user` is an old copy of learned rows. It counts only if its table has no rows.
             let user = format!("{table}_user");
             let name = if common::filled(db, "main", table)? { table } else { &user };
-            result.read_table(db, "main", name, table)?;
+            self.read_table(db, "main", name, table)?;
         }
+        Ok(())
+    }
+
+    fn read_related(&mut self, db: &Connection) -> Result<()> {
+        #[cfg(test)]
+        READS.set(READS.get() + 1);
         if let Some([score, _]) = common::pair_scores(db, "main")? {
             let sql = format!(
                 "SELECT pword,cword,min({score},1000000) FROM main.related
@@ -165,7 +185,7 @@ impl Learning {
             let sql = CString::new(sql).map_err(|_| 1)?;
             let mut stmt = db.once(&sql)?;
             while stmt.next()? {
-                result.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
+                self.pair(&stmt.text(0)?, &stmt.text(1)?, stmt.int(2));
             }
             drop(stmt);
             for pair in merge::pairs::of_user(db)? {
@@ -175,12 +195,12 @@ impl Learning {
                 }
                 // The same first text as in `pair`. Otherwise a used pair looks like one without a use.
                 let pair = (pairs::first(&pair.0).to_vec(), pair.1);
-                if !result.rows.contains_key(&pair) {
-                    result.own.insert(pair);
+                if !self.rows.contains_key(&pair) {
+                    self.own.insert(pair);
                 }
             }
         }
-        Ok(result)
+        Ok(())
     }
 
     /// Read the scores of `table` in the database `schema`. The rows get the name `name`.
@@ -439,12 +459,25 @@ pub fn forget(db: &mut Connection) -> Result<()> {
 /// pair without a use has the base 0. The phrases do not change, and a file from before the conversion still needs it. The caller
 /// owns the transaction.
 pub fn forget_pairs(db: &mut Connection) -> Result<()> {
-    forget_rows(db, |key| !key.0.is_empty())
+    let mut rows = Learning::default();
+    rows.read_related(db)?;
+    keep_as_base(db, &rows, |_| true)
 }
 
-/// The same for some phrases or pairs. The caller owns the transaction.
-pub fn forget_rows(db: &mut Connection, wanted: impl Fn(&Key) -> bool) -> Result<()> {
-    let rows = Learning::read_all(db)?;
+/// The same for some phrases and pairs. This reads each table one time for all of them. The caller owns the transaction.
+pub fn forget_rows(db: &mut Connection, wanted: &HashSet<Key>) -> Result<()> {
+    let mut rows = Learning::default();
+    if wanted.iter().any(|(context, _)| context.is_empty()) {
+        rows.read_tables(db)?;
+    }
+    if wanted.iter().any(|(context, _)| !context.is_empty()) {
+        rows.read_related(db)?;
+    }
+    keep_as_base(db, &rows, |key| wanted.contains(key))
+}
+
+/// The present scores of these phrases and pairs become the base.
+fn keep_as_base(db: &mut Connection, rows: &Learning, wanted: impl Fn(&Key) -> bool) -> Result<()> {
     let found = rows.rows.iter().filter(|(key, _)| wanted(key)).map(|(key, score)| (hash(key), *score));
     let found: Vec<_> = found.chain(rows.own.iter().filter(|key| wanted(key)).map(|key| (hash(key), 0))).collect();
     if found.is_empty() {
@@ -483,16 +516,19 @@ fn drop_base(db: &Connection, table: &str) -> Result<()> {
     db.execute(c"DELETE FROM main.lime_core WHERE key=?", &[&places_key(table).encode_utf16().collect::<Vec<_>>()])
 }
 
-/// The user set the count of one place, see `crate::forget`. Its old score in the table becomes the base, so that only a larger one
-/// counts later. The base never gets smaller. The caller owns the transaction.
-pub fn forget_place(db: &mut Connection, table: &str, code: &[u16], word: &[u16]) -> Result<()> {
+/// The counts of some places of one table changed, see `crate::forget`. Each place has its code and its word. The old scores in the table
+/// become the base, so that only a larger one counts later. The base never gets smaller. The caller owns the transaction.
+pub fn forget_some_places(db: &mut Connection, table: &str, places: &[Key]) -> Result<()> {
     let mut rows = Learning::default();
     for source in [table, &format!("{table}_user")] {
         if common::columns(db, "main", source, &["code", "word", "score"])?.len() == 3 {
             let sql = format!("SELECT min(max(score),2000000) FROM main.[{source}] WHERE code=? AND word=? AND typeof(score)='integer'");
-            let mut stmt = db.query(&CString::new(sql).map_err(|_| 1)?, &[code, word])?;
-            if stmt.next()? {
-                rows.row(table, code, word, stmt.int(0));
+            let sql = CString::new(sql).map_err(|_| 1)?;
+            for (code, word) in places {
+                let mut stmt = db.query(&sql, &[code, word])?;
+                if stmt.next()? {
+                    rows.row(table, code, word, stmt.int(0));
+                }
             }
         }
     }

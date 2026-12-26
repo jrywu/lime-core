@@ -62,7 +62,7 @@ fn a_new_pair_needs_a_word_on_both_sides() {
         assert!(!one("我的", text) && !one(text, "店"), "{text}");
     }
     assert!(one("我的", "密碼") && one("我的", "密碼") && one("天", "氣") && one("去", "3C店"));
-    for text in ["1234", "OK", "a", "😀", "ㄅ"] {
+    for text in ["1234", "OK", "a", "😀", "ㄅ", "%", "＋", "=", "$", "°", "※", "→"] {
         assert!(one("我的", text) && one(text, "店") && one(text, "3C"), "{text}");
     }
     // The user added one pair in the settings and deleted another one.
@@ -71,6 +71,7 @@ fn a_new_pair_needs_a_word_on_both_sides() {
         assert_eq!(count(&mut db, &wide("我的"), &wide(second), true, Switches::ON), Ok(!removed), "{second}");
     }
     let mut found = rows(&db, "SELECT context,word,userscore FROM ngram WHERE context IN ('去','天','我的','OK','😀') ORDER BY context,word");
+    found.retain(|row| !["%", "＋", "=", "$", "°", "※", "→"].iter().any(|sign| row.contains(sign)));
     found.sort();
     assert_eq!(found, ["OK|3C|1", "OK|店|1", "去|3C店|1", "天|氣|1", "我的|1234|1", "我的|OK|1", "我的|a|1", "我的|ㄅ|1", "我的|密碼|2", "我的|，|1", "我的|😀|1", "😀|3C|1", "😀|店|1"]);
 }
