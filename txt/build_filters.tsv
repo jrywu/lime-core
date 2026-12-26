@@ -1,6 +1,6 @@
 ﻿# Place: lime-core, tables
 file	SHA-256	filters	reason
-data/NOTICE.txt	18c7c58edb85c54f9be06d5d48d09aa2393f419d32eeb53531abb1213c8b67fa		a notice
+data/NOTICE.txt	6254e697a28178e9af97f2a56b4c5d9faee6d6b7e7d044336afe2101bdd76eb4		a notice
 data/babelstone/IDS.TXT	4e25e5933d6e3aef13d8c1ce8831128990c0520e769e46665619b158a3bde1ab		the source file, without a change
 data/cangjie3-plus/cj3.txt	0727cacc60542ebe09326c7e70dc802e85193921ee1c2cc4acc2870ad1f7bfb9		the source file, without a change
 data/cangjie5/Cangjie5_TC.txt	ff0d00ebc91a569fdca04e93cd1239778f143a37a9a4d5d63ed523c88f372fbb		the source file, without a change
@@ -12,15 +12,15 @@ data/old_cangjie_codes.tsv	18dfce85fc6e8386d06f55d2982b4754d33ddfe92d9d0a65d810d
 data/openvanilla/bpmf-ext.cin	5242c6e813cf42710c82378376aa59df14047db2f13fd446ffe2e64f636dae1f		the source file, without a change
 data/phrase_corrections.tsv	74aa4c15e2d7a7d4ef4cf25b66c31afa70343d04826f0fd858d0da615adf10c8		it changes the order of a few phrases. The documents say this.
 data/phrase_counts.tsv	10179a5f74396e229f8c44099283ba4d24e74de635e57d4c68121101f6f9f481		counts for the order
-scripts/build_cangjie_tables.py	ce526395ad4e41cf94a74846ecf0fb2146daabe8ba5d5cc2df81c09c8cbe16f8	C-03, C-05	C-01 and C-02 are removed
+scripts/build_cangjie_tables.py	b75b05dd215c0f4f75c390915e3781d5b5aa50147a08654ec966d2080e7ba55e	C-05	C-01, C-02, and C-03 are removed
 scripts/build_phonetic_tables.py	0283ebd5c327006fca304b896de87bf31db4ca08bedd7e131ed5e22453f7fd53	C-06	C-07 is removed
 scripts/build_related_table.py	43a50cfa377ad3d4c8fbaada78a5aaed77b014c630341160f9394c3468e5fd0c	R-02, R-03	
 scripts/compare_lime_packages.py	-		it checks, measures, or draws. It makes no supplied data.
 scripts/find_old_cangjie_codes.py	-		it checks, measures, or draws. It makes no supplied data.
-scripts/lime_package_files.tsv	3aec7a1e854c54854ebdb063ee39807415557635535f079a8f30c083da8f1967		an output of the script
+scripts/lime_package_files.tsv	f61526c7ecc6c2384a1f575b27da4ba77d73fb0e03e85f1b6eb8f58042654c7f		an output of the script
 scripts/lime_phrase_files.tsv	f172b55ed8caa0961c4b8027b30192e138ae6eebc1b94721927e4b082f7d5bed		an output of the script
 scripts/lime_related_files.tsv	942463f54c729bdaa526239a4b05332a014bf202c73bb250413b8d8e2d15a4d7		an output of the script
 scripts/lime_values.py	995de518d84d48fe3f79e1536dc29a5afa79fca3d0b5ad63620f13803a68a38c	B-01	
-scripts/pack_lime_tables.py	a359723db3825850249595f6c56952fecf0fd162f765eda6b2c18964e3c6c2fc		its steps do not look at the meaning. The documents have them below C-06.
+scripts/pack_lime_tables.py	22060d4ab9f527e1002b1731e8be549313b6215d6f855d77655d0ea9034ef114		its steps do not look at the meaning. The documents have them below C-06.
 scripts/pack_related_table.py	dff5326c1a9bbfa79e48c8a548ffb03bd5e845ba0732c164183002f988eaa6fc		it writes all rows of build_related_table.py
 scripts/read_moe_dictionaries.py	253811e08472bc6c75162fd77509f1e871cfabcebb811257347176ca98f4b27a		it finds wrong readings. They come last, and no pair is left out.

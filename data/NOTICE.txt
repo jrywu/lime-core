@@ -3,7 +3,6 @@
 This product contains data from the projects below. We changed the data:
 - The format is a database table.
 - The candidates have a new order. It comes from the counts of McBopomofo.
-- Repeated codes of 倉頡五代 that start with x are not included.
 - Some codes from older tables are added. They come from the file
   data/table.txt of libcangjie 1.4.0, commit
   98241ed512cc10e33b4b023b3022780efc49182c,

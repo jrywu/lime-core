@@ -190,6 +190,7 @@ class Packages(unittest.TestCase):
         cls.packages = {**dict.fromkeys(('cjbig5', 'cj5', 'cj'), cls.characters), 'phonetic': [('su3', '你'), ('zz', '你')], 'phoneticcompletebig5': [('ji3', '我'), ('sc', '你好'), ('sz', '你好'), ('ub', '你好')]}
         cls.wrong = {('sz', '你好'), ('ub', '你好')}
         cls.amounts = lime_values.character_amounts(SCORES)
+        cls.common = {(row[0], row[2]): row[5] for row in pack.dime_cangjie_rows(pack.natural_value(cls.amounts, cls.present))}
         files = {'cj': [('cj-test', 'big5')], 'cj5': [('cj5-test', 'big5')], 'phonetic': [('bpmf-test', 'full')]}
         for name, value in (('FILES', files), ('PHRASE_FILES', [('phonetic-test', 'big5')])):
             patch = mock.patch.object(pack, name, value)
@@ -206,7 +207,7 @@ class Packages(unittest.TestCase):
 
     @classmethod
     def release(cls, table, folder=None):
-        return pack.release_files(folder or cls.folder, table, cls.present, cls.packages, cls.amounts, 'abcdef0123', PHONETIC, READINGS, SCORES)
+        return pack.release_files(folder or cls.folder, table, cls.present, cls.packages, cls.amounts, 'abcdef0123', PHONETIC, READINGS, SCORES, cls.common)
 
     @classmethod
     def tearDownClass(cls):
@@ -250,7 +251,7 @@ class Packages(unittest.TestCase):
             rows = self.rows(name, f'SELECT code,word,score,basescore FROM {table} ORDER BY _id')
             self.assertEqual((len(rows), len({row[:2] for row in rows})), (amount, amount))
             for code, word, score, value in rows:
-                self.assertTrue(code and word and score == 0 and type(value) is int and 0 <= value <= pack.HIGHEST, (name, code, word))
+                self.assertTrue(code and word and score == 0 and type(value) is int and (-1 if table == 'cj5' and code[0] == 'x' else 0) <= value <= pack.HIGHEST, (name, code, word))
                 self.assertTrue(table == 'phonetic' or len(code) <= 5)
                 if not name.startswith('phonetic-test'):
                     continue
@@ -291,9 +292,14 @@ class Packages(unittest.TestCase):
         for table, characters, name, kept in (('cj', 'big5', 'cjbig5', True), ('cj', 'hkscs', 'cjhk', True), ('cj5', 'big5', 'cj5', False)):
             found = pack.table_rows(table, characters, {**present, '𠄏': 0}, {name: [*pairs, ('nnz', '𠄏')]})
             self.assertEqual([(code, word) in {(row[0], row[2]) for row in found} for code, word in (('oin', '重'), ('nnz', '𠄏'))], [True, kept])
-        # The x codes of cj5 stay.
+        # The present x codes of cj5 keep their place and their value. The other x codes come last.
         five = pack.table_rows('cj5', 'small', {'已': 7}, {'cj5': [('xsu', '已')]})
-        self.assertIn(('xsu', '已', 7), [(row[0], row[2], row[5]) for row in five])
+        found = [(row[0], row[2], row[5]) for row in five]
+        self.assertEqual([row for row in found if row[:2] == ('xsu', '已')], [('xsu', '已', 7)])
+        last = found[found.index(('xsu', '已', 7)) + 1:]
+        self.assertIn(('xyoln', '劇', cangjie.ADDED), last)
+        self.assertEqual({(code[0], number) for code, _, number in last}, {('x', cangjie.ADDED)})
+        self.assertNotIn(cangjie.ADDED, {number for _, _, number in found[:-len(last)]})
         # No present pair is missing, and no first candidate changes.
         self.assertEqual(pack.check_present(rows, pairs, value), ([], []))
         self.assertEqual(pack.check_present(plain, pairs, value), (
@@ -301,15 +307,15 @@ class Packages(unittest.TestCase):
         self.assertEqual({line[8:] for line in self.lines[1:4]}, {(0, 0, sqlite3.sqlite_version)})
         # cj has the order of DIME. phonetic does not keep the present pair (zz, 你), and 妳 stays the first of su3.
         self.assertEqual((self.lines[0][8], self.lines[4][8:10]), (0, (1, 2)))
-        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-7-41ff4f3dcd-lime'))
-        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-9-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'small', 1)[1][2].endswith('-small-8-41ff4f3dcd-lime'))
+        self.assertTrue(pack.im_rows('cj', 'hkscs', 1)[1][2].endswith('-hkscs-10-41ff4f3dcd-lime'))
         self.assertTrue(pack.im_rows('cj5', 'small', 1, model='abcdef0123')[1][2].endswith('-model-abcdef01-lime'))
 
     def test_notice(self):
         notice = pack.notice()
         self.assertTrue(notice.startswith('THE DOWNLOAD FILES OF LIME'))
         self.assertIn('probable origin of the\npresent 倉頡 tables is CNS11643', notice)
-        # The packages have codes with x and the order of LIME, so two statements about the common tables are not there.
+        # The packages have the order of LIME, so one statement about the common tables is not there.
         for statement in pack.COMMON_TABLES_ONLY:
             self.assertIn(statement, text('data/NOTICE.txt'))
             self.assertNotIn(statement, notice)
@@ -498,9 +504,17 @@ class Packages(unittest.TestCase):
         self.assertEqual(int(lines[-1][2]), 97925)
 
     def test_release_values(self):
-        value = pack.natural_value(PRESENT, self.amounts)
+        value = pack.natural_value(self.amounts)
         self.assertEqual((value('的'), value('你'), value('妳'), value('資'), value('㽂')),
-                         (310665, 20 + round(310645 * (10 ** -2 + 10 ** -3) / 0.1), 2 + 9, 0, 0))
+                         (310665, 20 + round(310645 * (10 ** -2 + 10 ** -3) / 0.1), 0, 0, 0))
+        self.assertEqual(pack.natural_value(self.amounts, PRESENT)('妳'), 2 + 9)
+        # Each file has the values of the common table, and no value of a character without an amount in the model.
+        for name in ('cj-test.limedb', 'cj5-test.limedb'):
+            rows = self.rows(name, f"SELECT code,word,basescore FROM {'cj5' if '5' in name else 'cj'}")
+            if name == 'cj-test.limedb':
+                self.assertEqual([row for row in rows if row[2] != self.common.get(row[:2], row[2])], [])
+            else:
+                self.assertEqual([row for row in rows if 0 < row[2] <= lime_values.LOWEST and row[1] not in self.amounts], [])
         # The values never contradict the order of the rows, and each table has the same pairs as before.
         for i in (0, 1, 4):
             name, table = self.lines[i][:2]
@@ -509,14 +523,14 @@ class Packages(unittest.TestCase):
                 self.assertEqual([row[2] for row in group], [word for word, in rows])
         # cj has the order of DIME, and a pair that only LIME has comes last.
         order = pack.dime_cangjie_order()
-        rows = pack.release_rows('cj', 'small', {'今': 9000, '㽂': 0}, {'cj': [('oin', '㽂'), ('oin', '重')]}, self.amounts)
+        rows = pack.release_rows('cj', 'small', {'今': 9000, '㽂': 0}, {'cj': [('oin', '㽂'), ('oin', '重')]}, self.amounts, common=self.common)
         found = [row[2] for row in rows if row[0] == 'oin']
         self.assertEqual(found, sorted(found, key=lambda word: order['oin'].get(word, 99)))
         more = [word for word in found if word not in order['oin']]
         self.assertIn('重', more)
         self.assertEqual(found[-len(more):], more)
         # The lists of the symbols keep the order of the LIME file.
-        rows = pack.release_rows('cj', 'full', {'，': 9}, {'cj': [('zxan', '，'), ('zxan', '﹐')]}, self.amounts)
+        rows = pack.release_rows('cj', 'full', {'，': 9}, {'cj': [('zxan', '，'), ('zxan', '﹐')]}, self.amounts, common={**self.common, ('zxan', '，'): 0})
         self.assertEqual([row[2] for row in rows if row[0] == 'zxan'], ['，', '﹐'])
         self.assertEqual(list(order['zxan']), ['﹐'])
         # The rows for DIME have the order of the values, and DIME shows the same order as before.
@@ -527,6 +541,18 @@ class Packages(unittest.TestCase):
         for row in after:
             places.setdefault(row[0], []).append(row)
         self.assertEqual(places, shown)
+
+    def test_common_cangjie(self):
+        rows = [('a', None, word, None, 0, 0) for word in '甲乙丙丁']
+        found = pack.common_values(rows, {('a', '甲'): 9, ('a', '丙'): -1}, {'乙': 50, '丁': 0}.get)
+        self.assertEqual([row[5] for row in found], [9, 9, -1, -1])
+        with self.assertRaises(ValueError):
+            pack.common_values(rows, {('a', '甲'): 9, ('a', '丙'): 10}, {'乙': 50, '丁': 0}.get)
+        path = self.folder / 'common.tsv'
+        path.write_text(''.join(f'{code}\t{word}\t{number}\n' for (code, word), number in {**self.common, ('zxan', '﹐'): -1}.items()) + 'abpq\t晕\t-1\n', 'utf-8')
+        self.assertEqual(pack.read_common_cangjie(path, self.amounts, self.present), {**self.common, ('zxan', '﹐'): -1, ('abpq', '晕'): -1})
+        with self.assertRaises(ValueError):
+            pack.read_common_cangjie(path, {**self.amounts, '日': 1.0}, self.present)
 
     def test_phonetic_release(self):
         rows = self.rows('bpmf-test.limedb', 'SELECT code,code3r,word,basescore FROM phonetic ORDER BY _id')
@@ -551,8 +577,9 @@ class Packages(unittest.TestCase):
         value = {'甲': 1, '乙': 9, '丙': 0}.get
         self.assertEqual(pack.check_release('cj', rows, [('a', '甲')], value), (0, 0))
         self.assertEqual(pack.check_release('phonetic', rows, [('a', '乙'), ('b', '丙')], value), (1, 2))
+        self.assertEqual(pack.check_release('cj5', [('xa', None, '甲', None, 0, -1)], [], value), (0, 0))
         for table, wrong, pairs in (('cj', [*rows, ('a', None, '丙', None, 0, 6)], []), ('cj', [*rows, rows[0]], []), ('cj', rows, [('b', '丙')]),
-                                    ('cj5', rows, [('a', '乙')]), ('cj', [('a', None, '甲', None, 0, 310666)], []), ('cj', [('a', None, '甲', None, 0, 1.0)], [])):
+                                    ('cj5', rows, [('a', '乙')]), ('phonetic', [('xa', None, '甲', None, 0, -1)], []), ('cj5', [('a', None, '甲', None, 0, -1)], []), ('cj', [('a', None, '甲', None, 0, 310666)], []), ('cj', [('a', None, '甲', None, 0, 1.0)], [])):
             with self.assertRaises(ValueError):
                 pack.check_release(table, wrong, pairs, value)
 
@@ -562,7 +589,7 @@ class Packages(unittest.TestCase):
         packages = dict.fromkeys(('cj', 'cjbig5', 'cjhk'), pairs)
         dime = {(row[0], row[2]) for row in cangjie.build('cj')[0]}
         for name, characters in RELEASED_FILES['cj']:
-            rows = pack.release_rows('cj', characters, {'重': 50}, packages, self.amounts)
+            rows = pack.release_rows('cj', characters, {'重': 50}, packages, self.amounts, common=self.common)
             found, words = {(row[0], row[2]) for row in rows}, {row[2] for row in rows}
             self.assertEqual({pair for pair in dime - found if pair[1] in words}, set(), name)
             self.assertLessEqual({*pairs, ('abkq', '晕'), ('yyyak', '〖'), ('yyyal', '〗')}, found, name)

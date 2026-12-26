@@ -15,8 +15,10 @@ import sys
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / 'data'
-# Increase this number after a change of the rules, the counts, or the additional codes.
-RULES = 6
+# Increase the number of a table after a change of its rules, its counts, or its additional codes.
+RULES = {'cj': 6, 'cj5': 7}
+# The basescore of an added row. LIME sorts it after all other values. A selection by the user brings the row forward.
+ADDED = -1
 COUNTS = ('mcbopomofo/phrase.occ', '00984578d38b756fa85a7129c545d88dbe5c7ab4f3ae6b1d86cc6722ae2c83cc')
 OLD_CODES = 'old_cangjie_codes.tsv'
 COMPONENTS = ('babelstone/IDS.TXT', 'cc2a0a97e6a51ed6ebe59870ef2af66e83f3c3c27387d79b4441bb2d791d78b1')
@@ -211,15 +213,17 @@ def build(table, characters='full', value=None, more=frozenset()):
         pairs.difference_update([pair for pair in pairs if unwanted(*pair)])
         report[name] = before - len(pairs)
 
+    repeated = set()
     if table == 'cj5':
         # An x code repeats a plain code for a character that shares it with another character.
         # It has at most five letters, so it can contain only the start of the plain code.
+        # These rows come last, so they do not change the order of the other rows.
         plain = {}
         for code, word in pairs:
             if code[0] != 'x':
                 plain.setdefault(word, []).append(code)
-        remove('x codes', lambda code, word: code[0] == 'x'  # FILTER C-03
-               and any(c.startswith(code.lstrip('x')) for c in plain.get(word, [])))
+        repeated = {(code, word) for code, word in pairs if code[0] == 'x' and any(c.startswith(code.lstrip('x')) for c in plain.get(word, []))}
+        report['x codes at the end'] = len(repeated)
     before = len(pairs)
     old = set(old_codes(table)) - pairs
     pairs.update(old)
@@ -237,6 +241,7 @@ def build(table, characters='full', value=None, more=frozenset()):
             others = standard.get(pair[0])
             if others and values[pair] < max(FREQUENT, TIMES * max(others)):
                 values[pair] = min(values[pair], *others)
+    values.update(dict.fromkeys(repeated, ADDED))
     if characters != 'full':
         remove(f'characters outside the set {characters}', lambda code, word: not SETS[characters](word) and word not in more)
     report['rows'] = len(pairs)
@@ -244,18 +249,18 @@ def build(table, characters='full', value=None, more=frozenset()):
     def order(pair):
         code, word = pair
         # For equal values and the same Big5 level, an additional code comes after the codes of the source.
-        # A derived code is in the last part of the table, so it comes after all other codes of its character.
-        return pair in derived, code, -values[pair], big5_level(word), pair in old, block(word), ord(word)
+        # A derived code or a repeated x code is in the last part of the table, so it comes after all other codes of its character.
+        return pair in derived or pair in repeated, code, -values[pair], big5_level(word), pair in old, block(word), ord(word)
 
     rows = [(code, None, word, None, 0, values[code, word]) for code, word in sorted(pairs, key=order)]
     return rows, report
 
 
-def metadata(table, amount, characters='full', rules=RULES):
+def metadata(table, amount, characters='full', rules=None):
     """The rows for the LIME table im: code, title, desc."""
     info = TABLES[table]
     values = {
-        'version': f'lime-core-{table}{"" if characters == "full" else "-" + characters}-{rules}-{info["commit"][:10]}',
+        'version': f'lime-core-{table}{"" if characters == "full" else "-" + characters}-{rules or RULES[table]}-{info["commit"][:10]}',
         'source': info['source'],
         'name': info['name'],
         'amount': str(amount),

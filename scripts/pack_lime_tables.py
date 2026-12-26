@@ -3,10 +3,14 @@
 #   A .limedb file is a ZIP file with one SQLite file. Released LIME can import it on Android and iOS.
 #   lime_values.py calculates the basescore from the language model of DIME.
 # Use: python scripts/pack_lime_tables.py <output folder> --present <LIME file>... --phonetic <bpmf-ext.cin of DIME>
+#     --cangjie <Tables/cangjie-common-table.tsv of DIME>
 #     --model <model lime.db> --model-license <license file of the model> [<file with the authors>]
 #     [--phrase-files --dictionary <ZIP file>...]
 #   A LIME file is a table package (.zip, .limedb) or a SQLite file. Give all present packages.
 #   cj and cj5 keep each present code. cj has the order of DIME. cj5 keeps each present first candidate. phonetic is the table of DIME.
+#   The other x codes of cj5 are the last rows, with the basescore -1.
+#   cj and phonetic have the values of the common tables of DIME. The other rows have a value of the model, or 0.
+#   These files are for LIME 7.
 #   NOTICE.txt belongs to all these files. files.tsv is the list of the files to release.
 #   Copy files.tsv to scripts/lime_package_files.tsv after a change of the files. Do not commit the other files or the present values.
 #   --phrase-files also makes the files of phoneticcomplete. They are not in files.tsv, because they are not for the present release.
@@ -40,10 +44,10 @@ import read_moe_dictionaries as dictionaries
 # The present values of LIME are lower than the counts of McBopomofo. This is the median of value / count. Only phoneticcomplete uses it.
 LIME_SCALE = 0.467
 # Increase these numbers after a change of the rows in the packages.
-CANGJIE_RULES = 7
+CANGJIE_RULES = 8
 # These files have their own number, because some changes were only in their rows.
-FILE_RULES = {('cj', 'big5'): 8, ('cj', 'hkscs'): 9}
-PHONETIC_RULES = {'phonetic': 3, 'phoneticcomplete': 7}
+FILE_RULES = {('cj', 'big5'): 9, ('cj', 'hkscs'): 10}
+PHONETIC_RULES = {'phonetic': 4, 'phoneticcomplete': 7}
 # The files with phrase values have their own number, because the order of the phrases does not change them.
 FREQUENCY_RULES = 4
 HIGHEST = 1_000_000
@@ -82,7 +86,6 @@ present 倉頡 tables is CNS11643.
 RELEASE_STATEMENTS = (
     ('- The candidates have a new order. It comes from the counts of McBopomofo.\n',
      '- The candidates of 倉頡三代 have the order of DIME. It comes from the counts of McBopomofo.\n'),
-    ('- Repeated codes of 倉頡五代 that start with x are not included.\n', ''),
     ('- The phrases and more readings of the table 注音 come from McBopomofo.\n  The readings are converted to the keys of the standard keyboard.\n',
      '- The readings of phrases in McBopomofo divide the base scores of 注音 between the\n  readings of a character.\n'),
     ('3. McBopomofo (counts for the order of the candidates)', '3. McBopomofo (counts for the order of the candidates, and readings of phrases)'),
@@ -104,8 +107,7 @@ present 倉頡 tables is CNS11643.
 '''
 # These statements of data/NOTICE.txt are true for the common tables, but not for the packages.
 COMMON_TABLES_ONLY = ('''- The candidates have a new order. It comes from the counts of McBopomofo.
-''', '''- Repeated codes of 倉頡五代 that start with x are not included.
-''')
+''',)
 # The notice of the files with the new order of the phrases has these statements in place of those above.
 MODEL_TITLE = 'DIME 智慧選字詞庫, and our phrase counts (order of the phrases of 注音)'
 MODEL_STATEMENTS = (
@@ -245,10 +247,25 @@ def exchange(rows, groups):
     return [next(new[row[0]]) for row in rows]
 
 
-def natural_value(present, amounts):
-    """The basescore of a character before the rules for its code."""
+def natural_value(amounts, present=None):
+    """The basescore of a character before the rules for its code. Without an amount in the model, it is 0.
+
+    present: the present values. They give the present order to the characters without an amount. The common table cj has these values,
+    and cj5 uses only their order."""
     highest = amounts[lime_values.MOST_COMMON]
-    return lambda word: lime_values.whole_number(amounts.get(word, 0), highest, present.get(word, 0))
+    return lambda word: lime_values.whole_number(amounts.get(word, 0), highest, (present or {}).get(word, 0))
+
+
+def read_common_cangjie(path, amounts, present):
+    """{(code, word): basescore} of the common table cj of DIME. The values must come from the same model.
+
+    The rows with -1 came later than the others: the codes with z, and codes that this repository does not have."""
+    lines = path.read_text('utf-8').splitlines()
+    common = {(code, word): int(number) for code, word, number in (line.split('\t') for line in lines)}
+    wrong = [row for row in dime_cangjie_rows(natural_value(amounts, present)) if common.get((row[0], row[2])) not in (row[5], cangjie.ADDED)]
+    if wrong:
+        raise ValueError(f'{path}: {len(wrong)} rows are missing or have the values of another model: {wrong[:3]}')
+    return common
 
 
 @functools.cache
@@ -275,28 +292,47 @@ def given_order(rows, value):
     return [(*row[:5], number) for row, number in zip(rows, values)]
 
 
-def release_rows(table, characters, present, packages, amounts, phonetic_pairs=(), readings=None, scores=None):
-    """The rows of a file to release. amounts: the result of character_amounts()."""
+def common_values(rows, common, value):
+    """The rows of one code of cj with the values of the common table. common: the result of read_common_cangjie().
+
+    A pair that only LIME has gets the value of its character, but not more than the row before it."""
+    result, last = [], math.inf
+    for row in rows:
+        number = common.get((row[0], row[2]))
+        if number is None:
+            number = min(value(row[2]), last)
+        if number > last:
+            raise ValueError(f'cj: the common table has another order of the code {row[0]}')
+        result.append((*row[:5], number))
+        last = number
+    return result
+
+
+def release_rows(table, characters, present, packages, amounts, phonetic_pairs=(), readings=None, scores=None, common=None):
+    """The rows of a file to release. amounts: the result of character_amounts(). common: the result of read_common_cangjie()."""
     if table == 'phonetic':
         highest, found = amounts[lime_values.MOST_COMMON], lime_values.reading_amounts(scores, readings, phonetic_pairs)
         rows, groups = [(code, phonetic.TONES.sub('', code), word, None, 0, 0) for code, word in phonetic_pairs], {}
         for code, group in by_code(rows).items():
-            groups[code] = given_order(group, lambda word: lime_values.whole_number(found[code, word], highest, present.get(word, 0)))
+            groups[code] = given_order(group, lambda word: lime_values.whole_number(found[code, word], highest, 0))
         return exchange(rows, groups)
-    value, groups = natural_value(present, amounts), {}
+    value, groups = natural_value(amounts), {}
     rows = table_rows(table, characters, present, packages)
     if table == 'cj':
         dime = dime_cangjie_order()
         for code, group in by_code(rows).items():
             # The lists of the symbols keep the order of LIME. DIME has another order in some of them.
             places = dime.get(code, {}) if code[0] != 'z' else {}
-            groups[code] = given_order(sorted(group, key=lambda row: places.get(row[2], len(places))), value)
+            groups[code] = common_values(sorted(group, key=lambda row: places.get(row[2], len(places))), common, value)
         return exchange(rows, groups)
-    source = set(cangjie.source_pairs('cj5'))
+    source, order = set(cangjie.source_pairs('cj5')), natural_value(amounts, present)
+    added = [row for row in rows if row[5] == cangjie.ADDED]
+    rows = rows[:len(rows) - len(added)]
     for code, group in by_code(rows).items():
-        new = lime_values.with_first([(row[2], value(row[2]), amounts.get(row[2], 0) > 0, (code, row[2]) in source) for row in group], group[0][2])
-        groups[code] = [(code, None, word, None, 0, number) for word, number in new]
-    return exchange(rows, groups)
+        new = lime_values.with_first([(row[2], order(row[2]), amounts.get(row[2], 0) > 0, (code, row[2]) in source) for row in group], group[0][2])
+        # The present values only give the order. LIME shows characters with the value 0 in the order of the rows.
+        groups[code] = [(code, None, word, None, 0, number if amounts.get(word) or number > lime_values.LOWEST else 0) for word, number in new]
+    return exchange(rows, groups) + added
 
 
 def check_release(table, rows, pairs, value):
@@ -305,7 +341,8 @@ def check_release(table, rows, pairs, value):
     An error in the values stops the script. 倉頡 keeps all present pairs, and cj5 all present first candidates."""
     before = {}
     for code, _, word, _, score, number in rows:
-        if type(number) is not int or not 0 <= number <= lime_values.LOWEST + lime_values.SCALE or score or number > before.get(code, number):
+        lowest = cangjie.ADDED if table == 'cj' or table == 'cj5' and code[0] == 'x' else 0
+        if type(number) is not int or not lowest <= number <= lime_values.LOWEST + lime_values.SCALE or score or number > before.get(code, number):
             raise ValueError(f'{table}: wrong value {number} of {code} {word}')
         before[code] = number
     if len({(row[0], row[2]) for row in rows}) != len(rows):
@@ -320,11 +357,11 @@ def check_release(table, rows, pairs, value):
     return len(missing), len(changed)
 
 
-def release_files(folder, table, present, packages, amounts, model, phonetic_pairs=(), readings=None, scores=None):
+def release_files(folder, table, present, packages, amounts, model, phonetic_pairs=(), readings=None, scores=None, common=None):
     """Write the files to release of one table. Return their lines for the list of files. model: the SHA-256 value of the model."""
     result = []
     for name, characters in FILES[table]:
-        rows = release_rows(table, characters, present, packages, amounts, phonetic_pairs, readings, scores)
+        rows = release_rows(table, characters, present, packages, amounts, phonetic_pairs, readings, scores, common)
         line = pack(folder, name, table, rows, im_rows(table, characters, len(rows), model=model))
         checks = check_release(table, rows, present_pairs(table, characters, packages), value_function(present, False))
         result.append((*line, *checks, sqlite3.sqlite_version))
@@ -510,7 +547,10 @@ def table_rows(table, characters, present, packages, phrase_values=False, wrong=
         # A present package can have a character outside the set. This character also gets all its other codes.
         more = {row[2] for row in marks} | {word for _, word in pairs}
         rows, _ = cangjie.build(table, characters, value, more=more)
-        return keep_present_codes(marks + rows, pairs, value)
+        added = [row for row in rows if row[5] == cangjie.ADDED]
+        rows = keep_present_codes(marks + [row for row in rows if row[5] != cangjie.ADDED], pairs, value)
+        known = {(row[0], row[2]) for row in rows}
+        return rows + [row for row in added if (row[0], row[2]) not in known]
     # A phrase that LIME already has does not need the minimum count.
     rows = phonetic.build(table, cangjie.SETS[characters], value, present)
     return keep_present_readings(rows, present_pairs(table, characters, packages), value, wrong, key)
@@ -659,6 +699,7 @@ def main():
     parser.add_argument('folder', type=Path)
     parser.add_argument('--present', type=Path, nargs='+', required=True)
     parser.add_argument('--phonetic', type=Path, required=True)
+    parser.add_argument('--cangjie', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--model-license', type=Path, nargs='+', required=True)
     parser.add_argument('--phrase-files', action='store_true')
@@ -671,11 +712,12 @@ def main():
     scores, pairs, model = read_model(args.model)
     amounts = lime_values.character_amounts(scores)
     phonetic_input = read_dime_phonetic(args.phonetic), read_readings(args.model), scores
+    more = {'phonetic': phonetic_input, 'cj': ((), None, None, read_common_cangjie(args.cangjie, amounts, present))}
     with ProcessPoolExecutor(len(FILES) + 1) as pool:
-        tasks = [pool.submit(release_files, args.folder, table, present, packages, amounts, model, *(phonetic_input if table == 'phonetic' else ()))
+        tasks = [pool.submit(release_files, args.folder, table, present, packages, amounts, model, *more.get(table, ()))
                  for table in FILES]
         phrase_task = pool.submit(all_phrase_files, args.folder, args.dictionary, present, packages, scores, pairs, model) if args.phrase_files else None
-        content = cangjie.tsv(cangjie.COLUMNS, dime_cangjie_rows(natural_value(present, amounts)))
+        content = cangjie.tsv(cangjie.COLUMNS, dime_cangjie_rows(natural_value(amounts, present)))
         (args.folder / 'cj.tsv').write_bytes(content)
         print('cj.tsv for DIME', hashlib.sha256(content).hexdigest())
         write_list(args.folder / 'files.tsv', [line for task in tasks for line in task.result()])

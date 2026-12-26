@@ -18,11 +18,13 @@ import build_cangjie_tables as cangjie
 # Change these values and RULES together. Both products must get the same rows.
 OUTPUT = {
     'cj': '93b371e37f52636c30b8cf89cd5e3fedb62e30c47548e11181164eb6fc4d7dd3',
-    'cj5': '65453224b5851748e2bc532c88ec8913b27be56f473165db6573432e7603cd47',
+    'cj5': '3530b0e7349279e921967fa0e3dbbe111ec7e9939ab52c35e9ad0edceea22aae',
 }
+# The rows of cj5 before the repeated x codes. They are the complete table of version 6.
+PLAIN_CJ5 = '65453224b5851748e2bc532c88ec8913b27be56f473165db6573432e7603cd47'
 SMALL_OUTPUT = {
     'cj': '0a68057f9c917ca78a21769b0acd0042baec81d7f6c937b9039e08fd4ec12edb',
-    'cj5': '9327b3f31c62bc37497607be8d165ac21278d6ccecdf6c227413670e1d1dfd51',
+    'cj5': '5a3449410a525761e0279eb15dd7f37f540e4fccebfd1997b67d8800047f0d7f',
 }
 CHARACTERS = {
     'Basic': 20992, 'Extension A': 6592, 'Extension B': 42720, 'Extension C': 4160,
@@ -67,30 +69,30 @@ class CangjieTables(unittest.TestCase):
 
     def test_counts(self):
         reports = {table: list(report.values()) for table, (_, report) in self.tables.items()}
-        self.assertEqual(reports, {'cj': [116455, 0, 166, 1822, 118443], 'cj5': [132441, 0, 18716, 14, 0, 113739]})
+        self.assertEqual(reports, {'cj': [116455, 0, 166, 1822, 118443], 'cj5': [132441, 0, 18716, 14, 0, 132455]})
         for table, (rows, _) in self.tables.items():
             found = Counter(cangjie.block_name(word) for word in {row[2] for row in rows})
             self.assertEqual(found, {**CHARACTERS, **OTHER_CHARACTERS[table]})
 
     def test_values(self):
-        for rows, _ in self.tables.values():
+        for table, (rows, _) in self.tables.items():
             self.assertEqual(len({(row[0], row[2]) for row in rows}), len(rows))
             for code, code3r, word, related, score, basescore in rows:
                 self.assertRegex(code, r'\A[a-z]{1,5}\Z')
                 self.assertEqual((len(word), word.isspace(), cangjie.private(word)), (1, word == '\u3000', False))
                 self.assertEqual((code3r, related, score, type(basescore)), (None, None, 0, int))
-                self.assertGreaterEqual(basescore, 0)
+                self.assertGreaterEqual(basescore, cangjie.ADDED if table == 'cj5' and code[0] == 'x' else 0)
 
     def test_codes_with_z(self):
         # Each code with a z of the source is in the table one time.
-        for table, first, inside in (('cj', 497, 27), ('cj5', 1496, 26)):
+        for table, first, inside in (('cj', 497, 27), ('cj5', 1496, 28)):
             pairs = [(row[0], row[2]) for row in self.tables[table][0] if 'z' in row[0]]
-            self.assertEqual(sorted(pairs), sorted(pair for pair in cangjie.source_pairs(table) if 'z' in pair[0] and (table == 'cj' or pair[0][0] != 'x')))
+            self.assertEqual(sorted(pairs), sorted(pair for pair in cangjie.source_pairs(table) if 'z' in pair[0]))
             self.assertEqual((sum(code[0] == 'z' for code, _ in pairs), sum(code[0] != 'z' for code, _ in pairs)), (first, inside))
             self.assertLessEqual({('viyuz', '𢇖'), ('zxaa', '\u3000')}, set(pairs))
 
     def test_small_set(self):
-        for table, amount in (('cj', 36329), ('cj5', 34199)):
+        for table, amount in (('cj', 36329), ('cj5', 37179)):
             rows, _ = cangjie.build(table, 'small')
             self.assertEqual(len(rows), amount)
             self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows)).hexdigest(), SMALL_OUTPUT[table])
@@ -103,8 +105,19 @@ class CangjieTables(unittest.TestCase):
             pairs = {row[2] + row[0] for row in rows}
             self.assertEqual([pair for pair in CODES + DIFFERENT[table] if pair not in pairs], [])
         pairs = {row[2] + row[0] for row in self.tables['cj5'][0]}
-        self.assertTrue(pairs.isdisjoint({'面mwyl', '已xsu', '劇xyoln', '誤xyrrv'}))
-        self.assertEqual([pair for pair in pairs if pair[1] == 'x'], ['〇xxxxx'])
+        self.assertNotIn('面mwyl', pairs)
+        self.assertLessEqual({'已xsu', '劇xyoln', '〇xxxxx'}, pairs)
+
+    def test_repeated_x_codes(self):
+        # The repeated x codes are the last rows, and the other rows have the same order as without them.
+        rows, report = self.tables['cj5']
+        amount = report['x codes at the end']
+        self.assertEqual({row[5] for row in rows[-amount:]}, {cangjie.ADDED})
+        self.assertEqual([row for row in rows[:-amount] if row[0][0] == 'x' or row[5] < 0], [('xxxxx', None, '〇', None, 0, 9)])
+        self.assertEqual(hashlib.sha256(cangjie.tsv(cangjie.COLUMNS, rows[:-amount])).hexdigest(), PLAIN_CJ5)
+        plain = {row[2] for row in rows[:-amount]}
+        self.assertLessEqual({row[2] for row in rows[-amount:]}, plain)
+        self.assertEqual(cangjie.metadata('cj5', 1)[0][2], 'lime-core-cj5-7-c9b64e7795')
 
     def test_order(self):
         self.assertEqual(len(ORDER), 20)
@@ -116,8 +129,9 @@ class CangjieTables(unittest.TestCase):
             words = {code: [word for word, _ in found] for code, found in words.items()}
             for code, first in {**ORDER, **(ORDER_CJ if table == 'cj' else {})}.items():
                 self.assertEqual(''.join(words[code][:len(first)]), first, (table, code))
-            # The other forms of codes are the last part. Each part has the order of the candidates.
-            main = len(rows) - self.tables[table][1]['other forms of codes']
+            # The other forms of codes and the repeated x codes are the last part. Each part has the order of the candidates.
+            report = self.tables[table][1]
+            main = len(rows) - report['other forms of codes'] - report.get('x codes at the end', 0)
             for part in (rows[:main], rows[main:]):
                 self.assertEqual(part, sorted(part, key=lambda row: (row[0], -row[4], -row[5])))
 
@@ -176,7 +190,7 @@ class CangjieTables(unittest.TestCase):
             names = db.execute("SELECT code,desc FROM im WHERE title='name' ORDER BY code").fetchall()
             self.assertEqual(names, [('cj', '倉頡三代'), ('cj5', '倉頡五代')])
             versions = db.execute("SELECT desc FROM im WHERE title='version' ORDER BY code").fetchall()
-            self.assertEqual(versions, [('lime-core-cj-6-41ff4f3dcd',), ('lime-core-cj5-6-c9b64e7795',)])
+            self.assertEqual(versions, [('lime-core-cj-6-41ff4f3dcd',), ('lime-core-cj5-7-c9b64e7795',)])
             self.assertEqual(db.execute("SELECT count(*) FROM im WHERE title='source' AND desc LIKE '%(MIT)%'").fetchone(), (2,))
             db.close()
 
