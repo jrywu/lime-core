@@ -1,4 +1,4 @@
-# Backup, restore and sync
+﻿# Backup, restore and sync
 
 This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-core), one `lime.db` format on all platforms, no second database, no separate model file on a device, no platform schema. LIME has its platform parts in `docs/LIME_MERGE_SYNC.md` of its repository. DIME writes its page from this one.
 
@@ -161,7 +161,13 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - So the same file read every day adds nothing twice.
 - **The limit, plainly:** uses on two devices are not added. 3 picks here and 3 there give 3, not 6.
 - **A lowered count comes back.** A rejection lowers counts in three ways. lime-core halves the count of a rejected first result (`uses.rs:216-218`, rows with an empty context). In the two-key mode it also handles the learned words of the same keys that differ from the selection, in the contexts `@keys`, `*keys` and `+keys`: a row without a mark is deleted, a row with a mark gets count 0 (`model.rs:171-195`, called at `model.rs:475`). The file still has the old values, and the next merge brings them back. The third way is the general one of 智慧選字: a correction sets the count to 0 for each other word with the same context and the same reading (the part of the word up to its last `:`), for contexts or words that start with `@` (`model.rs:489-503`). No row is deleted. So **each correction in 智慧選字, with every input method, has this fault**. A row with count 0 and no mark is also not a learned record, so it does not travel. With "larger wins" alone this cannot work. It is **open**.
-- **Proposed, unverified:** a rejection record of its own, keyed by **context and word**: the count after the rejection (0 for a deleted row or a corrected one), how many times the row was lowered, and the time. A merge compares that number first: the side with the higher number gives its count, also if it is lower or the row is gone. With equal numbers the larger count wins. **Cost:** a new table in `lime.db` and in the file, one row for each context and word ever rejected, which is kept after the `ngram` row is deleted; new merge rules; and uses that another device made before it received the rejection are dropped, also those made after it in real time. A program without the rule brings the old count back.
+- **Proposed (LIME and DIME agree, no code exists):** each row keeps the number of its rejections, for its **context and word**. A merge compares the pair (number of rejections, count), and the larger pair wins:
+  - The side with more rejections gives its count, also if this count is lower, or if the row is gone.
+  - With equal numbers of rejections, the larger count wins, as today.
+  - No time is used for this rule. A wrong clock has no effect.
+  - The result does not depend on the order of the merges, and a repeated merge changes nothing, because the larger one of two pairs is always the same.
+  - **Cost:** the uses that another device made before it received the rejection are lost.
+  - The number stays also after the row of `ngram` is gone, so it needs a place in `lime.db` and in the file. A program without the rule brings the old count back.
 
 ### Decisions
 
