@@ -31,7 +31,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 4. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 5. How a delta of the base model reaches a device.
 6. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
-7. **The exchange state of iOS after a merge.** After each merge of a backup the state of the exchange with the keyboard changes, also if no learned data changed (`learn.rs:260-267`, `merge.rs:1376`). It must not start a new sync each time. Not checked for the apps.
+7. **No test yet** for a keyboard of iOS that takes the new copy after a merge without a change and then sends its answer. DIME adds it with the next lime-core commit (section 4).
 
 ## 3. The file
 
@@ -139,6 +139,8 @@ Only the parts above exist in the sync file.
   5. `lime_bridge_done` (`lime_files.h:254`, `lime_files.rs:801`), only after a complete run, keeps the state of the run in `lime.db`.
 - **Proposed:** a full run also after a new password. There is no password yet.
 - **Code:** the change counter exists. It is `sync_state` in the table `lime_core`, a number with a random text (`sync_state.rs:9-18`). The writers of lime-core raise it in their own transaction. A merge raises it only if a row changed that the sync carries, so a second merge of the same data starts no run (a merge of a backup: `sync_state.rs:22-57`, `merge.rs:1360-1376`, `dbserver.rs:1147-1162`; the merge of the sync file: `merge.rs:495`). A program that changes learned data with its own SQL calls `lime_data_changed` (`lime_files.h:256-262`, `lime_files.rs:810`); without it the change goes with the next full run. The state of the last run is not in a backup (`sync_state.rs:65-68`, `87-93`).
+- **Code:** `lime_core` has two values. `sync_state` is the change counter of the daily sync, and `lime_bridge_check` reads it (`bridge.rs:82-84`, `102-125`). `learning_state` is only for the exchange between the app and the keyboard on one phone (`learn.rs:87`, `915`, `1267`). `lime_bridge_check` does not read it, and it must keep changing after a merge (`learn.rs:260-267`).
+- **Proposed,** the rule for iOS: run `lime_bridge_check` on the database of the app and follow its answer. A changed `learning_state` is no reason for a sync.
 - **Not tested:** which storage services give date and size without a download.
 - **Proposed:** the safety backup stays on the device. It is the only way to undo a merge completely. Each product limits how many it keeps. **Code:** DIME keeps five (`dbserver.rs:87`). **Proposed** for LIME: three. A copy of the database with the model rows is about 40 MB before ZIP (figure of DIME, not measured here). **Code:** `lime_package_write` leaves the supplied model rows out (`lime_files.rs:564-584`), so such a package is smaller.
 - **Proposed:** 還原 pauses the daily sync on that device until the user turns it on again. **Why:** the shared file still has what the restore removed, and a merge only adds, raises and follows newer decisions. So the next sync would bring it back. The screen must say that sync is paused. A restore removes nothing on other devices.
