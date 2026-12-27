@@ -25,13 +25,12 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 
 ## 2. Open questions
 
-1. **Tables that the user imported from an own file.** GitHub cannot return them. Proposed: they go into the file whole. The file is then not small: a table can be several MB, and each run that reads or writes the file moves all of it.
+1. **Tables that the user imported into LIME from an own file.** Still open. (For the own `.cin` files of DIME see section 3.) GitHub cannot return them. Proposed: they go into the file whole. The file is then not small: a table can be several MB, and each run that reads or writes the file moves all of it.
 2. A lowered count that comes back (section 6). A solution is proposed there, unverified.
 3. A table that appears in the list during a daily sync: does the device download it at once, or ask?
 4. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 5. How a delta of the base model reaches a device.
-6. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
-7. **No test yet** for a keyboard of iOS that takes the new copy after a merge without a change and then sends its answer. DIME adds it with the next lime-core commit (section 4).
+6. **No test yet** for a keyboard of iOS that takes the new copy after a merge without a change and then sends its answer. DIME adds it with the next lime-core commit (section 4).
 
 ## 3. The file
 
@@ -97,6 +96,8 @@ Only the parts above exist in the sync file.
 - The ZIP with `manifest.json` and a small SQLite file **exists** (above). **No entry is named `lime.db`** (section 9). **Code:** `emoji_user` and `dictionary` scores merge from a database (`merge.rs:1282-1320`), not from the sync file.
 - **Decided:** LIME 大易 is shared between LIME devices, as a list entry. DIME ignores the entry and must keep it when it writes the file.
 - **Decided:** Windows 大易 is out of the sync.
+- **Decided** (told by DIME, 2026-12-28): DIME 2.0 downloads its input tables from GitHub, and its release waits for this. DIME never downloads the Windows 大易 table and does not take the 大易 tables of LIME.
+- **Decided** (told by DIME, 2026-12-28), only for the own `.cin` files of DIME: if two Windows PCs have different own `.cin` files for the same input method, the file changed later replaces the other, and DIME puts the replaced file into a safety backup. A phone or Mac that writes the shared file keeps these files in it unchanged. **Code:** the sync file has no `.cin` file today; `lime_bridge_write` keeps files that it does not know (`bridge.rs:346-379`). Carrying them is **to build**.
 - **Proposed:** a writer keeps every entry that it does not use: tables it does not have, the other settings group, unknown entries. A new file is always the old file plus the data of the device. **Code:** `lime_bridge_write` works so (`bridge.rs:157-190`).
 - Size, measured with sample words and made-up scores: 5,000 learned records about 60 KB zipped, 20,000 about 210 KB. Decisions, user rows, recent emoji, English scores, settings and own tables are not in this measurement. Those of the user rows, emoji and scores are expected to be small.
 - The file has words that the user typed, also removed ones. **Proposed:** the screen says so.
@@ -294,8 +295,9 @@ The present backup is a copy of `lime.db` (on Android without the supplied model
 | 還原 from the file, with waiting user rows | New |
 | Keep reading LIME 6 and present LIME 7 backups | **Exists:** the apps restore them, and `lime_merge_files` merges them (LIME 6, LIME 7, DIME) |
 | A report that names each table that could not come | New |
+| Check and apply a downloaded table (proposed) | New |
 
-The download of tables is in the apps.
+The download of tables is in the apps. **Proposed** (agreed between LIME and DIME): the apps only fetch the bytes, and lime-core checks and applies them (LIME `docs/LIME_TABLE_UPDATE.md`, section 10). lime-core has none of this today.
 
 ## 12. Tests
 
