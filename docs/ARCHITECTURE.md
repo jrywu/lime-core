@@ -376,6 +376,7 @@ The hosts test the features in their own applications, also on real devices.
 | 二碼模式 of 大易 | DIME | [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) |
 | 連打 and 快拼, with the exchange on the iPhone | LIME | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
 | Next words after a committed text | All | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) |
+| Next words with each text: a proposal | All | [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md) |
 | 繁簡 conversion, scores for an import | All | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji | All | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
 | Key maps, and the fixed steps from a key to the output | All | [DESIGN_FILTERS.md](DESIGN_FILTERS.md) |
