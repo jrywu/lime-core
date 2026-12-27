@@ -1,4 +1,4 @@
-//! The common file of several devices for the daily sync. docs/DESIGN_MERGE_SYNC.md has the rules.
+//! The common file of several devices for the daily sync. docs/DESIGN_MERGE_SYNC.md, sections 3, 4, and 6, has the rules.
 //!
 //! It has only what the user taught the program: the rows of `ngram` with a use or with an order or a mark of the user, and the decisions with
 //! their time. It has no supplied row, no `basescore`, no input table and no setting. So programs with different models and tables can use

@@ -1,4 +1,4 @@
-//! The decisions of the user about input methods: installed or removed, with the time. docs/DESIGN_MERGE_SYNC.md, section 5.2, has the
+//! The decisions of the user about input methods: installed or removed, with the time. docs/DESIGN_MERGE_SYNC.md, section 7, has the
 //! rules. A merge takes the later decision of both sides, applies it, and keeps it, so that it reaches each device.
 //!
 //! Two places have the state:

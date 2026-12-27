@@ -109,7 +109,7 @@ Without the key, lime-core compares the pairs with the lists of the supplied tab
 - In `array_shortcode`, the place is the selection key. So an empty place stays as a row with the word `⎔` (U+2394). The user cannot select it.
 - All tables except `array40` have no score. They belong to the supplier, and the user cannot edit them.
 - `im` has the version, the source, and the number of the rows of each table. The version starts with `lime-core-array-` or `lime-core-phonetic-symbol-`. lime-core replaces only a table with such a version, and never a table of the user.
-- If the user removed a supplied table, its name is in the key `removed_tables` of `metadata`. An upgrade does not bring it back. The table `table_decision` has the time of each removal and each installation that the user made ([DESIGN_MERGE_SYNC.md](DESIGN_MERGE_SYNC.md), section 5.2).
+- If the user removed a supplied table, its name is in the key `removed_tables` of `metadata`. An upgrade does not bring it back. The table `table_decision` has the time of each removal and each installation that the user made ([DESIGN_MERGE_SYNC.md](DESIGN_MERGE_SYNC.md), section 7).
 - A phone shows each code of `im` as an input method. So a package has these tables without rows and without their rows in `im`. If a package has rows of `array_shortcode` or `array_special` that no program supplied, a phone keeps them without the rows in `im`.
 - A database can have `array_special` without `position` from an old merge. A merge accepts this form, and the order of the rows gives the places.
 - `array_phrase` serves only the 行列 input method. Its rows never go into `ngram`, `related`, the next words, or another input method.

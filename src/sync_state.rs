@@ -1,4 +1,4 @@
-//! The change counter for the sync, see docs/DESIGN_MERGE_SYNC.md, section 6. Each change that the sync carries gives the file a new state in
+//! The change counter for the sync, see docs/DESIGN_MERGE_SYNC.md, section 4. Each change that the sync carries gives the file a new state in
 //! the same transaction: a number that goes up, and a random text. So a restored or replaced file never has the state of another content.
 //!
 //! The state only says if a run has something to do. It never decides which data wins. A file without it gets a full merge.
