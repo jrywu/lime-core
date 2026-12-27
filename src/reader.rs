@@ -402,6 +402,19 @@ fn every(db: &mut Connection, source: &Source, search: Search, text: &[u16], vis
     }
 }
 
+/// Visit the codes that start with `prefix` and are longer, for single characters only. The order is the one of the codes. The caller knows
+/// the state of the table.
+#[cfg(all(feature = "backup", feature = "continuous"))]
+pub fn begun(db: &mut Connection, source: &Source, prefix: &[u16], visit: &mut dyn FnMut(Vec<u16>, Vec<u16>)) -> Result<()> {
+    let end = [prefix, &[0xdbff, 0xdfff]].concat();
+    let sql = format!("SELECT code,word FROM main.[{}] WHERE code>?1 AND code<?2 AND length(word)=1", source.name);
+    let mut stmt = query(db, &sql, &[prefix, &end])?;
+    while stmt.next()? {
+        visit(stmt.text(0)?, stmt.text(1)?);
+    }
+    Ok(())
+}
+
 fn visit_all(db: &mut Connection, sql: &str, values: &[&[u16]], visit: &mut dyn FnMut(Row) -> bool) -> Result<bool> {
     let mut stmt = query(db, sql, values)?;
     while stmt.next()? {

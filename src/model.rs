@@ -229,6 +229,23 @@ impl Dictionary for Phrases<'_> {
         Ok(entry)
     }
 
+    #[cfg(feature = "continuous")]
+    fn lookup_all(&mut self, words: &[&[u16]]) -> Result<Vec<Entry>> {
+        self.0.read_blocked()?;
+        let mut found = ngram::exact_all(&mut self.0.db, words)?;
+        let added = self.0.added()?;
+        for (entry, _) in found.iter_mut().zip(words).filter(|(entry, word)| entry.order == 0 && added.contains(**word)) {
+            entry.order = phrases::ADDED;
+        }
+        Ok(found)
+    }
+
+    #[cfg(feature = "continuous")]
+    fn scan_all(&mut self, contexts: &[&[u16]]) -> Result<Vec<Rows>> {
+        self.0.read_blocked()?;
+        ngram::scan_all(&mut self.0.db, contexts)
+    }
+
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows> {
         let mut rows = self.0.scan(context, head)?;
         if !context.is_empty() {

@@ -34,7 +34,7 @@ pub(crate) fn common_file() -> (Fixture, String) {
 }
 
 /// Add a row to a table. The user selected it `uses` times.
-fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32, base: i32) {
+pub(crate) fn add(db: &crate::sqlite::Connection, table: &str, code: &str, word: &str, uses: i32, base: i32) {
     let bare = code.replace(['3', '4', '6', '7', ' '], "");
     sql(db, &format!("INSERT INTO {table}(code,code3r,word,score,basescore) VALUES('{code}','{bare}','{word}',0,{base})")).unwrap();
     if uses > 0 {

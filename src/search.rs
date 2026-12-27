@@ -144,7 +144,7 @@ pub struct Partial {
     pub first: Tones,
     /// The last character, and the values of `reading` and `rare` before it, see `spoken`.
     pub last: Last,
-    reading_before: f32,
+    reading_before: f64,
     rare_before: bool,
 }
 
@@ -166,9 +166,7 @@ impl Partial {
 
     /// `reading` without the last character, if this is 一 or 不 with a deduction
     pub fn spoken(&self) -> Option<f64> {
-        let before = f64::from(self.reading_before);
-        // The value before has less digits, so a character without a deduction can have a very small difference.
-        (self.last.is_open() && self.reading < before - 0.001).then_some(before)
+        (self.last.is_open() && self.reading < self.reading_before).then_some(self.reading_before)
     }
 
     /// The first character that the input does not contain yet
@@ -206,7 +204,7 @@ impl Partial {
             reading: reading + deduction(one.share),
             rare: rare || one.share < RARE_READING,
             last: Last::new(before, &one.word, one.tones),
-            reading_before: reading as f32,
+            reading_before: reading,
             rare_before: rare,
             ..self.clone()
         }
@@ -319,6 +317,12 @@ impl Next {
             keep(&mut all, word, pair);
         }
         Self { rest, way, pairs: Pairs::Joined(all), taught }
+    }
+
+    /// The words after one way, each one time
+    #[cfg(feature = "continuous")]
+    pub fn words(&self) -> &[(Vec<u16>, Pair)] {
+        if let Pairs::Sorted(list) = &self.pairs { list } else { &[] }
     }
 
     pub fn pair(&self, word: &[u16]) -> Option<Pair> {
@@ -541,7 +545,7 @@ mod tests {
         // The deduction for a rare reading counts two times.
         assert_eq!((first.reading, second.reading, third.reading), (0.0, -0.25, -2.25));
         // A long input has thousands of phrases.
-        assert!(size_of::<Partial>() <= 64);
+        assert!(size_of::<Partial>() <= 72);
         assert_eq!((third.start, third.count, third.offset, third.cuts), (3, 3, 4, [2, 4, 1, 0, 0, 0, 0, 0]));
     }
 

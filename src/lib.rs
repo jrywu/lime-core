@@ -34,6 +34,9 @@ mod codes;
 #[cfg(feature = "continuous")]
 #[cfg_attr(not(test), allow(dead_code))] // The session will use it.
 mod continuous;
+#[cfg(feature = "continuous")]
+#[cfg_attr(not(feature = "backup"), allow(dead_code))]
+mod ways;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup", feature = "continuous"))]
 #[cfg_attr(not(windows), allow(dead_code))] // Other systems use a part of it.
 mod entry;

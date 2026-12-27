@@ -29,6 +29,7 @@ The repository contains no dictionary and no language model. The library contain
 | Path | Content |
 |---|---|
 | [src/search.rs](src/search.rs), [src/rank.rs](src/rank.rs), [src/spoken.rs](src/spoken.rs) | The search that 智慧選字 and 連打 share, the scores, and the spoken tones of 一 and 不 |
+| [src/ways.rs](src/ways.rs) | The texts of 連打 one by one, the best first |
 | [src/selection.rs](src/selection.rs), [src/selection_ffi.rs](src/selection_ffi.rs) | 智慧選字: the graph, the menu, and the C interface |
 | [src/session.rs](src/session.rs) | The edits of the composition, and their C interface |
 | [src/continuous.rs](src/continuous.rs), [src/codes.rs](src/codes.rs), [src/keys.rs](src/keys.rs) | 連打: the list, the syllables and tones, and the key maps (feature `continuous`) |
@@ -94,6 +95,7 @@ The repository contains no dictionary and no language model. The library contain
 | [tests/](tests/) | The C++ client [binding.cpp](tests/binding.cpp), and the Python tests of the scripts |
 | [scripts/test_binding.ps1](scripts/test_binding.ps1) | Builds and runs all tests on Windows |
 | [scripts/compare_searches.py](scripts/compare_searches.py), [scripts/compare_selection.py](scripts/compare_selection.py), [scripts/compare_tables.py](scripts/compare_tables.py), [scripts/measure_search.py](scripts/measure_search.py) | Compare the results, the time, and the memory of two builds |
+| [scripts/measure_ld_unfinished.py](scripts/measure_ld_unfinished.py) | The time and the memory of 連打 with real tables for two builds, and the examples of [docs/DESIGN_LD_UNFINISHED.md](docs/DESIGN_LD_UNFINISHED.md) |
 | [scripts/evaluate_lime_ld.py](scripts/evaluate_lime_ld.py), [scripts/evaluate_ld_core.py](scripts/evaluate_ld_core.py), [scripts/evaluate_next_words.py](scripts/evaluate_next_words.py) | Measure 連打 and the next words with real files. The files are not in the repository. |
 | [scripts/restore_safety_test.py](scripts/restore_safety_test.py) | Restores a database while other processes read and learn |
 | [scripts/measure_qp_codes.py](scripts/measure_qp_codes.py), [scripts/ld_qp_prototype/](scripts/ld_qp_prototype/), [scripts/run_ld_qp_reference.py](scripts/run_ld_qp_reference.py), [scripts/ld_qp_reference/](scripts/ld_qp_reference/) | The measurements before 連打 was built, and the run of the reference cases with the code of LIME 6 |

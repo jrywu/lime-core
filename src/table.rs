@@ -94,7 +94,7 @@ impl Table for Mapping<'_> {
         match column {
             Column::Code => self.info.code,
             Column::Code3r | Column::Readings => self.info.code3r,
-            Column::Near => 0,
+            Column::Near | Column::Begun => 0,
         }
     }
 
@@ -102,7 +102,7 @@ impl Table for Mapping<'_> {
         let statement = match column {
             Column::Code => self.info.statements.code,
             Column::Code3r | Column::Readings => self.info.statements.code3r,
-            Column::Near => return Ok(Vec::new()), // DIME shows no unfinished codes.
+            Column::Near | Column::Begun => return Ok(Vec::new()), // DIME shows no unfinished codes.
         };
         let mut model = self.model.borrow_mut();
         let mut found = model.db.query(sql(statement), &[code])?;

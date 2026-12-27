@@ -2,7 +2,7 @@
 use super::{Host, HostRow};
 use crate::codes::{Column, Row, Word};
 use crate::entry::Result;
-use crate::reader::{self, Order, Search, Source};
+use crate::reader::{self, Order, Search, Source, State};
 use crate::sqlite::Connection;
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -10,8 +10,6 @@ use std::ffi::CString;
 
 /// The longest code of one character that a session accepts
 const LONGEST: usize = 64;
-/// The number of rows with a longer code or a shorter one
-const MOST_NEAR: usize = 210;
 /// A shorter code has at most this number of keys, as in LIME 6.
 const SHORTER: usize = 5;
 
@@ -104,6 +102,25 @@ impl Tables {
         Ok(rows)
     }
 
+    /// The characters whose code starts with these keys and is longer. No limit is here, because the model decides later which ones the
+    /// user sees.
+    fn begun(&mut self, keys: &[u16]) -> Result<Vec<HostRow>> {
+        let mut rows = Vec::new();
+        self.db.execute(c"BEGIN", &[])?;
+        let result = reader::state(&mut self.db, &[self.source]).and_then(|state| {
+            if state == State::Missing {
+                return Ok(());
+            }
+            reader::begun(&mut self.db, &self.source, keys, &mut |code, word| {
+                if word != [u16::from(b' ')] {
+                    rows.push(HostRow { asked: 0, row: Row { code, word }, used: false });
+                }
+            })
+        });
+        let _ = self.db.execute(c"ROLLBACK", &[]);
+        result.map(|()| rows)
+    }
+
     /// The rows whose shorter code is a start of these keys. The words that the user selects often come first, and then the
     /// longer codes, as in LIME 6.
     fn shorter(&mut self, keys: &[u16]) -> Result<Vec<HostRow>> {
@@ -129,15 +146,24 @@ fn row(row: &reader::Row) -> HostRow {
 }
 
 impl Host for Tables {
+    fn near(&mut self, keys: &Word, most: usize) -> Result<(Vec<HostRow>, bool)> {
+        if !self.near {
+            return Ok((Vec::new(), true));
+        }
+        let mut rows = self.longer(keys, most)?;
+        let complete = rows.len() < most;
+        if complete {
+            rows.extend(self.shorter(keys)?);
+        }
+        Ok((rows, complete))
+    }
+
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>> {
         if column == Column::Near {
-            let (true, Some(keys)) = (self.near, codes.first()) else { return Ok(Vec::new()) };
-            let mut rows = self.longer(keys, MOST_NEAR)?;
-            if rows.len() < MOST_NEAR {
-                rows.extend(self.shorter(keys)?);
-                rows.truncate(MOST_NEAR);
-            }
-            return Ok(rows);
+            return codes.first().map_or_else(|| Ok(Vec::new()), |keys| Ok(self.near(keys, usize::MAX)?.0));
+        }
+        if column == Column::Begun {
+            return codes.first().map_or_else(|| Ok(Vec::new()), |keys| self.begun(keys));
         }
         let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
         if column == Column::Readings {

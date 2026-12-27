@@ -87,6 +87,12 @@ impl Last {
         self.one != One::Other
     }
 
+    /// 一 in a number has no spoken tone.
+    #[cfg(feature = "continuous")]
+    pub fn is_number(self) -> bool {
+        self.one == One::Number
+    }
+
     /// The same character after this text
     pub fn after(mut self, before: &[u16]) -> Self {
         if self.one == One::Yi && before.last().is_some_and(|&last| is_in(last, NUMBERS)) {

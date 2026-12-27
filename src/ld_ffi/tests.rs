@@ -9,6 +9,7 @@ mod before;
 mod examples;
 pub(crate) mod session;
 mod many_pairs;
+mod unfinished;
 pub(crate) mod table;
 
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
@@ -22,6 +23,8 @@ pub(crate) struct Desk {
     pub requests: Vec<Vec<String>>,
     /// The keys of each request for longer and shorter codes
     pub near: Vec<String>,
+    /// The requests for all characters with a longer code
+    pub begun: Vec<String>,
     pub threads: Vec<ThreadId>,
     /// The next request does this before its answer.
     pub hook: Option<Box<dyn FnMut(*mut Answer)>>,
@@ -36,7 +39,8 @@ unsafe extern "C" fn read(context: *mut c_void, column: i32, codes: *const Utf8,
         hook(answer);
     }
     let near = |code: &str| column == 2 && code != codes[0] && (code.starts_with(&codes[0]) || codes[0].starts_with(code));
-    let mut rows: Vec<_> = desk.rows.iter().filter(|row| column != 2 || near(&row.0)).collect();
+    let begun = |row: &(String, String, String, i32)| row.0 != codes[0] && row.0.starts_with(&codes[0]) && row.2.chars().count() == 1;
+    let mut rows: Vec<_> = desk.rows.iter().filter(|row| if column == 4 { begun(row) } else { column != 2 || near(&row.0) }).collect();
     if column == 2 {
         assert_eq!(count, 1);
         rows.sort_by_key(|row| row.0.len() < codes[0].len());
@@ -44,14 +48,18 @@ unsafe extern "C" fn read(context: *mut c_void, column: i32, codes: *const Utf8,
     // The rows of different codes are mixed, as with one statement for all codes.
     for (code, bare, word, used) in rows {
         let value = if column == 0 { code } else { bare };
-        if let Some(asked) = if column == 2 { Some(0) } else { codes.iter().position(|c| c == value) } {
+        if let Some(asked) = if column == 2 || column == 4 { Some(0) } else { codes.iter().position(|c| c == value) } {
             // LIME can free the memory of a row directly after the call.
             let (code, word) = (code.clone(), word.clone());
             let row = HostRowView { asked, code: Utf8::view(&code), word: Utf8::view(&word), used: *used };
             assert_eq!(unsafe { lime_ld_rows(answer, &row, 1) }, OK);
         }
     }
-    if column == 2 { desk.near.extend(codes) } else { desk.requests.push(codes) }
+    match column {
+        2 => desk.near.extend(codes),
+        4 => desk.begun.extend(codes),
+        _ => desk.requests.push(codes),
+    }
     desk.answer
 }
 
@@ -98,6 +106,10 @@ impl Handle {
     pub fn texts(self, keys: &str) -> Vec<String> {
         self.search(keys).unwrap().into_iter().map(|one| one.text).collect()
     }
+    /// The results without the ones that the keys only begin
+    pub fn finished(self, keys: &str) -> Vec<String> {
+        self.search(keys).unwrap().into_iter().filter(|one| one.flags & crate::ld::UNFINISHED == 0).map(|one| one.text).collect()
+    }
     /// The key of the table for the first result with this text
     pub fn code(self, keys: &str, text: &str) -> String {
         let mut found: Vec<[String; 2]> = Vec::new();
@@ -115,7 +127,7 @@ impl Handle {
 impl Desk {
     pub fn new(rows: &[(&str, &str)]) -> Box<Self> {
         let row = |&(code, word): &(&str, &str)| (code.into(), code.replace(['3', '4', '6', '7', ' '], ""), word.into(), 0);
-        Box::new(Self { rows: rows.iter().map(row).collect(), answer: 0, requests: vec![], near: vec![], threads: vec![], hook: None })
+        Box::new(Self { rows: rows.iter().map(row).collect(), answer: 0, requests: vec![], near: vec![], begun: vec![], threads: vec![], hook: None })
     }
 
     pub fn options(&mut self, database: &str, phonetic: bool) -> Options {
@@ -129,7 +141,7 @@ impl Desk {
             read: Some(read),
             context: (self as *mut Self).cast(),
             quick: 0,
-            near: 1,
+            near: 2,
         }
     }
 
@@ -402,7 +414,7 @@ fn the_order_of_the_host_stays() {
         let wanted: Vec<String> = desk.rows.iter().map(|row| row.2.clone()).collect();
         assert!(wanted.len() > 1_100);
         let ld = desk.open(&database, phonetic);
-        assert_eq!(ld.texts(keys), wanted);
+        assert_eq!(ld.finished(keys), wanted);
         // The characters of the first code have this order behind a second code too.
         desk.rows.push(("5".into(), "5".into(), "豬".into(), 0));
         assert_eq!(ld.changed(), OK);
@@ -412,7 +424,7 @@ fn the_order_of_the_host_stays() {
         // The host changes its order.
         desk.rows.reverse();
         assert_eq!(ld.changed(), OK);
-        assert!(ld.texts(keys).iter().eq(wanted.iter().rev()));
+        assert!(ld.finished(keys).iter().eq(wanted.iter().rev()));
         ld.close();
     }
 }

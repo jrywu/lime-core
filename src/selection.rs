@@ -45,6 +45,16 @@ pub type Word = Vec<u16>;
 pub trait Dictionary {
     fn lookup(&mut self, word: &[u16]) -> Result<Entry>;
     fn scan(&mut self, context: &[u16], head: &[u16]) -> Result<Rows>;
+    /// The same as `lookup` for many words
+    #[cfg(feature = "continuous")]
+    fn lookup_all(&mut self, words: &[&[u16]]) -> Result<Vec<Entry>> {
+        words.iter().map(|word| self.lookup(word)).collect()
+    }
+    /// The same as `scan` for many contexts
+    #[cfg(feature = "continuous")]
+    fn scan_all(&mut self, contexts: &[&[u16]]) -> Result<Vec<Rows>> {
+        contexts.iter().map(|context| self.scan(context, &[])).collect()
+    }
     /// A different value means that a restore replaced the data.
     fn generation(&self) -> i32 {
         0
