@@ -146,6 +146,9 @@ impl Profile {
     }
 }
 
+mod own_phrases;
+use own_phrases::Joined;
+
 /// A private temporary folder in the data folder. A marker file shows that it is in use.
 struct Staging {
     folder: OwnFolder,
@@ -1012,7 +1015,7 @@ impl Prepared {
         step("database-restored");
         let mut complete = true;
         if !replace_all {
-            self.report_files(report)?;
+            complete = self.merge_files(report);
         }
         // An error in one file does not cancel the others.
         for part in [Part::Table, Part::Settings] {
@@ -1051,14 +1054,49 @@ impl Prepared {
         Ok(())
     }
 
-    /// After a merge: the files of the package that are different here. The user can take them with a restore.
-    fn report_files(&self, report: Report) -> Result<()> {
-        for (index, source) in &self.items {
+    /// Merge the files of the package: 自建詞庫 gets the missing lines. The other files stay, and the report names each one that is
+    /// different here. The user can take it with a restore. Return false if a file failed.
+    fn merge_files(&self, report: Report) -> bool {
+        let mut complete = true;
+        for (number, (index, source)) in self.items.iter().enumerate() {
             let item = &self.profile.items[*index];
-            let same = fs::read(&item.path).is_ok_and(|own| fs::read(source).is_ok_and(|other| own == other));
-            report(item.part, if same { Status::Kept } else { Status::Ignored }, &item.name, if same { "" } else { NOT_MERGED });
+            match self.merge_file(number, item, source) {
+                Ok((status, detail)) => report(item.part, status, &item.name, &detail),
+                Err(e) => {
+                    complete = false;
+                    report(item.part, Status::Failed, &item.name, &e.detail);
+                }
+            }
+            step(&format!("file-{}", item.role));
         }
-        Ok(())
+        complete
+    }
+
+    fn merge_file(&self, number: usize, item: &Item, source: &Path) -> Result<(Status, String)> {
+        let other = fs::read(source)?;
+        let own = match fs::read(&item.path) {
+            Ok(data) => Some(data),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        if own.as_ref() == Some(&other) {
+            return Ok((Status::Kept, String::new()));
+        }
+        Ok(match own_phrases::join(&item.role, own.as_deref(), &other) {
+            Joined::Same => (Status::Kept, String::new()),
+            Joined::No => (Status::Ignored, NOT_MERGED.to_string()),
+            Joined::New(data, count) => {
+                let merged = self.staging.file(&format!("merged-{number}"));
+                fs::write(&merged, data)?;
+                // The new content has each line that this comparison finds, so no line of the user gets lost.
+                let seen = match &own {
+                    Some(own) => Seen::Content(package::copy(&mut &own[..], &mut io::sink(), MAX_FILE)?.1),
+                    None => Seen::Missing,
+                };
+                replace(&merged, item, &self.profile.installed, &self.staging, &seen)?;
+                (Status::Done, format!("added {count}"))
+            }
+        })
     }
 
     /// Merge the package into the live database in one transaction. The generation stays, because the

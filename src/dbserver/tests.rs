@@ -145,6 +145,9 @@ impl Computer {
                 item(Part::Table, "dayi-main", "Dayi.cin", "tables"),
                 item(Part::Table, "array-main", "Array.cin", "tables"),
                 item(Part::Table, "phrase", "Phrase.cin", "tables"),
+                item(Part::Table, "generic-main", "Generic.cin", "tables"),
+                item(Part::Table, "dayi-custom", "DAYI-CUSTOM.txt", "tables"),
+                item(Part::Table, "dayi-custom-table", "DAYI-CUSTOM.cin", "tables"),
                 item(Part::Settings, "dayi-settings", "DayiConfig.ini", "preferences/windows"),
             ],
         }

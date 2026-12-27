@@ -123,7 +123,11 @@ Code lime_restore_apply(Restore*, Report, void* context);
 // - Tables: no present row moves or goes away. The supplied tables and the language model of this computer stay. A row that LIME learned for
 //   cj goes behind all rows of its code. The kept tables of LIME, for example lime_cj, get the new rows with their own `basescore`. DIME keeps
 //   lime_phonetic and lime_array only if the user of LIME changed or added a row there.
-// - Settings and table files: they stay as they are. A file of the package with other content has the status Ignored and the detail
+// - 自建詞庫, the files with a role that ends with "-custom" or "-custom-table": each present line stays in its place, and each missing line
+//   goes to the end. The status is Done with the detail "added <number of lines>". Without such a file here, the file of the package is
+//   new. This is also the rule for "generic-main", but a present file with other content stays. If another program changed the file at the
+//   same moment, it stays, with the status Failed and the detail "changed". A second merge then adds the lines.
+// - Settings and other table files: they stay as they are. A file of the package with other content has the status Ignored and the detail
 //   "not-merged". lime_restore_apply can take it. A file with equal content has the status Kept.
 // If the package has no database, the result is Code::NoDatabase, and nothing changes.
 Code lime_restore_merge(Restore*, Report, void* context);

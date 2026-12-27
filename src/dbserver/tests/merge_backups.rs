@@ -209,7 +209,7 @@ fn two_computers_with_dime_have_the_same_learning_after_a_merge() {
     assert_eq!(decisions(&first.database()), decisions(&second.database()));
 }
 
-/// A merge changes only the database. The own table files and the settings stay, and the report names each different one.
+/// A merge changes the database and 自建詞庫. The other table files and the settings stay, and the report names each different one.
 #[test]
 fn a_merge_keeps_the_tables_and_the_settings() {
     let (first, second) = (upgraded(&[("天氣", 40), ("甲", 1)]), upgraded(&[("天氣", 2), ("乙", 5)]));
@@ -237,6 +237,51 @@ fn a_merge_keeps_the_tables_and_the_settings() {
     second.restore(&safety).0.unwrap();
     assert_eq!((second.uses("天氣"), second.uses("甲"), second.uses("乙")), (2, -1, 5));
     assert_eq!(names(&second.path("data")), ["Backup", "lime.db"]);
+}
+
+/// 自建詞庫 gets the lines of the other computer at its end, and no line moves. A second merge changes nothing.
+#[test]
+fn a_merge_adds_the_missing_lines_of_the_own_phrases() {
+    let (first, second) = (upgraded(&[("天氣", 4)]), upgraded(&[("天氣", 2)]));
+    first.write("DAYI-CUSTOM.txt", "a 甲\r\nb 乙\r\n".as_bytes());
+    first.write("DAYI-CUSTOM.cin", "%chardef begin\r\n\"a\"\t\"甲\"\r\n\"b\"\t\"乙\"\r\n%chardef end\r\n".as_bytes());
+    first.write("Generic.cin", b"%chardef begin\r\na b\r\n%chardef end\r\n");
+    second.write("DAYI-CUSTOM.txt", "z 後\r\na 甲\r\n".as_bytes());
+    let package = first.path("one.limedb");
+    first.backup(&package).0.unwrap();
+    let (result, lines) = second.merge(&package);
+    result.unwrap();
+    assert_eq!(second.read("DAYI-CUSTOM.txt"), "z 後\r\na 甲\r\nb 乙\r\n".as_bytes());
+    for name in ["DAYI-CUSTOM.cin", "Generic.cin"] {
+        assert_eq!(second.read(name), first.read(name), "{name}");
+    }
+    for wanted in ["Table Done DAYI-CUSTOM.txt added 1", "Table Done DAYI-CUSTOM.cin added 4", "Table Done Generic.cin added 3"] {
+        assert!(lines.contains(&wanted.to_string()), "{wanted}: {lines:?}");
+    }
+    let state = second.state();
+    let (result, lines) = second.merge(&package);
+    result.unwrap();
+    assert!(state == second.state() && lines.contains(&"Table Kept DAYI-CUSTOM.txt".to_string()), "{lines:?}");
+    // The safety backup brings the earlier file back.
+    let safety = files::safety_backups(&second.path("data/Backup")).remove(0).1;
+    second.restore(&safety).0.unwrap();
+    assert_eq!(second.read("DAYI-CUSTOM.txt"), "z 後\r\na 甲\r\n".as_bytes());
+}
+
+/// Another program changes the file during the merge. Its change stays, and the report says it.
+#[test]
+fn a_merge_does_not_replace_own_phrases_that_changed() {
+    let (first, second) = (upgraded(&[("天氣", 4)]), upgraded(&[("天氣", 2)]));
+    first.write("DAYI-CUSTOM.txt", "a 甲\r\n".as_bytes());
+    second.write("DAYI-CUSTOM.txt", "b 乙\r\n".as_bytes());
+    let package = first.path("one.limedb");
+    first.backup(&package).0.unwrap();
+    let path = second.path("user/DAYI-CUSTOM.txt");
+    let other = move |name: &str| if name == "file-written" { fs::write(&path, "c 丙\r\n").unwrap() };
+    let (result, lines) = with_other(other, || second.merge(&package));
+    result.unwrap();
+    assert_eq!(second.read("DAYI-CUSTOM.txt"), "c 丙\r\n".as_bytes());
+    assert!(lines.contains(&"Table Failed DAYI-CUSTOM.txt changed".to_string()), "{lines:?}");
 }
 
 /// A new computer, a database of an earlier version, and a package of an earlier version
