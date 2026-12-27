@@ -313,4 +313,21 @@ fn many_longer_codes_do_not_hide_the_predictions() {
     assert_eq!(places.iter().filter(|&&place| place < found).count(), 209, "唟 has a longer code too");
     assert!(places.is_sorted());
     ld.close();
+    // The session reads the longer codes only as far as the list needs them. That changes no list, also if the user removed many of them.
+    for removed in [0, 40] {
+        for (i, word) in more[..removed].iter().enumerate() {
+            known(&db, &format!("{word}{word}"), -5.0);
+            add(&db, "dayi", &format!("f;o{}", 10 + i), &format!("{word}{word}"), 0, 0);
+            sql(&db, &format!("INSERT INTO ngram(context,word,customorder) VALUES('@table','{word}{word}',-2)")).unwrap();
+        }
+        let ld = open(&database, "dayi", SETUP).unwrap();
+        let all = ld.search("f;o").unwrap();
+        ld.close();
+        for most in [1, 50, 205, 210, 215, 230, 260, 310, 330, 400] {
+            let ld = open(&database, "dayi", SETUP).unwrap();
+            assert_eq!(unsafe { lime_ld_limit(ld.0, most) }, OK);
+            assert_eq!(ld.search("f;o").unwrap(), all[..all.len().min(most as usize)], "{removed} {most}");
+            ld.close();
+        }
+    }
 }

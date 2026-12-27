@@ -113,7 +113,7 @@ impl Tables {
             }
             reader::begun(&mut self.db, &self.source, keys, &mut |code, word| {
                 if word != [u16::from(b' ')] {
-                    rows.push(HostRow { asked: 0, row: Row { code: code.to_vec(), word: word.to_vec() }, used: false });
+                    rows.push(HostRow { asked: 0, row: Row { code, word }, used: false });
                 }
             })
         });
@@ -146,12 +146,21 @@ fn row(row: &reader::Row) -> HostRow {
 }
 
 impl Host for Tables {
+    fn near(&mut self, keys: &Word, most: usize) -> Result<(Vec<HostRow>, bool)> {
+        if !self.near {
+            return Ok((Vec::new(), true));
+        }
+        let mut rows = self.longer(keys, most)?;
+        let complete = rows.len() < most;
+        if complete {
+            rows.extend(self.shorter(keys)?);
+        }
+        Ok((rows, complete))
+    }
+
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>> {
         if column == Column::Near {
-            let (true, Some(keys)) = (self.near, codes.first()) else { return Ok(Vec::new()) };
-            let mut rows = self.longer(keys, usize::MAX)?;
-            rows.extend(self.shorter(keys)?);
-            return Ok(rows);
+            return codes.first().map_or_else(|| Ok(Vec::new()), |keys| Ok(self.near(keys, usize::MAX)?.0));
         }
         if column == Column::Begun {
             return codes.first().map_or_else(|| Ok(Vec::new()), |keys| self.begun(keys));

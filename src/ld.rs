@@ -5,7 +5,7 @@
 use crate::chinese;
 use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word};
 use crate::common;
-use crate::continuous::{Candidate, Kind, Search};
+use crate::continuous::{Candidate, Kind, NEAR_FIRST, Search};
 use crate::entry::{Entry, Result, Rows};
 use crate::first_model::{self, SuppliedFile};
 use crate::keys::{Keyboard, remap};
@@ -32,8 +32,8 @@ const STOPPED: i32 = 9;
 /// The table keeps the rows of this number of codes at most between two inputs. A search without a common first key is a
 /// new input too, because the host can forget the end of an input.
 const CODES: usize = 4096;
-/// The same for the rows of the characters with a longer code
-const ROWS: usize = 20_000;
+/// The user can have removed some of the first near rows, so the session reads this number of rows more than the list needs.
+const MORE_NEAR: usize = 16;
 /// The addition to the score of a known phrase of the phonetic table. docs/DESIGN_LD_QP.md, section 3.3, has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
 /// While the first model comes in, the shares of the readings can be this old. Each part of the work changes the file.
@@ -240,6 +240,16 @@ impl Dictionary for Files {
         Phrases(&mut self.model).scan(context, head)
     }
 
+    fn lookup_all(&mut self, words: &[&[u16]]) -> Result<Vec<Entry>> {
+        self.stop.check()?;
+        Phrases(&mut self.model).lookup_all(words)
+    }
+
+    fn scan_all(&mut self, contexts: &[&[u16]]) -> Result<Vec<Rows>> {
+        self.stop.check()?;
+        Phrases(&mut self.model).scan_all(contexts)
+    }
+
     fn blocked(&self, phrase: &[u16]) -> bool {
         self.model.blocked(phrase)
     }
@@ -269,6 +279,11 @@ pub trait Host {
     /// `Column::Near` has one code, and its rows are one list.
     fn read(&mut self, column: Column, codes: &[Word]) -> Result<Vec<HostRow>>;
 
+    /// The rows of `Column::Near`. A host can stop after `most` rows, and the second value tells if these are all of them.
+    fn near(&mut self, keys: &Word, _most: usize) -> Result<(Vec<HostRow>, bool)> {
+        Ok((self.read(Column::Near, std::slice::from_ref(keys))?, true))
+    }
+
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
@@ -281,12 +296,10 @@ pub trait Host {
 struct Cache {
     longest: usize,
     rows: HashMap<Word, Vec<(Row, bool)>>,
-    /// The rows of `Column::Near`
-    near: HashMap<Word, Vec<(Row, bool)>>,
-    /// The rows of `Column::Begun`
+    /// The rows of `Column::Near`, and whether these are all of them
+    near: HashMap<Word, (Vec<(Row, bool)>, bool)>,
+    /// The rows of `Column::Begun`, only during one search. `Search` keeps the characters.
     begun: HashMap<Word, Rc<Vec<Row>>>,
-    /// The full codes of the characters that some keys begin
-    full: HashMap<Word, codes::Full>,
     /// The rows of `Column::Readings` for a list of codes
     readings: HashMap<Vec<Word>, Vec<Row>>,
     /// For a keyboard whose keys have two meanings: the readings, and the typed keys whose rows are here
@@ -299,16 +312,9 @@ impl Cache {
         if self.near.len() > CODES / 16 {
             self.near = HashMap::new();
         }
-        // A list for one key can have thousands of characters.
-        if self.begun.values().map(|rows| rows.len()).sum::<usize>() > ROWS {
-            self.begun = HashMap::new();
-        }
-        if self.full.values().map(HashMap::len).sum::<usize>() > ROWS {
-            self.full = HashMap::new();
-        }
         if self.rows.len() > CODES {
-            let (near, begun, full) = (std::mem::take(&mut self.near), std::mem::take(&mut self.begun), std::mem::take(&mut self.full));
-            *self = Self { longest: self.longest, near, begun, full, ..Self::default() };
+            let near = std::mem::take(&mut self.near);
+            *self = Self { longest: self.longest, near, ..Self::default() };
         }
     }
 
@@ -328,11 +334,11 @@ impl Cache {
         Ok(())
     }
 
-    fn load_near(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<()> {
-        if !keys.is_empty() && !self.near.contains_key(keys) {
-            let rows = host.read(Column::Near, &[keys.to_vec()])?;
+    fn load_near(&mut self, host: &mut impl Host, keys: &[u16], most: usize) -> Result<()> {
+        if !keys.is_empty() && self.near.get(keys).is_none_or(|(rows, complete)| !complete && rows.len() < most) {
+            let (rows, complete) = host.near(&keys.to_vec(), most)?;
             let rows = rows.into_iter().filter(|one| !one.row.word.is_empty() && !one.row.code.is_empty());
-            self.near.insert(keys.to_vec(), rows.map(|one| (one.row, one.used)).collect());
+            self.near.insert(keys.to_vec(), (rows.map(|one| (one.row, one.used)).collect(), complete));
         }
         Ok(())
     }
@@ -537,7 +543,7 @@ impl Session {
         let (column, longest) = if self.options.phonetic { (Column::Code3r, longest + 1) } else { (Column::Code, longest) };
         if !self.search.continues(used) {
             // The host did not end the last input.
-            self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
+            self.search.next_input();
             self.cache.limit();
         }
         // Ask the host before the read of `ngram` starts, so that a slow host does not stop a write there.
@@ -553,7 +559,7 @@ impl Session {
                 codes.direct(&used[..end])?;
             }
             for start in used.len().saturating_sub(codes.longest()).max(1)..used.len() {
-                codes.begun(&used[start..])?;
+                codes.begun_rows(&used[start..])?;
             }
             self.cache.loaded = used.to_vec();
         } else {
@@ -561,10 +567,14 @@ impl Session {
         }
         if !self.options.phonetic {
             if used.len() == keys.len() {
-                self.cache.load_near(host, used)?;
+                // The list has the first rows before the results of 連打, see `table_candidates`. `find` reads the others if they have a place.
+                let most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
+                self.cache.load_near(host, used, most)?;
             }
             for start in used.len().saturating_sub(self.cache.longest).max(1)..used.len() {
-                self.cache.load_begun(host, &used[start..])?;
+                if !self.search.has_begun(&used[start..]) {
+                    self.cache.load_begun(host, &used[start..])?;
+                }
             }
         }
         let result = self.files.begin().and_then(|()| {
@@ -572,6 +582,7 @@ impl Session {
             self.find(host, column, &keys, predict)
         });
         self.files.end();
+        self.cache.begun.clear();
         result
     }
 
@@ -587,7 +598,14 @@ impl Session {
             self.read_at = Instant::now();
             let shares = Shares::read(&mut self.files.model.db);
             self.checked = if shares.is_ok() { now } else { None };
-            self.shares = shares.unwrap_or(None);
+            let shares = shares.unwrap_or(None);
+            if !match (&self.shares, &shares) {
+                (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                (old, new) => old.is_none() && new.is_none(),
+            } {
+                self.search.forget_begun();
+            }
+            self.shares = shares;
         }
     }
 
@@ -620,9 +638,18 @@ impl Session {
             list = self.search.candidates_with(&predicted, known);
         }
         if !self.options.phonetic {
-            let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
-            let near = near.filter(|(row, _)| !self.files.model.blocked(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
-            list = self.search.table_candidates(list, near);
+            let rest = list;
+            loop {
+                let (near, complete) = self.cache.near.get(keys).map_or((&[][..], true), |(rows, complete)| (rows, *complete));
+                let near = near.iter().filter(|(row, _)| !self.files.model.blocked(&row.word));
+                let near: Vec<_> = near.map(|(row, _)| (row.code.clone(), row.word.clone())).collect();
+                let count = near.len();
+                list = self.search.table_candidates(rest.clone(), near.into_iter());
+                if complete || count >= NEAR_FIRST && list.len() >= self.most {
+                    break;
+                }
+                self.cache.load_near(host, keys, usize::MAX)?;
+            }
         }
         if let Some(code) = code {
             let mut found = self.with_quick(host, list, keys, &code)?;
@@ -730,27 +757,14 @@ impl Session {
     fn begun_code(&mut self, host: &mut impl Host, one: &Candidate, keys: &[u16]) -> Result<Word> {
         let (Some(&last), started) = (one.cuts.last(), one.cuts.len()) else { return Ok(keys[..one.keys].to_vec()) };
         let characters: Vec<_> = quick::characters(&one.text).take(started).collect();
-        let begun = characters.last().map_or(Word::new(), |character| self.search.begun_keys(last, character));
-        if begun.is_empty() {
+        let Some(full) = characters.last().and_then(|character| self.search.begun_code(last, character)).map(<[u16]>::to_vec) else {
             let one = Candidate { text: characters.concat(), kind: one.kind, keys: one.keys, cuts: one.cuts.clone() };
             return self.code(host, &one, &keys[..one.keys]);
-        }
+        };
         let front = one.keys - last;
         let before = Candidate { text: characters[..started - 1].concat(), kind: one.kind, keys: front, cuts: one.cuts[..started - 1].to_vec() };
         let mut code = if front > 0 { self.code(host, &before, &keys[..front])? } else { Word::new() };
-        if !self.cache.full.contains_key(&begun) {
-            let dual = self.dual();
-            let source = Source { cache: &mut self.cache, host, shares: None };
-            let full = if dual {
-                Dual { table: source, keyboard: self.options.keyboard }.begun_codes(&begun)?
-            } else if self.options.phonetic {
-                Phonetic(source).begun_codes(&begun)?
-            } else {
-                Plain(source).begun_codes(&begun)?
-            };
-            self.cache.full.insert(begun.clone(), full);
-        }
-        code.extend(self.cache.full[&begun].get(characters[started - 1]).map_or(&keys[front..one.keys], |full| full));
+        code.extend(full);
         Ok(code)
     }
 
@@ -770,7 +784,7 @@ impl Session {
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);
         // Without tones, only the table gives an unfinished code.
         let begun = one.kind == Kind::Completed && !self.options.phonetic;
-        let near = if begun { self.cache.near.get(keys) } else { None };
+        let near = if begun { self.cache.near.get(keys).map(|near| &near.0) } else { None };
         let longer = near.into_iter().flatten().find(|(row, _)| row.word == one.text && row.code.len() > keys.len());
         let full = longer.map_or_else(|| part.clone(), |(row, _)| row.code.clone());
         let rows = rows.iter().chain(near.into_iter().flatten());
@@ -801,7 +815,7 @@ impl Session {
     /// The memory of the search is for one input. The rows of the table stay for the next input.
     pub fn end_input(&mut self) {
         self.before = Word::new();
-        self.search = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
+        self.search.next_input();
         self.plain = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
         self.files.end();
         self.cache.limit();

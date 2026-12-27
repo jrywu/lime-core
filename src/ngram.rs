@@ -7,8 +7,10 @@ use crate::entry::{Entry, Result, Rows};
 use crate::phrases::ADDED;
 use crate::selection::character;
 use crate::sqlite::{Connection, Statement};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
+#[cfg(feature = "continuous")]
+use std::{ffi::CString, sync::OnceLock};
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +30,11 @@ const PLACED: &CStr = c"SELECT word FROM ngram WHERE customorder>0 AND substr(co
 #[cfg(all(feature = "backup", feature = "continuous"))]
 const LEARNED: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context=''
     AND (userscore<>0 OR customorder IS NOT NULL) AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
+
+/// The words in a range. An `OR` of two ranges would read all words.
+#[cfg(feature = "continuous")]
+const RARE: &CStr = c"SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word>=? AND word<?
+    AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)";
 
 /// `ngram` uses these signs at the start of a context or a word for other data.
 const SIGNS: [u16; 5] = [b'@' as u16, b'~' as u16, b'*' as u16, b'+' as u16, b'-' as u16];
@@ -73,6 +80,77 @@ fn words(mut stmt: Statement<'_>) -> Result<Words> {
 pub fn exact(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<Entry> {
     let mut stmt = db.query(EXACT, &[context, word])?;
     Ok(if stmt.next()? { entry(&stmt, 0) } else { Entry::default() })
+}
+
+/// Read the rows of many texts. One statement for some texts takes a tenth of the time of one statement for each text. `visit` gets the place
+/// of the text and the row. The first column is the text.
+#[cfg(feature = "continuous")]
+fn together(db: &mut Connection, sql: fn(&str) -> String, cache: &OnceLock<[CString; 2]>, texts: &[&[u16]], mut visit: impl FnMut(usize, &Statement<'_>) -> Result<()>) -> Result<()> {
+    const SIZES: [usize; 2] = [8, 64];
+    let statements = cache.get_or_init(|| SIZES.map(|size| CString::new(sql(&format!("(?{})", ",?".repeat(size - 1)))).expect("the text has no zero")));
+    let mut start = 0;
+    while start < texts.len() {
+        let one = usize::from(texts.len() - start > SIZES[0]);
+        let texts = &texts[start..texts.len().min(start + SIZES[one])];
+        // The other places have the last text again.
+        let values: Vec<_> = (0..SIZES[one]).map(|i| texts[i.min(texts.len() - 1)]).collect();
+        let mut stmt = db.query(&statements[one], &values)?;
+        let mut last = 0;
+        while stmt.next()? {
+            let text = stmt.view(0);
+            // The rows of one text come one after the other.
+            if texts[last] != text {
+                last = texts.iter().position(|one| *one == text).ok_or(1)?;
+            }
+            visit(start + last, &stmt)?;
+        }
+        start += texts.len();
+    }
+    Ok(())
+}
+
+/// The same as `exact` for many words without a context. Each word is there one time.
+#[cfg(feature = "continuous")]
+pub fn exact_all(db: &mut Connection, words: &[&[u16]]) -> Result<Vec<Entry>> {
+    static SQL: OnceLock<[CString; 2]> = OnceLock::new();
+    let sql = |list: &str| format!("SELECT word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context='' AND word IN {list}
+        AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)");
+    let mut found = vec![Entry::default(); words.len()];
+    // Most characters of a large table are rare, and the model has nearly none of them. One read of their range takes the time of a few words.
+    let is_rare = |word: &[u16]| matches!(word.first(), Some(0x3400..=0x4dbf | 0xd800..=0xdfff));
+    let (rare, usual): (Vec<usize>, Vec<usize>) = (0..words.len()).partition(|&i| is_rare(words[i]));
+    if !rare.is_empty() {
+        let places: HashMap<&[u16], usize> = rare.iter().map(|&i| (words[i], i)).collect();
+        // CJK Extension A, and the characters outside the first plane of Unicode
+        for range in [[&[0x3400][..], &[0x4dc0]], [&[0xd800, 0xdc00], &[0xdbff, 0xdfff, 0xdbff, 0xdfff]]] {
+            let mut stmt = db.query(RARE, &range)?;
+            while stmt.next()? {
+                if let Some(&place) = places.get(stmt.view(0)) {
+                    found[place] = entry(&stmt, 1);
+                }
+            }
+        }
+    }
+    let words: Vec<_> = usual.iter().map(|&i| words[i]).collect();
+    together(db, sql, &SQL, &words, |place, stmt| {
+        found[usual[place]] = entry(stmt, 1);
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The same as `scan` for many contexts. Each one is there one time.
+#[cfg(feature = "continuous")]
+pub fn scan_all(db: &mut Connection, contexts: &[&[u16]]) -> Result<Vec<Rows>> {
+    static SQL: OnceLock<[CString; 2]> = OnceLock::new();
+    let sql = |list: &str| format!("SELECT context,word,basescore,userscore,nullif(customorder,-3) FROM ngram WHERE context IN {list}
+        AND (customorder IS NULL OR customorder>=-1 OR customorder=-3 AND (userscore>0 OR basescore IS NOT NULL)) ORDER BY context,word");
+    let mut found = vec![Rows::new(); contexts.len()];
+    together(db, sql, &SQL, contexts, |place, stmt| {
+        found[place].push((stmt.text(1)?, entry(stmt, 2)));
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 /// Without a context, the words that start with `head` and are longer. With a context, all words after it.

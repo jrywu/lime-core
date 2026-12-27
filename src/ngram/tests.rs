@@ -91,3 +91,33 @@ fn a_learned_word_has_uses_or_a_mark() {
     );
     assert_eq!(texts(learned(&mut db).unwrap().into_iter().map(|row| row.0)), ["使用", "標記"]);
 }
+
+/// One statement for many texts gives the rows of one statement for each text, also for rare characters, marks, and texts without a row.
+#[cfg(feature = "continuous")]
+#[test]
+fn many_texts_together_have_the_same_rows() {
+    let folder = Fixture::new();
+    let characters: Vec<String> = [0x3400, 0x4dbf, 0x4e00, 0x9000, 0xe000, 0xff21, 0x20000, 0x2a6df, 0x10fff0].into_iter()
+        .flat_map(|start| (0..16).filter_map(move |i| char::from_u32(start + i))).map(String::from).collect();
+    let mut rows = Vec::new();
+    for (i, one) in characters.iter().enumerate().filter(|(i, _)| i % 3 > 0) {
+        let mark = ["NULL", "-1", "-2", "-3", "-4", "5"][i % 6];
+        let base = if i % 5 == 0 { "NULL".into() } else { format!("-{}.5", i % 9) };
+        rows.push(format!("('','{one}',{base},{},{mark})", i % 4));
+        rows.push(format!("('','{one}天',-3.0,0,NULL)"));
+        for next in ["天", "一", "𠮷"] {
+            rows.push(format!("('{one}','{next}',{base},{},{mark}),('~{one}','{next}',-4.0,0,NULL)", i % 2));
+        }
+    }
+    let mut db = database(&folder, &rows.join(","));
+    let words: Vec<_> = characters.iter().map(|one| units(one)).collect();
+    for size in [0, 1, 7, 8, 9, 64, 65, 72, 73, words.len()] {
+        for start in [0, words.len() - size] {
+            let words: Vec<&[u16]> = words[start..start + size].iter().map(|one| &one[..]).collect();
+            let single: Vec<_> = words.iter().map(|word| exact(&mut db, &[], word).unwrap()).collect();
+            assert_eq!(exact_all(&mut db, &words).unwrap(), single, "{size}");
+            let single: Vec<_> = words.iter().map(|word| scan(&mut db, word, &[]).unwrap()).collect();
+            assert_eq!(scan_all(&mut db, &words).unwrap(), single, "{size}");
+        }
+    }
+}

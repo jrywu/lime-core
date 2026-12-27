@@ -64,7 +64,7 @@ def footprint():
     library = ctypes.CDLL("/usr/lib/libproc.dylib")
     assert library.proc_pid_rusage(os.getpid(), 4, byref(data)) == 0
     # The UUID takes two places.
-    return data[9], data[29]
+    return data[9], data[30]
 
 
 class Session:
@@ -147,7 +147,7 @@ def prepare(folder, model, tables):
             "phrases": [typed[i * count // 60] for i in range(60)],
             "long": ["".join(typed[i * 7 + shift] for i in range(12)) for shift in (3, 40, 90)],
             "wide": WIDE[name],
-            "session": [typed[i * count // 1500] for i in range(1500)],
+            "session": [typed[i * count // 400] for i in range(400)],
         }
     db.commit()
     db.close()
@@ -174,7 +174,7 @@ def child(library, database, table, inputs):
         # The user goes back and types the end again.
         session.time(keys[:-1])
         session.time(keys)
-        if number % 250 == 0:
+        if number % 100 == 0:
             memory.append(footprint()[0])
     memory_long = []
     for keys in inputs["long"]:
@@ -229,7 +229,7 @@ def main():
         with open(options.output, "w", encoding="utf-8") as file:
             json.dump(about, file, ensure_ascii=False)
     print(f"{platform.platform()}, load {load[0][0]:.1f} to {load[1][0]:.1f}")
-    print("table library | kind: median / p95 / highest in ms, for each key | memory in MB: highest, start, after 1500 phrases, after the long inputs")
+    print("table library | kind: median / p95 / highest in ms, for each key | memory in MB: highest, start, after 400 phrases, after the long inputs")
     for table, _ in options.table:
         for name, _ in options.library:
             mine = [run for run in runs if run["library"] == name and run["table"] == table]

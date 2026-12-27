@@ -1,5 +1,6 @@
 ﻿//! The part of the 連打 search that depends on the input method: the characters for one piece of
 //! the keys, and the rows of the table for the full keys. Everything else is in continuous.rs.
+use crate::continuous::Quick;
 use crate::entry::Result;
 use crate::keys::Keyboard;
 use crate::search::{Choice, Match, Piece};
@@ -152,9 +153,7 @@ pub trait Codes {
         Vec::new()
     }
     /// The characters whose code starts with these keys and is longer, each one time. The active table decides alone.
-    fn begun(&mut self, keys: &[u16]) -> Result<Rc<Piece>>;
-    /// The full code of each of these characters. It is the shortest one.
-    fn begun_codes(&mut self, keys: &[u16]) -> Result<Full>;
+    fn begun(&mut self, keys: &[u16]) -> Result<Begun>;
     /// The characters for one piece, each one time, in the order of the table.
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>>;
     /// The rows for these keys as one code. A row can be a character, a symbol, or a phrase.
@@ -209,28 +208,65 @@ fn distinct(rows: impl Iterator<Item = (Word, Match)>) -> Vec<(Word, Match)> {
     best(rows.map(|(word, grade)| (word, grade, 1.0, Word::new()))).into_iter().map(|(word, grade, ..)| (word, grade)).collect()
 }
 
-/// A full code for each character
-pub type Full = std::collections::HashMap<Word, Word>;
-
-/// The shortest code of each character in these rows
-fn shortest<'a>(rows: impl Iterator<Item = &'a Row>) -> Full {
-    let mut found = Full::new();
-    for row in rows {
-        let code = found.entry(row.word.clone()).or_insert_with(|| row.code.clone());
-        if (row.code.len(), &row.code) < (code.len(), code) {
-            code.clone_from(&row.code);
-        }
-    }
-    found
+/// The characters whose code starts with some keys and is longer, each one time and with its shortest code
+#[derive(Default)]
+pub struct Begun {
+    pub piece: Piece,
+    /// All codes as one text, and the end of each one. A list for one key can have thousands of characters.
+    codes: Word,
+    ends: Vec<u32>,
 }
 
-/// All characters of these syllables. Each reading counts, because the user has not typed a tone.
-fn begun<T: Table>(table: &mut T, rows: Vec<Row>) -> Rc<Piece> {
-    let rows = rows.into_iter().filter(|row| one_character(&row.word));
-    Rc::new(Piece::new(choices(rows.map(|row| {
-        let share = table.share(&row);
-        (row.word, Match::Exact, share, row.code)
-    }))))
+impl Begun {
+    /// With `tones`, the readings of a character add their shares and tones. Each reading counts, because the user has not typed a tone.
+    fn new(table: &impl Table, rows: &[Row], tones: bool) -> Self {
+        struct One<'a> {
+            first: &'a Row,
+            shortest: &'a Row,
+            share: f64,
+            tones: Tones,
+        }
+        let mut found: Vec<One> = Vec::with_capacity(rows.len());
+        let mut places: std::collections::HashMap<&[u16], usize, Quick> = std::collections::HashMap::with_capacity_and_hasher(rows.len(), Quick::default());
+        // An equal row is the same reading. Few characters have more than one row.
+        let mut others = std::collections::HashSet::new();
+        for row in rows.iter().filter(|row| one_character(&row.word)) {
+            let (share, tone) = if tones { (table.share(row), Tones::of(&row.code)) } else { (1.0, Tones::default()) };
+            let place = *places.entry(&row.word).or_insert(found.len());
+            let Some(one) = found.get_mut(place) else {
+                found.push(One { first: row, shortest: row, share, tones: tone });
+                continue;
+            };
+            if one.first.code != row.code && others.insert((place, &row.code)) {
+                one.share += share;
+                one.tones.add(tone);
+            }
+            if (row.code.len(), &row.code) < (one.shortest.code.len(), &one.shortest.code) {
+                one.shortest = row;
+            }
+        }
+        let (mut codes, mut ends) = (Word::new(), Vec::with_capacity(found.len()));
+        for one in &found {
+            codes.extend(&one.shortest.code);
+            ends.push(codes.len() as u32);
+        }
+        codes.shrink_to_fit();
+        let choice = |(place, one): (u32, &One)| Choice {
+            word: one.first.word[..].into(),
+            grade: Match::Exact,
+            place,
+            share: if one.share < 1.0 { one.share.log10() } else { 0.0 },
+            tones: one.tones,
+        };
+        Self { piece: Piece::new((0..).zip(&found).map(choice).collect()), codes, ends }
+    }
+
+    /// The shortest code of a character
+    pub fn code(&self, word: &[u16]) -> Option<&[u16]> {
+        let place = self.piece.get(word)?.place as usize;
+        let start = place.checked_sub(1).map_or(0, |before| self.ends[before] as usize);
+        Some(&self.codes[start..self.ends[place] as usize])
+    }
 }
 
 fn exact(piece: &[Choice]) -> bool {
@@ -249,13 +285,9 @@ impl<T: Table> Codes for Plain<T> {
         self.0.longest(Column::Code)
     }
 
-    fn begun(&mut self, keys: &[u16]) -> Result<Rc<Piece>> {
+    fn begun(&mut self, keys: &[u16]) -> Result<Begun> {
         let rows = self.0.begun(keys)?;
-        Ok(Rc::new(Piece::new(choices(rows.iter().map(|row| (row.word.clone(), Match::Exact, 1.0, Word::new()))))))
-    }
-
-    fn begun_codes(&mut self, keys: &[u16]) -> Result<Full> {
-        Ok(shortest(self.0.begun(keys)?.iter()))
+        Ok(Begun::new(&self.0, &rows, false))
     }
 
     fn piece(&mut self, keys: &[u16]) -> Result<Vec<Choice>> {
@@ -385,13 +417,9 @@ impl<T: Table> Codes for Phonetic<T> {
         longer(keys)
     }
 
-    fn begun(&mut self, keys: &[u16]) -> Result<Rc<Piece>> {
+    fn begun(&mut self, keys: &[u16]) -> Result<Begun> {
         let rows = self.begun_rows(keys)?;
-        Ok(begun(&mut self.0, rows))
-    }
-
-    fn begun_codes(&mut self, keys: &[u16]) -> Result<Full> {
-        Ok(shortest(self.begun_rows(keys)?.iter()))
+        Ok(Begun::new(&self.0, &rows, true))
     }
 
     /// The rows for a single symbol, for example ㄋ, are no syllables. All of them have one key. Some
@@ -467,7 +495,7 @@ impl<T: Table> Dual<T> {
     }
 
     /// The rows of the syllables that these keys only begin, with each meaning of the keys
-    fn begun_rows(&mut self, keys: &[u16]) -> Result<Vec<Row>> {
+    pub fn begun_rows(&mut self, keys: &[u16]) -> Result<Vec<Row>> {
         if keys.is_empty() || keys.len() >= LONGEST_SYLLABLE {
             return Ok(Vec::new());
         }
@@ -599,13 +627,9 @@ impl<T: Table> Codes for Dual<T> {
         key != SPACE
     }
 
-    fn begun(&mut self, keys: &[u16]) -> Result<Rc<Piece>> {
+    fn begun(&mut self, keys: &[u16]) -> Result<Begun> {
         let rows = self.begun_rows(keys)?;
-        Ok(begun(&mut self.table, rows))
-    }
-
-    fn begun_codes(&mut self, keys: &[u16]) -> Result<Full> {
-        Ok(shortest(self.begun_rows(keys)?.iter()))
+        Ok(Begun::new(&self.table, &rows, true))
     }
 
     /// Space is the first tone of the syllable before it if each earlier syllable has a tone, as in `Phonetic`.

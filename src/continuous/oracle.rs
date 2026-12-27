@@ -113,7 +113,7 @@ impl<C: Codes> Oracle<'_, C> {
         }
         // The last keys start a character. The first character of the input needs its full code.
         if at > 0 && self.codes.starts(*self.keys.last().unwrap()) {
-            for one in self.codes.begun(&self.keys[at..].to_vec()).unwrap().list() {
+            for one in self.codes.begun(&self.keys[at..].to_vec()).unwrap().piece.list() {
                 way.push(Part { word: one.word.to_vec(), typed: vec![(self.keys.len() - at, one.share, one.tones)] });
                 self.add(way, true);
                 way.pop();
@@ -148,7 +148,7 @@ impl<C: Codes> Oracle<'_, C> {
             }
         }
         if self.codes.starts(*self.keys.last().unwrap()) {
-            for one in self.codes.begun(&self.keys[at..].to_vec()).unwrap().list().iter().filter(|one| *one.word == next[..]) {
+            for one in self.codes.begun(&self.keys[at..].to_vec()).unwrap().piece.list().iter().filter(|one| *one.word == next[..]) {
                 way.push(more(self.keys.len() - at, one));
                 self.add(way, true);
                 way.pop();
@@ -387,6 +387,7 @@ fn random_inputs(seed: u64, rounds: usize, phonetic: bool) -> (usize, usize) {
         let mut model = random_model(&mut random);
         let before: Word = (0..random.next(4)).flat_map(|_| wide(CHARACTERS[random.next(CHARACTERS.len())])).collect();
         let mut live = Search::new(0.75);
+        live.set_first_depth(1 + random.next(3));
         live.set_before(&before);
         let mut keys = String::new();
         for _ in 0..12 {
@@ -432,7 +433,7 @@ impl<T: Table> Table for &mut T {
 
 #[test]
 fn a_table_without_tones_gives_all_results() {
-    let (complete, future) = random_inputs(20_261_228, 120, false);
+    let (complete, future) = random_inputs(20_261_228, 150, false);
     assert!(complete > 20_000 && future > 20_000, "{complete} {future}");
 }
 

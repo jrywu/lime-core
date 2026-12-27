@@ -3,6 +3,7 @@
 //! A position has one entry for each word that ends there, with the score of the best way to it. The next best ways of an entry come from
 //! the ways of the entries before it, and only when somebody asks for them. There is no limit for the number of texts.
 use crate::codes::Word;
+use crate::continuous::Quick;
 use crate::search::{Cuts, Next, Way};
 use crate::selection::character;
 use crate::spoken::{Last, Tones};
@@ -120,7 +121,7 @@ impl Text {
 /// The entries of an input, and the words after each word
 pub struct View<'a> {
     pub at: &'a dyn Fn(usize) -> &'a [Entry],
-    pub following: &'a HashMap<Rc<[u16]>, Rc<Next>>,
+    pub following: &'a HashMap<Rc<[u16]>, Rc<Next>, Quick>,
 }
 
 /// A way that waits for its turn
@@ -135,7 +136,7 @@ struct Waiting {
 #[derive(Default)]
 struct List {
     done: Vec<Rc<Text>>,
-    seen: HashSet<Word>,
+    seen: HashSet<Word, Quick>,
     open: bool,
     /// The best way of each entry before, the best one last
     fresh: Vec<Waiting>,
@@ -161,6 +162,11 @@ impl Ways {
     /// Forget the ways to all positions after this one.
     pub fn keep(&mut self, end: usize) {
         self.lists.retain(|&(position, number), _| position <= end && number < KNOWN);
+    }
+
+    /// Forget the ways to one position.
+    pub fn forget(&mut self, position: usize) {
+        self.lists.retain(|&(place, _), _| place != position);
     }
 
     /// The text with this number of an entry, or of the lists `ALL` and `KNOWN`. The first one has the number 0.
