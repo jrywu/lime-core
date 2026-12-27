@@ -2,7 +2,7 @@
 //!
 //! Safety: the host keeps each input alive until the call returns. The report callback must not
 //! throw. The host closes each restore one time.
-use crate::dbserver::{self, Failure, Item, Part, Prepared, Profile, Status};
+use crate::dbserver::{self, Failure, Item, Options, Part, Prepared, Profile, Status};
 use crate::ffi::ARGUMENT;
 use crate::model_ffi::{Text, boundary, boundary_or, given, slice};
 use std::ffi::{OsString, c_void};
@@ -97,10 +97,22 @@ unsafe extern "C" fn lime_backup_create(
     report: Option<Callback>,
     context: *mut c_void,
 ) -> i32 {
+    unsafe { lime_backup_create_with(profile, output, 0, report, context) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_backup_create_with(
+    profile: *const HostProfile,
+    output: Text,
+    options: u32,
+    report: Option<Callback>,
+    context: *mut c_void,
+) -> i32 {
     boundary_or(ARGUMENT, INTERNAL, || {
         let (profile, report) = (given(unsafe { profile.as_ref() }), Reporter(given(report), context));
+        let options = given(Options::from_number(options));
         let mut send = |part, status, name: &str, detail: &str| report.send(part, status, name, detail);
-        report.code(dbserver::backup(&profile.read(), &path(&output), &mut send))
+        report.code(dbserver::backup(&profile.read(), &path(&output), options, &mut send))
     })
 }
 

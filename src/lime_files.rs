@@ -542,6 +542,22 @@ fn renew_checked(database: &Path, supplied: &Path, options: u32, report: &Report
     Ok(())
 }
 
+/// Take the supplied rows of the model and its index out of the copy for a package. All data of the user stays. The caller owns the transaction.
+pub(crate) fn remove_model(db: &mut Connection) -> crate::sqlite::Result<()> {
+    if common::exists(db, "main", "ngram")? {
+        crate::forget::write_scores(db)?;
+        common::run(db, "DELETE FROM main.ngram WHERE userscore=0 AND customorder IS NULL")?;
+        common::run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
+    }
+    if common::exists(db, "main", "metadata")? {
+        common::run(db, "DELETE FROM main.metadata WHERE key IN ('ngram_data','quick')")?;
+    }
+    for table in ["quick", "quick_keys"] {
+        common::run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
+    }
+    Ok(())
+}
+
 /// Write a copy of the live database without the supplied rows of the model, its index, and the state of the exchange on iOS. The copy is of one
 /// moment, also while other connections write. `lime_model_renew` brings the supplied rows back.
 pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
@@ -551,19 +567,11 @@ pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
     db.close()?;
     let mut db = open(copy)?;
     db.write(|db| {
-        if common::exists(db, "main", "ngram")? {
-            crate::forget::write_scores(db)?;
-            common::run(db, "DELETE FROM main.ngram WHERE userscore=0 AND customorder IS NULL")?;
-            common::run(db, "UPDATE main.ngram SET basescore=NULL WHERE basescore IS NOT NULL")?;
-        }
-        if common::exists(db, "main", "metadata")? {
-            common::run(db, "DELETE FROM main.metadata WHERE key IN ('ngram_data','quick')")?;
-            // The path of a file on this device
-            first_model::forget(db)?;
-        }
+        remove_model(db)?;
+        // The path of a file on this device
+        first_model::forget(db)?;
         // A restore starts a new generation. The exchange on iOS then begins again, and it needs no old state.
-        let exchange = ["learn_waiting", "learn_decided", "learn_rejected", "learn_taken", "learn_changed", "learn_files"];
-        for table in ["quick", "quick_keys"].into_iter().chain(exchange) {
+        for table in ["learn_waiting", "learn_decided", "learn_rejected", "learn_taken", "learn_changed", "learn_files"] {
             common::run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
         }
         Ok(())

@@ -602,13 +602,17 @@ pub(crate) fn is_removed(db: &Connection, table: &str) -> Result<bool> {
     Ok(stmt.next()? && String::from_utf16_lossy(&stmt.text(0)?).split(',').any(|name| name == table))
 }
 
-/// Take the rows of the supplied input tables out of the copy for a package. Each desktop program has them, and a phone does not
-/// use them. The next upgrade fills the tables again.
+/// The supplied tables of an input method that each product can use. A phone can lack them, so the common file of several devices has them.
+#[cfg(feature = "backup")]
+pub const SHARED: [&str; 4] = ["array", "array_shortcode", "array_special", "phonetic"];
+
+/// Take the rows of the supplied input tables out of the copy for a package. Each desktop program has them. The next upgrade fills the
+/// tables again. `shared` is true for a package for other devices: it keeps the tables of `SHARED`.
 #[cfg(all(windows, feature = "backup"))]
-pub(crate) fn remove_supplied(db: &mut Connection) -> Result<()> {
+pub(crate) fn remove_supplied(db: &mut Connection, shared: bool) -> Result<()> {
     db.write(|db| {
         for table in PLACED.into_iter().chain([ARRAY40, "array", "phonetic"]) {
-            if !exists(db, "main", table)? || !is_supplied(db, "main", table)? {
+            if shared && SHARED.contains(&table) || !exists(db, "main", table)? || !is_supplied(db, "main", table)? {
                 continue;
             }
             run(db, &if TABLES.contains(&table) { format!("DELETE FROM main.[{table}]") } else { format!("DROP TABLE main.[{table}]") })?;

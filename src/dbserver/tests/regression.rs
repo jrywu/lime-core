@@ -378,14 +378,14 @@ fn a_second_name_of_a_live_file_is_not_a_target() {
         targets.push(user.path(&text).join("lime.db"));
     }
     for target in targets {
-        let result = backup(&profile(), &target, &mut |_, _, _, _| ());
+        let result = backup(&profile(), &target, Options::default(), &mut |_, _, _, _| ());
         assert_eq!(result.err().map(|e| e.code), Some(Code::LivePath), "{target:?}");
     }
     assert_eq!(fs::read(folder.join("lime.db")).unwrap(), live);
     assert_eq!(names(&folder), ["Backup", "lime.db"]);
     // A folder with a similar name is a correct target.
     fs::create_dir(user.path("user2")).unwrap();
-    backup(&profile(), &user.path("user2/new.limedb"), &mut |_, _, _, _| ()).unwrap();
+    backup(&profile(), &user.path("user2/new.limedb"), Options::default(), &mut |_, _, _, _| ()).unwrap();
 }
 
 // 5

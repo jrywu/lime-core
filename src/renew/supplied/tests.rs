@@ -296,7 +296,7 @@ fn a_package_has_only_the_tables_of_the_user() {
     run(&db, "INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')").unwrap();
     run(&db, "INSERT INTO emoji_user VALUES('😀',5,2)").unwrap();
     assert_eq!(rows(&db, "SELECT count(*) FROM emoji_fts WHERE emoji_fts MATCH 'face'"), ["1"]);
-    common::remove_supplied(&mut db).unwrap();
+    common::remove_supplied(&mut db, false).unwrap();
     assert_eq!(rows(&db, "SELECT count(*) FROM emoji_data"), ["0"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM emoji_fts WHERE emoji_fts MATCH 'face'"), ["0"]);
     assert_eq!(rows(&db, "SELECT value,last_used,use_count FROM emoji_user"), ["😀|5|2"]);

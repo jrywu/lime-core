@@ -385,11 +385,27 @@ impl Seized {
     }
 }
 
+/// What a package has. The usual backup has all data of the user, and also the supplied rows of the model, so that DIME can use the database
+/// without another file.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Options {
+    /// For several devices: without the supplied rows of the model, and with the supplied tables of 行列 and 注音, see `common::SHARED`
+    pub shared: bool,
+    pub without_settings: bool,
+}
+
+impl Options {
+    /// None for an option that this version does not know
+    pub fn from_number(number: u32) -> Option<Self> {
+        (number < 4).then_some(Self { shared: number & 1 != 0, without_settings: number & 2 != 0 })
+    }
+}
+
 /// Copy the database of the profile. Return the schema version, or None if no database exists.
 /// `exact` refuses a database that a restore refuses. The safety backup keeps it, because it is the
 /// only copy. The code `LiveDatabase` means that SQLite cannot read the live database.
-fn snapshot(profile: &Profile, live: Option<&Path>, target: &Path, exact: bool) -> Result<Option<(i32, bool)>> {
-    match copy_live(profile, live, target, exact) {
+fn snapshot(profile: &Profile, live: Option<&Path>, target: &Path, exact: bool, shared: bool) -> Result<Option<(i32, bool)>> {
+    match copy_live(profile, live, target, exact, shared) {
         Err(Failure { code: Code::Damaged, detail, .. }) if live.is_some() => fail(Code::LiveDatabase, &detail),
         result => result,
     }
@@ -400,6 +416,7 @@ fn copy_live(
     live: Option<&Path>,
     target: &Path,
     exact: bool,
+    shared: bool,
 ) -> Result<Option<(i32, bool)>> {
     let source = match live {
         Some(path) => {
@@ -423,7 +440,10 @@ fn copy_live(
         Ok(version) => {
             // A reader of the package must not use a part of a table.
             common::remove_unfinished(&mut copy)?;
-            common::remove_supplied(&mut copy)?;
+            common::remove_supplied(&mut copy, shared)?;
+            if shared {
+                copy.write(crate::lime_files::remove_model)?;
+            }
             crate::first_model::forget(&copy)?;
             // The copy also has the deleted rows of the live database. The package must not contain their text.
             match copy.execute(c"VACUUM", &[]) {
@@ -620,10 +640,11 @@ fn write_package(
     staging: &Staging,
     output: &Path,
     exact: bool,
+    options: Options,
     report: Report,
 ) -> Result<Package> {
     let database = staging.file("backup.db");
-    let (version, good, seized) = match (snapshot(profile, live, &database, exact), live) {
+    let (version, good, seized) = match (snapshot(profile, live, &database, exact, options.shared), live) {
         (Ok(Some((version, good))), _) => (version, good, None),
         (Ok(None), _) if exact || !profile.items.iter().any(|item| item.path.exists()) => {
             return fail(Code::NoDatabase, "database");
@@ -661,6 +682,10 @@ fn write_package(
     report(Part::Database, if has_database { Status::Done } else { Status::Absent }, DATABASE, detail);
     let mut seen = Vec::new();
     for item in &profile.items {
+        if options.without_settings && item.part == Part::Settings {
+            seen.push(Seen::Missing);
+            continue;
+        }
         // Read the file one time. The package and the comparison then use the same content.
         let mut data = Vec::new();
         match File::open(&item.path) {
@@ -692,7 +717,7 @@ fn write_package(
         schema: if common { SCHEMA } else { MODEL_SCHEMA }.to_string(),
         schema_version: version,
         ngram_schema: if common { common::NGRAM_SCHEMA } else { version },
-        model: has_database,
+        model: has_database && !options.shared,
         ngram_data: checked.as_ref().map_or(Ok(0), common::ngram_data)?,
         converter: checked.as_ref().map_or(Ok(String::new()), converter::identity)?,
         tables,
@@ -717,8 +742,8 @@ fn write_package(
     Ok(Package { pending, good, seized, seen })
 }
 
-/// Write a package with the whole database, the settings, and the tables of the user.
-pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
+/// Write a package with the database, the settings, and the tables of the user.
+pub fn backup(profile: &Profile, output: &Path, options: Options, report: Report) -> Result<()> {
     let _lock = profile.lock()?;
     // A link in another folder can also lead to a live file.
     let mut live = [&profile.database, &profile.legacy, &profile.seed]
@@ -734,7 +759,7 @@ pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
     tidy(profile, None);
     let seen = Seen::new(output)?;
     let staging = Staging::new(profile.folder())?;
-    write_package(profile, profile.live(), &staging, output, true, report)?.pending.publish(output, &seen)?;
+    write_package(profile, profile.live(), &staging, output, true, options, report)?.pending.publish(output, &seen)?;
     report(Part::Package, Status::Done, &output.to_string_lossy(), "");
     Ok(())
 }
@@ -890,7 +915,7 @@ impl Prepared {
         let staging = Staging::new(profile.folder())?;
         let stamp = files::stamp();
         let target = folder.join(files::safety_name(&stamp, 1));
-        let mut package = write_package(profile, live, &staging, &target, false, &mut |_, _, _, _| ())?;
+        let mut package = write_package(profile, live, &staging, &target, false, Options::default(), &mut |_, _, _, _| ())?;
         // A deleted name must not come back, because the names show the age.
         let used = files::safety_backups(folder).into_iter().filter(|((s, _), _)| *s == stamp);
         let next = used.map(|((_, n), _)| n + 1).max().unwrap_or(1);

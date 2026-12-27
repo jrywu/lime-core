@@ -360,17 +360,20 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             (Target::Dime, Some(kept)) => (table, kept),
             (Target::BothLime, _) => (table, table),
             (Target::BothDime, Some(kept)) => (kept, kept),
-            // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
-            (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
+            // The table of a LIME user comes first. Without it, the file has the supplied table of DIME, or an older DIME kept the table of the
+            // LIME user under the first name.
+            (Target::Lime, Some(kept)) if input && !filled(db, "pack", kept)? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
             _ => (table, table),
         };
+        let copied = kept.filter(|kept| target == Target::Lime && exists(db, "pack", &format!("{kept}_user")) == Ok(true)).unwrap_or(from);
         let kept = kept.filter(|_| target != Target::BothLime);
-        // Each program has its own supplied tables of 行列 and 注音. Only the table of a LIME user counts.
-        if input && common::is_supplied(db, "pack", from)? {
+        let copy = merge_copy(db, copied, to)?;
+        // DIME has its own supplied tables of 行列 and 注音. It keeps the one of LIME only for the rows of its user.
+        if input && target == Target::Dime && common::is_supplied(db, "pack", from)? && own_rows(db, from)? == 0 {
+            lines.extend(copy.map(|line| Line { unused: true, ..line }));
             continue;
         }
-        let copy = merge_copy(db, from, to)?;
         // The backup of another computer can have an older table, so it never replaces the table of this one.
         let mut line = merge_table(db, from, to, target == Target::Dime)?;
         if kept.is_some() && !input {
@@ -398,11 +401,13 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let kept = KEPT_INPUT.iter().find(|k| k.0 == table).map(|k| k.1);
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
-            (Target::Lime, Some(kept)) if exists(db, "pack", kept)? => (kept, table),
+            (Target::Lime, Some(kept)) if filled(db, "pack", kept)? => (kept, table),
             (Target::BothDime, Some(kept)) => (kept, kept),
             _ => (table, table),
         };
-        if common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
+        // A supplied table comes only together with a new 行列, so that the lists of a present 行列 stay as they are.
+        let new = !dime && lines.iter().any(|line| line.table == "array" && line.outcome == Outcome::Added);
+        if !new && common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
             continue;
         }
         if let Some(mut line) = merge_extra(db, table, from, to)? {
@@ -592,6 +597,9 @@ fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<
         let mut line = Line::new(to, Outcome::Added);
         line.added = add_table(db, from, to)?;
         scores::write(db, to, (new == Known::Listed).then_some("base_p"))?;
+        if !keep {
+            add_keyboard(db, to)?;
+        }
         return Ok(Some(line));
     }
     let old = scores::find(db, "main", to, "base_t")?;
@@ -615,6 +623,9 @@ fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<
     let (new, old) = if shared { (Known::Listed, Known::Listed) } else { (new, old) };
     if known {
         learned(db, "pack", from, (new == Known::Listed).then_some("base_p"))?;
+        if source != Source::Same {
+            added_rows(db, from)?;
+        }
         // Only the package changed this row, so its score is right, also if it is lower.
         let same = new == old && new == Known::Listed && (shared || equal_bases(db)?);
         line.changed = raise(db, to, same.then_some("base_t"))?;
@@ -630,7 +641,8 @@ fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<
     // A row that the target lacks can be a row of the user, also with the score 0. A row of a different
     // table must not come into a table that somebody uses.
     let every = source == Source::Same || keep && source == Source::Unknown;
-    line.added = add_rows(db, from, to, every, known)?;
+    let place = if every || keep { Place::Own } else { Place::Last };
+    line.added = add_rows(db, from, to, every, known, place)?;
     if every && keep {
         add_info(db, from, to)?;
     }
@@ -695,7 +707,7 @@ fn merge_copy(db: &mut Connection, from: &str, to: &str) -> Result<Option<Line>>
     learned(db, "pack", &from, None)?;
     line.changed = raise(db, &to, None)?;
     line.note(larger(db, &to)?, LARGER);
-    line.added = add_rows(db, &from, &to, true, true)?;
+    line.added = add_rows(db, &from, &to, true, true, Place::Own)?;
     number_rows(db, &to)?;
     Ok(Some(line))
 }
@@ -719,7 +731,7 @@ fn take_scores(db: &mut Connection, table: &str) -> Result<Option<Line>> {
     line.note(larger(db, table)?, LARGER);
     // DIME makes its Dayi table from the Windows file again, so it takes no other row.
     if table != "dayi" {
-        line.added = add_rows(db, from, table, false, true)?;
+        line.added = add_rows(db, from, table, false, true, Place::Last)?;
     }
     line.note(missing(db, from, table)?, if windows(db, from)? { "windows-table" } else { "only-in-lime-table" });
     Ok(Some(line))
@@ -741,7 +753,7 @@ fn from_dime(db: &mut Connection, table: &str, other: bool) -> Result<Option<Lin
         line.changed = raise(db, table, None)?;
         line.note(larger(db, table)?, LARGER);
         if table != "dayi" {
-            line.added = add_rows(db, table, table, false, true)?;
+            line.added = add_rows(db, table, table, false, true, Place::Last)?;
         }
     } else {
         if rows == 0 {
@@ -780,6 +792,22 @@ fn add_table(db: &Connection, from: &str, to: &str) -> Result<i32> {
         add_info(db, from, to)?;
     }
     Ok(rows)
+}
+
+/// LIME shows an input method with the layout in its `im` row `keyboard`. DIME needs no layout, so its tables can lack this row. The layout
+/// with the name of the table is the usual one.
+fn add_keyboard(db: &Connection, table: &str) -> Result<()> {
+    let complete = has(db, "main", "im", &["code", "title", "desc", "keyboard"])? && has(db, "main", "keyboard", &["code", "desc"])?;
+    if !complete || info(db, "main", table, "version")?.is_empty() {
+        return Ok(());
+    }
+    run(
+        db,
+        &format!(
+            "INSERT INTO main.im(code,title,desc,keyboard) SELECT code,'keyboard',desc,code FROM main.keyboard WHERE code='{table}'
+            AND NOT EXISTS(SELECT 1 FROM main.im WHERE code='{table}' AND title='keyboard') LIMIT 1"
+        ),
+    )
 }
 
 /// Take the `im` rows of the package. The code of a row is the name of the table.
@@ -866,6 +894,32 @@ fn learned(db: &Connection, schema: &str, from: &str, base: Option<&str>) -> Res
     )
 }
 
+/// The rows that the user added to a supplied table also count as changed, although their score can be 0. The supplied rows came first, and
+/// `amount` has their number. If the user deleted supplied rows, a row at the end can look like a supplied one. It then stays out, so no
+/// supplied row of another version comes in.
+fn added_rows(db: &Connection, from: &str) -> Result<()> {
+    if !info(db, "pack", from, "version")?.starts_with("lime-core-") {
+        return Ok(());
+    }
+    let Some(amount) = info(db, "pack", from, "amount")?.parse::<i64>().ok().filter(|amount| *amount > 0) else { return Ok(()) };
+    run(
+        db,
+        &format!(
+            "INSERT OR IGNORE INTO temp.learned SELECT code,word,coalesce(score,0),_id FROM pack.[{from}]
+            WHERE _id>=(SELECT min(_id) FROM pack.[{from}])+{amount} AND typeof(score) IN ('integer','null')
+            AND typeof(code)='text' AND typeof(word)='text' AND word<>'' ORDER BY _id"
+        ),
+    )
+}
+
+/// The number of the rows with a score or from the user in a table of the package
+fn own_rows(db: &mut Connection, from: &str) -> Result<i32> {
+    let listed = scores::find(db, "pack", from, "base_p")? == Known::Listed;
+    learned(db, "pack", from, listed.then_some("base_p"))?;
+    added_rows(db, from)?;
+    count(db, "SELECT count(*) FROM temp.learned")
+}
+
 const SAME: &str = "l.code=t.code AND l.word=t.word";
 
 /// Take the scores of `temp.learned`. The larger value counts. With `base`, a row that only the package
@@ -905,18 +959,31 @@ fn missing(db: &Connection, from: &str, to: &str) -> Result<i32> {
     count(db, &format!("SELECT count(*) FROM (SELECT code,word FROM pack.[{from}] EXCEPT SELECT code,word FROM main.[{to}])"))
 }
 
+/// The place of a new row in the list of its code. No present row of the target changes its place.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// Both tables have the same scale, so the row gets the place that its `basescore` gives.
+    Own,
+    /// The row comes from another version of the table, so it goes behind all rows of its code.
+    Last,
+}
+
 /// Add the rows that the target does not have: all of them, or only the changed rows.
-fn add_rows(db: &Connection, from: &str, to: &str, every: bool, known: bool) -> Result<i32> {
+fn add_rows(db: &Connection, from: &str, to: &str, every: bool, known: bool, place: Place) -> Result<i32> {
     if !every && !known {
         return Ok(0);
     }
     find_missing(db, from, to)?;
     let columns = shared(db, from, to, &COLUMNS)?;
+    // The rows of one code come in the order of `basescore` and then of `_id`.
+    let last = format!("(SELECT min(coalesce(t.basescore,0)) FROM main.[{to}] AS t WHERE t.code IS p.code)");
+    let last = format!("CASE WHEN coalesce(basescore,0)>{last} THEN {last} ELSE basescore END AS basescore");
+    let values = if place == Place::Last { columns.replace("basescore", &last) } else { columns.clone() };
     let rule = if every { "" } else { "AND p._id IN (SELECT row FROM temp.learned)" };
     changed(
         db,
         &format!(
-            "INSERT INTO main.[{to}]({columns}) SELECT {columns} FROM pack.[{from}] AS p
+            "INSERT INTO main.[{to}]({columns}) SELECT {values} FROM pack.[{from}] AS p
             WHERE EXISTS(SELECT 1 FROM temp.missing AS m WHERE m.code IS p.code AND m.word IS p.word) {rule} ORDER BY _id"
         ),
     )

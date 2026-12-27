@@ -22,6 +22,7 @@ The C signature of each function that DIME calls is the same in both versions. D
 |---|---|---|
 | `lime_restore_open`, `lime_restore_apply` | An unknown table of a LIME backup no longer has its own report line. One line with the name `other-tables`, the status `Ignored` and `tables=<number>` counts all of them. | Give `other-tables` a label in `DIMESettings/Backup.cpp`, and show the number of tables. |
 | `lime_restore_open`, `lime_restore_apply` | The report has the new count words `own-pairs` and `deleted-pairs`. | Add a text for each word if the report must show them. |
+| `lime_backup_create_with` | New. The option `SharedFile` (1) writes the package for the common file of several devices, and `WithoutSettings` (2) leaves the settings out. `lime_backup_create` is unchanged. | Call it for the daily sync. |
 | `lime_restore_merge` | New. It merges a DIME backup, or a LIME backup, into the live database. `lime_restore_apply` still replaces the database for a DIME backup. | Call it for 合併 after `lime_restore_open`. Give the detail `not-merged` a text: the file of the backup is different, and the present file stays. |
 | `lime_backup_create`, `lime_restore_open` | `Code::Argument` (18) is new. It reports a null pointer or an impossible length. | Optional: add a message. The default message is correct. |
 | `lime_model_open`, `lime_model_upgrade` | A path with invalid UTF-16 fails. Before, the invalid unit was replaced. | None |

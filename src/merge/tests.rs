@@ -991,12 +991,13 @@ fn lime_takes_its_tables_from_an_older_package() {
     }
     assert_eq!(all(&phone, "SELECT desc FROM im WHERE code='array' AND title='source'"), ["own.cin"]);
 
-    // The tables that DIME itself supplies stay in DIME.
+    // The tables that DIME itself supplies come too, because a phone can lack them. The usual backup of DIME does not have them.
     let (phone, computer) = (live(&folder, "second.db"), dime(&folder, "newer.db"));
     sql(&computer, "INSERT INTO phonetic(code,word,score) VALUES('a','甲',5)");
     sql(&computer, "INSERT INTO im(code,title,desc) VALUES('phonetic','version','lime-core-phonetic-1')");
     into_lime(&phone, &computer);
-    assert_eq!(all(&phone, "SELECT count(*) FROM phonetic"), ["0"]);
+    assert_eq!(all(&phone, "SELECT code,word FROM phonetic"), ["a|甲"]);
+    assert_eq!(all(&phone, "SELECT desc FROM im WHERE code='phonetic' AND title='version'"), ["lime-core-phonetic-1"]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 ﻿#pragma once
 #include "model.h"
 
-// Backup and restore. The library contains these functions only with the Cargo feature "backup".
+// Backup, restore, and merge. The library contains these functions only with the Cargo feature "backup".
 // All text is UTF-16 and stays valid until return. Paths are absolute.
 namespace LimeStore
 {
@@ -55,6 +55,13 @@ typedef void (*Report)(void* context, Part part, Status status, Text name, Text 
 
 extern "C" {
 Code lime_backup_create(const Profile*, Text output, Report, void* context);
+// The same with options. Without an option, the package is the usual backup. Another number is Code::Argument.
+// - SharedFile: the package for the common file of several devices. It has no supplied row of the language model, so it is small. It has the
+//   supplied tables of 行列 and 注音 with their rows in `im`, so a phone without them gets them in a merge. The usual backup does not have
+//   them. DIME can restore and merge this package too, and it takes the model from Profile::seed.
+// - WithoutSettings: no file with Part::Settings is in the package. A Profile without these files gives the same result.
+enum BackupOption : unsigned { SharedFile = 1, WithoutSettings = 2 };
+Code lime_backup_create_with(const Profile*, Text output, unsigned options, Report, void* context);
 // Check a package and list its content. The live data does not change. Returns null after an error.
 Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Code* code);
 // Write a new safety backup and restore. A DIME backup replaces the database, see also lime_restore_merge. A LIME backup is merged into
@@ -113,8 +120,9 @@ Code lime_restore_apply(Restore*, Report, void* context);
 // - Learning: all learned words of both sides are there. For each use, the larger number counts and never the sum.
 // - Added and removed phrases, and deleted pairs: the later decision of the user counts. A removed phrase of the package goes away here too,
 //   if its removal is later. A word that this user deleted does not come back, except if the other user added it later.
-// - Tables: no row of a present table moves or goes away. The supplied tables and the language model of this computer stay. The kept tables
-//   of LIME get the new rows behind their present rows.
+// - Tables: no present row moves or goes away. The supplied tables and the language model of this computer stay. A row that LIME learned for
+//   cj goes behind all rows of its code. The kept tables of LIME, for example lime_cj, get the new rows with their own `basescore`. DIME keeps
+//   lime_phonetic and lime_array only if the user of LIME changed or added a row there.
 // - Settings and table files: they stay as they are. A file of the package with other content has the status Ignored and the detail
 //   "not-merged". lime_restore_apply can take it. A file with equal content has the status Kept.
 // If the package has no database, the result is Code::NoDatabase, and nothing changes.

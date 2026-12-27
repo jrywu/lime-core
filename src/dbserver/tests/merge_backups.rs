@@ -25,7 +25,7 @@ const SECOND: [&str; 4] = [
 ];
 
 /// The rows with learning: context, word -> uses
-fn learned(path: &Path) -> BTreeMap<String, i32> {
+pub fn learned(path: &Path) -> BTreeMap<String, i32> {
     let found = rows(&open(path), "SELECT context||'|'||word,userscore FROM ngram WHERE userscore>0");
     found.into_iter().map(|row| row.rsplit_once('|').map(|(key, uses)| (key.to_string(), uses.parse().unwrap())).unwrap()).collect()
 }
@@ -39,7 +39,7 @@ fn decisions(path: &Path) -> (Vec<String>, Vec<String>) {
 }
 
 /// All data of the file, and the order of each table
-fn content(path: &Path) -> Vec<Vec<String>> {
+pub fn content(path: &Path) -> Vec<Vec<String>> {
     let db = open(path);
     let tables = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'emoji_fts%' ORDER BY name");
     tables.iter().map(|table| {
@@ -53,7 +53,7 @@ fn content(path: &Path) -> Vec<Vec<String>> {
 }
 
 /// The rows of the input tables in the order of the lists, without the scores
-fn order(path: &Path) -> Vec<String> {
+pub fn order(path: &Path) -> Vec<String> {
     let db = open(path);
     let mut found = Vec::new();
     for table in common::TABLES.into_iter().chain(["lime_cj", "lime_dayi", "lime_phonetic"]) {
@@ -64,12 +64,12 @@ fn order(path: &Path) -> Vec<String> {
     found
 }
 
-fn view(path: &Path) -> Utf8 {
+pub fn view(path: &Path) -> Utf8 {
     Utf8::view(path.to_str().unwrap())
 }
 
 /// Merge a package into a database of LIME as LIME does it: convert the live file, and merge into a copy of it.
-fn merge_into_lime(database: &Path, package: &Path) -> FileResult {
+pub fn merge_into_lime(database: &Path, package: &Path) -> FileResult {
     let temp = database.with_extension("temp");
     let _ = fs::create_dir(&temp);
     let result = unsafe { lime_merge_files(view(database), view(package), view(&temp), None, None, std::ptr::null_mut()) };
@@ -78,7 +78,7 @@ fn merge_into_lime(database: &Path, package: &Path) -> FileResult {
 }
 
 /// A device with one product and the given learning
-enum Device {
+pub enum Device {
     Dime(Computer),
     Seven(Folder),
     /// LIME 6 has its learning only in the tables.
@@ -86,7 +86,7 @@ enum Device {
 }
 
 impl Device {
-    fn new(kind: &str, learning: &[&str]) -> Self {
+    pub fn new(kind: &str, learning: &[&str]) -> Self {
         let first = learning[0] == FIRST[0];
         let add = |path: &Path| learning.iter().for_each(|text| sql(path, text));
         if kind == "DIME" {
@@ -110,7 +110,7 @@ impl Device {
         Self::Seven(folder)
     }
 
-    fn database(&self) -> PathBuf {
+    pub fn database(&self) -> PathBuf {
         match self {
             Self::Dime(computer) => computer.path("data/lime.db"),
             Self::Seven(folder) | Self::Six(folder) => folder.join("lime.db"),
@@ -118,7 +118,7 @@ impl Device {
     }
 
     /// Write the backup of this product.
-    fn package(&self, output: &Path) {
+    pub fn package(&self, output: &Path) {
         match self {
             Self::Dime(computer) => computer.backup(output).0.unwrap(),
             Self::Seven(folder) => {
@@ -132,7 +132,7 @@ impl Device {
         }
     }
 
-    fn merge(&self, package: &Path) {
+    pub fn merge(&self, package: &Path) {
         match self {
             Self::Dime(computer) => {
                 let (result, lines) = computer.merge(package);
@@ -358,6 +358,51 @@ fn lime_takes_a_package_with_a_second_learning_file() {
         let state = content(&device.database());
         device.merge(&package);
         assert_eq!(content(&device.database()), state);
+    }
+}
+
+/// The present test versions of LIME 7 write their backups without a manifest. Android takes the database of `lime_package_write`. The iPhone
+/// copies its live file with the supplied model and the state of its exchange, and an empty journal can be next to it. Each one gives the
+/// same result as the package with a manifest.
+#[test]
+fn the_test_backups_of_lime_7_have_no_manifest() {
+    for target in ["LIME 7", "DIME"] {
+        let folder = Folder::new();
+        let device = Device::new("LIME 7", &FIRST);
+        let live = device.database();
+        // A phrase that the user deleted after the conversion. The old score in the table must not bring it back.
+        sql(&live, "INSERT INTO phonetic(code,word,score) VALUES('x9','刪掉',9)");
+        let package = folder.join("package.limedb");
+        device.package(&package);
+        let reader = Reader::open(File::open(&package).unwrap()).unwrap();
+        let mut android = Vec::new();
+        reader.extract(reader.entries.iter().find(|entry| entry.name == "databases/lime.db").unwrap(), &mut android).unwrap();
+        for text in [
+            "INSERT INTO ngram(context,word,basescore) VALUES('','供應',-3.0),('@xup6','供',-2.0),('供','應',-1.0) ON CONFLICT DO NOTHING",
+            "INSERT OR REPLACE INTO metadata VALUES('ngram_data','3'),('model','3')",
+            "CREATE TABLE learn_changed(number INTEGER PRIMARY KEY, context TEXT, word TEXT)",
+            "INSERT INTO learn_changed VALUES(1,'','天氣')",
+            "INSERT OR REPLACE INTO lime_core(key,value) VALUES('learning_state','7')",
+        ] {
+            sql(&live, text);
+        }
+        let iphone = fs::read(&live).unwrap();
+        let (one, two) = (folder.join("android.zip"), folder.join("iphone.zip"));
+        build(&one, &[("databases/lime.db", &android), ("shared_prefs.bak", b"settings"), ("preferences/lime_prefs.json", b"{}")]);
+        build(&two, &[("lime.db", &iphone), ("lime.db-journal", b""), ("shared_prefs.bak", b"settings"), ("preferences/lime_prefs.json", b"{}")]);
+        let result = [&package, &one, &two].map(|package| {
+            let target = Device::new(target, &SECOND);
+            target.merge(package);
+            let state = content(&target.database());
+            target.merge(package);
+            assert_eq!(content(&target.database()), state);
+            assert_eq!(learned(&target.database()).get("|供應"), None);
+            // Each conversion has a random identity.
+            state.into_iter().map(|rows| rows.into_iter().filter(|row| !row.contains("lime_learning")).collect::<Vec<_>>()).collect::<Vec<_>>()
+        });
+        assert_eq!(result[0], result[1], "{target}");
+        assert_eq!(result[0], result[2], "{target}");
+        assert!(result[0].iter().flatten().any(|row| row.contains("'天氣'")));
     }
 }
 

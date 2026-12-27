@@ -8,6 +8,7 @@ use std::process::{Child, Command, Stdio};
 mod common_database;
 mod lime_package;
 mod merge_backups;
+mod shared_file;
 mod regression;
 mod safety;
 
@@ -159,8 +160,13 @@ impl Computer {
 
     fn backup(&self, file: &Path) -> (Result<()>, Vec<String>) {
         let mut lines = Vec::new();
-        let result = backup(&self.profile(), file, &mut |p, s, n, d| lines.push(line(p, s, n, d)));
+        let result = backup(&self.profile(), file, Options::default(), &mut |p, s, n, d| lines.push(line(p, s, n, d)));
         (result, lines)
+    }
+
+    /// The common file of several devices, without the settings
+    fn share(&self, file: &Path) {
+        backup(&self.profile(), file, Options { shared: true, without_settings: true }, &mut |_, _, _, _| ()).unwrap();
     }
 
     fn restore(&self, file: &Path) -> (Result<()>, Vec<String>) {

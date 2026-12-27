@@ -149,6 +149,12 @@ LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, voi
  * with "repaired", or LIME_STATUS_IGNORED with "interrupted-change" if the journal was not safe or not usable. A supplied pair that the user
  * deleted in LIME 6 stays away here too ("deleted-pairs"). Its deletion has no time, so each decision of this device is the later one, and a
  * pair that this device uses or added stays.
+ * An input method that this device does not have comes with its table and its `im` rows, also 注音 and 行列 with the supplied tables, for example
+ * from a DIME package with the option SharedFile. If `im` then has no row `keyboard`, the function adds the layout with the name of the table. The
+ * Windows table 大易 never comes. The small tables array_shortcode and array_special come only together with a new 行列.
+ * If both sides have the table, no present row moves. Tables with the same source get each missing row at the place that its `basescore` gives.
+ * If the tables have different sources or versions, only the rows that the user added or scored come, behind all rows of their code. On a
+ * phone, the uses of a row still count first in its list, as in LIME 6.
  * This version does not use some tables of a package from a later version. They have one line together: the name "other-tables",
  * LIME_STATUS_IGNORED, and "unknown-table tables=<number>". No name of an unknown table is in the report.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
