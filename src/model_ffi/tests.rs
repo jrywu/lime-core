@@ -136,8 +136,10 @@ fn without_a_limit_each_text_comes_except_the_deleted_ones() {
     let mut model = Model::open(&path, "", false, true).unwrap();
     let text = |i: u32| format!("{}字", char::from_u32(20000 + i).unwrap());
     let (pair, whole) = (wide(&text(3990)), wide(&format!("的{}", text(3991))));
+    common::run(&open(&path), "CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL,
+        time INTEGER NOT NULL, PRIMARY KEY(first,second)) WITHOUT ROWID").unwrap();
     model.db.write(|db| {
-        crate::pairs::decide(db, &wide("的"), &pair, true, true)?;
+        db.query(c"INSERT INTO pair_decision VALUES('的',?,1,1)", &[&pair])?.finish()?;
         db.query(c"INSERT INTO ngram(context,word,basescore,customorder) VALUES('',?,-100,-2) ON CONFLICT DO UPDATE SET customorder=-2", &[&whole])?.finish()
     }).unwrap();
     // The last word of the host is not in the model. The user deleted the first one.
