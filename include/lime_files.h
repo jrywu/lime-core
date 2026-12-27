@@ -167,13 +167,14 @@ LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);
 
 /* The user installs (`removed` 0) or removes (`removed` 1) the input method with this table in the live lime.db. The function writes only the
- * decision with its time. LIME changes the table and its `im` rows itself. A merge takes the later decision of the two sides, so a removal
- * reaches each device, and a later installation wins over it. With equal times, the removal wins.
+ * decision with its time. LIME changes the table and its `im` rows itself. A merge and the daily sync take the later decision of the two sides,
+ * so a removal reaches each device, and a later installation wins over it. With equal times, the removal wins. The next run of the sync takes
+ * the decision without another call.
  * - Installation, also an import over a present table: call it BEFORE the rows come. After a stop, no other device can then remove them.
  * - Removal: call it AFTER the rows went away. After a stop between the two steps, the table comes back with the next merge.
  * - Call it only for an action of the user. Do not call it for a merge, a restore, 還原預設資料庫, or a table that LIME supplies at its first
  *   start. A table without a decision is no removal.
- * - LIME on a Mac keeps its 大易 (`dayi`) if a phone removes it. DIME keeps the input methods with an own place there: `dayi`, `array`, `array40`,
+ * - DIME and LIME on a Mac keep the input methods with an own place there if another device removes them: `dayi`, `array`, `array40`,
  *   `phonetic`, and `cj`. The decision still goes through both to the next device.
  * The clock can be wrong. The new decision is always later than the last one that this device knows.
  * The decisions are in the table `table_decision`. The key `removed_tables` of `metadata` has the tables that are removed in this file. A
@@ -186,11 +187,14 @@ LimeResult lime_table_decide(LimeUtf8 database, LimeUtf8 table, int32_t removed)
  * - The rows of `ngram` with a use, an order or a mark: context, word, userscore, customorder. The picks in the lists of the codes are such rows.
  * - pair_decision: the added and the deleted pairs with their time. Without it, a deleted pair comes back.
  * - phrase_time: the time of each added and removed phrase. Without it, an old addition can win over a later removal.
+ * - table_decision: the installed and the removed input methods with their time, see lime_table_decide. A file of a trial version can lack it.
  * It has no supplied row, no `basescore`, no input table, no setting, and no name of a device. So the programs can have different models and
  * tables. It is not encrypted. It is no backup: lime_merge_files and a restore refuse it with LIME_NOT_BACKUP, and these functions refuse a backup.
  *
  * Merge: the larger number of uses counts and never the sum, so the same use never counts two times. The later decision wins. With equal times,
- * the removal wins. A lower count of one device does not travel: the larger number comes back.
+ * the removal wins. A lower count of one device does not travel: the larger number comes back. An input method that the user removed on
+ * one device goes away on this one too. After a later installation, the table stays where it is. The file has no input table, so another device
+ * gets the table only from a backup or an import.
  *
  * `database` is the live file in each function, and the program can have it open. The program converted it before (lime_convert_files; DIME:
  * lime_model_upgrade). A program holds its own lock for one run, so that only one run works with this database.
@@ -231,8 +235,10 @@ typedef struct {
  * model never gives this result. */
 LimeResult lime_bridge_check(LimeUtf8 database, LimeUtf8 file, LimeUtf8 seen, LimeBridge *bridge);
 
-/* Merge the common file into the database, in one short transaction. The lines of the report are "ngram" and "pair_decision". The words of a new
- * phrase count from the next search. If nothing is new, no row changes. After an error, the database is as before. */
+/* Merge the common file into the database, in one short transaction. The lines of the report are "ngram", "table_decision", and
+ * "pair_decision". Each input method that went away now has a line with its name and "removed", as in lime_merge_files. The program then reads
+ * its list of input methods again. The library for Windows takes the database as the one of DIME. The words of a new phrase count from the
+ * next search. If nothing is new, no row changes. After an error, the database is as before. */
 LimeResult lime_bridge_merge(LimeUtf8 database, LimeUtf8 file, LimeUtf8 temp, LimeProgress, LimeReport, void *context);
 
 /* Make the new common file from a copy of `old` and the data of the database. So everything that this program does not know stays for the other

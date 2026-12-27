@@ -15,30 +15,41 @@ use crate::uses::is_name;
 pub const TABLE: &str = "table_decision";
 const TIME: &str = "CASE WHEN typeof(time)='integer' THEN max(0,min(time,1073741824)) ELSE 0 END";
 
-/// The program that owns the target of a merge
+/// The owner of the target of a merge
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Side {
-    /// LIME on Android and iOS, and the common file of several devices
+    /// LIME on Android and iOS
     Phone,
     Mac,
-    #[cfg_attr(not(windows), allow(dead_code))]
     Dime,
+    /// The common file of the daily sync. It has no input table, so it only passes the decisions on.
+    File,
 }
 
 #[cfg(test)]
 thread_local! {
-    /// A test can be LIME on a Mac or on a phone, on each system.
-    pub static PRETENDED_MAC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test can be LIME on a phone, LIME on a Mac, or DIME, on each system.
+    pub static PRETENDED: std::cell::Cell<Side> = const { std::cell::Cell::new(Side::Phone) };
 }
 
 impl Side {
     /// LIME on this system
     pub fn lime() -> Self {
         #[cfg(test)]
-        let mac = PRETENDED_MAC.get();
+        let mac = PRETENDED.get() == Self::Mac;
         #[cfg(not(test))]
         let mac = cfg!(target_os = "macos");
         if mac { Self::Mac } else { Self::Phone }
+    }
+
+    /// The program that owns the live database on this system. DIME and LIME use the same functions for the daily sync, and only DIME
+    /// uses this library on Windows.
+    pub fn program() -> Self {
+        #[cfg(test)]
+        let dime = PRETENDED.get() == Self::Dime;
+        #[cfg(not(test))]
+        let dime = cfg!(windows);
+        if dime { Self::Dime } else { Self::lime() }
     }
 
     /// This rule is the only one for the input methods that a decision of another device does not touch here. The decision still goes
@@ -46,9 +57,9 @@ impl Side {
     fn keeps(self, table: &str) -> bool {
         match self {
             Self::Phone => false,
-            Self::Mac => table == "dayi",
-            // The input methods with an own place in DIME: 大易, 行列, 行列40, 注音 and 倉頡
-            Self::Dime => ["dayi", "array", ARRAY40, "phonetic", "cj"].contains(&table),
+            // The input methods with an own place in DIME and in LIME on a Mac: 大易, 行列, 行列40, 注音 and 倉頡
+            Self::Mac | Self::Dime => ["dayi", "array", ARRAY40, "phonetic", "cj"].contains(&table),
+            Self::File => true,
         }
     }
 }
@@ -111,7 +122,8 @@ pub fn decide(db: &mut Connection, table: &str, removed: bool) -> Result<()> {
     let last = common::number(db, &std::ffi::CString::new(format!("SELECT {TIME} FROM main.{TABLE} WHERE name='{table}'")).map_err(|_| 1)?)?;
     let time = if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now };
     run(db, &format!("INSERT OR REPLACE INTO main.{TABLE}(name,removed,time) VALUES('{table}',{},{time})", i32::from(removed)))?;
-    set_list(db, table, removed)
+    set_list(db, table, removed)?;
+    crate::sync_state::changed(db)
 }
 
 /// Take the later decisions of the package and apply them. The caller owns the transaction, and it takes the tables after this.
@@ -153,7 +165,14 @@ pub fn merge(db: &mut Connection, side: Side) -> Result<Lines> {
     }
     let mut applied = Vec::new();
     for (name, removed, time, new) in later {
-        run(db, &format!("INSERT OR REPLACE INTO main.{TABLE}(name,removed,time) VALUES('{name}',{},{time})", i32::from(removed)))?;
+        // A column of a later version stays.
+        run(
+            db,
+            &format!(
+                "INSERT INTO main.{TABLE}(name,removed,time) VALUES('{name}',{},{time}) ON CONFLICT(name) DO UPDATE SET removed=excluded.removed,time=excluded.time",
+                i32::from(removed)
+            ),
+        )?;
         if new { line.added += 1 } else { line.changed += 1 }
         if side.keeps(&name) {
             continue;

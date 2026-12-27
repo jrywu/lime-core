@@ -1,7 +1,7 @@
 //! The common file of several devices for the daily sync. docs/DESIGN_MERGE_SYNC.md, sections 3, 4, and 6, has the rules.
 //!
 //! It has only what the user taught the program: the rows of `ngram` with a use or with an order or a mark of the user, and the decisions with
-//! their time. It has no supplied row, no `basescore`, no input table and no setting. So programs with different models and tables can use
+//! their time, also about the installed and removed input methods. It has no supplied row, no `basescore`, no input table and no setting. So programs with different models and tables can use
 //! the same file.
 //!
 //! A device never exports only its own data: the new file is a copy of the old one plus the data of this device. So the data of a later version
@@ -15,6 +15,7 @@ use crate::package::{Item, MANIFEST, Reader, Writer};
 use crate::progress::{Phase, tell};
 use crate::sqlite::Connection;
 use crate::sync_state;
+use crate::table_decision::{self, Side};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -28,12 +29,13 @@ const FORMAT: u64 = 1;
 /// A backup has another word here, so no function takes the one for the other.
 const KIND: &str = "learned-sync";
 const DATABASE: &str = "learned.db";
-const TABLES: [&str; 3] = [
+const TABLES: [&str; 4] = [
     "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER,
         PRIMARY KEY(context,word)) WITHOUT ROWID",
     "CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL,
         PRIMARY KEY(first, second)) WITHOUT ROWID",
     "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
+    "CREATE TABLE table_decision(name TEXT PRIMARY KEY, removed INTEGER NOT NULL, time INTEGER NOT NULL) WITHOUT ROWID",
 ];
 
 /// What a run must do. The numbers are a part of the C interface.
@@ -139,7 +141,7 @@ pub fn merge(database: &Path, bridge: &Path, folder: &Folder) -> Result<Lines> {
     if !exists(&db, "main", "ngram")? {
         return fail(Code::OtherSchema, "ngram");
     }
-    let lines = merge::merge_learned(&mut db, text(&pack)?)?.0;
+    let lines = merge::merge_learned(&mut db, text(&pack)?, Side::program())?.0;
     db.close()?;
     Ok(lines)
 }
@@ -169,7 +171,7 @@ pub fn write(database: &Path, bridge: Option<&Path>, step: Step, output: &Path, 
     fs::copy(&base, &before)?;
     let mut db = open(&base)?;
     common::erase_deleted(&mut db)?;
-    let (lines, _) = merge::merge_learned(&mut db, text(&own)?)?;
+    let (lines, _) = merge::merge_learned(&mut db, text(&own)?, Side::File)?;
     db.close()?;
     let mut last = Last { id: String::new(), state, since };
     let changed = match &old {
@@ -197,7 +199,7 @@ fn copy_live(db: &Connection) -> Result<String> {
         "INSERT INTO main.ngram(context,word,userscore,customorder) SELECT context,word,userscore,customorder FROM live.ngram
         WHERE (userscore>0 OR customorder IS NOT NULL) AND context IS NOT NULL AND word IS NOT NULL AND userscore IS NOT NULL",
     )?;
-    for (table, columns) in [("pair_decision", "first,second,removed,time"), ("phrase_time", "word,time")] {
+    for (table, columns) in [("pair_decision", "first,second,removed,time"), ("phrase_time", "word,time"), (table_decision::TABLE, "name,removed,time")] {
         if exists(db, "live", table)? {
             run(db, &format!("INSERT INTO main.{table}({columns}) SELECT {columns} FROM live.{table}"))?;
         }
@@ -243,11 +245,17 @@ fn new_id() -> Result<String> {
     Ok(if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() })
 }
 
-/// Is a row of one database not in the other one? Both have the same tables, because a merge makes none here.
+/// Is a row of one database not in the other one? An old file of a trial version has no `table_decision`. The merge makes it only for a row.
 fn differs(new: &Path, old: &Path) -> Result<bool> {
     let db = open(new)?;
     common::attach_read_only(&db, "old", text(old)?)?;
-    for table in ["ngram", "pair_decision", "phrase_time"] {
+    for table in ["ngram", "pair_decision", "phrase_time", table_decision::TABLE] {
+        if !exists(&db, "old", table)? {
+            if common::filled(&db, "main", table)? {
+                return Ok(true);
+            }
+            continue;
+        }
         let number = |schema: &str| count(&db, &format!("SELECT count(*) FROM {schema}.{table}"));
         let new = format!("SELECT EXISTS(SELECT * FROM main.{table} EXCEPT SELECT * FROM old.{table})");
         if number("main")? != number("old")? || count(&db, &new)? != 0 {
@@ -321,7 +329,12 @@ impl Bridge {
             ("ngram", &["context", "word", "userscore", "customorder"][..]),
             ("pair_decision", &["first", "second", "removed", "time"]),
             ("phrase_time", &["word", "time"]),
+            (table_decision::TABLE, &["name", "removed", "time"]),
         ] {
+            // A trial version wrote a file without it.
+            if table == table_decision::TABLE && !exists(&db, "main", table)? {
+                continue;
+            }
             if common::columns(&db, "main", table, columns)?.len() != columns.len() {
                 return fail(Code::Damaged, table);
             }

@@ -6,12 +6,14 @@ use super::*;
 use crate::common::PRETENDED_TIME;
 use crate::common::tests::rows;
 use crate::lime_files::{Utf8, lime_table_decide};
-use crate::table_decision::PRETENDED_MAC;
+use crate::table_decision::{PRETENDED, Side};
 
+/// The input methods with an own place in DIME and in LIME on a Mac
+pub const OWN: [&str; 5] = ["dayi", "array", "array40", "phonetic", "cj"];
 const EMPTY: &str = "INSERT INTO ngram(context,word,userscore) VALUES('','自己',4)";
 const EZ: &str = "INSERT INTO ez(code,word,score,basescore) VALUES('ab','字',0,9),('ab','子',0,5),('ac','詞',0,1)";
 
-fn decide(device: &Device, table: &str, removed: bool, time: i32) {
+pub fn decide(device: &Device, table: &str, removed: bool, time: i32) {
     PRETENDED_TIME.set(Some(time));
     let result = unsafe { lime_table_decide(view(&device.database()), Utf8::view(table), removed.into()) };
     PRETENDED_TIME.set(None);
@@ -19,7 +21,7 @@ fn decide(device: &Device, table: &str, removed: bool, time: i32) {
 }
 
 /// The user imports 輕鬆. The host writes the decision before the rows.
-fn install(device: &Device, time: i32) {
+pub fn install(device: &Device, time: i32) {
     decide(device, "ez", false, time);
     sql(&device.database(), "DELETE FROM ez");
     sql(&device.database(), EZ);
@@ -27,26 +29,26 @@ fn install(device: &Device, time: i32) {
 }
 
 /// The user removes an input method. The host writes the decision after the rows went away.
-fn remove(device: &Device, table: &str, time: i32) {
+pub fn remove(device: &Device, table: &str, time: i32) {
     sql(&device.database(), &format!("DELETE FROM [{table}]"));
     sql(&device.database(), &format!("DELETE FROM im WHERE code='{table}'"));
     decide(device, table, true, time);
 }
 
-fn phone() -> Device {
+pub fn phone() -> Device {
     Device::new("LIME 7", &[EMPTY])
 }
 
-fn computer() -> Device {
+pub fn computer() -> Device {
     Device::Dime(upgraded(&[("天氣", 40)]))
 }
 
-fn count(device: &Device, table: &str) -> i32 {
+pub fn count(device: &Device, table: &str) -> i32 {
     let db = open(&device.database());
     if common::exists(&db, "main", table).unwrap() { common::count(&db, &format!("SELECT count(*) FROM [{table}]")).unwrap() } else { 0 }
 }
 
-fn decisions(device: &Device) -> Vec<String> {
+pub fn decisions(device: &Device) -> Vec<String> {
     rows(&open(&device.database()), "SELECT name,removed,time FROM table_decision ORDER BY name")
 }
 
@@ -55,7 +57,7 @@ fn ez(device: &Device) -> Vec<String> {
     rows(&open(&device.database()), "SELECT word FROM ez ORDER BY _id")
 }
 
-fn same(state: &[Vec<String>], device: &Device) {
+pub fn same(state: &[Vec<String>], device: &Device) {
     let now = content(&device.database());
     let differs: Vec<_> = state.iter().zip(&now).filter(|(one, two)| one != two).collect();
     assert!(differs.is_empty() && state.len() == now.len(), "{differs:?}");
@@ -212,7 +214,7 @@ fn only_an_action_of_the_user_is_a_removal() {
 #[test]
 fn a_removal_goes_through_dime() {
     let (a, b, dime, mut bridge) = (phone(), phone(), computer(), Bridge::new());
-    let own = ["dayi", "array", "array40", "phonetic", "cj"];
+    let own = OWN;
     for table in ["array", "array40"] {
         let add = format!("INSERT INTO [{table}](code,word) VALUES('q','子')");
         [&a, &b, &dime].iter().for_each(|device| sql(&device.database(), &add));
@@ -312,31 +314,40 @@ fn the_learning_stays_after_a_removal() {
     assert_eq!(content(&b.database()), state);
 }
 
-/// 大易 of LIME: a removal on a phone reaches each phone. It does not touch DIME or LIME on a Mac, and it goes through both. Each other
-/// input method goes away on the Mac too, and a removal on the Mac itself is final there.
+/// The input methods with an own place on a Mac: a removal on a phone reaches each phone. It does not touch DIME or LIME on a Mac, and it goes
+/// through both. Each other input method goes away on the Mac too, and a removal on the Mac itself is final there.
 #[test]
-fn a_mac_keeps_its_dayi_table() {
+fn a_mac_keeps_its_own_tables() {
     let on_mac = |work: &mut dyn FnMut()| {
-        PRETENDED_MAC.set(true);
+        PRETENDED.set(Side::Mac);
         work();
-        PRETENDED_MAC.set(false);
+        PRETENDED.set(Side::Phone);
     };
     let (a, b, mac, mut bridge) = (phone(), phone(), phone(), Bridge::new());
-    [&a, &b, &mac].iter().for_each(|device| install(device, 5));
-    remove(&a, "dayi", 9);
-    remove(&a, "ez", 9);
+    for device in [&a, &b, &mac] {
+        install(device, 5);
+        ["array", "array40"].iter().for_each(|table| sql(&device.database(), &format!("INSERT INTO [{table}](code,word) VALUES('q','子')")));
+    }
+    let own = || OWN.map(|table| rows(&open(&mac.database()), &format!("SELECT * FROM [{table}]")));
+    let before = own();
+    OWN.into_iter().chain(["ez"]).for_each(|table| remove(&a, table, 9));
     bridge.sync(&a);
     on_mac(&mut || bridge.sync(&mac));
-    assert_eq!((count(&mac, "dayi"), count(&mac, "ez")), (1, 0));
+    assert_eq!((own(), count(&mac, "ez")), (before, 0));
+    // An upgrade of the supplied tables still fills the own ones.
+    assert_eq!(rows(&open(&mac.database()), "SELECT value FROM metadata WHERE key='removed_tables'"), ["ez"]);
     bridge.sync(&b);
-    assert_eq!((count(&b, "dayi"), decisions(&b)), (0, vec!["dayi|1|9".to_string(), "ez|1|9".to_string()]));
+    let all = ["array", "array40", "cj", "dayi", "ez", "phonetic"];
+    assert_eq!(decisions(&b), all.map(|table| format!("{table}|1|9")));
     // The Mac still has the rows, and they do not come back to the phones.
     bridge.sync(&a);
-    assert_eq!(count(&a, "dayi"), 0);
+    for device in [&a, &b] {
+        assert_eq!(["array", "cj", "dayi", "ez", "phonetic"].map(|table| count(device, table)), [0; 5]);
+    }
     remove(&mac, "dayi", 20);
     let other = phone();
     decide(&other, "dayi", false, 30);
     bridge.sync(&other);
     on_mac(&mut || bridge.sync(&mac));
-    assert_eq!((count(&mac, "dayi"), decisions(&mac)), (0, vec!["dayi|0|30".to_string(), "ez|1|9".to_string()]));
+    assert_eq!((count(&mac, "dayi"), decisions(&mac)), (0, all.map(|table| if table == "dayi" { "dayi|0|30".into() } else { format!("{table}|1|9") }).to_vec()));
 }

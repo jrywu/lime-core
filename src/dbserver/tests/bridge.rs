@@ -1,9 +1,12 @@
 //! The daily sync of a computer with DIME and a phone. `crate::bridge` has the other tests.
 use super::common_database::{sql, upgraded};
-use super::merge_backups::{Device, learned, view};
+use super::merge_backups::{Device, content, learned, view};
+use super::removed_tables::{OWN, computer, count, decide, decisions, install, phone, remove, same};
 use super::*;
 use crate::bridge::{self, Step};
+use crate::common::tests::rows;
 use crate::lime_files::{FileResult, Folder as Private, Utf8, lime_bridge_merge, lime_data_changed};
+use crate::table_decision::{PRETENDED, Side};
 
 /// One run of the sync for each kind of device
 fn sync(folder: &Folder, database: &Path, old: Option<&Path>, new: &str) -> bool {
@@ -18,6 +21,140 @@ fn sync(folder: &Folder, database: &Path, old: Option<&Path>, new: &str) -> bool
     written.changed
 }
 
+/// The common file of several devices
+struct Daily(Folder, u32);
+
+impl Daily {
+    fn new() -> Self {
+        Self(Folder::new(), 0)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join(&self.1.to_string())
+    }
+
+    /// One run on a device of this kind. Return true if the device wrote the file.
+    fn sync(&mut self, side: Side, device: &Device) -> bool {
+        let old = (self.1 > 0).then(|| self.file());
+        PRETENDED.set(side);
+        let changed = sync(&self.0, &device.database(), old.as_deref(), &(self.1 + 1).to_string());
+        PRETENDED.set(Side::Phone);
+        self.1 += u32::from(changed);
+        changed
+    }
+}
+
+/// DIME and LIME on a Mac write the file between the two phones. An input method that the user removed on one phone goes away on the other one.
+/// The own ones of DIME and of the Mac stay there.
+#[test]
+fn a_removal_goes_through_dime_and_a_mac() {
+    let (a, b, mac, dime, mut daily) = (phone(), phone(), phone(), computer(), Daily::new());
+    let all = [(Side::Phone, &a), (Side::Dime, &dime), (Side::Mac, &mac), (Side::Phone, &b)];
+    for (_, device) in all {
+        install(device, 5);
+        ["array", "array40"].iter().for_each(|table| sql(&device.database(), &format!("INSERT INTO [{table}](code,word) VALUES('q','子')")));
+    }
+    sql(&b.database(), "UPDATE ez SET score=3 WHERE word='子'");
+    for (side, device) in all.into_iter().chain(all) {
+        daily.sync(side, device);
+    }
+    let own = |device: &Device| OWN.map(|table| rows(&open(&device.database()), &format!("SELECT * FROM [{table}]")));
+    let list = |device: &Device| rows(&open(&device.database()), "SELECT value FROM metadata WHERE key='removed_tables'");
+    let (before, words) = ([own(&dime), own(&mac)], learned(&b.database()));
+    let step = |device: &Device| bridge::check(&device.database(), Some(&daily.file()), "1").unwrap().0;
+    assert_eq!(all.map(|(_, device)| step(device)), [Step::Stop; 4]);
+    OWN.into_iter().chain(["ez"]).for_each(|table| remove(&a, table, 50));
+    // The removal alone starts the next run.
+    assert_eq!(step(&a), Step::Write);
+    assert!(daily.sync(Side::Phone, &a));
+    for (i, (side, device)) in [(Side::Dime, &dime), (Side::Mac, &mac)].into_iter().enumerate() {
+        sql(&device.database(), &format!("INSERT INTO ngram(context,word,userscore) VALUES('','電腦{i}',2)"));
+        assert!(daily.sync(side, device));
+        assert_eq!((own(device), count(device, "ez"), list(device)), (before[i].clone(), 0, vec!["ez".to_string()]));
+    }
+    assert!(!daily.sync(Side::Phone, &b));
+    let removed = ["array", "array40", "cj", "dayi", "ez", "phonetic"].map(|table| format!("{table}|1|50"));
+    for (_, device) in all {
+        assert_eq!(decisions(device), removed);
+    }
+    for table in ["array", "cj", "dayi", "ez", "phonetic"] {
+        assert_eq!((count(&b, table), rows(&open(&b.database()), &format!("SELECT * FROM im WHERE code='{table}'"))), (0, vec![]), "{table}");
+    }
+    // The learned words stay, and LIME offers the learned rows at the next import.
+    assert!(words.iter().all(|(word, uses)| learned(&b.database()).get(word) == Some(uses)));
+    assert_eq!(rows(&open(&b.database()), "SELECT word,score FROM ez_user"), ["子|3"]);
+    let result = unsafe { crate::lime_files::lime_convert_files(view(&b.database()), None, None, std::ptr::null_mut()) };
+    assert_eq!((result.code, learned(&b.database()).len()), (0, words.len() + 2));
+    // Nobody has something new, and nothing comes back.
+    assert!(all.iter().all(|(side, device)| !daily.sync(*side, device)));
+    assert_eq!(([own(&dime), own(&mac)], count(&a, "ez"), count(&b, "ez")), (before, 0, 0));
+}
+
+/// The later decision wins in each order of the devices. The common file has no input table, so a later installation keeps the table where it
+/// is, and the next merge of a backup brings it to the other device.
+#[test]
+fn a_later_installation_wins_in_the_daily_sync() {
+    for (removed, installed, stays) in [(20, 30, true), (20, 15, false), (20, 20, false)] {
+        for first in [0, 1] {
+            let (devices, mut daily) = ([phone(), phone()], Daily::new());
+            devices.iter().for_each(|device| install(device, 5));
+            for turn in [0, 1, 0] {
+                daily.sync(Side::Phone, &devices[turn]);
+            }
+            remove(&devices[0], "ez", removed);
+            install(&devices[1], installed);
+            for turn in 0..4 {
+                daily.sync(Side::Phone, &devices[(first + turn) % 2]);
+            }
+            let decision = if stays { format!("ez|0|{installed}") } else { format!("ez|1|{removed}") };
+            for (device, rows) in devices.iter().zip([0, if stays { 3 } else { 0 }]) {
+                assert_eq!((count(device, "ez"), decisions(device)), (rows, vec![decision.clone()]), "{removed} {installed} {first}");
+                assert_eq!(self::rows(&open(&device.database()), "SELECT 1 FROM metadata WHERE key='removed_tables'").is_empty(), stays);
+            }
+            if stays {
+                let backup = daily.0.join("backup.limedb");
+                devices[1].package(&backup);
+                devices[0].merge(&backup);
+                assert_eq!(count(&devices[0], "ez"), 3);
+            }
+        }
+    }
+}
+
+/// A new device without a table removes nothing, and the same file changes nothing.
+#[test]
+fn an_empty_device_and_the_same_file() {
+    for (side, a) in [(Side::Phone, phone()), (Side::Mac, phone()), (Side::Dime, computer())] {
+        let (new, other, mut daily) = (phone(), phone(), Daily::new());
+        install(&a, 5);
+        daily.sync(side, &a);
+        for table in ["phonetic", "cj", "dayi", "im", "related"] {
+            sql(&new.database(), &format!("DELETE FROM [{table}]"));
+        }
+        sql(&new.database(), "DROP TABLE ez");
+        sql(&new.database(), "DROP TABLE table_decision");
+        let state = content(&a.database());
+        daily.sync(Side::Phone, &new);
+        assert_eq!(decisions(&new), ["ez|0|5"]);
+        let tables = |state: &[Vec<String>]| state.iter().filter(|table| !["ngram", "phrase_time"].contains(&table[0].as_str())).cloned().collect::<Vec<_>>();
+        daily.sync(side, &a);
+        assert_eq!(tables(&content(&a.database())), tables(&state));
+        // A decision about a table that this device never had
+        decide(&other, "wb", true, 40);
+        remove(&other, "ez", 40);
+        assert!(daily.sync(Side::Phone, &other));
+        daily.sync(side, &a);
+        let sync_state = || rows(&open(&a.database()), "SELECT value FROM lime_core WHERE key='sync_state'");
+        let (state, number, file) = (content(&a.database()), sync_state(), fs::read(daily.file()).unwrap());
+        assert_eq!((count(&a, "ez"), decisions(&a)), (0, vec!["ez|1|40".to_string(), "wb|1|40".to_string()]));
+        for _ in 0..7 {
+            assert!(!daily.sync(side, &a));
+        }
+        same(&state, &a);
+        assert_eq!((sync_state(), fs::read(daily.file()).unwrap()), (number, file));
+    }
+}
+
 /// The learned words go in both directions, and the tables, the files and the settings of the computer stay. A backup has no state of the
 /// sync, so a full run follows a restore.
 #[test]
@@ -28,6 +165,8 @@ fn a_computer_and_a_phone_sync() {
     sql(&live, "INSERT INTO ngram(context,word,userscore) VALUES('@#dayi/a','日',2)");
     let tables = |path: &Path| ["dayi", "cj", "ez", "im", "table_decision"].map(|table| common::tests::rows(&open(path), &format!("SELECT * FROM {table}")));
     let before = (tables(&live), tables(&phone.database()));
+    // DIME and LIME have the same functions, and each has its own rule for a removed input method.
+    PRETENDED.set(Side::Dime);
     assert!(sync(&cloud, &live, None, "1"));
     assert!(sync(&cloud, &phone.database(), Some(&cloud.join("1")), "2"));
     assert!(!sync(&cloud, &live, Some(&cloud.join("2")), "3"));
@@ -52,4 +191,5 @@ fn a_computer_and_a_phone_sync() {
     // A computer cannot restore or merge the common file as a backup.
     let error = |file: &str| Prepared::open(computer.profile(), &cloud.join(file)).err().unwrap().code;
     assert_eq!(error("2"), Code::NotBackup);
+    PRETENDED.set(Side::Phone);
 }

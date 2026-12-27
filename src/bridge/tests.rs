@@ -155,7 +155,8 @@ const LEARNED: &str = "SELECT context,word,userscore,customorder FROM ngram WHER
 
 fn learned(path: &str) -> Vec<String> {
     let db = open_text(path);
-    [LEARNED, "SELECT first,second,removed,time FROM pair_decision ORDER BY 1,2", "SELECT word,time FROM phrase_time ORDER BY 1"].iter().flat_map(|sql| rows(&db, sql)).collect()
+    [LEARNED, "SELECT first,second,removed,time FROM pair_decision ORDER BY 1,2", "SELECT word,time FROM phrase_time ORDER BY 1",
+        "SELECT name,removed,time FROM table_decision ORDER BY 1"].iter().flat_map(|sql| rows(&db, sql)).collect()
 }
 
 fn uses(path: &str, word: &str) -> i32 {
@@ -166,7 +167,7 @@ fn uses(path: &str, word: &str) -> i32 {
 fn others(path: &str) -> Vec<Vec<String>> {
     let db = open_text(path);
     let tables = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'emoji_fts%'
-        AND name NOT IN ('ngram','pair_decision','phrase_time','lime_core') ORDER BY 1");
+        AND name NOT IN ('ngram','pair_decision','phrase_time','table_decision','lime_core') ORDER BY 1");
     let mut found: Vec<_> = tables.iter().map(|table| rows(&db, table)).collect();
     found.push(rows(&db, "SELECT context,word,basescore FROM ngram WHERE basescore IS NOT NULL ORDER BY 1,2"));
     found
@@ -215,7 +216,7 @@ fn all_devices_have_the_same_learned_data() {
     assert_eq!(all.map(|device| others(device)), before);
     // The file has no other table, no supplied row, and no text about a device.
     let db = open_text(&cloud.database());
-    assert_eq!(rows(&db, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1"), ["ngram", "pair_decision", "phrase_time"]);
+    assert_eq!(rows(&db, "SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1"), ["ngram", "pair_decision", "phrase_time", "table_decision"]);
     assert_eq!(rows(&db, "SELECT name FROM pragma_table_info('ngram')"), ["context", "word", "userscore", "customorder"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM ngram WHERE userscore=0 AND customorder IS NULL"), ["0"]);
     assert_eq!(rows(&db, "SELECT count(*) FROM ngram WHERE word='只有B'"), ["0"]);
@@ -438,6 +439,41 @@ fn data_of_a_later_version_goes_through() {
     refuse(&mut cloud, &a, |cloud| cloud.rebuild(&[], |manifest, _| manifest["format"] = 2.into()), Code::Newer);
 }
 
+/// A trial version wrote no `table_decision`. Its file stays as it is without a decision, and the first decision brings the table. A column
+/// of a later version stays, and wrong rows do nothing.
+#[test]
+fn a_file_without_the_decisions_about_input_methods() {
+    let mut cloud = Cloud::new();
+    let [a, b] = ["a.db", "b.db"].map(|name| cloud.device(name));
+    learn(&a, "新詞");
+    cloud.sync(&a);
+    cloud.rebuild(&["DROP TABLE table_decision"], |manifest, _| manifest["id"] = "0123456789abcdef0123456789abcdef".into());
+    assert!(!cloud.sync(&b) && !cloud.sync(&a));
+    assert_eq!((uses(&b, "新詞"), rows(&open_text(&cloud.database()), "SELECT count(*) FROM sqlite_master WHERE name='table_decision'")), (1, vec!["0".to_string()]));
+    let decide = |device: &str, removed: i32, time: i32| {
+        PRETENDED_TIME.set(Some(time));
+        assert_eq!(unsafe { crate::lime_files::lime_table_decide(Utf8::view(device), Utf8::view("ez"), removed) }, OK);
+        PRETENDED_TIME.set(None);
+    };
+    decide(&a, 1, 50);
+    assert_eq!(cloud.step(&a), Step::Write);
+    assert!(cloud.sync(&a) && !cloud.sync(&b));
+    assert_eq!(rows(&open_text(&b), "table_decision"), ["ez|1|50"]);
+    cloud.rebuild(&[
+        "ALTER TABLE table_decision ADD COLUMN later TEXT",
+        "UPDATE table_decision SET later='二'",
+        "INSERT INTO table_decision(name,removed,time) VALUES('later9',1,90),('EZ',1,90),('cj''',1,90),('cj',2,90),('dayi','x',90)",
+    ], |manifest, _| manifest["id"] = "fedcba9876543210fedcba9876543210".into());
+    decide(&b, 0, 60);
+    assert!(cloud.sync(&b) && !cloud.sync(&a));
+    for device in [&a, &b] {
+        assert_eq!(rows(&open_text(device), "table_decision"), ["ez|0|60", "later9|1|90"]);
+        assert_eq!(rows(&open_text(device), "SELECT count(*) FROM cj"), ["3"]);
+    }
+    let file = open_text(&cloud.database());
+    assert_eq!(rows(&file, "SELECT * FROM table_decision WHERE name IN ('ez','later9') ORDER BY 1"), ["ez|0|60|二", "later9|1|90|~"]);
+}
+
 /// Each function gives this error, and nothing changes.
 fn refuse(cloud: &mut Cloud, device: &str, change: impl FnOnce(&mut Cloud), code: Code) {
     change(cloud);
@@ -473,12 +509,13 @@ fn a_bad_file_stops_the_run() {
         })
     };
     let content = |statement: &'static str| -> Bad { Box::new(move |cloud, _| cloud.rebuild(&[statement], |_, _| ())) };
-    let cases: [(Bad, Code); 8] = [
+    let cases: [(Bad, Code); 9] = [
         (bytes(|data| data.truncate(data.len() / 2)), Code::Damaged),
         (bytes(|data| data[200] ^= 1), Code::Damaged),
         (bytes(|data| data.clear()), Code::NotBackup),
         (bytes(|data| *data = b"no package, but some other text of a user".to_vec()), Code::NotBackup),
         (content("DROP TABLE phrase_time"), Code::Damaged),
+        (content("ALTER TABLE table_decision RENAME COLUMN removed TO gone"), Code::Damaged),
         (content("CREATE TRIGGER t AFTER INSERT ON ngram BEGIN DELETE FROM pair_decision; END"), Code::OtherSchema),
         (Box::new(|cloud, _| cloud.rebuild(&[], |manifest, _| manifest["kind"] = "full-backup".into())), Code::NotBackup),
         (Box::new(|cloud, _| cloud.rebuild(&[], |manifest, _| manifest["format"] = 0.into())), Code::Damaged),

@@ -474,9 +474,9 @@ fn merge_decisions(db: &Connection) -> Result<Option<Line>> {
 }
 
 /// Merge only the learned data of the file `pack`, in one transaction: the uses, the phrases, and the decisions with their time. This is the
-/// merge of the daily sync, in both directions. The second value is true if something changed. Without a change, no row of `lime_core`
-/// changes.
-pub fn merge_learned(db: &mut Connection, pack: &str) -> Result<(Lines, bool)> {
+/// merge of the daily sync, in both directions. `side` owns `db`: an input method that the user removed goes away there. The second value is
+/// true if something changed. Without a change, no row of `lime_core` changes.
+pub fn merge_learned(db: &mut Connection, pack: &str, side: Side) -> Result<(Lines, bool)> {
     tell(Phase::Learning, 0, 1)?;
     let result = with_package(db, pack, None, |db| {
         // A later time replaces an earlier one, so the sum grows with each change.
@@ -489,6 +489,7 @@ pub fn merge_learned(db: &mut Connection, pack: &str) -> Result<(Lines, bool)> {
         };
         let before = times(db)?;
         let mut lines = vec![merge_model(db, "pack")?];
+        lines.extend(table_decision::merge(db, side)?);
         lines.extend(merge_decisions(db)?);
         let changed = lines.iter().any(|line| line.added != 0 || line.changed != 0) || times(db)? != before;
         if changed {

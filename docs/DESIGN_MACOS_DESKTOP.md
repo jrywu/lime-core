@@ -7,6 +7,7 @@ This document lists what lime-core gives a desktop program on macOS, and what it
 - **No candidate moves.** The list of an input table has the order of the table: `basescore`, the largest first, and then `_id`. A selection changes no place, also in 倉頡, and also if the uses came with a backup of a phone. Only the next words (聯想字) are sorted by the uses.
 - 智慧選字 always uses the order of the table. Learning can change the selected text, and it moves no entry of the menu ([DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#43-the-menu)).
 - There is one `lime.db` with the tables, the model, and the learning. It has the format of all other products, so a backup goes from each product to each other one.
+- **The input methods of the Mac stay.** If the user removes 大易, 行列, 行列40, 注音 or 倉頡 on another device, LIME on a Mac keeps its table, as DIME does. The small tables of 行列 and 注音 stay too. Each other input method goes away. Each decision goes on to the next device ([DESIGN_MERGE_SYNC.md](DESIGN_MERGE_SYNC.md), section 7).
 - The names of the tables are those of LIME, for example `cj`, `cj5`, and `dayi`. [DESIGN_ONE_DATABASE.md](DESIGN_ONE_DATABASE.md#13-the-tables-of-the-desktop-programs) has the tables of 行列 and the punctuation of 注音.
 
 ## 2. What exists
