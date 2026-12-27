@@ -340,6 +340,55 @@ fn added_phrases_keep_their_mark() {
     assert_eq!(reader.change_phrase(&phrase, Change::Remove, 0, ANY_GENERATION), Err(8));
 }
 
+/// 連打 reads many phrases together. The rows are the ones of the single functions, also for removed, replaced, added, and learned phrases.
+#[cfg(feature = "continuous")]
+#[test]
+fn many_phrases_together_have_the_same_rows() {
+    let tmp = Fixture::new();
+    let file = tmp.database("live.db");
+    let words = ["天", "天氣", "天空", "晴", "晴天", "雨", "雨天", "雨傘", "㐀", "㐀天", "𠀀", "𠀀天", "沒有", "@home", "^^", "\u{f000}天"];
+    let db = Connection::open(&file, false).unwrap();
+    db.execute(c"DELETE FROM ngram", &[]).unwrap();
+    // Each word has another mix of a score, uses, the mark of its text, and the mark of the row with its keys.
+    let values = |i: usize| (["NULL", "-2.5"][i % 2], i % 3, ["NULL", "-1", "-2", "-3", "4", "-9"][i % 6]);
+    let mut rows = Vec::new();
+    for (i, word) in words.iter().enumerate().filter(|(_, word)| **word != "沒有") {
+        let (base, uses, mark) = values(i);
+        rows.push(format!("('','{word}',{base},{uses},{mark})"));
+        let mark = ["-1", "-2", "-3", "7"][i % 4];
+        rows.push(format!("('@#e/k{i}','{word}',NULL,0,{mark})"));
+        for (n, next) in words.iter().enumerate() {
+            let (base, uses, mark) = values(i + n);
+            rows.push(format!("('{word}','{next}',{base},{uses},{mark}),('~{word}','{next}',{base},{uses},{mark})"));
+        }
+    }
+    // An added phrase without a row for its text
+    rows.push("('@#e/x','晴雨',NULL,0,-1)".into());
+    let sql = std::ffi::CString::new(format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES{}", rows.join(","))).unwrap();
+    db.execute(&sql, &[]).unwrap();
+    drop(db);
+    let texts: Vec<_> = words.iter().chain(&["晴雨"]).map(|word| wide(word)).collect();
+    let contexts: Vec<_> = texts.iter().cloned().chain(texts.iter().map(|text| [&[u16::from(b'~')], &text[..]].concat())).collect();
+    let (words, contexts): (Vec<&[u16]>, Vec<&[u16]>) = (texts.iter().map(|one| &one[..]).collect(), contexts.iter().map(|one| &one[..]).collect());
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    // Without a transaction, and with the caches of one
+    for reading in [false, true] {
+        if reading {
+            model.begin().unwrap();
+        }
+        let mut phrases = Phrases(&mut model);
+        let entries = phrases.lookup_all(&words).unwrap();
+        assert_eq!(entries, words.iter().map(|word| phrases.lookup(word).unwrap()).collect::<Vec<_>>());
+        assert!([0, -1, 4].iter().all(|order| entries.iter().any(|entry| entry.order == *order)));
+        let rows = phrases.scan_all(&contexts).unwrap();
+        assert_eq!(rows, contexts.iter().map(|context| phrases.scan(context, &[]).unwrap()).collect::<Vec<_>>());
+        assert!(rows.iter().filter(|rows| rows.len() > 3).count() > 20);
+        // A removed phrase is known after each of the functions.
+        assert!(phrases.blocked(&wide("天氣")) && !phrases.blocked(&wide("晴雨")));
+    }
+    model.end().unwrap();
+}
+
 /// `learn` clears the uses of the other words with the same keys. Each table of LIME thus has its own prefix.
 #[cfg(feature = "backup")]
 #[test]
