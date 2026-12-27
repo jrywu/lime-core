@@ -66,6 +66,8 @@ Code lime_backup_create_with(const Profile*, Text output, unsigned options, Repo
 Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Code* code);
 // Write a new safety backup and restore. A DIME backup replaces the database, see also lime_restore_merge. A LIME backup is merged into
 // it, and each table has a line with Part::Rows. The detail is a list of words with a space between them:
+//   removed: the user removed this input method in LIME, and it goes away here too. dayi, array, array40, phonetic and cj have an own
+//   place in DIME and stay. The line table_decision has the new decisions. DIME keeps all of them for the next device.
 //   added, merged, replaced, partial, not-in-package, converted-before, other-columns, unknown-table: the result
 //   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
 //   is Failed.

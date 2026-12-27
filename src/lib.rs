@@ -119,6 +119,9 @@ mod package;
 mod pairs;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod pairs_ffi;
+#[cfg(feature = "backup")]
+#[cfg_attr(not(feature = "continuous"), allow(dead_code))] // Only LIME writes a decision.
+mod table_decision;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod phrases;

@@ -8,6 +8,7 @@ use crate::common::{self, EXTRA, KEPT, KEPT_INPUT, LAST_TIME, NGRAM, TABLES, cha
 use crate::converter::{self, Learning};
 use crate::pairs as decisions;
 use crate::phrases::{self, TIMES};
+use crate::table_decision::{self, Side};
 use crate::progress::{Phase, tell};
 use crate::sqlite::{Connection, Result};
 use pairs::Base;
@@ -52,6 +53,8 @@ pub enum Outcome {
     Newer,
     /// The target has a newer supplied table of pairs. It did not change.
     Older,
+    /// The user removed the input method on one of the devices, and this is the last decision. `changed` has the rows that went away now.
+    Removed,
 }
 
 /// The result for one table
@@ -87,6 +90,7 @@ impl Line {
             Outcome::Kept => "not-in-package",
             Outcome::Converted => "converted-before",
             Outcome::Missing => "",
+            Outcome::Removed => "removed",
             _ if !self.left.is_empty() => "partial",
             Outcome::Added => "added",
             Outcome::Merged => "merged",
@@ -349,8 +353,11 @@ pub fn join_dime(db: &mut Connection) -> Result<Lines> {
 
 /// Merge the tables of the attached database `pack` into `main`. The caller owns the transaction.
 pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
-    let mut lines = Vec::new();
     let dime = matches!(target, Target::Dime | Target::BothDime);
+    // The decisions about input methods come first, so that a removed one does not come back.
+    let side = if dime { Side::Dime } else { Side::lime() };
+    let mut lines = table_decision::merge(db, side)?;
+    let removed = table_decision::removed(db, side)?;
     for (i, table) in TABLES.into_iter().enumerate() {
         // The last unit is the work after this loop.
         tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
@@ -369,6 +376,13 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let copied = kept.filter(|kept| target == Target::Lime && exists(db, "pack", &format!("{kept}_user")) == Ok(true)).unwrap_or(from);
         let kept = kept.filter(|_| target != Target::BothLime);
         let copy = merge_copy(db, copied, to)?;
+        if removed.iter().any(|name| name == table) {
+            lines.extend(copy.map(|line| Line { unused: dime, ..line }));
+            if (filled(db, "pack", from)? || filled(db, "pack", table)?) && !lines.iter().any(|line| line.table == table) {
+                lines.push(Line::new(table, Outcome::Removed));
+            }
+            continue;
+        }
         // DIME has its own supplied tables of 行列 and 注音. It keeps the one of LIME only for the rows of its user.
         if input && target == Target::Dime && common::is_supplied(db, "pack", from)? && own_rows(db, from)? == 0 {
             lines.extend(copy.map(|line| Line { unused: true, ..line }));
@@ -520,10 +534,10 @@ pub const OTHER_TABLES: &str = "other-tables";
 /// package, so it can have each text, and the report does not show it.
 pub fn unknown_tables(db: &Connection, schema: &str, lines: &mut Lines) -> Result<()> {
     // On iOS, the tables learn_* have the state of the exchange between the app and the keyboard. The uses are in `ngram` too.
-    const OTHER: [&str; 22] = [
+    const OTHER: [&str; 23] = [
         "android_metadata", "dictionary", "im", "imlist", "keyboard", "learn_changed", "learn_decided", "learn_files", "learn_rejected",
         "learn_taken", "learn_waiting", "lime_core", pairs::TABLE, "lime_score_base", "lime_score_mark", "mapping", "metadata", "ngram", TIMES,
-        decisions::TABLE, "related", "emoji_user",
+        decisions::TABLE, table_decision::TABLE, "related", "emoji_user",
     ];
     let sql = CString::new(format!("SELECT name FROM {schema}.sqlite_master WHERE type='table' ORDER BY name")).map_err(|_| 1)?;
     let mut stmt = db.once(&sql)?;

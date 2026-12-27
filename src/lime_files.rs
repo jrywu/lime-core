@@ -695,6 +695,20 @@ pub(crate) unsafe extern "C" fn lime_merge_files(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_table_decide(database: Utf8, table: Utf8, removed: i32) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| {
+        let (database, table) = (database.path()?, table.text("table")?);
+        if !crate::uses::is_table(table) || !matches!(removed, 0 | 1) {
+            return fail(Code::Argument, "table");
+        }
+        let mut db = open_live(&database)?;
+        db.write(|db| crate::table_decision::decide(db, table, removed != 0))?;
+        db.close()?;
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn lime_related_update(
     lime: Utf8,
     supplied: Utf8,

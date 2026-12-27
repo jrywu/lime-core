@@ -10,6 +10,7 @@ mod lime_package;
 mod merge_backups;
 mod shared_file;
 mod regression;
+mod removed_tables;
 mod safety;
 
 thread_local! {

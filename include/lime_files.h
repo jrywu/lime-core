@@ -96,7 +96,7 @@ typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8
  * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
  * and again after a full restore of an old backup. lime_model_renew can come before or after it.
  *
- * The function also gives the file the one form of the common schema (`common_schema` 2 in `metadata`), so that a new file and a file from
+ * The function also gives the file the one form of the common schema (`common_schema` 3 in `metadata`), so that a new file and a file from
  * LIME 6 have the same tables and indexes. It does this in one transaction, and also for a file that was converted before. LIME MUST call it
  * one time after each update of LIME and after each restore. If there is nothing to do, the function only reads and is fast.
  * lime_learning_update, lime_merge_files, and lime_model_renew do the same. docs/DESIGN_ONE_DATABASE.md has the form.
@@ -155,12 +155,31 @@ LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, voi
  * If both sides have the table, no present row moves. Tables with the same source get each missing row at the place that its `basescore` gives.
  * If the tables have different sources or versions, only the rows that the user added or scored come, behind all rows of their code. On a
  * phone, the uses of a row still count first in its list, as in LIME 6.
+ * An input method that the user removed on one device goes away on the other one too, see lime_table_decide. Its line has "removed", and
+ * `changed` is the number of rows that went away now. It is 0 if the table was away before, and the package still has it. The learned words
+ * stay, and the learned rows go to `<table>_user`. The line "table_decision" has the numbers of the new decisions. A table that is missing or
+ * empty in the package is never a removal.
  * This version does not use some tables of a package from a later version. They have one line together: the name "other-tables",
  * LIME_STATUS_IGNORED, and "unknown-table tables=<number>". No name of an unknown table is in the report.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
  * gets a new number and keeps its place, as in lime_related_update. The deletions of the package have no effect. */
 LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
                             LimeProgress, LimeReport, void *context);
+
+/* The user installs (`removed` 0) or removes (`removed` 1) the input method with this table in the live lime.db. The function writes only the
+ * decision with its time. LIME changes the table and its `im` rows itself. A merge takes the later decision of the two sides, so a removal
+ * reaches each device, and a later installation wins over it. With equal times, the removal wins.
+ * - Installation, also an import over a present table: call it BEFORE the rows come. After a stop, no other device can then remove them.
+ * - Removal: call it AFTER the rows went away. After a stop between the two steps, the table comes back with the next merge.
+ * - Call it only for an action of the user. Do not call it for a merge, a restore, 還原預設資料庫, or a table that LIME supplies at its first
+ *   start. A table without a decision is no removal.
+ * - LIME on a Mac keeps its 大易 (`dayi`) if a phone removes it. DIME keeps the input methods with an own place there: `dayi`, `array`, `array40`,
+ *   `phonetic`, and `cj`. The decision still goes through both to the next device.
+ * The clock can be wrong. The new decision is always later than the last one that this device knows.
+ * The decisions are in the table `table_decision`. The key `removed_tables` of `metadata` has the tables that are removed in this file. A
+ * version without this function opens the file as before and keeps the table, but it does not follow the decisions. A merge there can bring a removed
+ * table back on that device. LIME_ARGUMENT: the table is no input method. */
+LimeResult lime_table_decide(LimeUtf8 database, LimeUtf8 table, int32_t removed);
 
 /* Give a LIME user new supplied rows of `related` without a loss of learned words.
  *   Source of the new rows: `supplied`, the database in the download file. The function only reads it.

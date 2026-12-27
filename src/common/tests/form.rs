@@ -98,7 +98,7 @@ fn each_file_gets_one_form() {
         let lost: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
         assert!(lost.is_empty(), "{name}: {lost:?}");
         assert_eq!(rows(&open(&path), "PRAGMA integrity_check"), ["ok"]);
-        assert_eq!(rows(&open(&path), "SELECT value FROM metadata WHERE key='common_schema'"), ["2"], "{name}");
+        assert_eq!(rows(&open(&path), "SELECT value FROM metadata WHERE key='common_schema'"), ["3"], "{name}");
         // Nothing to do: no byte changes.
         let bytes = fs::read(&path).unwrap();
         assert_eq!(complete_file(&path), Ok(false), "{name}");
@@ -181,7 +181,7 @@ fn a_file_below_version_105_gets_no_table_of_lime() {
     run(&db, "PRAGMA user_version=105").unwrap();
     assert_eq!(is_complete(&db), Ok(false));
     crate::converter::convert(&mut db).unwrap();
-    assert_eq!(state(&db), ([true; 6], vec!["2".into()], indexes()));
+    assert_eq!(state(&db), ([true; 6], vec!["3".into()], indexes()));
     assert_eq!(is_complete(&db), Ok(true));
     assert_eq!(rows(&db, "SELECT code FROM keyboard"), ["cj", "cj"]);
 }

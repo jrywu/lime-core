@@ -66,7 +66,10 @@ pub const EXTRA: [&str; 2] = ["array_shortcode", "array_special"];
 /// new table, column, or rule for the content raises this number. A file without it is from lime-core 0.7 or earlier.
 /// 1: the tables of `desktop.sql`.
 /// 2: one form for each file, see `complete`.
-const COMMON_SCHEMA: (&str, i32) = ("common_schema", 2);
+/// 3: the table `table_decision` has the time of each removal and installation of an input method.
+const COMMON_SCHEMA: (&str, i32) = ("common_schema", 3);
+/// The decisions of the user about pairs and about input methods. They are in each file, also in one of LIME 6.
+const DECISIONS: [&str; 2] = [crate::pairs::TABLE, "table_decision"];
 
 const SCHEMA: &str = include_str!("common/schema.sql");
 
@@ -207,7 +210,7 @@ pub(crate) fn count(db: &Connection, sql: &str) -> Result<i32> {
     db.number(&CString::new(sql).map_err(|_| 1)?)
 }
 
-fn number(db: &Connection, sql: &CStr) -> Result<i32> {
+pub(crate) fn number(db: &Connection, sql: &CStr) -> Result<i32> {
     match db.number(sql) {
         Err(1) => Ok(0), // The table or the row does not exist.
         result => result,
@@ -311,7 +314,7 @@ fn common_number(db: &Connection) -> Result<i32> {
 fn is_complete(db: &Connection) -> Result<bool> {
     let (key, last) = COMMON_SCHEMA;
     let number = number(db, &CString::new(format!("SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='{key}'")).map_err(|_| 1)?)?;
-    Ok(number > last || number >= common_number(db)? && exists(db, "main", crate::pairs::TABLE)? && related_indexes(db)?.is_empty())
+    Ok(number > last || number >= common_number(db)? && exists(db, "main", DECISIONS[0])? && exists(db, "main", DECISIONS[1])? && related_indexes(db)?.is_empty())
 }
 
 /// Give the file the one form of the common schema: each table, one index with a fixed name for each searched column, and the number of
@@ -357,7 +360,7 @@ fn create_missing(db: &Connection) -> Result<()> {
 
 fn give_form(db: &Connection, number: i32) -> Result<()> {
     create_desktop(db)?;
-    create_for(db, crate::pairs::TABLE, false)?;
+    DECISIONS.iter().try_for_each(|table| create_for(db, table, false))?;
     related_indexes(db)?.iter().try_for_each(|sql| run(db, sql))?;
     run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")?;
     run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{}','{number}')", COMMON_SCHEMA.0))

@@ -24,9 +24,10 @@ The C signature of each function that DIME calls is the same in both versions. D
 | `lime_restore_open`, `lime_restore_apply` | The report has the new count words `own-pairs` and `deleted-pairs`. | Add a text for each word if the report must show them. |
 | `lime_backup_create_with` | New. The option `SharedFile` (1) writes the package for the common file of several devices, and `WithoutSettings` (2) leaves the settings out. `lime_backup_create` is unchanged. | Call it for the daily sync. |
 | `lime_restore_merge` | New. It merges a DIME backup, or a LIME backup, into the live database. `lime_restore_apply` still replaces the database for a DIME backup. | Call it for 合併 after `lime_restore_open`. Give the detail `not-merged` a text: the file of the backup is different, and the present file stays. The 自建詞庫 files get the missing lines at their end, with the detail `added <number>`. |
+| `lime_restore_merge`, `lime_restore_apply` | New word `removed` in the detail, and new lines for `table_decision`: the user removed an input method in LIME. 大易, 行列, 行列40, 注音 and 倉頡 stay in DIME. | Give the word a text. |
 | `lime_backup_create`, `lime_restore_open` | `Code::Argument` (18) is new. It reports a null pointer or an impossible length. | Optional: add a message. The default message is correct. |
 | `lime_model_open`, `lime_model_upgrade` | A path with invalid UTF-16 fails. Before, the invalid unit was replaced. | None |
-| `lime_model_upgrade` | It also sets `common_schema` to 2, adds the missing tables, and copies the old selections of `cj` to `ngram`. | None |
+| `lime_model_upgrade` | It also sets `common_schema` to 3, adds the missing tables, and copies the old selections of `cj` to `ngram`. | None |
 | `lime_model_table_rows` | The order `Table` and the order `Entered` are the same. `Selected` (1) and `Lime` (2) are refused. The value `score` comes from `ngram`. | None. DIME uses only `Table` and `Entered`. |
 | `lime_session_edit`, operation `Release` | It returns `(size_t)-1` if the insertion point is in the first phrase. Before, the insertion point moved. | None. `_ShiftSmart` handles this result. |
 | `lime_model_dayi2_rows`, `lime_dayi2_table_rows` | The visitor gets the rows after the search is complete. The rows and their order are the same. | None |
