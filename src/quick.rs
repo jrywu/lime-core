@@ -189,7 +189,7 @@ pub fn compose(
     let front = |one: &Candidate| one.keys < keys && !one.cuts.is_empty();
     let started = list.iter().any(|one| front(one) && (one.cuts[0] > 1 || complete));
     // A phrase of the user follows the first result for all keys.
-    let whole = list.first().is_some_and(|one| one.keys == keys && one.kind != Kind::Completed && !is_short(one));
+    let whole = list.first().is_some_and(|one| one.keys == keys && !one.kind.unfinished() && !is_short(one));
     let mut free = if started { OPENING } else { 0 };
     let (mut result, mut last) = (Vec::new(), Vec::new());
     for one in list {
@@ -199,7 +199,7 @@ pub fn compose(
         if short {
             // Its place goes to the best phrase.
             result.extend(if early { phrases.next() } else { None });
-        } else if early || one.keys == keys && (started || one.kind != Kind::Completed) {
+        } else if early || one.keys == keys && (started || !one.kind.unfinished()) {
             result.push(one);
         } else {
             last.push(one);

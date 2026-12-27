@@ -376,7 +376,7 @@ fn the_first_results_of_ld_stay() {
     rows.extend([("su", "農業"), ("u", "一"), ("wu0", "天"), ("wu", "梯"), ("wf", "天氣"), ("wf", "提前")]);
     let mut desk = Desk::new(&rows);
     let ld = desk.open(&database, true);
-    let before = ["suc", "uwu"].map(|keys| ld.texts(keys));
+    let before = ["suc", "uwu"].map(|keys| ld.finished(keys));
     ld.close();
     let ld = start(&mut desk, &database);
     let list = ld.texts("suc");
@@ -385,10 +385,10 @@ fn the_first_results_of_ld_stay() {
     assert_eq!((&list[30], &list[31..]), (&"農業".to_string(), &table[10..]));
     assert!(before[0].contains(&"農業".into()));
     // 一 takes one key, but all keys are complete codes.
-    let list = ld.texts("uwu");
+    let list = ld.finished("uwu");
     assert_eq!((&list[..before[1].len()], &list[before[1].len()..]), (&before[1][..], &words[..3]));
     // Only the short codes of the table have fewer keys here.
-    assert_eq!(ld.texts("wfc"), ["天氣好", "天氣", "提前"]);
+    assert_eq!(ld.finished("wfc"), ["天氣好", "天氣", "提前"]);
     // A learned phrase comes directly after the first result for all keys.
     learn(&database, "你女天", 1);
     sql(&open(&database), "INSERT INTO quick_keys VALUES('一','u'),('梯','w')").unwrap();
@@ -410,18 +410,19 @@ fn the_condition_for_the_first_places() {
     rows.push(("j3", "五"));
     let mut desk = Desk::new(&rows);
     let ld = desk.open(&database, true);
-    let before = ["suc", "uj", "uw"].map(|keys| ld.texts(keys));
+    let before = ["suc", "uj", "uw"].map(|keys| ld.finished(keys));
     ld.close();
     let ld = start(&mut desk, &database);
     // `suc`: the first syllable has two keys, and `c` is no code. `uj`: it has one key, and all keys are complete codes.
     for (keys, before) in ["suc", "uj"].into_iter().zip(&before) {
         assert_eq!(ld.texts(keys)[..OPENING], before[..OPENING], "{keys}");
         // After these places, the other results for all keys come first, and then the phrases. The results with fewer keys follow.
+        // The other texts from parts are at the end.
         let list = ld.search(keys).unwrap();
         let all = keys.len() as i32;
         let groups = list[OPENING..].chunk_by(|a, b| (a.flags & QUICK, a.keys) == (b.flags & QUICK, b.keys));
         let groups: Vec<_> = groups.map(|group| (group[0].flags & QUICK != 0, group[0].keys == all, group.len())).collect();
-        let expected: &[_] = if keys == "uj" { &[(false, true, 5), (true, true, 12), (false, false, 9)] } else { &[(true, true, 12), (false, false, 4)] };
+        let expected: &[_] = if keys == "uj" { &[(false, true, 5), (true, true, 12), (false, false, 9), (false, true, 4)] } else { &[(true, true, 12), (false, false, 4)] };
         assert_eq!(groups, expected, "{keys}");
     }
     // `uw`: the first syllable has one key, and `w` is no code.

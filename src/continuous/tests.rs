@@ -4,11 +4,14 @@ use crate::entry::{Entry, Rows};
 use crate::keys::Keyboard;
 use std::collections::BTreeMap;
 
+#[path = "oracle.rs"]
+mod oracle;
+
 pub(crate) fn wide(text: &str) -> Word {
     text.encode_utf16().collect()
 }
-fn plain(text: &[u16]) -> String {
-    String::from_utf16(text).unwrap()
+fn plain(text: impl AsRef<[u16]>) -> String {
+    String::from_utf16(text.as_ref()).unwrap()
 }
 
 /// A model in memory. The first text is the context.
@@ -49,6 +52,10 @@ impl Table for Fixed {
     fn rows(&mut self, column: Column, code: &[u16]) -> Result<Vec<Row>> {
         let same = |row: &&(Word, Word)| if column == Column::Code { row.0 == code } else { bare(&row.0) == code };
         Ok(self.0.iter().filter(same).map(|(code, word)| Row { code: code.clone(), word: word.clone() }).collect())
+    }
+    fn begun(&mut self, code: &[u16]) -> Result<Rc<Vec<Row>>> {
+        let longer = self.0.iter().filter(|(one, word)| one.len() > code.len() && one.starts_with(code) && count(word) == 1);
+        Ok(Rc::new(longer.map(|(code, word)| Row { code: code.clone(), word: word.clone() }).collect()))
     }
 }
 

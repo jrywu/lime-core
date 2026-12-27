@@ -2,7 +2,7 @@
 //! docs/DESIGN_LD_QP.md, section 4, has the rules. This module writes nothing and does not search.
 //! ld_ffi.rs gives it a lock of its own, so a key never waits for a search.
 use crate::codes::Word;
-use crate::ld::{Found, LEARNED, MODEL, TABLE};
+use crate::ld::{Found, LEARNED, MODEL, TABLE, UNFINISHED};
 use std::collections::{HashSet, VecDeque};
 
 /// The learning keeps a phrase from several picks with this number of characters at most.
@@ -102,6 +102,13 @@ struct List {
     revision: u64,
     table: u64,
     results: Vec<Found>,
+}
+
+/// The first result for all these keys, for the learning. The user did not type all keys of an unfinished result, so another pick does not
+/// reject it, except if it was the result without a choice.
+pub fn usual(list: &[Found], keys: usize) -> Option<&Found> {
+    let mut found = list.iter().enumerate().filter(|(_, one)| one.keys == keys);
+    found.find(|(place, one)| *place == 0 || one.flags & UNFINISHED == 0).map(|(_, one)| one)
 }
 
 /// The state at the first pick of a phrase
@@ -251,7 +258,7 @@ impl Typing {
         let (text, keys, cuts) = (one.text.clone(), used.to_string(), one.cuts.clone());
         if self.open.0.is_empty() {
             let all = self.keys.len();
-            let first = self.list.iter().flat_map(|list| &list.results).find(|one| one.keys == all).map(|one| one.text.clone());
+            let first = self.list.as_ref().and_then(|list| usual(&list.results, all)).map(|one| one.text.clone());
             let plain = if self.before.is_empty() {
                 first.clone()
             } else {

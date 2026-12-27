@@ -13,12 +13,13 @@ use crate::model::{Model, Phrases};
 use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
-use crate::typing::LONGEST_LEARNED;
+use crate::typing::{self, LONGEST_LEARNED};
 use crate::selection::{Dictionary, character};
 use crate::sqlite::Connection;
 use shares::Shares;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -31,6 +32,8 @@ const STOPPED: i32 = 9;
 /// The table keeps the rows of this number of codes at most between two inputs. A search without a common first key is a
 /// new input too, because the host can forget the end of an input.
 const CODES: usize = 4096;
+/// The same for the rows of the characters with a longer code
+const ROWS: usize = 20_000;
 /// The addition to the score of a known phrase of the phonetic table. docs/DESIGN_LD_QP.md, section 3.3, has the measurement.
 const PHONETIC_BONUS: f64 = 0.75;
 /// While the first model comes in, the shares of the readings can be this old. Each part of the work changes the file.
@@ -246,6 +249,12 @@ impl Dictionary for Files {
     }
 }
 
+/// Do the work of the search for these keys.
+fn read(search: &mut Search, files: &mut Files, codes: &mut impl Codes, version: &[i32], keys: &[u16], predict: bool) -> Result<()> {
+    search.update(files, codes, version, keys)?;
+    if predict { search.predict(files, codes) } else { Ok(()) }
+}
+
 /// A row of the host. `used` tells if the user selected it before.
 pub struct HostRow {
     /// The place of the requested code in the list of the request
@@ -274,6 +283,10 @@ struct Cache {
     rows: HashMap<Word, Vec<(Row, bool)>>,
     /// The rows of `Column::Near`
     near: HashMap<Word, Vec<(Row, bool)>>,
+    /// The rows of `Column::Begun`
+    begun: HashMap<Word, Rc<Vec<Row>>>,
+    /// The full codes of the characters that some keys begin
+    full: HashMap<Word, codes::Full>,
     /// The rows of `Column::Readings` for a list of codes
     readings: HashMap<Vec<Word>, Vec<Row>>,
     /// For a keyboard whose keys have two meanings: the readings, and the typed keys whose rows are here
@@ -286,8 +299,16 @@ impl Cache {
         if self.near.len() > CODES / 16 {
             self.near = HashMap::new();
         }
+        // A list for one key can have thousands of characters.
+        if self.begun.values().map(|rows| rows.len()).sum::<usize>() > ROWS {
+            self.begun = HashMap::new();
+        }
+        if self.full.values().map(HashMap::len).sum::<usize>() > ROWS {
+            self.full = HashMap::new();
+        }
         if self.rows.len() > CODES {
-            *self = Self { longest: self.longest, near: std::mem::take(&mut self.near), ..Self::default() };
+            let (near, begun, full) = (std::mem::take(&mut self.near), std::mem::take(&mut self.begun), std::mem::take(&mut self.full));
+            *self = Self { longest: self.longest, near, begun, full, ..Self::default() };
         }
     }
 
@@ -314,6 +335,16 @@ impl Cache {
             self.near.insert(keys.to_vec(), rows.map(|one| (one.row, one.used)).collect());
         }
         Ok(())
+    }
+
+    fn load_begun(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<Rc<Vec<Row>>> {
+        if let Some(rows) = self.begun.get(keys) {
+            return Ok(rows.clone());
+        }
+        let rows = host.read(Column::Begun, &[keys.to_vec()])?.into_iter().map(|one| one.row);
+        let rows = Rc::new(rows.filter(|row| row.code.len() > keys.len() && row.code.starts_with(keys)).collect::<Vec<_>>());
+        self.begun.insert(keys.to_vec(), rows.clone());
+        Ok(rows)
     }
 
     /// Ask the host one time for all codes that are not here. After an error, no code of the request is here.
@@ -356,6 +387,10 @@ impl<H: Host> Table for Source<'_, H> {
         }
         self.cache.load_readings(self.host, codes)?;
         Ok(self.cache.readings[codes].clone())
+    }
+
+    fn begun(&mut self, code: &[u16]) -> Result<Rc<Vec<Row>>> {
+        self.cache.load_begun(self.host, code)
     }
 
     fn share(&self, row: &Row) -> f64 {
@@ -461,7 +496,7 @@ impl Session {
             self.cache = Cache { longest, ..Cache::default() };
             self.table = table;
         }
-        self.results(host, keys)
+        self.results(host, keys, true)
     }
 
     /// The first result for all keys if no text is before them. The learning needs it, because the text must not decide which phrase
@@ -474,26 +509,27 @@ impl Session {
         self.files.stop = stop;
         let before = std::mem::take(&mut self.before);
         std::mem::swap(&mut self.search, &mut self.plain);
-        let found = self.results(host, keys);
+        let found = self.results(host, keys, false);
         std::mem::swap(&mut self.search, &mut self.plain);
         self.before = before;
-        Ok(found?.into_iter().find(|one| one.keys == keys.len()).map(|one| one.text))
+        Ok(typing::usual(&found?, keys.len()).map(|one| one.text.clone()))
     }
 
-    fn results(&mut self, host: &mut impl Host, keys: &str) -> Result<Vec<Found>> {
-        let result = self.results_once(host, keys);
+    /// `predict`: the list also has the words that the keys only begin.
+    fn results(&mut self, host: &mut impl Host, keys: &str, predict: bool) -> Result<Vec<Found>> {
+        let result = self.results_once(host, keys, predict);
         match result {
             Err(error) if self.files.distrust(error) => {
                 // The results until now can have rows of the damaged file.
                 let new = || Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
                 (self.search, self.plain) = (new(), new());
-                self.results_once(host, keys)
+                self.results_once(host, keys, predict)
             }
             result => result,
         }
     }
 
-    fn results_once(&mut self, host: &mut impl Host, keys: &str) -> Result<Vec<Found>> {
+    fn results_once(&mut self, host: &mut impl Host, keys: &str, predict: bool) -> Result<Vec<Found>> {
         let longest = self.cache.longest;
         let keyboard = self.options.keyboard;
         let keys = remap(keyboard, keys);
@@ -516,16 +552,24 @@ impl Session {
                 }
                 codes.direct(&used[..end])?;
             }
+            for start in used.len().saturating_sub(codes.longest()).max(1)..used.len() {
+                codes.begun(&used[start..])?;
+            }
             self.cache.loaded = used.to_vec();
         } else {
             self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
         }
-        if !self.options.phonetic && used.len() == keys.len() {
-            self.cache.load_near(host, used)?;
+        if !self.options.phonetic {
+            if used.len() == keys.len() {
+                self.cache.load_near(host, used)?;
+            }
+            for start in used.len().saturating_sub(self.cache.longest).max(1)..used.len() {
+                self.cache.load_begun(host, &used[start..])?;
+            }
         }
         let result = self.files.begin().and_then(|()| {
             self.read_shares();
-            self.find(host, column, &keys)
+            self.find(host, column, &keys, predict)
         });
         self.files.end();
         result
@@ -547,35 +591,57 @@ impl Session {
         }
     }
 
-    fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<Vec<Found>> {
+    fn find(&mut self, host: &mut impl Host, column: Column, keys: &[u16], predict: bool) -> Result<Vec<Found>> {
         let version = [self.files.version[0], self.files.version[1], self.table];
         self.search.set_before(&self.before);
-        let dual = self.dual();
         let source = Source { cache: &mut self.cache, host, shares: self.shares.as_deref() };
-        if dual {
-            self.search.update(&mut self.files, &mut Dual { table: source, keyboard: self.options.keyboard }, &version, keys)?;
+        // The keys after the last one that counts have no effect, so nothing is known about the end of the input.
+        let predict = predict && keys.len() <= crate::continuous::LONGEST_INPUT;
+        if self.options.phonetic && self.options.keyboard.dual() {
+            read(&mut self.search, &mut self.files, &mut Dual { table: source, keyboard: self.options.keyboard }, &version, keys, predict)?;
         } else if column == Column::Code3r {
             let mut codes = Phonetic(source);
-            self.search.update(&mut self.files, &mut codes, &version, keys)?;
+            read(&mut self.search, &mut self.files, &mut codes, &version, keys, false)?;
             self.search.complete(&mut self.files, &mut codes)?;
+            if predict {
+                self.search.predict(&mut self.files, &mut codes)?;
+            }
         } else {
-            self.search.update(&mut self.files, &mut Plain(source), &version, keys)?;
+            read(&mut self.search, &mut self.files, &mut Plain(source), &version, keys, predict)?;
         }
         // Without the model, no score tells which words fit together, and a pick would teach the phrase.
-        let build = self.options.build && self.files.complete;
-        let mut list = if build { self.search.candidates() } else { self.search.known_candidates() };
+        let known = !self.options.build || !self.files.complete;
+        // A tone that counts is no key of a short code.
+        let code = if self.search.replaced() || self.files.index.is_none() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
+        let mut list = if known { self.search.known_candidates() } else { self.search.candidates() };
+        if predict && code.is_none() {
+            let seen = list.iter().map(|one| one.text.clone()).collect();
+            let predicted = self.search.predicted_first(&self.files, known, &seen);
+            list = self.search.candidates_with(&predicted, known);
+        }
         if !self.options.phonetic {
             let near = self.cache.near.get(keys).map_or(&[][..], |rows| rows).iter();
             let near = near.filter(|(row, _)| !self.files.model.blocked(&row.word)).map(|(row, _)| (row.code.clone(), row.word.clone()));
             list = self.search.table_candidates(list, near);
         }
-        // A tone that counts is no key of a short code.
-        let code = if self.search.replaced() { None } else { quick::Code::new(keys, |place| self.search.idle(place)) };
-        match code {
-            Some(code) if self.files.index.is_some() => self.with_quick(host, list, keys, &code),
-            // Each result reads `ngram`, so the limit comes before that.
-            _ => list.into_iter().take(self.most).map(|one| self.found(host, one, keys)).collect(),
+        if let Some(code) = code {
+            let mut found = self.with_quick(host, list, keys, &code)?;
+            if predict && found.len() < self.most {
+                // These texts stay behind all others, so the list of 快拼 does not change.
+                let start = found.len();
+                let mut list: Vec<_> = found.iter().map(|one| Candidate { text: one.text.clone(), kind: Kind::Quick, keys: 0, cuts: Vec::new() }).collect();
+                self.search.more(&self.files, known, &mut list, self.most);
+                for one in list.drain(start..) {
+                    found.push(self.found(host, one, keys)?);
+                }
+            }
+            return Ok(found);
         }
+        if predict {
+            self.search.more(&self.files, known, &mut list, self.most);
+        }
+        // Each result reads `ngram`, so the limit comes before that.
+        list.into_iter().take(self.most).map(|one| self.found(host, one, keys)).collect()
     }
 
     /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
@@ -659,9 +725,46 @@ impl Session {
         Ok(found)
     }
 
+    /// The keys of the complete characters, and one full code of the character that the last keys begin. The table keeps its keys, so the
+    /// part after the typed keys is what the user can still type.
+    fn begun_code(&mut self, host: &mut impl Host, one: &Candidate, keys: &[u16]) -> Result<Word> {
+        let (Some(&last), started) = (one.cuts.last(), one.cuts.len()) else { return Ok(keys[..one.keys].to_vec()) };
+        let characters: Vec<_> = quick::characters(&one.text).take(started).collect();
+        let begun = characters.last().map_or(Word::new(), |character| self.search.begun_keys(last, character));
+        if begun.is_empty() {
+            let one = Candidate { text: characters.concat(), kind: one.kind, keys: one.keys, cuts: one.cuts.clone() };
+            return self.code(host, &one, &keys[..one.keys]);
+        }
+        let front = one.keys - last;
+        let before = Candidate { text: characters[..started - 1].concat(), kind: one.kind, keys: front, cuts: one.cuts[..started - 1].to_vec() };
+        let mut code = if front > 0 { self.code(host, &before, &keys[..front])? } else { Word::new() };
+        if !self.cache.full.contains_key(&begun) {
+            let dual = self.dual();
+            let source = Source { cache: &mut self.cache, host, shares: None };
+            let full = if dual {
+                Dual { table: source, keyboard: self.options.keyboard }.begun_codes(&begun)?
+            } else if self.options.phonetic {
+                Phonetic(source).begun_codes(&begun)?
+            } else {
+                Plain(source).begun_codes(&begun)?
+            };
+            self.cache.full.insert(begun.clone(), full);
+        }
+        code.extend(self.cache.full[&begun].get(characters[started - 1]).map_or(&keys[front..one.keys], |full| full));
+        Ok(code)
+    }
+
     fn found(&mut self, host: &mut impl Host, one: Candidate, keys: &[u16]) -> Result<Found> {
         let row = self.files.row(&one.text)?;
         let (model, learned) = (row.base > -100.0, row.uses != 0 || row.order != 0);
+        if matches!(one.kind, Kind::Predicted | Kind::Begun) {
+            let source = if model { MODEL } else { 0 } | if learned { LEARNED } else { 0 };
+            let source = if source == 0 { BUILT } else { source };
+            let loose = one.kind == Kind::Begun && !self.options.phonetic && self.loose(&one.text)?;
+            let flags = UNFINISHED | if row.uses > 0 { USED } else { 0 } | if loose { LOOSE } else { 0 };
+            let code = self.begun_code(host, &one, keys)?;
+            return Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code });
+        }
         let part = self.code(host, &one, &keys[..one.keys])?;
         let code = if self.options.phonetic { codes::bare(&part) } else { part.clone() };
         let rows = self.cache.rows.get(&code).map_or(&[][..], |rows| rows);

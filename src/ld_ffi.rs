@@ -84,15 +84,16 @@ type Visit = unsafe extern "C" fn(*mut c_void, *const View, usize);
 struct Caller {
     read: Read,
     context: *mut c_void,
-    /// The host knows the request for longer and shorter codes. An older callback would give an error for it.
-    near: bool,
+    /// 1: the host knows the request for longer and shorter codes. 2: also the one for all characters with a longer code. An older
+    /// callback would give an error for them.
+    near: i32,
     /// The error number of the host
     error: i32,
 }
 
 impl Host for Caller {
     fn read(&mut self, column: Column, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
-        if column == Column::Near && !self.near {
+        if column == Column::Near && self.near == 0 || column == Column::Begun && self.near != 2 {
             return Ok(Vec::new());
         }
         let codes: Vec<String> = codes.iter().map(|code| String::from_utf16_lossy(code)).collect();
@@ -102,6 +103,7 @@ impl Host for Caller {
             Column::Code3r => 1,
             Column::Near => 2,
             Column::Readings => 3,
+            Column::Begun => 4,
         };
         let mut answer = Answer { count: codes.len(), rows: Vec::new(), bad: false };
         self.error = unsafe { (self.read)(self.context, column, views.as_ptr(), views.len(), &mut answer) };
@@ -263,7 +265,7 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         sqlite::version()?;
         let database = options.database.path()?;
         let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
-        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near != 0, error: 0 }))?;
+        let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near, error: 0 }))?;
         unsafe { output.write(Arc::into_raw(Arc::new(ld)).cast_mut()) };
         Ok(())
     })

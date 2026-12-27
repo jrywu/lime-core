@@ -11,14 +11,10 @@ use crate::rank::{UNKNOWN, base, deduction, score};
 use crate::selection::{Dictionary, character};
 use crate::spoken::{Last, Tones};
 use crate::search::{self, Choice, Cuts, Following, LONGEST_PHRASE, Match, Next, Pair, Partial, Piece, Positions, Rules, Way};
-use std::cmp::Ordering;
+use crate::ways::{self, ALL, FUTURE, KNOWN, Listed, Text, View, Ways, exact};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// The number of results that the search keeps for each position.
-const PATHS: usize = 30;
-/// The number of characters of one piece that can be a word alone. A phrase can use all characters.
-const SINGLES: usize = 40;
 /// The search uses this number of keys at most. The memory grows with the square of the length.
 /// The number of keys of one character must fit into `Cuts`.
 pub const LONGEST_INPUT: usize = 200;
@@ -26,25 +22,19 @@ pub const LONGEST_INPUT: usize = 200;
 pub const PHRASES_FIRST: usize = 3;
 /// Then the characters of the first syllable follow, up to this number.
 pub const CHARACTERS_FIRST: usize = 5;
-/// The number of phrases with an unfinished last syllable
+/// The number of phrases with an unfinished last syllable that have an early place. `more` gives the others.
 pub const COMPLETED: usize = 5;
-/// The number of results for the full keys that are not a row of the table or a known phrase.
+/// The number of phrases from parts for the full keys that have an early place. `more` gives the others.
 pub const FULL_RESULTS: usize = 10;
+/// The number of predictions that have an early place. `more` gives the others.
+pub const PREDICTED_FIRST: usize = 5;
+/// The number of near rows (another number of keys) before the results of 連打. The others come after them.
+const NEAR_FIRST: usize = 210;
+/// The number of texts of a long input has no practical limit, so a list without a limit has this number of texts from parts at its end.
+/// A list with a limit has no such number.
+pub const FROM_PARTS: usize = 1000;
 
 type Path = Way<Listed>;
-
-/// What the list needs from a way
-#[derive(Clone)]
-struct Listed {
-    /// The score of the front character. It decides between equal scores.
-    front: f64,
-    /// The keys of the last word
-    cuts: Cuts,
-    /// The text of the whole way
-    text: Rc<[u16]>,
-    /// The user removed this text. It can still be the start of a longer result.
-    blocked: bool,
-}
 
 /// A word that can continue the paths of its start position.
 struct Edge {
@@ -72,6 +62,8 @@ type Position = search::Position<Listed, Typed>;
 /// What the keys before one position give, only for 連打
 #[derive(Default)]
 struct Typed {
+    /// The position before the first key. Its entries are the ways through the text before the input.
+    is_first: bool,
     /// A result can end before the last key. This is false for a key that cannot start a code.
     starts: bool,
     /// The last syllable has a typed tone.
@@ -95,8 +87,13 @@ pub enum Kind {
     Phrase,
     /// Several words. The model does not contain the text as one phrase.
     Joined,
-    /// A phrase of the model. The keys have only the first part of the code of its last character.
+    /// A phrase of the model. The keys have only the first part of the code of its last character. For a table without tones, a row with
+    /// a longer code.
     Completed,
+    /// A word of the model or of the user. The keys have only its first characters. The next one can have the start of its code.
+    Predicted,
+    /// The same for a text from several words that neither the model nor the user knows as one phrase
+    Begun,
     Character,
     /// The keys are correct, but the user typed another tone. This is no exact match.
     Contrary,
@@ -113,6 +110,13 @@ pub struct Candidate {
     pub keys: usize,
     /// The number of keys of each character. It is empty for a row whose code is no joined code.
     pub cuts: Vec<usize>,
+}
+
+impl Kind {
+    /// The keys do not have all characters completely.
+    pub fn unfinished(self) -> bool {
+        matches!(self, Self::Completed | Self::Predicted | Self::Begun)
+    }
 }
 
 /// A result of `complete`
@@ -143,8 +147,21 @@ pub struct Search {
     following: HashMap<Rc<[u16]>, Rc<Next>>,
     singles: HashMap<Word, Entry>,
     pieces: HashMap<Word, Rc<Piece>>,
+    /// The characters whose code starts with some keys
+    begun: HashMap<Word, Rc<Piece>>,
     /// The results of `complete` for the present keys
     completed: Vec<Completed>,
+    /// The words that the keys only begin. They are entries at the position `FUTURE`.
+    future: Vec<Path>,
+    /// The texts of the entries that somebody asked for
+    ways: Ways,
+    /// The first texts for the last position with a complete text, until the list has its phrases from parts. The value tells if the user
+    /// removed the text.
+    top: Vec<(Rc<Text>, bool)>,
+    /// The words of `future` from the first key
+    known: HashSet<Rc<[u16]>>,
+    /// The texts from parts that the list has. The session looks at their words.
+    built: HashMap<Word, Rc<Text>>,
     /// The Chinese characters directly before the input. They only change scores, and the list never shows them.
     before: Word,
 }
@@ -153,16 +170,13 @@ fn cuts(keys: &Cuts) -> Vec<usize> {
     keys.iter().filter(|&&n| n > 0).map(|&n| usize::from(n)).collect()
 }
 
-/// The best way from these ways to a word, and its score. All of them have the same text. Without a way, the word is the first one.
-fn best_way(paths: &[Path], next: &[Rc<Next>], edge: &Edge, base: f64, reading: f64) -> (f64, usize) {
-    let mut best = (base, 0);
-    for (i, (path, next)) in paths.iter().zip(next).enumerate() {
-        let score = next.join(path.before(&edge.word, edge.first), &edge.word, base, next.pair(&edge.word), reading).score;
-        if i == 0 || score > best.0 {
-            best = (score, i);
-        }
-    }
-    best
+/// The score of the best way to a word, and the number of the entry before the word
+type Best = Option<(f64, usize)>;
+
+fn first_position() -> Positions<Listed, Typed> {
+    let mut positions = Positions::default();
+    positions.restart(Typed { is_first: true, ..Typed::default() });
+    positions
 }
 
 fn count(word: &[u16]) -> usize {
@@ -189,6 +203,57 @@ fn with_longer_cuts(phrase: &Partial) -> Partial {
     phrase
 }
 
+impl Edge {
+    /// `spoken`: the entry without the deduction for the last character
+    fn entry(&self, spoken: bool) -> Path {
+        let (last, base, reading) = match self.spoken.filter(|_| spoken) {
+            Some((last, base, reading)) => (Some(last), base, reading),
+            None => (None, self.base, self.reading),
+        };
+        let more = Listed { front: 0.0, cuts: self.cuts, base: exact(base), reading: exact(reading), first: self.first, last };
+        Path { word: self.word.clone(), score: 0.0, start: self.start, prior: NO_WAY, spoken: None, more }
+    }
+}
+
+/// The words after this one, from the memory or from the model
+fn follow(following: &mut HashMap<Rc<[u16]>, Rc<Next>>, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Next>> {
+    if let Some(found) = following.get(word) {
+        return Ok(found.clone());
+    }
+    let Following { rest, rows } = Following::read(db, word)?;
+    // A row with `@` belongs to the corrections of 智慧選字.
+    let useful = |word: &[u16], entry| word.first() != Some(&(b'@' as u16)) && base(entry) > UNKNOWN;
+    let pair = |entry: Entry| Pair { score: exact(score(entry)), way: 0, taught: entry.uses != 0 };
+    let pairs = rows.into_iter().filter(|(word, entry)| useful(word, *entry)).map(|(word, entry)| (word, pair(entry))).collect();
+    let found = Rc::new(Next::one(0, exact(rest), pairs));
+    following.insert(word.clone(), found.clone());
+    Ok(found)
+}
+
+/// The words are short and come from the table, so this simple hash is sufficient. The usual one takes more time than the search.
+#[derive(Clone, Default)]
+struct Short(u64);
+
+impl std::hash::Hasher for Short {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        self.0 ^= self.0 >> 29;
+    }
+
+    fn write_usize(&mut self, _: usize) {}
+}
+
+type Quick = std::hash::BuildHasherDefault<Short>;
+
+/// The entry has no way yet.
+const NO_WAY: usize = usize::MAX;
+
 impl Completed {
     /// The phrase is from the user or from the table of the user.
     fn own(&self) -> bool {
@@ -200,10 +265,11 @@ impl Position {
     /// The same results with one more key, which belongs to the last character of each result. The text before the input takes no key.
     fn with_idle_key(&self) -> Self {
         Self {
-            paths: self.paths.iter().filter(|path| !path.more.text.is_empty()).map(with_longer_end).collect(),
+            paths: if self.more.is_first { Vec::new() } else { self.paths.iter().map(with_longer_end).collect() },
             longer: self.longer.iter().map(with_longer_cuts).collect(),
             pieces: self.pieces.clone(),
             more: Typed {
+                is_first: false,
                 starts: false,
                 toned: self.more.toned,
                 idle: true,
@@ -239,12 +305,9 @@ impl<D: Dictionary> Rules for KeyWords<'_, D> {
             let share = if entry.base <= -100.0 || entry.personal() { 0.0 } else { one.share };
             singles.push((base(entry) + share, deduction(share), share, one));
         }
-        // The sort is stable, so equal scores keep the order of the table.
-        singles.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut cuts = Cuts::default();
         cuts[0] = (self.end - start) as u8;
-        let singles = singles.iter().take(SINGLES);
-        self.edges.extend(singles.map(|&(base, reading, share, one)| {
+        self.edges.extend(singles.iter().map(|&(base, reading, share, one)| {
             let last = Last::new(&[], &one.word, one.tones);
             let spoken = (share < 0.0 && last.is_open()).then_some((last, base - share, 0.0));
             Edge { start, word: one.word[..].into(), cuts, base, reading, first: one.tones, spoken }
@@ -280,14 +343,20 @@ impl Search {
         Self {
             keys: Word::new(),
             typed: vec![0],
-            positions: Positions::default(),
+            positions: first_position(),
             version: Vec::new(),
             bonus,
             phrases: HashMap::new(),
             following: HashMap::new(),
             singles: HashMap::new(),
             pieces: HashMap::new(),
+            begun: HashMap::new(),
             completed: Vec::new(),
+            future: Vec::new(),
+            ways: Ways::default(),
+            top: Vec::new(),
+            known: HashSet::new(),
+            built: HashMap::new(),
             before: Word::new(),
         }
     }
@@ -304,8 +373,17 @@ impl Search {
         }
         self.before = text.to_vec();
         self.keys.clear();
-        self.positions.restart(Typed::default());
+        self.positions.restart(Typed { is_first: true, ..Typed::default() });
         self.completed.clear();
+        self.forget_list();
+        self.ways = Ways::default();
+    }
+
+    fn forget_list(&mut self) {
+        self.future.clear();
+        self.top.clear();
+        self.known.clear();
+        self.built.clear();
     }
 
     /// The ways through the text before the input. The input starts after them, so the last ones are at the first position. The best one
@@ -317,7 +395,7 @@ impl Search {
             ends.push(last + character(&text[last..]).len());
         }
         for end in 1..ends.len() {
-            let mut here = Position::new(Typed::default());
+            let mut here = Position::new(Typed { is_first: true, ..Typed::default() });
             for start in 0..end {
                 let word: Rc<[u16]> = text[ends[start]..ends[end]].into();
                 let entry = db.lookup(&word)?;
@@ -325,11 +403,17 @@ impl Search {
                 if end - start > 1 && (!known || db.blocked(&word)) {
                     continue;
                 }
-                let next = self.following(db, start)?;
-                let edge = Edge { start, word, cuts: Cuts::default(), base: base(entry), reading: 0.0, first: Tones::default(), spoken: None };
-                let (score, prior) = best_way(&self.positions[start].paths, &next, &edge, edge.base, edge.reading);
-                let more = Listed { front: 0.0, cuts: edge.cuts, text: Rc::default(), blocked: false };
-                here.paths.push(Path { word: edge.word, score, start, prior, spoken: None, more });
+                let mut word = Edge { start, word, cuts: Cuts::default(), base: base(entry), reading: 0.0, first: Tones::default(), spoken: None }.entry(false);
+                let mut best: Best = if start == 0 { Some((word.more.base, 0)) } else { None };
+                for (prior, path) in self.positions[start].paths.iter().enumerate() {
+                    let score = follow(&mut self.following, db, &path.word)?;
+                    let score = path.score + ways::step(path, &score, &word).unwrap();
+                    if best.is_none_or(|best| score > best.0) {
+                        best = Some((score, prior));
+                    }
+                }
+                (word.score, word.prior) = best.unwrap();
+                here.paths.push(word);
             }
             self.positions.push(here);
         }
@@ -369,6 +453,8 @@ impl Search {
         let same = self.keys.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         self.keys.truncate(same);
         self.positions.keep(same);
+        self.ways.keep(same);
+        self.forget_list();
         let result = self.add_keys(db, codes, &keys[same..]);
         if result.is_err() {
             self.clear();
@@ -413,7 +499,36 @@ impl Search {
             let position = self.extend(db, codes)?;
             self.positions.push(position);
         }
+        self.find_top(db);
         Ok(())
+    }
+
+    /// The first texts for the last position that has one. The list of the user needs the best one and some phrases from parts.
+    fn find_top(&mut self, db: &impl Dictionary) {
+        let end = self.last_complete();
+        let mut free = FULL_RESULTS;
+        while end > 0 && free > 0 {
+            let Some(text) = self.text(end, ALL, self.top.len()) else { break };
+            let word = text.text();
+            let blocked = db.blocked(&word);
+            let joined = text.count() > 1 && !blocked && !self.positions[end].more.words.iter().any(|(known, ..)| **known == word[..]);
+            if joined {
+                free -= 1;
+                self.built.insert(word, text.clone());
+            }
+            self.top.push((text, blocked));
+        }
+    }
+
+    /// The text with this number for a position
+    fn text(&mut self, position: usize, list: u32, number: usize) -> Option<Rc<Text>> {
+        let Self { positions, future, following, ways, .. } = self;
+        let view = View { at: &|position| if position == FUTURE { future } else { &positions[position].paths }, following };
+        ways.get(&view, position, list, number)
+    }
+
+    fn last_complete(&self) -> usize {
+        (1..=self.positions.end()).rev().find(|&end| !self.positions[end].paths.is_empty()).unwrap_or(0)
     }
 
     /// Find the phrases for all keys whose last code is unfinished, for example 體育會 for `wu3m4cj`.
@@ -506,6 +621,17 @@ impl Search {
     /// The keys of this range without the idle keys that `keep` does not contain.
     fn active(&self, range: std::ops::Range<usize>, keep: &[usize]) -> Word {
         range.filter(|key| !self.idle(*key) || keep.contains(key)).map(|key| self.keys[key]).collect()
+    }
+
+    /// The keys of the last character of a prediction, without the idle keys. `keys` and `last` are numbers of typed keys. It is empty if
+    /// the character is complete.
+    pub fn begun_keys(&self, last: usize, character: &[u16]) -> Word {
+        let start = self.typed.iter().position(|&typed| typed == self.typed[self.keys.len()] - last).unwrap_or(0);
+        let keys = self.active(start..self.keys.len(), &[]);
+        // A complete code can also be the start of a longer code of another character.
+        let complete = self.positions[self.keys.len()].pieces.iter().any(|(from, piece)| *from == start && piece.get(character).is_some_and(|one| one.grade != Match::Contrary));
+        let begun = self.begun.get(&keys).is_some_and(|piece| piece.get(character).is_some());
+        if begun && !complete { keys } else { Word::new() }
     }
 
     /// An idle key is a boundary if the parts before and after it are complete pieces. Without the key,
@@ -601,6 +727,8 @@ impl Search {
         let mut seen = HashSet::new();
         out.longer.retain(|p| seen.insert((p.start(), p.word.clone(), p.count())));
         self.rank(db, edges, &mut out)?;
+        let known = out.paths.iter().filter(|path| path.start == 0 && path.more.cuts[1] > 0 && path.more.last.is_none());
+        out.more.words = known.map(|path| (path.word.clone(), path.more.cuts, path.score)).collect();
         // A key that cannot start a code, for example a tone, is idle if it gives no result here: a
         // second tone, or a tone that no character has. It must not remove the earlier results.
         let result = !out.paths.is_empty() || out.more.rows.iter().any(|(_, grade)| *grade == Match::Exact);
@@ -610,102 +738,226 @@ impl Search {
         Ok(out)
     }
 
-    fn follow(&mut self, db: &mut impl Dictionary, word: &Rc<[u16]>) -> Result<Rc<Next>> {
-        if let Some(found) = self.following.get(word) {
-            return Ok(found.clone());
-        }
-        let Following { rest, rows } = Following::read(db, word)?;
-        // A row with `@` belongs to the corrections of 智慧選字.
-        let useful = |word: &[u16], entry| word.first() != Some(&(b'@' as u16)) && base(entry) > UNKNOWN;
-        let pair = |entry: Entry| Pair { score: score(entry), way: 0, taught: entry.uses != 0 };
-        let pairs = rows.into_iter().filter(|(word, entry)| useful(word, *entry)).map(|(word, entry)| (word, pair(entry))).collect();
-        let found = Rc::new(Next::one(0, rest, pairs));
-        self.following.insert(word.clone(), found.clone());
-        Ok(found)
-    }
-
-    /// The words after each way at this position
-    fn following(&mut self, db: &mut impl Dictionary, position: usize) -> Result<Vec<Rc<Next>>> {
-        let last: Vec<_> = self.positions[position].paths.iter().map(|path| path.word.clone()).collect();
-        last.iter().map(|word| self.follow(db, word)).collect()
-    }
-
-    /// Join the words to the paths of their start position, and keep the best different texts.
+    /// Find the best way to each of these words, from all entries at its start.
     fn rank(&mut self, db: &mut impl Dictionary, edges: Vec<Edge>, out: &mut Position) -> Result<()> {
-        struct Joined {
-            score: f64,
-            front: f64,
-            edge: usize,
-            prior: usize,
+        out.paths = Vec::with_capacity(edges.len());
+        for edge in edges {
+            // The user can type the spoken tone of 一 or 不. A second entry has the score for it, see `Listed::last`.
+            out.paths.extend(edge.spoken.is_some().then(|| edge.entry(true)));
+            out.paths.push(edge.entry(false));
         }
-        let mut found = Vec::new();
-        let mut follow: HashMap<usize, Vec<Rc<Next>>> = HashMap::new();
-        for (i, edge) in edges.iter().enumerate() {
-            if !follow.contains_key(&edge.start) {
-                follow.insert(edge.start, self.following(db, edge.start)?);
+        self.find_ways(db, &mut out.paths)
+    }
+
+    fn find_ways(&mut self, db: &mut impl Dictionary, words: &mut Vec<Path>) -> Result<()> {
+        // The words are in the order of their start.
+        words.sort_by_key(|word| word.start);
+        let mut done = 0;
+        while let Some(start) = words.get(done).map(|word| word.start) {
+            let end = done + words[done..].iter().take_while(|word| word.start == start).count();
+            self.find_ways_from(db, start, &mut words[done..end])?;
+            done = end;
+        }
+        words.retain(|word| word.prior != NO_WAY);
+        Ok(())
+    }
+
+    /// The same for words with one start. A word that no entry can have before it gets no way.
+    fn find_ways_from(&mut self, db: &mut impl Dictionary, start: usize, words: &mut [Path]) -> Result<()> {
+        if start == 0 {
+            for word in words.iter_mut() {
+                word.more.front = base(self.single(db, character(&word.word))?);
             }
-            if edge.start == 0 {
-                let front = base(self.single(db, character(&edge.word))?);
-                let (score, prior) = best_way(&self.positions[0].paths, &follow[&0], edge, edge.base, edge.reading);
-                if edge.cuts[1] > 0 {
-                    out.more.words.push((edge.word.clone(), edge.cuts, score));
+            if self.positions[0].paths.is_empty() {
+                words.iter_mut().for_each(|word| (word.score, word.prior) = (word.more.base, 0));
+                return Ok(());
+            }
+        }
+        let mut next = Vec::with_capacity(self.positions[start].paths.len());
+        for path in &self.positions[start].paths {
+            next.push(follow(&mut self.following, db, &path.word)?);
+        }
+        let Self { positions, future, following, ways, .. } = self;
+        let view = View { at: &|position| if position == FUTURE { future } else { &positions[position].paths }, following };
+        let paths = &positions[start].paths;
+        let mut better = |best: Best, score: f64, prior: usize| -> bool {
+            best.is_none_or(|(old, before)| {
+                score > old || score == old && prior != before && start > 0 && ways.tie(&view, start, prior, before).is_lt()
+            })
+        };
+        // Most entries have no pair with most words. Only the best one of them counts.
+        let mut rest: Best = None;
+        for (prior, (path, next)) in paths.iter().zip(&next).enumerate().filter(|(_, (path, _))| path.more.last.is_none()) {
+            let score = path.score + next.rest;
+            if better(rest, score, prior) {
+                rest = Some((score, prior));
+            }
+        }
+        let mut best: Vec<Best> = Vec::with_capacity(words.len());
+        let mut places: HashMap<&[u16], Vec<usize>, Quick> = HashMap::with_capacity_and_hasher(words.len(), Quick::default());
+        for (i, word) in words.iter().enumerate() {
+            // Such a word cannot follow each entry.
+            let open = word.more.last.is_some() && word.word.len() == 1;
+            best.push(rest.filter(|_| !open).map(|(score, prior)| (score + word.more.base, prior)));
+            if !open {
+                places.entry(&word.word).or_default().push(i);
+            }
+        }
+        for (prior, (path, next)) in paths.iter().zip(&next).enumerate() {
+            let mut look = |i: usize| {
+                if let Some(score) = ways::step(path, next, &words[i]).map(|step| path.score + step)
+                    && better(best[i], score, prior)
+                {
+                    best[i] = Some((score, prior));
                 }
-                found.push(Joined { score, front, edge: i, prior });
+            };
+            if path.more.last.is_some() {
+                (0..words.len()).for_each(look);
                 continue;
             }
-            let paths = &self.positions[edge.start].paths;
-            for (prior, (path, next)) in paths.iter().zip(&follow[&edge.start]).enumerate() {
-                let score = next.join(path.before(&edge.word, edge.first), &edge.word, edge.base, next.pair(&edge.word), edge.reading).score;
-                found.push(Joined { score, front: path.more.front, edge: i, prior });
-            }
-        }
-        let text = |joined: &Joined| -> Word {
-            let edge = &edges[joined.edge];
-            let before = self.positions[edge.start].paths.get(joined.prior);
-            [before.map_or(&[][..], |path| &path.more.text), &edge.word].concat()
-        };
-        let order = |a: &Joined, b: &Joined| -> Ordering {
-            b.score.total_cmp(&a.score).then_with(|| b.front.total_cmp(&a.front)).then_with(|| text(a).cmp(&text(b)))
-        };
-        // Only a small part of the list is necessary. Sort more of it only if many texts are equal.
-        let mut paths = Vec::new();
-        let mut seen: HashSet<Rc<[u16]>> = HashSet::new();
-        let mut done = 0;
-        while done < found.len() && paths.len() < PATHS {
-            let rest = &mut found[done..];
-            let size = rest.len().min(PATHS * 4);
-            if size < rest.len() {
-                rest.select_nth_unstable_by(size, order);
-            }
-            rest[..size].sort_by(order);
-            for joined in &rest[..size] {
-                let whole: Rc<[u16]> = text(joined).into();
-                if paths.len() < PATHS && seen.insert(whole.clone()) {
-                    let edge = &edges[joined.edge];
-                    // The same way without the deduction for the last character
-                    let spoken = edge.spoken.map(|(mut last, base, reading)| {
-                        let (paths, next) = (&self.positions[edge.start].paths, &follow[&edge.start]);
-                        if let Some(path) = paths.get(joined.prior).filter(|_| edge.word.len() == 1) {
-                            last = last.after(&path.word);
-                        }
-                        // The ways of the text before the input have the same text, so each of them can be the best one here.
-                        let same = if edge.start == 0 { 0..paths.len() } else { joined.prior..joined.prior + 1 };
-                        (last, best_way(&paths[same.clone()], &next[same], edge, base, reading).0 - joined.score)
-                    });
-                    paths.push(Path {
-                        spoken,
-                        word: edge.word.clone(),
-                        score: joined.score,
-                        start: edge.start,
-                        prior: joined.prior,
-                        more: Listed { front: joined.front, cuts: edge.cuts, blocked: db.blocked(&whole), text: whole },
-                    });
+            for (word, _) in next.words() {
+                if let Some(places) = places.get(&word[..]) {
+                    places.iter().for_each(|&i| look(i));
                 }
             }
-            done += size;
+            (0..words.len()).filter(|&i| words[i].more.last.is_some() && words[i].word.len() == 1).for_each(look);
         }
-        out.paths = paths;
+        for (word, best) in words.iter_mut().zip(best) {
+            let Some((score, prior)) = best else { continue };
+            (word.score, word.prior) = (score, prior);
+            if start > 0 {
+                word.more.front = paths[prior].more.front;
+            }
+        }
         Ok(())
+    }
+
+    /// Find the words that the keys only begin, see docs/DESIGN_LD_UNFINISHED.md. The list has them until the next `update`.
+    pub fn predict(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
+        let result = self.find_future(db, codes);
+        if result.is_err() {
+            self.clear();
+        }
+        result
+    }
+
+    fn find_future(&mut self, db: &mut impl Dictionary, codes: &mut impl Codes) -> Result<()> {
+        self.future.clear();
+        let end = self.keys.len();
+        if end == 0 {
+            return Ok(());
+        }
+        // All characters with a key are complete.
+        self.open_heads(db, end)?;
+        let mut words = KeyWords { search: self, db, end, edges: Vec::new(), heads: Vec::new(), partials: Vec::new() };
+        for phrase in words.search.positions[end].longer.clone() {
+            words.complete(phrase)?;
+        }
+        // The last keys start the code of the next character.
+        if words.search.keys.iter().rfind(|&&key| key != SPACE).is_some_and(|&key| codes.starts(key)) {
+            let starts: Vec<_> = (1..end).rev().filter(|&start| !words.search.idle(start)).take(codes.longest()).collect();
+            for start in starts {
+                if words.search.positions[start].pieces.is_empty() {
+                    continue;
+                }
+                let keys = words.search.active(start..end, &[]);
+                if !words.search.begun.contains_key(&keys) {
+                    let begun = codes.begun(&keys)?;
+                    words.search.begun.insert(keys.clone(), begun);
+                }
+                let begun = words.search.begun[&keys].clone();
+                if begun.list().is_empty() {
+                    continue;
+                }
+                words.characters(start, &begun)?;
+                for phrase in words.phrases(start, &begun)? {
+                    words.complete(phrase)?;
+                }
+            }
+        }
+        let edges = words.edges;
+        let complete = |edge: &Edge| edge.start == 0 || !self.positions[edge.start].paths.is_empty();
+        let mut future: Vec<_> = edges.iter().filter(|edge| complete(edge)).map(|edge| edge.entry(false)).collect();
+        self.find_ways(db, &mut future)?;
+        self.known = future.iter().filter(|path| path.start == 0).map(|path| path.word.clone()).collect();
+        self.future = future;
+        Ok(())
+    }
+
+    /// The best predictions for the early places of the list. `known` leaves out the texts from parts.
+    pub fn predicted_first(&mut self, db: &impl Dictionary, known: bool, seen: &HashSet<Word>) -> Vec<Candidate> {
+        let mut found = Vec::new();
+        let mut number = 0;
+        while found.len() < PREDICTED_FIRST
+            && let Some(text) = self.text(FUTURE, if known { KNOWN } else { ALL }, number)
+        {
+            number += 1;
+            let word = text.text();
+            if !seen.contains(&word) && !db.blocked(&word) {
+                found.push(self.future_candidate(&text));
+            }
+        }
+        found
+    }
+
+    fn future_candidate(&mut self, text: &Rc<Text>) -> Candidate {
+        let word = text.text();
+        let known = self.known.contains(&word[..]);
+        if !known {
+            self.built.insert(word.clone(), text.clone());
+        }
+        let kind = if known { Kind::Predicted } else { Kind::Begun };
+        self.with_typed_keys(Candidate { text: word, kind, keys: self.positions.end(), cuts: text.cuts() })
+    }
+
+    /// Add all other texts to the end of the list, the best one first, until the list has `most` results: the predictions, and without
+    /// `known` also the texts from parts.
+    pub fn more(&mut self, db: &impl Dictionary, known: bool, list: &mut Vec<Candidate>, most: usize) {
+        if list.len() >= most {
+            return;
+        }
+        let mut seen: HashSet<Word> = list.iter().map(|one| one.text.clone()).collect();
+        let end = self.last_complete();
+        let (mut future, mut complete) = (0, 0);
+        let mut parts = if most == usize::MAX { FROM_PARTS } else { usize::MAX };
+        while list.len() < most {
+            let only = known || parts == 0;
+            let first = self.text(FUTURE, if only { KNOWN } else { ALL }, future);
+            let second = if only || end == 0 { None } else { self.text(end, ALL, complete) };
+            // A complete text comes first if two are equal.
+            let later = match (&first, &second) {
+                (None, None) if only => break,
+                (None, None) => {
+                    parts = 0;
+                    future = 0;
+                    continue;
+                }
+                (Some(first), Some(second)) => first.score > second.score,
+                (first, _) => first.is_some(),
+            };
+            let text = if later { first } else { second }.unwrap();
+            if later { future += 1 } else { complete += 1 }
+            let word = text.text();
+            if seen.contains(&word) || db.blocked(&word) {
+                continue;
+            }
+            let one = if later {
+                self.future_candidate(&text)
+            } else {
+                let kind = if text.count() == 1 { Kind::Character } else { Kind::Joined };
+                self.built.insert(word.clone(), text.clone());
+                self.with_typed_keys(Candidate { text: word.clone(), kind, keys: end, cuts: text.cuts() })
+            };
+            if matches!(one.kind, Kind::Begun | Kind::Joined) {
+                parts -= 1;
+                if parts == 0 {
+                    // The known words start again from the first one, and `seen` leaves out the ones of the list.
+                    future = 0;
+                }
+            }
+            seen.insert(word);
+            list.push(one);
+        }
     }
 
     /// The number of keys of each character of a phrase, if its characters fit the typed keys.
@@ -740,31 +992,15 @@ impl Search {
         found
     }
 
-    /// The number of keys of each character of a path.
-    fn path_cuts(&self, end: usize, path: &Path) -> Vec<usize> {
-        let ways = self.positions.back(end, path, 0);
-        let parts: Vec<_> = ways.map(|(_, path)| cuts(&path.more.cuts)).collect();
-        parts.into_iter().rev().flatten().collect()
-    }
-
-    /// The words of a phrase from parts that takes all keys. It is empty for another text.
+    /// The words of a text from parts in the list. It is empty for another text.
     pub fn parts(&self, text: &[u16]) -> Vec<Word> {
-        let end = self.results().0;
-        let Some(path) = self.positions[end].paths.iter().find(|path| end > 0 && *path.more.text == *text) else { return Vec::new() };
-        let ways = self.positions.back(end, path, 0);
-        let mut parts: Vec<_> = ways.map(|(_, path)| path.word.to_vec()).collect();
-        parts.reverse();
-        parts
+        self.built.get(text).map_or_else(Vec::new, |text| text.parts())
     }
 
-    /// The results for all keys that form complete codes, in the order of their score.
+    /// The first results for all keys that form complete codes, in the order of their score.
     /// The number is the position after these keys.
-    pub fn results(&self) -> (usize, impl Iterator<Item = (&[u16], f64)>) {
-        let end = (1..=self.positions.end()).rev().find(|&end| !self.positions[end].paths.is_empty());
-        let end = end.unwrap_or(0);
-        // The first position has only the text before the input.
-        let paths = if end == 0 { &[][..] } else { &self.positions[end].paths };
-        (end, paths.iter().map(|path| (&path.more.text[..], path.score)))
+    pub fn results(&self) -> (usize, impl Iterator<Item = (Word, f64)>) {
+        (self.last_complete(), self.top.iter().map(|(text, _)| (text.text(), text.score)))
     }
 
     /// The list for the user. Each text appears one time.
@@ -779,12 +1015,17 @@ impl Search {
     /// phrases from parts. If a known phrase takes all keys, the phrases from parts are behind the first characters.
     /// If the full input is one code, its characters are before the phrases.
     pub fn candidates(&self) -> Vec<Candidate> {
-        self.list(PHRASES_FIRST, CHARACTERS_FIRST, FULL_RESULTS)
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST, FULL_RESULTS, &[])
+    }
+
+    /// The same list with these predictions. `known`: without phrases from parts.
+    pub fn candidates_with(&self, predicted: &[Candidate], known: bool) -> Vec<Candidate> {
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST, if known { 0 } else { FULL_RESULTS }, predicted)
     }
 
     /// The same list without phrases from parts
     pub fn known_candidates(&self) -> Vec<Candidate> {
-        self.list(PHRASES_FIRST, CHARACTERS_FIRST, 0)
+        self.list(PHRASES_FIRST, CHARACTERS_FIRST, 0, &[])
     }
 
     /// The list for a table without tones. `rest` is a list of this search, and `near` has the codes and the words of the
@@ -828,15 +1069,17 @@ impl Search {
             }
         }
         list.extend(rows);
+        let later = others.split_off(others.len().min(NEAR_FIRST));
         list.extend(others);
         list.extend(rest);
+        list.extend(later);
         let mut seen = HashSet::new();
         list.retain(|c| seen.insert(c.text.clone()));
         list
     }
 
     /// The same list with other limits
-    pub(crate) fn list(&self, phrases_first: usize, characters_first: usize, full_results: usize) -> Vec<Candidate> {
+    pub(crate) fn list(&self, phrases_first: usize, characters_first: usize, full_results: usize, predicted: &[Candidate]) -> Vec<Candidate> {
         let last = self.positions.end();
         let (end, _) = self.results();
         let ends = || (1..=last).rev().filter(|&end| end == last || self.positions[end + 1].more.starts);
@@ -864,9 +1107,9 @@ impl Search {
             phrases.extend(words.into_iter().map(|(word, keys, _)| phrase(word, cuts(keys))));
             // A phrase that the model knows as a whole is before each phrase from parts.
             if position == end {
-                let joined = here.paths.iter().filter(|path| count(&path.more.text) > 1 && !path.more.blocked && !known(&path.more.text));
+                let joined = self.top.iter().filter(|(text, blocked)| text.count() > 1 && !blocked && !known(&text.text()));
                 let joined = joined.take(full_results);
-                phrases.extend(joined.map(|path| phrase(&path.more.text, self.path_cuts(position, path))));
+                phrases.extend(joined.map(|(text, _)| phrase(&text.text(), text.cuts())));
             }
         }
 
@@ -891,10 +1134,10 @@ impl Search {
         };
         let whole = last > 0 && characters(last).iter().any(|c| c.kind == Kind::Character);
         let known = phrases.iter().find(|c| c.kind == Kind::Phrase && c.keys == end);
-        let first = match self.positions[end].paths.first() {
+        let first = match self.top.first() {
             _ if whole => last,
             Some(_) if known.is_some() => known.map_or(last, |c| c.cuts[0]),
-            Some(path) if end > 0 => self.path_cuts(end, path)[0],
+            Some((text, _)) if end > 0 => text.cuts()[0],
             _ => last,
         };
         let (mut near, mut toned, mut far) = (Vec::new(), Vec::new(), Vec::new());
@@ -950,9 +1193,12 @@ impl Search {
                 }
             }
         }
-        let (mut early, mut late) = (completed.into_iter().map(|(_, one)| one).collect(), Vec::new());
+        let (mut early, mut late): (Vec<_>, _) = (completed.into_iter().map(|(_, one)| one).collect(), Vec::new());
+        // Their numbers of keys are the typed ones already.
+        let (mut predicted, mut predicted_late) = (predicted.to_vec(), Vec::new());
         if full {
             std::mem::swap(&mut early, &mut late);
+            std::mem::swap(&mut predicted, &mut predicted_late);
         }
         // If a known phrase takes all keys, no phrase from parts is before the characters.
         let mut joined = Vec::new();
@@ -978,12 +1224,13 @@ impl Search {
         let others = near.split_off(near.len().min(characters_first));
         let rest = near.split_off(near.len().min(1));
         let groups = if whole {
-            [near, middle, rest, toned, early, phrases, others, more, late, far, contrary]
+            [near, middle, rest, toned, early, predicted, phrases, others, more, late, predicted_late, far, contrary]
         } else {
-            [phrases, near, middle, rest, toned, early, more, late, others, far, contrary]
+            [phrases, near, middle, rest, toned, early, predicted, more, late, predicted_late, others, far, contrary]
         };
         let mut seen = HashSet::new();
-        groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).map(|c| self.with_typed_keys(c)).collect()
+        let typed = |c: Candidate| if matches!(c.kind, Kind::Predicted | Kind::Begun) { c } else { self.with_typed_keys(c) };
+        groups.into_iter().flatten().filter(|c| seen.insert(c.text.clone())).map(typed).collect()
     }
 }
 
