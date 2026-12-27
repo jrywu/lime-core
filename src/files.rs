@@ -106,7 +106,7 @@ pub fn record(paths: &[&Path]) -> Result<Vec<u8>> {
 /// None for a part of a record. The task stopped before it made a file.
 fn read_record(record: &[u8]) -> Option<(u32, Vec<PathBuf>)> {
     let (volume, paths) = record.strip_suffix(&COMPLETE)?.split_first_chunk()?;
-    let text: Vec<_> = paths.chunks_exact(2).map(|ch| u16::from_le_bytes([ch[0], ch[1]])).collect();
+    let text: Vec<_> = paths.as_chunks::<2>().0.iter().map(|ch| u16::from_le_bytes(*ch)).collect();
     let paths = text.split_inclusive(|ch| *ch == 0).map(|path| std::ffi::OsString::from_wide(&path[..path.len() - 1]).into()).collect();
     Some((u32::from_le_bytes(*volume), paths))
 }

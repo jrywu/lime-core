@@ -24,7 +24,7 @@ const UTF16: [u8; 2] = [0xFF, 0xFE];
 /// The text without its byte order mark. None for another encoding.
 fn decode(data: &[u8]) -> Option<Vec<u16>> {
     match data.strip_prefix(&UTF16) {
-        Some(text) if text.len() % 2 == 0 => Some(text.chunks_exact(2).map(|two| u16::from_le_bytes([two[0], two[1]])).collect()),
+        Some(text) if text.len() % 2 == 0 => Some(text.as_chunks::<2>().0.iter().map(|two| u16::from_le_bytes(*two)).collect()),
         Some(_) => None,
         None => {
             let text = std::str::from_utf8(data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data)).ok()?;

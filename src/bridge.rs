@@ -186,6 +186,25 @@ pub fn write(database: &Path, bridge: Option<&Path>, step: Step, output: &Path, 
     Ok(Written { changed, last: last.write(), lines })
 }
 
+/// Copy the learned data of the attached database `live`. Return its state.
+fn copy_live(db: &Connection) -> Result<String> {
+    if !exists(db, "live", "ngram")? {
+        return fail(Code::OtherSchema, "ngram");
+    }
+    let state = state(db, "live")?;
+    run(
+        db,
+        "INSERT INTO main.ngram(context,word,userscore,customorder) SELECT context,word,userscore,customorder FROM live.ngram
+        WHERE (userscore>0 OR customorder IS NOT NULL) AND context IS NOT NULL AND word IS NOT NULL AND userscore IS NOT NULL",
+    )?;
+    for (table, columns) in [("pair_decision", "first,second,removed,time"), ("phrase_time", "word,time")] {
+        if exists(db, "live", table)? {
+            run(db, &format!("INSERT INTO main.{table}({columns}) SELECT {columns} FROM live.{table}"))?;
+        }
+    }
+    Ok(state)
+}
+
 /// Copy the learned data of this device into a private file, from one moment. Return the state of this moment and the time of the last full
 /// run. A word that the user learns after it has another state, and the next run takes it.
 fn take_own(database: &Path, step: Step, own: &Path) -> Result<(String, i32)> {
@@ -194,30 +213,13 @@ fn take_own(database: &Path, step: Step, own: &Path) -> Result<(String, i32)> {
     let mut db = create(own)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
     common::attach_read_only(&db, "live", text(database)?)?;
-    let (mut state, mut since) = (String::new(), common::clock());
-    let mut result = Ok(());
+    let mut since = common::clock();
+    let mut state = Ok(String::new());
     db.write(|db| {
-        let mut take = || -> Result<()> {
-            if !exists(db, "live", "ngram")? {
-                return fail(Code::OtherSchema, "ngram");
-            }
-            state = self::state(db, "live")?;
-            run(
-                db,
-                "INSERT INTO main.ngram(context,word,userscore,customorder) SELECT context,word,userscore,customorder FROM live.ngram
-                WHERE (userscore>0 OR customorder IS NOT NULL) AND context IS NOT NULL AND word IS NOT NULL AND userscore IS NOT NULL",
-            )?;
-            for (table, columns) in [("pair_decision", "first,second,removed,time"), ("phrase_time", "word,time")] {
-                if exists(db, "live", table)? {
-                    run(db, &format!("INSERT INTO main.{table}({columns}) SELECT {columns} FROM live.{table}"))?;
-                }
-            }
-            Ok(())
-        };
-        result = take();
+        state = copy_live(db);
         Ok(())
     })?;
-    result?;
+    let state = state?;
     db.close()?;
     // Only a full run starts the time again.
     if step == Step::Write {
