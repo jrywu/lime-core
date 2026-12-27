@@ -31,6 +31,8 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 4. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 5. How a delta of the base model reaches a device.
 6. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
+7. **Phrases under `#g/`.** A phrase row has only the keys and the text, not the table. After a sync, a phrase of an own `Generic.cin` in DIME and one of `custom` in LIME share the same keys (`phrases.rs:65`), although the two tables can differ. Two PCs with different `Generic.cin` files have the same question. Not proved: whether 智慧選字 checks that the table has each character for its key. DIME tests it.
+8. **A one-character correction in 智慧選字 with a table without a short prefix** uses the context `@#table/keys`, the same as the row of a list pick (`reader.rs:148-170`, `uses.rs:52-60`), and `learn` then sets the other words of that context to 0 (`model.rs:507-521`). DIME reported it from the code; not run. DIME plans an own form of context in lime-core before the independent review. **Code:** LIME on phones has no such correction: it does not call `lime_model_learn`. LIME for macOS (`jrywu/lime7-macos`, `2e59fb9a`) has no cj5, ez or pinyin, and 注音, 行列, 倉頡 and 大易 have no prefix or a short one; **行列40 uses `#array40/`** (`Keyboard.swift:149`), so it has the same fault. The Mac records no list picks, so the counts at risk there are those that the sync brought from DIME.
 
 ## 3. The file
 
