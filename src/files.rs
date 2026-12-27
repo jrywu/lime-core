@@ -1,6 +1,6 @@
 ﻿//! File identities and the names of private files for backup and restore.
 use std::fs::{self, File, OpenOptions};
-use std::io::{Error, Result, Write};
+use std::io::{Error, ErrorKind, Result};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -84,58 +84,49 @@ pub fn is_staging(name: &str) -> bool {
         .is_some_and(|(process, number)| digits(process) && digits(number))
 }
 
-/// This file shows that lime-core made a folder. A name does not show it, because a user can use each name.
-const OWNER: &str = "lime-core.txt";
-const OWNER_TEXT: &[u8] = b"lime-core made this folder for a backup or a restore, and it deletes the folder after that.\r\n";
+/// The end of a complete record
+const COMPLETE: [u8; 4] = *b"END\n";
 
-/// Mark a new folder as a folder of lime-core.
-pub fn own(folder: &Path) -> Result<()> {
-    let mut file = File::create_new(folder.join(OWNER))?;
-    file.write_all(OWNER_TEXT)?;
-    file.sync_all()
-}
-
-pub fn is_own(folder: &Path) -> bool {
-    fs::read(folder.join(OWNER)).is_ok_and(|text| text == OWNER_TEXT)
-}
-
-/// Delete an own folder with its private files. `private` selects their names. A file with another name is from the user, so it stays,
-/// and then the folder stays too.
-pub fn clear(folder: &Path, private: &dyn Fn(&str) -> bool) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            clear(&path, private);
-        } else if entry.file_name().to_str().is_some_and(private) {
-            let _ = fs::remove_file(path);
+/// A record about files outside of the own folder. The task writes it before the first of these files exists, so a stop leaves no file
+/// without a record. A path has a random name, so only the task can have made the file.
+/// The number of the volume shows later if the disk with the files is there.
+pub fn record(paths: &[&Path]) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    for path in paths {
+        let path = std::path::absolute(path)?;
+        if data.is_empty() {
+            data.extend(identify(path.parent().ok_or(ErrorKind::InvalidInput)?)?.0[0].to_le_bytes());
         }
+        data.extend(path.as_os_str().encode_wide().chain([0]).flat_map(u16::to_le_bytes));
     }
-    // The last file is the proof.
-    if fs::read_dir(folder).is_ok_and(|rest| rest.flatten().all(|entry| entry.file_name() == OWNER)) {
-        let _ = fs::remove_file(folder.join(OWNER));
-        let _ = fs::remove_dir(folder);
-    }
-}
-
-/// A new file outside of the own folder. After a stop, its path and its identity show that it is still the same file.
-pub fn record(path: &Path, file: &File) -> Result<Vec<u8>> {
-    let mut data: Vec<_> = identity(file)?.0.iter().flat_map(|part| part.to_le_bytes()).collect();
-    data.extend(std::path::absolute(path)?.as_os_str().encode_wide().flat_map(u16::to_le_bytes));
+    data.extend(COMPLETE);
     Ok(data)
 }
 
-/// Delete the file of a record if it is still the same one. Return false if it is there and Windows refuses the deletion.
+/// None for a part of a record. The task stopped before it made a file.
+fn read_record(record: &[u8]) -> Option<(u32, Vec<PathBuf>)> {
+    let (volume, paths) = record.strip_suffix(&COMPLETE)?.split_first_chunk()?;
+    let text: Vec<_> = paths.chunks_exact(2).map(|ch| u16::from_le_bytes([ch[0], ch[1]])).collect();
+    let paths = text.split_inclusive(|ch| *ch == 0).map(|path| std::ffi::OsString::from_wide(&path[..path.len() - 1]).into()).collect();
+    Some((u32::from_le_bytes(*volume), paths))
+}
+
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
+/// The file does not exist. If its disk is absent, the disk can come back with the file.
+fn gone(volume: u32, path: &Path) -> bool {
+    missing(path) && path.ancestors().skip(1).find_map(|folder| identify(folder).ok()).is_some_and(|folder| folder.0[0] == volume)
+}
+
+/// Delete the file of a record, but never the file `keep`. Return false if the record is still necessary.
 pub fn remove_recorded(record: &[u8], keep: Option<Identity>) -> bool {
-    let Some((number, path)) = record.split_at_checked(12) else { return true };
-    let part = |i: usize| u32::from_le_bytes([number[i], number[i + 1], number[i + 2], number[i + 3]]);
-    let wanted = Identity([part(0), part(4), part(8)]);
-    let text: Vec<_> = path.chunks_exact(2).map(|ch| u16::from_le_bytes([ch[0], ch[1]])).collect();
-    let path = PathBuf::from(std::ffi::OsString::from_wide(&text));
-    let same = || identify(&path).is_ok_and(|found| found == wanted && Some(found) != keep);
-    if same() {
-        let _ = fs::remove_file(&path);
-    }
-    !same()
+    let Some((volume, paths)) = read_record(record) else { return true };
+    paths.iter().all(|path| {
+        remove(path, keep);
+        gone(volume, path)
+    })
 }
 
 /// Delete a file, but never the file `keep`. A file without a known identity also stays.
@@ -145,30 +136,40 @@ pub fn remove(path: &Path, keep: Option<Identity>) {
     }
 }
 
-/// The place of the old file while a new file gets its name.
-pub fn aside(target: &Path) -> PathBuf {
-    append(target, ".dime-old")
+/// A name next to `target` that no other program uses
+pub fn beside(target: &Path, kind: &str) -> PathBuf {
+    append(target, &format!(".{:016x}.{kind}", crate::own_folder::random()))
 }
 
 /// A task can stop after it moved the old file aside. Bring the file back if no new file exists.
 /// If a new file has different content, the old file can be the only copy. It gets a name that no task uses.
-pub fn recover(target: &Path) {
-    let old = aside(target);
-    if !old.exists() {
-        return;
+/// The record has the place of the old file and its first path. Return false if the record is still necessary.
+pub fn recover(record: &[u8], keep: Option<Identity>) -> bool {
+    let Some((volume, paths)) = read_record(record) else { return true };
+    let [old, target] = &paths[..] else { return true };
+    if missing(old) {
+        return gone(volume, old);
     }
-    if !target.exists() {
-        let _ = move_new(&old, target);
-    } else if matches!((fs::read(&old), fs::read(target)), (Ok(a), Ok(b)) if a == b) {
-        let _ = fs::remove_file(old);
-    } else {
-        for number in 1..1000 {
-            let kept = append(&old, &format!("-{number}"));
-            if move_new(&old, &kept).is_ok() || !kept.exists() {
-                break;
-            }
+    if move_new(old, target).is_ok() {
+        return true;
+    }
+    if matches!((fs::read(old), fs::read(target)), (Ok(a), Ok(b)) if a == b) {
+        remove(old, keep);
+        return gone(volume, old);
+    }
+    if missing(target) {
+        return false;
+    }
+    for number in 1..1000 {
+        let kept = append(target, &format!(".dime-old-{number}"));
+        if move_new(old, &kept).is_ok() {
+            return true;
+        }
+        if missing(&kept) {
+            break;
         }
     }
+    false
 }
 
 const SAFETY: &str = "BeforeRestore";

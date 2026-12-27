@@ -103,16 +103,22 @@ impl SuppliedFile {
     }
 }
 
-/// The model of the supplied file has this word, but the live file does not have it yet. A file that is not usable has no word.
+/// The code of SQLite for a file that does not open (SQLITE_CANTOPEN)
+const NOT_USABLE: i32 = 14;
+
+/// The model of the supplied file has this word, but the live file does not have it yet. If the file is missing, not readable, or another
+/// one, the answer is not known, and this is an error. A correction must not guess, because it changes the learning.
 pub fn has_word(db: &Connection, word: &[u16]) -> Result<bool> {
     let Some(source) = SuppliedFile::read(db)? else { return Ok(false) };
     let look = || -> Result<bool> {
         let mut supplied = Connection::open(&source.path, true)?;
-        Ok(renew::has_model(&supplied, "main")?
-            && common::ngram_data(&supplied)? == source.number
-            && supplied.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()?)
+        if !renew::has_model(&supplied, "main")? || common::ngram_data(&supplied)? != source.number {
+            return Err(NOT_USABLE);
+        }
+        supplied.query(c"SELECT 1 FROM main.ngram WHERE context='' AND word=? AND basescore IS NOT NULL", &[word])?.next()
     };
-    Ok(look().unwrap_or(false))
+    // The codes of a damaged file would tell the host that its live file is damaged.
+    look().map_err(|error| if matches!(error & 255, 11 | 26) { NOT_USABLE } else { error })
 }
 
 #[cfg(feature = "continuous")]

@@ -13,14 +13,13 @@ use crate::chinese::PHRASE;
 use crate::common::{self, TABLES};
 use crate::merge;
 use crate::ngram::{boundary, reserved};
+use crate::own_folder::random;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
 use crate::uses;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::CString;
-use std::hash::{BuildHasher, Hasher, RandomState};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version of the rules. The identity contains it as information. A new version does not start the
 /// converter again, because a second run brings back deleted phrases. Version 1 left out phrases of five and more characters.
@@ -315,15 +314,8 @@ pub fn identity(db: &Connection) -> Result<String> {
     Ok(read_identity(db, "metadata")?.map_or(String::new(), |t| String::from_utf16_lossy(&t)))
 }
 
-/// A random value. `RandomState` gets its keys from the system.
 fn new_identity() -> Vec<u16> {
-    let part = || {
-        let mut hasher = RandomState::new().build_hasher();
-        hasher.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-        hasher.write_u32(std::process::id());
-        hasher.finish()
-    };
-    format!("{RULES}-{:016x}{:016x}", part(), part()).encode_utf16().collect()
+    format!("{RULES}-{:016x}{:016x}", random(), random()).encode_utf16().collect()
 }
 
 /// The table for the identity in `lime.db`. Released LIME ignores it.
@@ -352,6 +344,7 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
         state.write(db)?;
         deleted.0.write_key(db, DELETED)?;
         write_identity(db)?;
+        crate::learn::changed(db)?;
         #[cfg(test)]
         tests::step("converted");
         Ok(())
@@ -845,7 +838,8 @@ pub fn update(db: &mut Connection) -> Result<Update> {
     if !new.rows.is_empty() || !new.places.is_empty() || state.as_ref() != Some(&next) {
         db.write(|db| {
             written = new.write(db)?;
-            next.write(db)
+            next.write(db)?;
+            crate::learn::changed(db)
         })?;
     }
     Ok(Update { added: written.0, changed: written.1, left: rows.behind(db)? })

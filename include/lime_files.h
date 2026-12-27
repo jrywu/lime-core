@@ -140,7 +140,8 @@ LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, voi
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
  * it. If the process stops, a folder with the name lime-core-<numbers> can stay. The next call with the same folder deletes it. LIME can also
- * delete it.
+ * delete it. The file lime-core.txt in the folder has a random mark, and the name of each private file starts with it. A folder without
+ * this file stays, and so does each file of the user, with any name.
  * This version does not use some tables of a package from a later version. They have one line together: the name "other-tables",
  * LIME_STATUS_IGNORED, and "unknown-table tables=<number>". No name of an unknown table is in the report.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then
@@ -268,9 +269,12 @@ LimeResult lime_model_renew_with(LimeUtf8 database, LimeUtf8 supplied, uint32_t 
  * The package has one database: the tables, and the rows of `ngram` with data of the user. It has no supplied row of the model and no
  * index of 快拼, and no table of the exchange on iOS (learn_*), because a restore begins the exchange again. `database` can be the live file, and the package has its state of one moment. The function works
  * in a new folder lime-core-<numbers> next to `output`. It needs free space for two copies of the database. The package gets the name
- * `output` when it is complete and checked, so a stop leaves no incomplete file with this name. The next call with an `output` in the
- * same folder deletes the folder of a stopped process.
- * An existing `output` stays, and the result is LIME_IO.
+ * `output` after the checks. The next call with an `output` in the
+ * same folder deletes the folder of a stopped process. The file lime-core.txt in the folder has a random mark, and the name of
+ * each private file starts with it. A folder without this file stays, and so does each file of the user, with any name.
+ * If the output name is in use, the call returns LIME_IO. On Android before version 11, and on a volume without a rename that never
+ * replaces a file and without hard links, an empty file takes the name first. A stop can leave the empty file. If another process writes
+ * into it after the check, the rename can replace this data. Use an output path that other programs leave alone.
  * To restore a package of version 0.8.0 completely: take databases/lime.db as the private copy, call lime_learning_restored,
  * put the copy in the place of the live file, and call lime_model_renew.
  * iOS has two databases (lime_learn.h). Always give the file of the app as `database`. A restore replaces the file of the

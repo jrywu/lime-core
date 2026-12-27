@@ -78,7 +78,7 @@ const SCANNED: usize = 30_000;
 
 /// Give the file a new name. If the new name exists, this call fails and changes nothing.
 #[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -90,7 +90,7 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Give the file a new name. If the new name exists, this call fails and changes nothing.
 #[cfg(target_vendor = "apple")]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::{CString, c_char};
     use std::os::unix::ffi::OsStrExt;
     unsafe extern "C" {
@@ -102,11 +102,36 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Give the file a new name. If the new name exists, this call fails and changes nothing. Android does not permit the hard
-/// link, so there it always fails. LIME makes its database itself.
+/// link, so there it always fails before version 11.
 #[cfg(not(any(windows, target_vendor = "apple")))]
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::{CString, c_char, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    type Rename = unsafe extern "C" fn(i32, *const c_char, i32, *const c_char, u32) -> i32;
+    unsafe extern "C" {
+        fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    const AT_FDCWD: i32 = -100;
+    const RENAME_NOREPLACE: u32 = 1;
+    // RTLD_DEFAULT. Android with 32 bits has another value than the other systems.
+    const EVERYWHERE: isize = if cfg!(all(target_os = "android", target_pointer_width = "32")) { -1 } else { 0 };
+    // Android has this function from version 11 on. An earlier version stops a process that makes the system call without it.
+    let found = unsafe { dlsym(EVERYWHERE as *mut c_void, c"renameat2".as_ptr()) };
+    if !found.is_null() {
+        let (first, second) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+        let rename = unsafe { std::mem::transmute::<*mut c_void, Rename>(found) };
+        if unsafe { rename(AT_FDCWD, first.as_ptr(), AT_FDCWD, second.as_ptr(), RENAME_NOREPLACE) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(error);
+        }
+    }
+    // Not each volume has this kind of rename.
     fs::hard_link(from, to)?;
-    fs::remove_file(from)
+    let _ = fs::remove_file(from);
+    Ok(())
 }
 
 // Publish only a complete copy. The copy of a different process that was first stays.

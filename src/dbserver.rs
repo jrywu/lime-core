@@ -8,6 +8,7 @@ use crate::files::{self, Identity};
 use crate::maintenance::{Lock, lock, updating};
 use crate::merge::{self, Learned, Outcome, Target};
 use crate::model::{self, Model};
+use crate::own_folder::OwnFolder;
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::renew;
 use crate::sqlite::{Connection, DbCopy};
@@ -146,7 +147,7 @@ impl Profile {
 
 /// A private temporary folder in the data folder. A marker file shows that it is in use.
 struct Staging {
-    path: PathBuf,
+    folder: OwnFolder,
     marker: Option<File>,
 }
 
@@ -154,41 +155,47 @@ const STAGING: &str = "staging-";
 const MARKER: &str = "in-use";
 /// The names of the records about new files in other folders, see `Pending`
 const PENDING: &str = "pending-";
+/// The names of the records about live files that a task moved
+const ASIDE: &str = "aside-";
 /// The live database at the moment of the replacement
 const LATE: &str = "late.db";
-
-/// A name that a task uses in its folder
-fn is_private(name: &str) -> bool {
-    let name = SIDES.iter().find_map(|side| name.strip_suffix(side)).unwrap_or(name);
-    let numbered = |start: &str| name.strip_prefix(start).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    ["prepared.db", "learning.db", "backup.db", "proof.db", LATE, JOURNAL, MARKER].contains(&name)
-        || [PENDING, "file-", "damaged-"].into_iter().any(numbered)
-}
 
 /// Delete the private files of interrupted tasks. They contain words of the user. The caller holds
 /// the lock. The file `keep` is the input of a restore. Only a proof in the folder shows that a file is private: a name does not.
 fn tidy(profile: &Profile, keep: Option<Identity>) {
     for entry in fs::read_dir(profile.folder()).into_iter().flatten().flatten() {
-        let folder = entry.path();
         let named = entry.file_name().to_str().is_some_and(files::is_staging) && entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if !named || !files::is_own(&folder) {
-            continue;
-        }
+        let Some(folder) = named.then(|| OwnFolder::find(&entry.path())).flatten() else { continue };
         // After a loss of power, the marker stays. Windows refuses the deletion only for a marker
         // that a task holds.
-        let marker = fs::remove_file(folder.join(MARKER));
+        let marker = fs::remove_file(folder.file(MARKER));
         if marker.is_ok() || marker.is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-            let records = fs::read_dir(&folder).into_iter().flatten().flatten().filter(|file| file.file_name().to_string_lossy().starts_with(PENDING));
-            // If a file stays, its record is necessary for the next try.
-            let left = records.filter_map(|file| fs::read(file.path()).ok()).filter(|record| !files::remove_recorded(record, keep)).count();
-            if left == 0 {
-                files::clear(&folder, &is_private);
-            }
+            finish(&folder, keep);
         }
     }
-    for item in &profile.items {
-        files::recover(&item.path);
+}
+
+/// Delete the files of a task. A record stays as long as its file can come back, because the next task needs it.
+fn finish(folder: &OwnFolder, keep: Option<Identity>) {
+    let is_record = |name: &str| name.starts_with(PENDING) || name.starts_with(ASIDE);
+    for entry in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+        let file = entry.file_name();
+        let Some(name) = file.to_str().and_then(|name| folder.name(name)).filter(|name| is_record(name)) else { continue };
+        // A record that Windows does not give now is for the next task.
+        let Ok(record) = fs::read(entry.path()) else { continue };
+        let done = if name.starts_with(ASIDE) { files::recover(&record, keep) } else { files::remove_recorded(&record, keep) };
+        if done {
+            let _ = fs::remove_file(entry.path());
+        }
     }
+    folder.clear(&is_record);
+}
+
+/// A new record is on the disk when this function returns.
+fn write_record(path: &Path, paths: &[&Path]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(&files::record(paths)?)?;
+    file.sync_all()
 }
 
 impl Staging {
@@ -198,8 +205,7 @@ impl Staging {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = folder.join(format!("{STAGING}{}-{id}", std::process::id()));
         fs::create_dir(&path)?;
-        let mut result = Self { path, marker: None };
-        files::own(&result.path)?;
+        let mut result = Self { folder: OwnFolder::new(&path)?, marker: None };
         // Windows deletes the marker when the process ends.
         let marker = OpenOptions::new()
             .access_mode(0x4001_0000) // GENERIC_WRITE and DELETE
@@ -207,20 +213,20 @@ impl Staging {
             .create_new(true)
             .share_mode(0)
             .custom_flags(0x0400_0000) // FILE_FLAG_DELETE_ON_CLOSE
-            .open(result.path.join(MARKER))?;
+            .open(result.file(MARKER))?;
         result.marker = Some(marker);
         Ok(result)
     }
 
     fn file(&self, name: &str) -> PathBuf {
-        self.path.join(name)
+        self.folder.file(name)
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
         self.marker = None;
-        files::clear(&self.path, &is_private);
+        finish(&self.folder, None);
     }
 }
 
@@ -416,34 +422,65 @@ fn copy_live(
     }
 }
 
+/// The state of a live file when a task saw it last. A task replaces the file only in this state.
+#[derive(Clone, Debug, PartialEq)]
+enum Seen {
+    Missing,
+    /// The hash of the content that is in the safety backup, or that the installer supplies
+    Content(String),
+    /// A file with a size and a time. This is sufficient for a large file.
+    File(Identity, u64, SystemTime),
+}
+
+impl Seen {
+    fn new(path: &Path) -> io::Result<Self> {
+        match File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
+            file => Self::of(&file?),
+        }
+    }
+
+    fn of(file: &File) -> io::Result<Self> {
+        let data = file.metadata()?;
+        Ok(Self::File(files::identity(file)?, data.len(), data.modified()?))
+    }
+
+    fn same(&self, file: &mut File) -> Result<bool> {
+        Ok(match self {
+            Self::Missing => false,
+            Self::Content(sha) => package::copy(file, &mut io::sink(), MAX_FILE)?.1 == *sha,
+            Self::File(..) => Self::of(file)? == *self,
+        })
+    }
+}
+
+/// The detail for a live file that another program changed. The file stays.
+const CHANGED: &str = "changed";
+
 /// A new file next to its target. Drop deletes it if it did not get its final name.
 struct Pending {
     path: Option<PathBuf>,
     /// Other tasks cannot delete the file while this handle is open.
     guard: Option<File>,
+    /// The path for a record about the old file, and the path for a record if the old file is not necessary and Windows does not delete it
+    aside: PathBuf,
+    left: PathBuf,
 }
 
 impl Pending {
     /// The folder of the task gets a record about the file, so the next task can delete it after a stop.
     fn new(target: &Path, staging: &Staging) -> Result<(Self, File)> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        loop {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = files::append(target, &format!(".{}-{id}.tmp", std::process::id()));
-            match OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                file => {
-                    let file = file?;
-                    let mut result = Self { path: Some(path.clone()), guard: None };
-                    let mut record = File::create_new(staging.file(&format!("{PENDING}{id}")))?;
-                    record.write_all(&files::record(&path, &file)?)?;
-                    record.sync_all()?;
-                    // FILE_SHARE_READ and FILE_SHARE_WRITE, without FILE_SHARE_DELETE
-                    result.guard = Some(OpenOptions::new().read(true).share_mode(3).open(&path)?);
-                    return Ok((result, file));
-                }
-            }
-        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = files::beside(target, "tmp");
+        write_record(&staging.file(&format!("{PENDING}{id}")), &[&path])?;
+        step("pending-recorded");
+        let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        step("pending-created");
+        let mut result = Self { path: Some(path.clone()), guard: None, aside: staging.file(&format!("{ASIDE}{id}")), left: staging.file(&format!("{PENDING}{id}-old")) };
+        // FILE_SHARE_READ and FILE_SHARE_WRITE, without FILE_SHARE_DELETE
+        result.guard = Some(OpenOptions::new().read(true).share_mode(3).open(&path)?);
+        Ok((result, file))
     }
 
     /// Give the file a name that no other file has.
@@ -470,29 +507,68 @@ impl Pending {
         }
     }
 
-    fn publish(mut self, target: &Path) -> io::Result<()> {
+    /// Replace the target if it is still in the state `seen`. Another program can write the target at the same time, and its data must
+    /// not get lost.
+    fn publish(mut self, target: &Path, seen: &Seen) -> Result<()> {
         self.guard = None;
         let Some(path) = &self.path else {
             return Ok(());
         };
         // An antivirus program or an application can hold the file for a short time.
         let end = Instant::now() + Duration::from_secs(2);
-        while let Err(error) = fs::rename(path, target) {
-            if Instant::now() < end && matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+        let busy = |e: &io::Error| Instant::now() < end && matches!(e.raw_os_error(), Some(5 | 32 | 33));
+        loop {
+            // FILE_SHARE_READ and FILE_SHARE_DELETE: no program can write the file from the comparison to the replacement.
+            let mut held = match OpenOptions::new().read(true).share_mode(5).open(target) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => match files::move_new(path, target) {
+                    Ok(()) => break,
+                    Err(_) if target.exists() => return fail(Code::Io, CHANGED),
+                    Err(e) if busy(&e) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                },
+                Err(e) if busy(&e) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if !seen.same(&mut held)? || files::identify(target).ok() != files::identity(&held).ok() {
+                return fail(Code::Io, CHANGED);
+            }
+            let Err(error) = fs::rename(path, target) else { break };
+            if busy(&error) {
+                drop(held);
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
             // Windows can permit a new name for an open or read-only file.
-            let old = files::aside(target);
-            if files::move_new(target, &old).is_err() {
-                return Err(error);
-            }
+            let old = files::beside(target, "dime-old");
+            write_record(&self.aside, &[&old, target])?;
+            let moved = files::move_new(target, &old);
             step("file-aside");
-            if let Err(error) = fs::rename(path, target) {
-                let _ = fs::rename(&old, target);
-                return Err(error);
+            let ours = files::identify(&old).ok() == files::identity(&held).ok();
+            drop(held);
+            let result = match moved {
+                Ok(()) if ours => files::move_new(path, target),
+                Ok(()) => Err(io::Error::other(CHANGED)),
+                Err(_) => Err(error),
+            };
+            if result.is_ok() {
+                // The safety backup has the content.
+                files::remove(&old, None);
+                if old.exists() && write_record(&self.left, &[&old]).is_ok() {
+                    let _ = fs::remove_file(&self.aside);
+                }
             }
-            let _ = fs::remove_file(&old);
+            // After an error, this brings the old file back. The staging folder keeps the record if that is not possible now.
+            if fs::read(&self.aside).is_ok_and(|record| files::recover(&record, None)) {
+                let _ = fs::remove_file(&self.aside);
+            }
+            result?;
             break;
         }
         self.path = None;
@@ -515,6 +591,8 @@ struct Package {
     good: bool,
     /// The package contains these files without a change.
     seized: Option<Seized>,
+    /// The state of each file of the profile. The package has its content.
+    seen: Vec<Seen>,
 }
 
 /// The path of the database in a package that has none
@@ -567,15 +645,20 @@ fn write_package(
     let has_database = seized.is_some() || database.exists();
     let detail = if good { "" } else { "damaged" };
     report(Part::Database, if has_database { Status::Done } else { Status::Absent }, DATABASE, detail);
+    let mut seen = Vec::new();
     for item in &profile.items {
         // Read the file one time. The package and the comparison then use the same content.
         let mut data = Vec::new();
         match File::open(&item.path) {
             Ok(mut file) => package::copy(&mut file, &mut data, MAX_FILE)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                seen.push(Seen::Missing);
+                continue;
+            }
             Err(e) => return Err(e.into()),
         };
         let (_, sha) = package::copy(&mut &data[..], &mut io::sink(), MAX_FILE)?;
+        seen.push(Seen::Content(sha.clone()));
         if item.part == Part::Table && profile.supplied(item, &sha) {
             report(item.part, Status::Supplied, &item.name, "");
             continue;
@@ -617,7 +700,7 @@ fn write_package(
     }
     drop(reader);
     step("backup-checked");
-    Ok(Package { pending, good, seized })
+    Ok(Package { pending, good, seized, seen })
 }
 
 /// Write a package with the whole database, the settings, and the tables of the user.
@@ -635,9 +718,9 @@ pub fn backup(profile: &Profile, output: &Path, report: Report) -> Result<()> {
         return fail(Code::LivePath, "output");
     }
     tidy(profile, None);
-    files::recover(output);
+    let seen = Seen::new(output)?;
     let staging = Staging::new(profile.folder())?;
-    write_package(profile, profile.live(), &staging, output, true, report)?.pending.publish(output)?;
+    write_package(profile, profile.live(), &staging, output, true, report)?.pending.publish(output, &seen)?;
     report(Part::Package, Status::Done, &output.to_string_lossy(), "");
     Ok(())
 }
@@ -873,7 +956,7 @@ impl Prepared {
         // A deleted name must not come back, because the names show the age.
         let used = files::safety_backups(folder).into_iter().filter(|((s, _), _)| *s == stamp);
         let next = used.map(|((_, n), _)| n + 1).max().unwrap_or(1);
-        let pending = std::mem::replace(&mut package.pending, Pending { path: None, guard: None });
+        let pending = std::mem::replace(&mut package.pending, Pending { path: None, guard: None, aside: PathBuf::new(), left: PathBuf::new() });
         let path = pending.publish_new(|n| folder.join(files::safety_name(&stamp, n)), next)?;
         Ok((path, package))
     }
@@ -935,7 +1018,7 @@ impl Prepared {
         if let Some(detail) = failed {
             report(Part::Safety, Status::Failed, &profile.safety.to_string_lossy(), &detail);
         }
-        let safety = late.or(safety).map(|(path, _)| path);
+        let (safety, seen) = late.or(safety).map_or((None, Vec::new()), |(path, package)| (Some(path), package.seen));
         if safety.is_none() {
             report(Part::Safety, Status::Absent, "", "");
         }
@@ -959,7 +1042,7 @@ impl Prepared {
                 if item.part != part {
                     continue;
                 }
-                match replace(source, item, &profile.installed, &self.staging) {
+                match replace(source, item, &profile.installed, &self.staging, seen.get(*index).unwrap_or(&Seen::Missing)) {
                     Ok(()) => report(part, Status::Done, &item.name, ""),
                     Err(e) => {
                         complete = false;
@@ -1139,7 +1222,7 @@ fn unused_generation() -> i32 {
 }
 
 /// Put a new file in the place of a live file. The live file stays complete at each moment.
-fn replace(source: &Path, item: &Item, installed: &Path, staging: &Staging) -> Result<()> {
+fn replace(source: &Path, item: &Item, installed: &Path, staging: &Staging, seen: &Seen) -> Result<()> {
     if let Some(parent) = item.path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -1156,7 +1239,7 @@ fn replace(source: &Path, item: &Item, installed: &Path, staging: &Staging) -> R
     file.sync_all()?;
     drop(file);
     step("file-written");
-    Ok(pending.publish(&item.path)?)
+    pending.publish(&item.path, seen)
 }
 
 #[cfg(test)]

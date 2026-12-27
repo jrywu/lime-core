@@ -12,7 +12,6 @@
  * - Android: an asset without compression. Map it with AssetManager.openFd and FileChannel.map, and keep the buffer.
  * - iPhone: a file of the keyboard, as NSData with NSDataReadingMappedAlways. Keep the object. Its `bytes` stay valid.
  * - Windows: a resource. LockResource gives the bytes.
- * The license texts for the data are in THIRD_PARTY_NOTICES.md. The application must show them.
  *
  * Threads: all threads can call the functions at the same time, except lime_emoji_close. Do not call lime_emoji_open and
  * lime_emoji_filter in the thread of the user interface.

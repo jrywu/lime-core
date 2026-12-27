@@ -11,6 +11,7 @@ use crate::failure::{Code, Failure, Result, fail};
 pub(crate) use crate::ffi::{FileResult, INTERNAL, Utf8};
 use crate::first_model;
 use crate::merge::{self, Line, Outcome};
+use crate::own_folder::OwnFolder;
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::progress::{Active, Callback, Phase, tell};
 use crate::renew;
@@ -113,13 +114,17 @@ fn run(
 /// A new empty folder in the temporary folder of the host. Drop deletes it. A stopped process leaves its folder, which has words of the
 /// user, and the next call with the same parent deletes it.
 struct Folder {
-    path: PathBuf,
+    own: OwnFolder,
     /// This process holds a lock on this file as long as it uses the folder.
     in_use: Option<File>,
 }
 
 const FOLDER: &str = "lime-core-";
 const IN_USE: &str = "in-use";
+const LIME: &str = "lime.db";
+const PACKAGE: &str = "package.limedb";
+/// The merge unpacks the database here.
+const UNPACKED: &str = "package/package.db";
 /// A folder without a lock is in use for this time at most.
 const LONGEST_WORK: Duration = Duration::from_secs(3600);
 
@@ -132,7 +137,7 @@ impl Folder {
             let path = parent.join(format!("{FOLDER}{}-{id}", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => {
-                    let mut folder = Self { path, in_use: None };
+                    let mut folder = Self { own: OwnFolder::new(&path)?, in_use: None };
                     let file = File::create(folder.file(IN_USE))?;
                     // Not each system and each kind of volume has locks. Then the age of the folder decides.
                     let _ = file.try_lock();
@@ -147,7 +152,7 @@ impl Folder {
     }
 
     fn file(&self, name: &str) -> PathBuf {
-        self.path.join(name)
+        self.own.file(name)
     }
 }
 
@@ -155,28 +160,33 @@ impl Drop for Folder {
     fn drop(&mut self) {
         // Windows does not delete an open file.
         self.in_use = None;
-        let _ = fs::remove_dir_all(&self.path);
+        self.own.clear(&|_| false);
     }
 }
 
-/// Delete the folders of stopped processes. An error changes nothing, because the next call tries again.
+/// Delete the folders of stopped processes. An error changes nothing, because the next call tries again. Only the proof in a folder
+/// shows that lime-core made it: a name and an age do not.
 fn sweep(parent: &Path, now: SystemTime) {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let ours = name.to_str().and_then(|name| name.strip_prefix(FOLDER)?.split_once('-')).is_some_and(|(process, id)| digits(process) && digits(id));
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) && !in_use(&entry.path(), now) {
-            let _ = fs::remove_dir_all(entry.path());
+        if ours
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Some(folder) = OwnFolder::find(&entry.path())
+            && !in_use(&folder, now)
+        {
+            folder.clear(&|_| false);
         }
     }
 }
 
-fn in_use(folder: &Path, now: SystemTime) -> bool {
-    match File::open(folder.join(IN_USE)).map(|file| file.try_lock()) {
+fn in_use(folder: &OwnFolder, now: SystemTime) -> bool {
+    match File::open(folder.file(IN_USE)).map(|file| file.try_lock()) {
         Ok(Ok(())) => false,
         Ok(Err(TryLockError::WouldBlock)) => true,
         // The other process did not make the file yet, or this place has no locks.
-        _ => fs::metadata(folder).and_then(|data| data.modified()).is_ok_and(|time| now.duration_since(time).unwrap_or_default() < LONGEST_WORK),
+        _ => fs::metadata(folder.path()).and_then(|data| data.modified()).is_ok_and(|time| now.duration_since(time).unwrap_or_default() < LONGEST_WORK),
     }
 }
 
@@ -196,12 +206,29 @@ fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     #[cfg(not(windows))]
-    match fs::hard_link(from, to) {
-        Ok(()) => fs::remove_file(from),
-        Err(e) if e.kind() == ErrorKind::AlreadyExists || to.symlink_metadata().is_ok() => Err(ErrorKind::AlreadyExists.into()),
-        // Some volumes of Android have no second name for a file.
-        Err(_) => fs::rename(from, to),
+    match crate::model::rename_new(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
+        // Android before version 11, and some volumes
+        Err(_) => take_name(from, to),
     }
+}
+
+/// Give a file its name on a volume without a second name for a file. A new empty file takes the name first, and this fails if
+/// another file has it. So the rename replaces only this empty file.
+#[cfg(any(test, not(windows)))]
+fn take_name(from: &Path, to: &Path) -> std::io::Result<()> {
+    File::create_new(to)?;
+    let empty = || to.symlink_metadata().is_ok_and(|file| file.is_file() && file.len() == 0);
+    if !empty() {
+        // Another program used the name after this function.
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to).inspect_err(|_| {
+        if empty() {
+            let _ = fs::remove_file(to);
+        }
+    })
 }
 
 /// Open a private copy. The journal is one file that SQLite deletes after each transaction.
@@ -321,9 +348,6 @@ fn update_learning(database: &Path, report: &Reporter) -> Result<()> {
     tell(Phase::Learning, 0, 1)?;
     common::complete_open(&mut db)?;
     let found = converter::update(&mut db)?;
-    if found.added + found.changed > 0 {
-        db.write(crate::learn::changed)?;
-    }
     let mut line = Line::new("ngram", Outcome::Merged);
     (line.added, line.changed) = (found.added, found.changed);
     line.leave(found.left, "only-in-tables");
@@ -339,7 +363,6 @@ fn convert(database: &Path, report: &Reporter) -> Result<()> {
     let mut line = Line::new("ngram", Outcome::Merged);
     let more = match converter::convert(&mut db)? {
         Some((counts, added, changed)) => {
-            db.write(crate::learn::changed)?;
             (line.added, line.changed) = (added, changed);
             counts.words()
         }
@@ -373,7 +396,7 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     let total = manifest.files.iter().map(|f| f.size).sum();
     tell(Phase::Package, 0, total)?;
     let folder = Folder::new(temp)?;
-    let pack = folder.file("package/package.db");
+    let pack = folder.file(UNPACKED);
     for file in &manifest.files {
         if file.path == manifest.database {
             check::unpack(&reader, file, &pack)?;
@@ -403,7 +426,6 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
         Some(learned) => merge::join_lime(&mut db, text(&pack)?, learned)?,
         None => merge::merge_into_lime(&mut db, text(&pack)?)?,
     };
-    db.write(crate::learn::changed)?;
     db.close()?;
     closed(database)?;
     let mut counts = String::new();
@@ -560,7 +582,7 @@ fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Repor
         return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
     }
     let folder = Folder::new(parent)?;
-    let lime = &folder.file("lime.db");
+    let lime = &folder.file(LIME);
     copy_of_user(database, lime)?;
     let db = Connection::open(text(lime)?, true)?;
     let version = number(&db, c"PRAGMA user_version")?;
@@ -580,7 +602,7 @@ fn write(database: &Path, settings: Option<&Path>, output: &Path, report: &Repor
     // The function writes each file and reads it again.
     tell(Phase::Package, 0, 2 * total)?;
     // The package gets its name when it is complete, so a stop leaves no file that looks like a backup.
-    let package = &folder.file("package.limedb");
+    let package = &folder.file(PACKAGE);
     let file = OpenOptions::new().read(true).write(true).create_new(true).open(package)?;
     let mut writer = Writer::new(file.try_clone()?);
     let mut items = Vec::new();

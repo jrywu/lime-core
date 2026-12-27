@@ -1228,6 +1228,7 @@ fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> 
         lines.extend(merge_tables(db, target)?);
         converter::merge_places(db, &before, "pack")?;
         converter::State::after_merge(&before, db)?;
+        crate::learn::changed(db)?;
         Ok(lines)
     })?;
     tell(Phase::Tables, TABLES.len() as u64 + 1, TABLES.len() as u64 + 1)?;

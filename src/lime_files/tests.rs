@@ -1737,27 +1737,28 @@ fn a_package_gets_its_name_when_it_is_complete() {
     let folder = |name: &str| {
         let path = PathBuf::from(f.path("backups")).join(name);
         fs::create_dir(&path).unwrap();
-        fs::write(path.join("package.limedb"), b"half").unwrap();
-        path
+        let own = OwnFolder::new(&path).unwrap();
+        fs::write(own.file(PACKAGE), b"half").unwrap();
+        own
     };
-    // A folder of a stopped process, one of another process at work, one of an earlier version, and two that are not ours
+    // A folder of a stopped process, one of another process at work, one without a lock, and two with other names
     let (stopped, busy, old) = (folder("lime-core-1-0"), folder("lime-core-1-1"), folder("lime-core-1-2"));
     let others = [folder("lime-core-notes"), folder("lime-core-1-2-3")];
-    File::create(stopped.join(IN_USE)).unwrap();
-    let lock = File::create(busy.join(IN_USE)).unwrap();
+    File::create(stopped.file(IN_USE)).unwrap();
+    let lock = File::create(busy.file(IN_USE)).unwrap();
     lock.try_lock().unwrap();
     let output = f.path("backups/one.limedb");
     let (lime, target, first) = (f.path("lime.db"), f.path("out.limedb"), Utf8::view(&output));
     let none = || Utf8 { data: std::ptr::null(), size: 0 };
     assert_eq!(unsafe { lime_package_write(Utf8::view(&lime), none(), first, None, None, std::ptr::null_mut()) }, OK);
-    assert_eq!((stopped.exists(), busy.exists(), old.exists()), (false, true, true));
-    // The folder of an earlier version has no lock, so its age decides.
+    assert_eq!([&stopped, &busy, &old].map(|folder| folder.path().exists()), [false, true, true]);
+    // The age decides about a folder without a lock.
     let parent = PathBuf::from(f.path("backups"));
     sweep(&parent, SystemTime::now() + 2 * LONGEST_WORK);
     drop(lock);
-    assert_eq!((busy.exists(), old.exists()), (true, false));
+    assert_eq!([&busy, &old].map(|folder| folder.path().exists()), [true, false]);
     sweep(&parent, SystemTime::now());
-    assert!(!busy.exists() && others.iter().all(|path| path.join("package.limedb").exists()));
+    assert!(!busy.path().exists() && others.iter().all(|folder| folder.file(PACKAGE).exists()));
     assert_eq!(fs::read_dir(&parent).unwrap().count(), 3);
 
     let context = (&raw mut outer).cast();
@@ -1769,6 +1770,66 @@ fn a_package_gets_its_name_when_it_is_complete() {
     fs::write(&to, b"old").unwrap();
     assert!(publish(Path::new(&from), Path::new(&to)).is_err());
     assert_eq!((fs::read(&from).unwrap(), fs::read(&to).unwrap()), (b"new".to_vec(), b"old".to_vec()));
+}
+
+/// The name and the age of a folder do not show that lime-core made it. A user must never lose a file.
+#[test]
+fn a_backup_of_lime_deletes_no_file_of_the_user() {
+    let f = Fixture::new();
+    let parent = PathBuf::from(f.path("temp"));
+    let folder = |name: &str, files: &[&str]| {
+        let path = parent.join(name);
+        fs::create_dir(&path).unwrap();
+        files.iter().for_each(|file| fs::write(path.join(file), b"mine").unwrap());
+        path
+    };
+    let user = [folder("lime-core-123-4", &["lime.db", "photo.jpg"]), folder("lime-core-123-5", &["package.limedb", IN_USE])];
+    let later = SystemTime::now() + 2 * LONGEST_WORK;
+    sweep(&parent, later);
+    assert_eq!(user.each_ref().map(|path| fs::read_dir(path).map_or(0, |files| files.count())), [2, 2]);
+    // A folder of lime-core with a file and a folder of the user in it
+    // The user also has files with the plain names, and a file in the private folder.
+    let ours = folder("lime-core-123-6", &["lime.db", "lime.db-journal", "package.limedb", "photo.jpg"]);
+    let own = OwnFolder::new(&ours).unwrap();
+    fs::create_dir(own.file("package")).unwrap();
+    for name in [LIME, "lime.db-journal", PACKAGE, UNPACKED] {
+        fs::write(own.file(name), b"text").unwrap();
+    }
+    for name in ["package", "mine"] {
+        fs::create_dir(ours.join(name)).unwrap();
+        fs::write(ours.join(name).join("package.db"), b"text").unwrap();
+    }
+    let inside = own.file(UNPACKED).with_file_name("package.db");
+    fs::write(&inside, b"text").unwrap();
+    sweep(&parent, later);
+    let private = own.file("package").file_name().unwrap().to_str().unwrap().to_string();
+    let mut left: Vec<_> = fs::read_dir(&ours).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| *name != private).collect();
+    left.sort();
+    assert_eq!(left, ["lime-core.txt", "lime.db", "lime.db-journal", "mine", "package", "package.limedb", "photo.jpg"]);
+    assert!(["mine", "package"].iter().all(|name| ours.join(name).join("package.db").exists()));
+    assert_eq!(fs::read_dir(own.file("package")).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>(), [inside]);
+    // The file of a user with the name of the proof is no proof.
+    let user = folder("lime-core-123-7", &["lime.db", "lime-core.txt"]);
+    sweep(&parent, later);
+    assert_eq!(fs::read_dir(&user).unwrap().count(), 2);
+}
+
+/// Some volumes have no second name for a file. Two programs can also want the same name at the same time there.
+#[test]
+fn a_volume_without_a_second_name_loses_no_file() {
+    let f = Fixture::new();
+    for round in 0..300 {
+        let (to, start) = (f.path(&format!("to-{round}")), std::sync::Barrier::new(2));
+        let from = [0, 1].map(|i| f.path(&format!("from-{round}-{i}")));
+        from.iter().for_each(|path| fs::write(path, path).unwrap());
+        let results = std::thread::scope(|scope| {
+            from.each_ref().map(|from| scope.spawn(|| { start.wait(); take_name(Path::new(from), Path::new(&to)).is_ok() })).map(|thread| thread.join().unwrap())
+        });
+        assert_eq!(results.iter().filter(|good| **good).count(), 1, "{round}: {results:?}");
+        let (first, second) = if results[0] { (0, 1) } else { (1, 0) };
+        assert_eq!((fs::read_to_string(&to).unwrap(), fs::read_to_string(&from[second]).unwrap()), (from[first].clone(), from[second].clone()));
+        assert!(!Path::new(&from[first]).exists());
+    }
 }
 
 #[test]
@@ -1813,6 +1874,35 @@ fn write_a_package_that_dime_can_read() {
     let before = state();
     assert_eq!(f.merge(&mut Seen::default()), OK);
     assert_eq!(state(), before);
+}
+
+/// On iOS, the keyboard sees by the state in the file that a copy is new. The report has no number for the count of one character.
+#[test]
+fn the_count_of_one_character_reaches_the_keyboard() {
+    let f = Fixture::new();
+    sql_run(&f.open("lime.db"), "INSERT INTO cj(code,word,score) VALUES('a','日',2)").unwrap();
+    let update = || assert_eq!(f.call(&mut Seen::default(), |p, c| unsafe { lime_learning_update(p("lime.db"), None, None, c) }), OK);
+    update();
+    fs::copy(f.path("lime.db"), f.path("keyboard.db")).unwrap();
+    crate::learn::adopt(&f.path("keyboard.db")).unwrap();
+    let time = SystemTime::now();
+    // Each copy has the same size and the same time.
+    let take = || {
+        fs::copy(f.path("lime.db"), f.path("copy.db")).unwrap();
+        OpenOptions::new().write(true).open(f.path("copy.db")).unwrap().set_modified(time).unwrap();
+        while crate::learn::take(&f.path("copy.db"), &f.path("keyboard.db")).unwrap() {}
+        f.count("keyboard.db", "SELECT userscore FROM ngram WHERE context='@#cj/a' AND word='日'")
+    };
+    assert_eq!(take(), 2);
+    let size = fs::metadata(f.path("copy.db")).unwrap().len();
+    sql_run(&f.open("lime.db"), "UPDATE cj SET score=3 WHERE code='a' AND word='日'").unwrap();
+    update();
+    assert_eq!((take(), fs::metadata(f.path("copy.db")).unwrap().len()), (3, size));
+    // Without a change, the state stays.
+    let state = || crate::fixture::rows(&f.open("lime.db"), "SELECT value FROM lime_core WHERE key='learning_state'");
+    let before = state();
+    update();
+    assert_eq!((state(), before.len()), (before, 1));
 }
 
 /// Two devices of LIME write a package each, and each device merges the other one. Both then have the same data of the user.

@@ -108,6 +108,8 @@ mod next_ffi;
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod ngram;
 #[cfg(feature = "backup")]
+mod own_folder;
+#[cfg(feature = "backup")]
 mod package;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 // Without the merge and the functions for LIME, only a part is in use.

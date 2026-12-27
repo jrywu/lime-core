@@ -148,7 +148,7 @@ enum class CangjieSearch : int { Supplied, Exact, Codes, Pattern, Word };
 int lime_model_cj_rows(Model*, CangjieSearch, Text text, DayiVisit, void* context);
 // The input tables. A name is one of the tables of LIME ("array", "phonetic", ...), "array40", or one of the tables with
 // places: "array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase",
-// "phonetic_symbol". Only 行列 can use array_phrase (license of its source).
+// "phonetic_symbol". Use array_phrase only for 行列.
 // Table: the supplied order. Entered: the order of the rows only. A selection of the user moves no row. The numbers 1 and 2
 // were the orders of a phone. They are now a wrong argument.
 enum class TableOrder : int { Table = 0, Entered = 3 };

@@ -150,12 +150,14 @@ LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
  * - A phrase that the user learns or changes between two calls stays.
  * - A phrase that the copy does not have stays. Only a removal by the user removes a phrase. But after a restore or a reset
  *   of the app, the keyboard gets exactly the phrases of the app and its own new changes.
+ * - A copy that is older than the last complete one of the same file changes nothing. If the app went back to an older state of its file,
+ *   for example on a restored phone, its copies count again after a lime_learn_transfer.
  * - A copy from before a restore or a reset, or from a file that the app lost, changes nothing. If the app has a new file
  *   after an earlier restore or reset, the keyboard takes its copies only after a lime_learn_transfer.
  * - The first call for a copy brings all decisions about pairs. 10,000 of them need less than 0.1 seconds on a PC.
  * - A copy from before a rejection (see lime_ld_finish) does not bring the larger count back.
- * - If the keyboard has this copy already, the function changes nothing. Each change of the learning in the app writes a new random text
- *   into the file. The function compares this text, the size, and the time of the last write. It does not read the complete file. */
+ * - If the keyboard has this copy already, the function changes nothing. Each change of the learning in the app writes a new state
+ *   into the file, in the same transaction. The function compares this state, the size, and the time of the last write. It does not read the complete file. */
 LimeResult lime_learn_take(LimeUtf8 snapshot, LimeUtf8 keyboard, int32_t *more);
 
 /* Erase all learning of the user:
@@ -216,6 +218,9 @@ LimeResult lime_learning_forget_table(LimeUtf8 database, LimeUtf8 table);
  *   pair is added as after lime_pair_allow with LIME_PAIR_ADDED.
  * - A row of a table: the place in the list of the code moves. If the word changed, and neither the model nor an input table has the
  *   old word any more, the uses of the phrase move too. Otherwise the old word would stay in 連打. A mark of lime_phrases.h stays.
+ *   Before the end of the first lime_model_renew, the supplied file has the model. If this file is missing or not readable, the origin of
+ *   the word is not known: the result is LIME_SQLITE, for example with the code 14, and nothing moves. Call lime_model_renew, and then
+ *   call this function again.
  * - lime-core does not change the row of the input table or of `related`. LIME changes it first and then calls this function. After an
  *   error, nothing moved, and the same call is safe again. An old `score` in the corrected row does not count again.
  * - Equal old and new texts change nothing.

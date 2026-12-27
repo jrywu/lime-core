@@ -48,10 +48,15 @@ fn all(path: &str, text: &str) -> Vec<String> {
 }
 
 /// All data that a merge can change
+/// All rows. `lime_core` has a new state after each merge, also after one that brings nothing.
 fn state(path: &str) -> Vec<Vec<String>> {
     let db = open(path);
     let tables = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%' AND name NOT LIKE 'emoji_fts%' ORDER BY 1");
-    tables.iter().map(|t| rows(&db, t)).collect()
+    let no_state = |mut rows: Vec<String>| {
+        rows.retain(|row| !row.starts_with("learning_state|"));
+        rows
+    };
+    tables.iter().map(|t| no_state(rows(&db, t))).collect()
 }
 
 fn into_dime(target: &str, pack: &str) -> Lines {

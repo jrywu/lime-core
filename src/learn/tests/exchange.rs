@@ -86,6 +86,40 @@ fn an_entry_of_a_forgotten_run_counts_one_time() {
     LIMITS.set(None);
 }
 
+/// The process of a keyboard can live long. After its receipt expired, a new use counts, and an old entry that still waits does not
+/// count two times.
+#[test]
+fn a_new_use_of_a_process_that_lives_long_counts() {
+    // The other runs come from the same keyboard file, or from another one.
+    for same_file in [true, false] {
+        for stopped in [false, true] {
+            let folder = Fixture::new();
+            let files = two(&folder);
+            LIMITS.set(Some((PART, LONGEST_LIST, 1)));
+            process("long");
+            learn(&files[0], &["天氣"]);
+            let stop = |name: &str| if name == "received" { Err(STOP) } else { Ok(()) };
+            if stopped {
+                assert_eq!(hooked(stop, || all(|| transfer(&files[0], &files[1]))), Err(STOP));
+            } else {
+                send(&files[0], &files[1]);
+            }
+            let other = if same_file { files[0].clone() } else { file(&folder, "other.db") };
+            for name in ["second", "third"] {
+                process(name);
+                learn(&other, &["天氣"]);
+                send(&other, &files[1]);
+            }
+            assert_eq!(number(&files[1], "SELECT count(*) FROM learn_taken WHERE run LIKE 'long%'"), 0);
+            process("long");
+            learn(&files[0], &["天氣", "新詞"]);
+            send(&files[0], &files[1]);
+            assert_eq!((uses(&files[1], "天氣"), uses(&files[1], "新詞")), (4, 1), "{same_file} {stopped}");
+            LIMITS.set(None);
+        }
+    }
+}
+
 /// One correction halves the count in both files one time, also after a stop at each step.
 #[test]
 fn a_rejection_reaches_the_app_one_time() {
@@ -135,6 +169,66 @@ fn an_older_copy_does_not_undo_a_rejection() {
     sql(&files[1], "UPDATE ngram SET userscore=20 WHERE context='' AND word='天氣'");
     bring(&folder, &files[1], &files[0]);
     assert_eq!(uses(&files[0], "天氣"), 20);
+}
+
+/// The keyboard took a current copy after the rejection or the decision, and then the host gives it an older one.
+#[test]
+fn a_copy_from_before_the_last_one_changes_nothing() {
+    let folder = Fixture::new();
+    let files = two(&folder);
+    learn(&files[0], &["天氣"; 8]);
+    send(&files[0], &files[1]);
+    let older = folder.path("older.db");
+    std::fs::copy(&files[1], &older).unwrap();
+    pick_other(&files[0], "你好", "天氣");
+    send(&files[0], &files[1]);
+    bring(&folder, &files[1], &files[0]);
+    all(|| take(&older, &files[0])).unwrap();
+    assert_eq!(both(&files, "天氣"), [4, 4]);
+    // A merge of a backup in the app changes no revision, but the learning is newer.
+    std::fs::copy(&files[1], &older).unwrap();
+    merge_backup(&files[1], &backup_with(&folder, BLOCKED, 50));
+    changed(&mut open_file(&files[1])).unwrap();
+    bring(&folder, &files[1], &files[0]);
+    assert!(blocks(&files[0], "天氣"));
+    sql(&older, "INSERT INTO ngram(context,word,customorder) VALUES('@天氣','天氣',-1)");
+    all(|| take(&older, &files[0])).unwrap();
+    assert_eq!([0, 1].map(|i| blocks(&files[i], "天氣")), [true; 2]);
+}
+
+/// A restored phone has an older file of the app. Its copies are older than the last one, but they count again after a transfer. The
+/// copies of a new file, of a restored file, and of a reset file count at once.
+#[test]
+fn a_copy_counts_again_after_the_app_went_back() {
+    let folder = Fixture::new();
+    let files = two(&folder);
+    let old = folder.path("old.db");
+    std::fs::copy(&files[1], &old).unwrap();
+    for _ in 0..5 {
+        change(&files[1], "你好", true, Side::App);
+    }
+    bring(&folder, &files[1], &files[0]);
+    std::fs::copy(&old, &files[1]).unwrap();
+    change(&files[1], "新詞", true, Side::App);
+    send(&files[0], &files[1]);
+    bring(&folder, &files[1], &files[0]);
+    assert!(blocks(&files[0], "新詞"));
+    let backup = folder.path("backup.db");
+    std::fs::copy(&old, &backup).unwrap();
+    change(&backup, "後來", true, Side::App);
+    restored(&backup, &files[1]).unwrap();
+    std::fs::copy(&backup, &files[1]).unwrap();
+    bring(&folder, &files[1], &files[0]);
+    assert!(blocks(&files[0], "後來") && !blocks(&files[0], "新詞"));
+    reset(&files[1]).unwrap();
+    bring(&folder, &files[1], &files[0]);
+    assert!(!blocks(&files[0], "後來"));
+    std::fs::remove_file(&files[1]).unwrap();
+    file(&folder, "app.db");
+    send(&files[0], &files[1]);
+    change(&files[1], "甲乙", true, Side::App);
+    bring(&folder, &files[1], &files[0]);
+    assert!(blocks(&files[0], "甲乙"));
 }
 
 /// The app does not know the keyboard, or it lost its file. The rejection waits together with the uses from before it.

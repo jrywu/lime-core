@@ -40,7 +40,7 @@ All data is in one file, `lime.db`:
 
 - `lime_ld_open_table` reads the input table itself. It finds each change of the table before the next search. `lime_ld_open` gets the rows from a callback of the host. One search core works behind both.
 - The search asks for all new codes of a key in one call and keeps the rows. So most keys need one read or none.
-- The rows of one code keep the order of the table. With `sort` 1, the counts of `lime_learn_place` come first, as in LIME 6. With `sort` 0, the order is fixed. [ARCHITECTURE.md](ARCHITECTURE.md#13-the-order-of-the-candidates) has the rule for desktops and phones.
+- With `lime_ld_open_table`, `LimeLdTable.sort = 0` keeps exact-code rows in table order. A value of 1 uses LIME 6 ordering, including selection counts. With `lime_ld_open`, the host supplies the rows through a callback. [ARCHITECTURE.md](ARCHITECTURE.md#13-the-order-of-the-candidates) has the rule for desktops and phones.
 
 ## 3. The search
 
@@ -267,12 +267,12 @@ sequenceDiagram
 |---|---|
 | `lime_core`, `learning_name` | The random name of this file. A new file, a restored copy, and a file after a reset get a new name. |
 | `lime_core`, `learning_counter` | The number of the last entry. It grows in the same transaction as the entry. |
-| `lime_core`, `learning_run_time` | Keyboard: the time of the last run that wrote an entry |
+| `lime_core`, `learning_run_time` | Keyboard: the last run that wrote an entry. After a transfer, only its time. |
 | `lime_core`, `learning_revision` | App: the number of the last decision of the user |
-| `lime_core`, `learning_state` | App: a random text. Each change of the learning writes a new one. It makes each copy different. |
+| `lime_core`, `learning_state` | App: a number that each change of the learning increases, and a random text. It makes each copy different, and it shows which copy is older. The same transaction writes the change and this state. |
 | `lime_core`, `learning_app`, `learning_app_name`, `learning_app_lost` | Keyboard: the generation, the revision, and the name of the app that it saw last, and the name of the last file that the app lost |
 | `lime_core`, `learning_sent`, `learning_done` | Keyboard: the last number that a transfer sends, and the last entry that the app confirmed |
-| `lime_core`, `learning_taking*`, `learning_taken` | Keyboard: the place in the present merge, and the last complete copy |
+| `lime_core`, `learning_taking*`, `learning_taken`, `learning_taken_state` | Keyboard: the place in the present merge, the last complete copy, and the generation, the number of the state, and the name of the app in it |
 | `lime_core`, `learning_pairs*` | Keyboard: the decisions about pairs that the app does not have, with the place of a transfer. Both files: the last empty list of the pairs. |
 | `learn_waiting` | Keyboard: number, run, kind, phrase, uses, and the generation and the revision of the app |
 | `learn_decided`, `learn_rejected` | Keyboard: the decisions and the rejections that the app has already. A copy from before them does not undo them. A newer copy removes the row. |
@@ -280,9 +280,9 @@ sequenceDiagram
 | `learn_changed` | App: each phrase that the user decided in the app, with its revision |
 | `learn_files` | App: for each keyboard, the place of the first transfer, or that it is complete |
 
-**A run.** Each process of the keyboard makes a random number at its start. The run is this number, the name of the file, and the time of its first entry. The time of a later run is always larger, also with a wrong clock. The app stores the last number of each run. So a restored phone sends its new entries, and no old entry counts again.
+**A run.** Each process of the keyboard makes a random number at its start. The run is this number, the name of the file, and the time of its first entry. A run ends at a transfer, or when another process writes an entry. The next entry begins a new run. So the app never forgets the run of a new use, also if the process lives long. The time of a later run is always larger, also with a wrong clock. The app stores the last number of each run. A restored phone can send new entries.
 
-- The app keeps the 2,000 runs that sent entries last. For the older runs of one keyboard, it keeps the time of the last one. An entry of such an old run does not count. This can lose a use only if an old file of the keyboard comes back beside a newer file of the app. No use counts two times.
+- The app keeps the 2,000 runs that sent entries last. For the older runs of one keyboard, it keeps the time of the last one. An entry of such an old run does not count. If a restored keyboard file contains an unsent entry from such a run, the app can skip that use. Older versions also wrote run identifiers without a time. After the app discards their records, it can count a replayed entry from an undated run again.
 
 **Kinds of entries**
 
@@ -314,6 +314,7 @@ sequenceDiagram
 
 - The app writes a complete copy under a new name. The keyboard reads it with `immutable=1` and never changes it.
 - For each phrase, the keyboard takes the larger one of two numbers: its own uses, and the uses of the copy together with the waiting entries that the copy does not have.
+- A copy that is older than the last complete one of the same file changes nothing. The number of the state shows it. If a transfer finds that the app went back to an older state of its file, for example on a restored phone, the next copy counts again.
 - A phrase that is only missing never disappears. Only a removal by the user removes it. So on the iPhone, a removal must use `lime_phrase_block` with `LIME_PHRASE_KEYBOARD` or `LIME_PHRASE_APP`.
 - A phrase that the user learns or changes during the merge stays.
 
@@ -326,7 +327,7 @@ sequenceDiagram
 **Limits**
 
 - A generation comes from the clock. If the clock was wrong at a reset or a restore, and the app then got a new file, a reset before the next transfer can have no effect in the keyboard. A second reset after the transfer works.
-- A keyboard without Full Access does not take the copies of a new file of the app with a smaller generation. They look like old copies.
+- A keyboard without Full Access does not take the copies of a new file of the app with a smaller generation. They look like old copies. The same applies to a file of the app that went back to an older state, until its state has a larger number again.
 
 **Why the keyboard does not replace its file with the one of the app:** it would lose what it learned since the last exchange.
 
@@ -369,7 +370,7 @@ If the last syllable is open and the first syllable has one key, the wanted firs
 
 - The index is a part of the supplied `lime.db`. [A script](../scripts/build_quick_index.py) makes it from the model and the table `phonetic`. The phone calculates nothing. `lime_model_renew` brings the index together with the model.
 - `quick` has one row for each code, with all its phrases in the order of the model. `quick_keys` has the first keys of each character. So one search reads only a few pages. One row for each pair would need more than two times as much space.
-- A character can have several first keys. The index has each combination, at most 64. If the model has a reading with another code, the score of the phrase is 0.5 lower for this code. So 大氣 stays behind the usual phrases of another code.
+- A character can have several first keys. The builder keeps all codes from the readings of the phrase in the model. It adds up to 64 combinations of the first keys of the characters. If the model gives readings for the phrase, each extra code gets a score 0.5 lower. So 大氣 stays behind the usual phrases of another code.
 - The score of a phrase is the better one of two: the phrase as one word, and the phrase as joined words. The texts of the model divide some usual phrases nearly always. With the joined score, 不是 for `1g` moved from place 352 to 1.
 - The list has all phrases of a code. The largest code has 914. `lime_ld_limit` gives a short list for each key.
 - DIME does not get the index.

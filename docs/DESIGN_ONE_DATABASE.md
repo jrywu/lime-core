@@ -213,6 +213,8 @@ The work on the first model takes some seconds on a PC and can take longer on a 
 - The file has no complete model, or the number of the model is not the number in the key.
 - A page of the file is damaged. The search that finds it starts again without the file.
 
+**A correction of a word needs an answer.** `lime_learning_move` asks if the model has the old word. If the supplied file is missing, not readable, or another one, the function returns an error and changes nothing.
+
 **After an error or a stop,** the key stays, and the next call continues. If the supplied file or the live file is not usable, `lime_model_renew` removes the key.
 
 **The supplied file is only read.** SQLite opens it with `mode=ro` and `immutable=1`. So it makes no journal and no lock beside the file, and the folder needs no write permission.
@@ -234,7 +236,7 @@ The work on the first model takes some seconds on a PC and can take longer on a 
 
 ## 6. The package
 
-A package has one `lime.db`, the settings, and the manifest. **It has no `learning.sqlite` and no supplied model rows.** `ngram` in the package has only the rows with data of the user, without `basescore`.
+A LIME 7 package has one `lime.db`, the settings, and the manifest. **It has no `learning.sqlite` and no supplied model rows.** `ngram` in the package has only the rows with data of the user, without `basescore`.
 
 | Source | Target | What the restore does |
 |---|---|---|
@@ -243,6 +245,8 @@ A package has one `lime.db`, the settings, and the manifest. **It has no `learni
 | LIME 7 | DIME 2.0 | It merges `ngram`, `phrase_time`, and the tables. The model of DIME stays. The next words of DIME also use the pairs that the user deleted or added in LIME. |
 | DIME 2.0 | LIME 7 | It merges the rows with data of the user from the complete database in the package. It ignores the model rows of the package. |
 | LIME 6 | LIME 7, DIME 2.0 | It converts the scores of the tables into `ngram`. |
+
+**Backup files.** `lime_package_write` never replaces a file. Windows uses a move that fails if the destination exists. macOS, iOS, Linux and Android 11 use a rename with the same rule. Where a system or a volume does not have it, the function uses a hard link. Android before version 11 has neither. There the function first makes an empty file with the destination name, and only one program can get this name. Then the rename replaces the empty file. A stop can leave the empty file. A program that writes into this file directly before the rename can lose its data, so give a name that no other program uses. See `publish` in [lime_files.rs](../src/lime_files.rs).
 
 **The journal mode.** A database in a package always has the mode DELETE, also if the live file has the mode WAL.
 

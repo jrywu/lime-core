@@ -113,7 +113,12 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - lime_learning_reset also erases the counts of the rows in the tables.
  * - A rejection in the keyboard of iOS reaches the app, and the later decision about a phrase counts, see lime_learn_transfer.
  * - lime_learning_restored and lime_model_renew give an error in cases that they accepted before, see there.
- * - lime_package_write gives the backup its name when it is complete.
+ * - lime_package_write checks the package before publication. On Android before version 11, an empty file reserves the output name.
+ *   A stop can leave that file. If another process replaces it after the check, the rename can overwrite the replacement.
+ *   Use a path that other programs leave alone. See lime_files.h.
+ * - lime_package_write and lime_merge_files delete a file in an old private folder only if its name has the mark of lime-core.txt.
+ * - lime_learn_take ignores a copy that is older than the last complete one of the same file.
+ * - lime_learning_move gives an error if it needs the supplied file and cannot read it.
  * - lime_pair_remove and lime_pair_allow accept each pair of lime_pair_list.
  * Changes in version 0.8.6: no structure and no function changed. Each lime.db gets one form, see lime_convert_files. While
  * lime_model_renew brings the first model, the sessions use the model of the supplied file, see "The first start" below.
@@ -192,7 +197,7 @@ typedef struct {
     int32_t keyboard;        /* LIME_LD_KEYS_... */
     int32_t build;           /* 1: also join words to new phrases */
     int32_t quick;           /* 1: also 快拼. Only for the table "phonetic". */
-    int32_t sort;            /* The setting 選字排序. 0: only "_id", so no row ever moves. 1: the order of LIME 6, "score DESC, basescore DESC,
+    int32_t sort;            /* The setting 選字排序. 0: table order for exact codes. 1: the order of LIME 6, "score DESC, basescore DESC,
                               * _id". In the rows of exactly the typed code, the characters with a score or a basescore come first. The
                               * score is the count of lime_learn_place. */
     int32_t near_codes;      /* 1: also the rows of LIME_LD_CODES_NEAR, for a table without tones. 0: without them */

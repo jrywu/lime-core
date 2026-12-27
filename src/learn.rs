@@ -19,7 +19,7 @@ use crate::uses::{self, Switches};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The number of rows in one transaction of `transfer` and `take`
@@ -82,10 +82,10 @@ const PAIRS: &str = "learning_pairs";
 const PAIRS_SINCE: &str = "learning_pairs_since";
 /// The value of `PAIRS` at the first part of the decisions, and the last pair that the app has. No key: the next part is the first one.
 const PAIRS_PLACE: [&str; 3] = ["learning_pairs_part", "learning_pairs_first", "learning_pairs_second"];
-/// A random text for the state of this file. Each change of the learning in the app writes a new one, so two copies with different
-/// learning are never equal for the keyboard.
+/// The state of this file: a number that each change of the learning in the app increases, and a random text, `<number>-<text>`. So two
+/// copies with different learning are never equal for the keyboard, and it knows the older one.
 const STATE: &str = "learning_state";
-/// The time of the last run that wrote an entry
+/// The last run that wrote an entry, see `file_run`. After a transfer, only its time stays.
 const RUN_TIME: &str = "learning_run_time";
 /// The number of entries after the last join
 const JOINED: &str = "learning_joined";
@@ -96,6 +96,8 @@ const REVISION: &str = "learning_revision";
 const CLEARED: &str = "learning_pairs_cleared";
 /// The copy that the last complete `take` used
 const TAKEN: &str = "learning_taken";
+/// The generation and the number of the state in this copy, and the name of its file, see `LastCopy`
+const TAKEN_STATE: &str = "learning_taken_state";
 /// The present `take`: the copy, the mode, and the part. The place has its own keys.
 const TAKING: [&str; 3] = ["learning_taking", "learning_taking_context", "learning_taking_word"];
 
@@ -221,28 +223,73 @@ fn name(db: &mut Connection) -> Result<Vec<u16>> {
 
 /// The run of a new entry: this process, this file, and the time of its first entry, for example `<process><file>-<time>`. A new file
 /// starts its numbers at 1 again, also in the same process. A later run of the same file has a later time, also if the clock goes back.
+///
+/// The app forgets old runs. So a run ends when another process writes an entry, and also at a transfer. A process that lives long then
+/// begins a new one, and the app does not take a new use for an old one.
 fn file_run(db: &mut Connection) -> Result<Vec<u16>> {
-    static TIMES: Mutex<Vec<(Vec<u16>, i32)>> = Mutex::new(Vec::new());
-    let run = [wide(this_run()), name(db)?].concat();
-    let last = get_number(db, RUN_TIME)?;
-    let mut times = TIMES.lock().unwrap_or_else(PoisonError::into_inner);
-    let time = match times.iter().find(|one| one.0 == run) {
-        Some(one) => one.1,
-        None => {
-            let time = common::seconds().max(last.saturating_add(1)).min(common::LAST_TIME);
-            times.push((run.clone(), time));
-            time
-        }
-    };
-    if time > last {
-        set(db, RUN_TIME, &wide(time))?;
+    let start = [wide(this_run()), name(db)?, wide("-")].concat();
+    let last = get(db, RUN_TIME)?.unwrap_or_default();
+    if last.starts_with(&start) {
+        return Ok(last);
     }
-    Ok([run, wide(format!("-{time}"))].concat())
+    let time = common::seconds().max(time_of_run(&last).saturating_add(1)).min(common::LAST_TIME);
+    let run = [start, wide(time)].concat();
+    set(db, RUN_TIME, &run)?;
+    Ok(run)
+}
+
+/// The time at the end of a run. 0: no run
+fn time_of_run(run: &[u16]) -> i32 {
+    String::from_utf16_lossy(run).rsplit('-').next().and_then(|time| time.parse().ok()).unwrap_or(0)
+}
+
+/// The next entry begins a new run.
+fn end_run(db: &mut Connection) -> Result<()> {
+    let last = get(db, RUN_TIME)?.unwrap_or_default();
+    set(db, RUN_TIME, &wide(time_of_run(&last)))
 }
 
 /// The learning of this file changed. A file without `lime_core` had no exchange and no conversion yet, and it needs no state.
 pub fn changed(db: &mut Connection) -> Result<()> {
-    if exists(db, "main", "lime_core")? { set(db, STATE, &wide(random())) } else { Ok(()) }
+    if !exists(db, "main", "lime_core")? {
+        return Ok(());
+    }
+    let last = number_of_state(get(db, STATE)?);
+    set(db, STATE, &wide(format!("{}-{}", last.saturating_add(1), random())))
+}
+
+/// The number of a state. A file without a state, or with one of a version before 0.8.7, has 0.
+fn number_of_state(state: Option<Vec<u16>>) -> i32 {
+    let state = String::from_utf16_lossy(&state.unwrap_or_default());
+    state.split_once('-').and_then(|(number, _)| number.parse().ok()).unwrap_or(0)
+}
+
+/// The last copy that the keyboard took completely. A file of the app without a name has no exchange yet.
+struct LastCopy {
+    generation: i32,
+    number: i32,
+    name: Vec<u16>,
+}
+
+impl LastCopy {
+    fn parse(text: &[u16]) -> Option<Self> {
+        let text = String::from_utf16_lossy(text);
+        let mut parts = text.splitn(3, ' ');
+        Some(Self { generation: parts.next()?.parse().ok()?, number: parts.next()?.parse().ok()?, name: wide(parts.next()?) })
+    }
+
+    fn read(db: &mut Connection) -> Result<Option<Self>> {
+        Ok(get(db, TAKEN_STATE)?.and_then(|text| Self::parse(&text)))
+    }
+
+    fn write(&self, db: &mut Connection) -> Result<()> {
+        set(db, TAKEN_STATE, &[&wide(format!("{} {} ", self.generation, self.number))[..], &self.name].concat())
+    }
+
+    /// `other` is from an earlier moment of the same file. A file gets its name one time, so a copy without a name is from before that.
+    fn is_after(&self, other: &Self) -> bool {
+        self.generation == other.generation && (other.name.is_empty() || other.name == self.name) && other.number < self.number
+    }
 }
 
 /// A generation that no file had. An error is better than a second state with the same number.
@@ -766,6 +813,7 @@ fn new_app(db: &mut Connection, old: i32, generation: i32) -> Result<()> {
         set(db, LOST, &name)?;
     }
     unset(db, APP_NAME)?;
+    unset(db, TAKEN_STATE)?;
     pairs_wait(db, 0)?;
     // This file can know the keyboard already, for example an older file of a restored phone. With a new name, it gets all rows.
     unset(db, NAME)?;
@@ -843,7 +891,8 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let (mut keyboard, mut app) = (open(keyboard)?, open(app)?);
     let generation = common::generation(&mut app)?;
     let there = app_name(&mut app)?;
-    let last = if exists(&app, "main", "lime_core")? { get_number(&mut app, REVISION)? } else { 0 };
+    let (last, state) = if exists(&app, "main", "lime_core")? { (get_number(&mut app, REVISION)?, get(&mut app, STATE)?) } else { (0, None) };
+    let present = LastCopy { generation, number: number_of_state(state), name: there.clone().unwrap_or_default() };
     let cleared = Cleared::read(&mut app)?;
     let theirs = forget::markers(&app, "main")?;
     let there_taken = all_taken(&app, "main")?;
@@ -875,6 +924,10 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
                 Some(cleared) => cleared.write(db)?,
                 None => unset(db, CLEARED)?,
             }
+        }
+        // The app has an older state of its file again, so the next copy counts, although it is older than the last one.
+        if LastCopy::read(db)?.is_some_and(|last| last.is_after(&present)) {
+            unset(db, TAKEN_STATE)?;
         }
         name = self::name(db)?;
         // The keyboard follows a restore or a reset, and it still has rows from before. `take` must finish first.
@@ -927,6 +980,7 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
         part = entries(db)?;
         if let Some(last) = part.last() {
             set(db, SENT, &wide(last.number))?;
+            end_run(db)?;
         }
         step("mark")
     })?;
@@ -1188,8 +1242,10 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
     let mut theirs = forget::markers(&db, "app")?;
     let there_taken = all_taken(&db, "app")?;
     let cleared = Cleared::parse(value_in_copy(&db, CLEARED)?);
+    let state = value_in_copy(&db, STATE)?;
+    let copy = LastCopy { generation, number: number_of_state(state.clone()), name: there.clone().unwrap_or_default() };
     // `TAKING` has the identity as its first word.
-    let state: String = String::from_utf16_lossy(&value_in_copy(&db, STATE)?.unwrap_or_default()).split(' ').collect();
+    let state: String = String::from_utf16_lossy(&state.unwrap_or_default()).split(' ').collect();
     let id = wide(format!("{generation}-{revision}-{state}-{id}"));
     let mut more = false;
     db.write(|db| {
@@ -1198,6 +1254,11 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         // An old copy, or a copy of a new file. `transfer` sees the difference and brings the learning to a new file. After
         // that, the last copy of the lost file is old too, also with a larger generation.
         if old > generation || there.is_some() && get(db, LOST)? == there {
+            return Ok(());
+        }
+        // This copy is older than the last one of the same file. It knows nothing new, and it can have a count or a decision from before a
+        // change that the keyboard has already.
+        if LastCopy::read(db)?.is_some_and(|last| last.is_after(&copy)) {
             return Ok(());
         }
         let before = get(db, TAKING[0])?.map_or(String::new(), |text| String::from_utf16_lossy(&text));
@@ -1309,6 +1370,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             db.execute(c"DELETE FROM main.learn_decided WHERE revision<=CAST(? AS INTEGER)", &[&wide(revision)])?;
             db.execute(c"DELETE FROM main.learn_rejected WHERE revision<=CAST(? AS INTEGER)", &[&wide(revision)])?;
             set(db, TAKEN, &id)?;
+            copy.write(db)?;
         }
         step("take")
     })?;
@@ -1626,7 +1688,7 @@ pub fn adopt(path: &str) -> Result<()> {
                 run(db, &format!("DELETE FROM main.{table}"))?;
             }
         }
-        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, APP_NAME, LOST, REVISION, TAKEN, DONE, STATE];
+        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, APP_NAME, LOST, REVISION, TAKEN, TAKEN_STATE, DONE, STATE];
         for key in keys.into_iter().chain(PAIRS_PLACE).chain(TAKING) {
             unset(db, key)?;
         }
@@ -1648,7 +1710,7 @@ fn restart(db: &mut Connection, last: i32) -> Result<()> {
         run(db, "DELETE FROM main.learn_waiting")?;
     }
     if exists(db, "main", "lime_core")? {
-        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, CLEARED, APP, APP_NAME, LOST, TAKEN, DONE];
+        let keys = [NAME, SENT, JOINED, PAIRS, PAIRS_SINCE, CLEARED, APP, APP_NAME, LOST, TAKEN, TAKEN_STATE, DONE];
         for key in keys.into_iter().chain(PAIRS_PLACE).chain(TAKING) {
             unset(db, key)?;
         }

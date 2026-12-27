@@ -969,7 +969,7 @@ fn a_restore_stops_if_the_newest_state_is_not_safe() {
         "generation-staged" => learn(&data.join("lime.db"), "乙"),
         // Another program, for example a virus scanner, holds the copy.
         "late-copied" => {
-            let copy = fs::read_dir(&data).unwrap().map(|entry| entry.unwrap().path().join("late.db")).find(|path| path.is_file());
+            let copy = fs::read_dir(&data).unwrap().filter_map(|entry| Some(OwnFolder::find(&entry.unwrap().path())?.file(LATE))).find(|path| path.is_file());
             held.set(Some(OpenOptions::new().read(true).share_mode(0).open(copy.unwrap()).unwrap()));
         }
         _ => {}
@@ -1023,6 +1023,220 @@ fn a_backup_deletes_no_file_of_the_user() {
     computer.backup(&output.join("one.limedb")).0.unwrap();
     let lost: Vec<_> = files.iter().filter(|path| fs::read(path).ok().as_deref() != Some(b"a text of the user")).map(|path| path.file_name().unwrap()).collect();
     assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// A stopped task leaves its folder, and the user puts files into it. No name and no place makes such a file private.
+#[test]
+fn a_file_of_the_user_in_a_private_folder_stays() {
+    let user = Computer::new(&[("天氣", 40)]);
+    let package = user.path("one.limedb");
+    user.backup(&package).0.unwrap();
+    assert!(!child(&user, package.to_str().unwrap(), "restore-prepared").wait().unwrap().success());
+    let data = user.path("data");
+    let found = fs::read_dir(&data).unwrap().find_map(|entry| OwnFolder::find(&entry.unwrap().path())).unwrap();
+    let private = found.file(PREPARED);
+    assert!(private.is_file());
+    // The names that earlier versions used for private files, next to the private files and in the folder of the database
+    let old = ["prepared.db", "learning.db", "backup.db", "proof.db", "late.db", "journal", "in-use", "file-1", "damaged-0", "pending-1", "aside-1",
+        "prepared.db-journal", "prepared.db-wal"];
+    let mut files: Vec<_> = old.into_iter().map(|name| found.path().join(name)).collect();
+    files.extend(old.into_iter().chain(["notes.txt"]).map(|name| private.with_file_name(name)));
+    fs::create_dir(found.path().join("package")).unwrap();
+    files.push(found.path().join("package/prepared.db"));
+    files.iter().for_each(|path| fs::write(path, b"a text of the user").unwrap());
+    let lost = || files.iter().filter(|path| fs::read(path).ok().as_deref() != Some(b"a text of the user")).collect::<Vec<_>>();
+    for _ in 0..2 {
+        user.backup(&user.path("two.limedb")).0.unwrap();
+        user.restore(&package).0.unwrap();
+        assert!(lost().is_empty(), "{:?}", lost());
+        assert!(!private.exists());
+        assert_eq!(names(found.path()).iter().filter(|name| found.name(name).is_some()).count(), 1);
+    }
+    // Without the files of the user, the folder goes away.
+    files.iter().for_each(|path| fs::remove_file(path).unwrap());
+    fs::remove_dir(found.path().join("package")).unwrap();
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert_eq!(names(&data), ["Backup", "lime.db"]);
+}
+
+/// Another program writes a file of the user after the safety backup. The restore must not replace this data, because no safety
+/// backup has it.
+#[test]
+fn a_restore_does_not_replace_a_competing_write() {
+    let first = Computer::new(&[("天氣", 40)]);
+    first.write("Dayi.cin", b"table of the package");
+    first.write("DayiConfig.ini", b"settings of the package");
+    let package = first.path("one.limedb");
+    first.backup(&package).0.unwrap();
+    // The other program changes the file in place, replaces it, or makes the first one. A read-only file needs the second way to
+    // replace a file.
+    for (before, atomic, protected) in [(Some("old"), false, false), (Some("old"), true, false), (None, false, false), (Some("old"), true, true)] {
+        let user = Computer::new(&[("天氣", 1)]);
+        if let Some(text) = before {
+            user.write("Dayi.cin", text.as_bytes());
+        }
+        let (path, new, mut done) = (user.path("user/Dayi.cin"), user.path("new.cin"), false);
+        let other = move |name: &str| {
+            if name != "database-restored" || std::mem::replace(&mut done, true) {
+                return;
+            }
+            if atomic {
+                fs::write(&new, b"the user saved this").unwrap();
+                fs::rename(&new, &path).unwrap();
+            } else {
+                fs::write(&path, b"the user saved this").unwrap();
+            }
+            regression::read_only(&path, protected);
+        };
+        let (result, lines) = with_other(other, || user.restore(&package));
+        result.unwrap();
+        let case = format!("{before:?} {atomic} {protected}: {lines:?}");
+        assert_eq!(user.read("Dayi.cin"), b"the user saved this", "{case}");
+        assert!(lines.contains(&"Table Failed Dayi.cin changed".to_string()), "{case}");
+        // An error in one file does not cancel the others.
+        assert_eq!(user.read("DayiConfig.ini"), b"settings of the package", "{case}");
+        assert_eq!(names(&user.path("user")), ["Dayi.cin", "DayiConfig.ini"], "{case}");
+        // The next restore has a safety backup with the new data.
+        user.restore(&package).0.unwrap();
+        assert_eq!(user.read("Dayi.cin"), b"table of the package", "{case}");
+        let safety = files::safety_backups(&user.path("data/Backup")).pop().unwrap().1;
+        user.restore(&safety).0.unwrap();
+        assert_eq!(user.read("Dayi.cin"), b"the user saved this", "{case}");
+        regression::read_only(&user.path("user/Dayi.cin"), false);
+    }
+}
+
+/// A program that holds the file for a change can write at each moment.
+#[test]
+fn a_restore_does_not_replace_a_file_in_use() {
+    let first = Computer::new(&[("天氣", 40)]);
+    first.write("Dayi.cin", b"table of the package");
+    let package = first.path("one.limedb");
+    first.backup(&package).0.unwrap();
+    let user = Computer::new(&[("天氣", 1)]);
+    user.write("Dayi.cin", b"old");
+    // FILE_SHARE_READ, FILE_SHARE_WRITE and FILE_SHARE_DELETE
+    let mut file = OpenOptions::new().write(true).share_mode(7).open(user.path("user/Dayi.cin")).unwrap();
+    let (result, lines) = user.restore(&package);
+    result.unwrap();
+    file.write_all(b"new").unwrap();
+    drop(file);
+    assert_eq!(user.read("Dayi.cin"), b"new", "{lines:?}");
+    assert_eq!(names(&user.path("user")), ["Dayi.cin"]);
+}
+
+/// Two programs write the same backup file. The user permitted only the replacement of the file that was there at the start.
+#[test]
+fn a_backup_does_not_replace_a_competing_file() {
+    let user = Computer::new(&[("天氣", 40)]);
+    let output = user.path("one.limedb");
+    for existing in [false, true] {
+        if existing {
+            fs::write(&output, b"old backup").unwrap();
+        }
+        let path = output.clone();
+        let other = move |name: &str| {
+            if name == "backup-checked" {
+                fs::write(&path, b"another program").unwrap();
+            }
+        };
+        assert!(with_other(other, || user.backup(&output)).0.is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"another program");
+        assert_eq!(names(&user.root.0), ["data", "installed", "one.limedb", "user"]);
+        user.backup(&output).0.unwrap();
+        assert!(Reader::open(File::open(&output).unwrap()).is_ok());
+        fs::remove_file(&output).unwrap();
+    }
+}
+
+/// A file that Windows does not delete now has words of the user. Its record stays until a later task deletes the file.
+#[test]
+fn a_deletion_record_stays_as_long_as_its_file() {
+    let user = Computer::new(&[("天氣", 40)]);
+    let data = user.path("data");
+    let left = || names(&user.root.0).into_iter().filter(|name| name.ends_with(".tmp")).collect::<Vec<_>>();
+    let folders = || names(&data).into_iter().filter(|name| files::is_staging(name)).count();
+    // A stop before the new file, and one directly after it
+    for (stop, count) in [("pending-recorded", 0), ("pending-created", 1), ("backup-written", 1)] {
+        assert!(!child(&user, "backup", stop).wait().unwrap().success());
+        assert_eq!((left().len(), folders()), (count, 1), "{stop}");
+        user.backup(&user.path("two.limedb")).0.unwrap();
+        assert_eq!((left().len(), folders()), (0, 0), "{stop}");
+    }
+    // Another program holds the file during the next tasks: without any access for others, and only without a deletion
+    for mode in [0, 3] {
+        assert!(!child(&user, "backup", "backup-written").wait().unwrap().success());
+        let held = OpenOptions::new().read(true).share_mode(mode).open(user.path(&left()[0])).unwrap();
+        for _ in 0..2 {
+            user.backup(&user.path("two.limedb")).0.unwrap();
+            assert_eq!((left().len(), folders()), (1, 1), "{mode}");
+        }
+        // The other private files do not wait for it.
+        let folder = fs::read_dir(&data).unwrap().find_map(|entry| OwnFolder::find(&entry.unwrap().path())).unwrap();
+        let rest: Vec<_> = names(folder.path()).iter().filter_map(|name| Some(folder.name(name)?.to_string())).collect();
+        assert!(rest.len() == 1 && rest[0].starts_with(PENDING), "{rest:?}");
+        // Another program can also hold the record.
+        let record = OpenOptions::new().read(true).share_mode(0).open(folder.file(&rest[0])).unwrap();
+        drop(held);
+        user.backup(&user.path("two.limedb")).0.unwrap();
+        assert_eq!((left().len(), folders()), (1, 1), "{mode}");
+        drop(record);
+        user.backup(&user.path("two.limedb")).0.unwrap();
+        assert_eq!((left().len(), folders()), (0, 0), "{mode}");
+    }
+    // The task that made the file did not stop, but the file was in use at its end.
+    let staging = Staging::new(&data).unwrap();
+    let (pending, file) = Pending::new(&user.path("three.limedb"), &staging).unwrap();
+    drop((pending, staging));
+    assert_eq!((left().len(), folders()), (0, 0), "a closed file");
+    drop(file);
+    let staging = Staging::new(&data).unwrap();
+    let (pending, file) = Pending::new(&user.path("three.limedb"), &staging).unwrap();
+    let held = OpenOptions::new().read(true).share_mode(3).open(user.path(&left()[0])).unwrap();
+    drop((pending, file, staging));
+    assert_eq!((left().len(), folders()), (1, 1));
+    drop(held);
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert_eq!((left().len(), folders()), (0, 0));
+}
+
+/// The user removes a USB disk after a stop. The file on it still has words, so the record stays until the disk is there again.
+#[test]
+fn a_deletion_record_waits_for_an_absent_disk() {
+    let user = Computer::new(&[("天氣", 40)]);
+    fs::create_dir(user.path("documents")).unwrap();
+    let path = user.path("documents/a.tmp");
+    let record = files::record(&[&path]).unwrap();
+    // The folder is gone, and its disk is there.
+    fs::remove_dir(user.path("documents")).unwrap();
+    assert!(files::remove_recorded(&record, None));
+    // The same path on another disk, and a drive that is not there
+    let mut other = record.clone();
+    other[0] ^= 1;
+    assert!(!files::remove_recorded(&other, None));
+    let free = (b'D'..=b'Z').rev().map(|letter| format!("{}:\\", letter as char)).find(|root| !Path::new(root).exists()).unwrap();
+    let absent: Vec<u8> = record[..4].iter().copied().chain(wide(&format!("{free}a.tmp\0")).into_iter().flat_map(u16::to_le_bytes)).chain(*b"END\n").collect();
+    assert!(!files::remove_recorded(&absent, None));
+    // A part of a record: the task stopped before it made the file.
+    assert!(files::remove_recorded(&record[..record.len() - 1], None) && files::remove_recorded(&[], None));
+}
+
+/// The table editor of DIME uses this name for the old table while it saves a new one. A backup or a restore must not touch it.
+#[test]
+fn the_files_of_a_save_in_dime_stay() {
+    let user = Computer::new(&[("天氣", 40)]);
+    user.write("Dayi.cin", b"table");
+    let package = user.path("one.limedb");
+    user.backup(&package).0.unwrap();
+    for (old, table) in [("table", "table"), ("old table", "table"), ("old table", "new table")] {
+        user.write("Dayi.cin", table.as_bytes());
+        user.write("Dayi.cin.dime-old", old.as_bytes());
+        user.write("Dayi.cin.dime-commit", b"record");
+        user.backup(&user.path("two.limedb")).0.unwrap();
+        user.restore(&package).0.unwrap();
+        assert_eq!(names(&user.path("user")), ["Dayi.cin", "Dayi.cin.dime-commit", "Dayi.cin.dime-old"]);
+        assert_eq!(user.read("Dayi.cin.dime-old"), old.as_bytes());
+    }
 }
 
 /// A computer without a database can have own tables and settings. The restore replaces them.

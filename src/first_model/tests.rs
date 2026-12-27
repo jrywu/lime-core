@@ -323,6 +323,38 @@ fn a_correction_knows_the_words_of_the_supplied_file() {
     }
 }
 
+/// The supplied file cannot be read during a correction, so the origin of the word is not known. Nothing changes, and the same call works
+/// later.
+#[test]
+fn a_correction_without_the_supplied_file_changes_nothing() {
+    let (_folder, live, supplied) = files(1);
+    for _ in 0..3 {
+        pick(&live, "植物");
+    }
+    stopped(&live, &supplied);
+    let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+    let (code, word, new) = (units("56j4"), units("植物"), units("新詞"));
+    let correct = || crate::learn::Correction { table: Some("phonetic"), old: [&code, &word], new: [&code, &new], generation: -1 }.write(&live);
+    let state = || rows(&open(&live), "SELECT context,word,userscore FROM ngram WHERE userscore>0 ORDER BY context,word");
+    let before = state();
+    let away = supplied.clone() + ".away";
+    fs::rename(&supplied, &away).unwrap();
+    assert_eq!(correct(), Err(14));
+    // A folder, a file of another program, and a model with another number
+    fs::create_dir(&supplied).unwrap();
+    assert!(correct().is_err());
+    fs::remove_dir(&supplied).unwrap();
+    fs::write(&supplied, [7; 8192]).unwrap();
+    assert_eq!(correct(), Err(14));
+    fs::copy(&away, &supplied).unwrap();
+    run(&open(&supplied), "UPDATE metadata SET value=value+1 WHERE key='ngram_data'").unwrap();
+    assert!(correct().is_err());
+    assert_eq!(state(), before);
+    fs::rename(&away, &supplied).unwrap();
+    correct().unwrap();
+    assert_eq!(rows(&open(&live), "SELECT word,userscore FROM ngram WHERE userscore>0 AND context='' ORDER BY word"), ["天器|5", "植物|3"]);
+}
+
 /// A page of the supplied file is damaged, and only a search finds it. The session continues without the file.
 #[test]
 fn a_damaged_page_takes_only_the_model_away() {
