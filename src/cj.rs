@@ -9,7 +9,7 @@ use crate::ngram;
 use crate::reader::{self, Order, Source};
 use crate::selection::single;
 use crate::sqlite::{Connection, Result};
-use crate::{maintenance, uses};
+use crate::maintenance;
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,21 +33,6 @@ impl Search {
     pub fn from_number(number: i32) -> Option<Self> {
         [Self::Supplied, Self::Exact, Self::Codes, Self::Pattern, Self::Word].into_iter().find(|s| *s as i32 == number)
     }
-}
-
-/// `lime_model_learn` counts a selection for a pair with this start: `^#c/` and the code, and the word.
-pub(crate) const PICK: [u16; 4] = [b'^' as u16, b'#' as u16, b'c' as u16, b'/' as u16];
-
-/// Count one selection. The caller owns the transaction. An older database without the table, a table that an upgrade still
-/// fills, and a word that the table does not have are not errors.
-pub(crate) fn pick(db: &mut Connection, code: &[u16], word: &[u16]) -> Result<()> {
-    if !common::exists(db, "main", "cj")? || common::is_unfinished(db, "cj")? {
-        return Ok(());
-    }
-    if !db.query(c"SELECT 1 FROM main.cj WHERE code=? AND word=?", &[code, word])?.next()? {
-        return Ok(());
-    }
-    uses::add(db, &uses::order("cj", code), word, 1)
 }
 
 /// The rows with more selections in the column `score` than in `ngram`

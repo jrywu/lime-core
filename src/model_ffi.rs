@@ -685,6 +685,43 @@ unsafe extern "C" fn lime_model_emoji_recent(
     })
 }
 
+#[repr(C)]
+struct InputTable {
+    table: Text,
+    code: Text,
+    /// In the order of `reader::VALUES`
+    values: [Text; 5],
+    missing: i32,
+    rows: i32,
+    longest: i32,
+    ready: i32,
+}
+
+/// Visit each input method with rows.
+#[cfg_attr(any(windows, target_vendor = "apple"), unsafe(no_mangle))]
+unsafe extern "C" fn lime_model_tables(
+    ptr: *mut Model,
+    visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const InputTable)>,
+    context: *mut std::ffi::c_void,
+) -> i32 {
+    let mut found = Vec::new();
+    let done = call(ptr, false, |m| {
+        given(visit);
+        found = m.read(|m| reader::tables(&mut m.db))?;
+        Ok(())
+    });
+    if done != 0 && let Some(visit) = visit {
+        for one in &found {
+            let [table, code] = [one.table, one.method].map(|name| name.encode_utf16().collect::<Vec<_>>());
+            let missing = (0..).zip(&one.values).filter(|(_, value)| value.is_none()).map(|(place, _)| 1 << place).sum();
+            let values = one.values.each_ref().map(|value| Text::view(value.as_deref().unwrap_or_default()));
+            let (table, code) = (Text::view(&table), Text::view(&code));
+            unsafe { visit(context, &InputTable { table, code, values, missing, rows: one.rows, longest: one.longest, ready: one.ready.into() }) };
+        }
+    }
+    done
+}
+
 type Word = unsafe extern "C" fn(*mut std::ffi::c_void, Text);
 
 /// Return 1 for a value, 0 if the table does not have it, and -1 for an error.

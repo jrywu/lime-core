@@ -22,6 +22,7 @@ typedef struct LimeDeskEntry LimeDeskEntry;
 typedef struct LimeDeskRow LimeDeskRow;
 typedef struct LimeDeskNextPair LimeDeskNextPair;
 typedef struct LimeDeskNextWord LimeDeskNextWord;
+typedef struct LimeDeskInputTable LimeDeskInputTable;
 typedef struct LimeDeskTableSource LimeDeskTableSource;
 typedef struct LimeDeskTableRow LimeDeskTableRow;
 typedef struct LimeDeskDayiTwoKeyTable LimeDeskDayiTwoKeyTable;
@@ -90,8 +91,9 @@ LimeDeskPhraseState lime_model_phrase_state(LimeDeskModel*, LimeDeskPhraseMethod
 // such a phrase is Phonetic, and its keys show the prefix. Returns 0 after a failure. The visitor must not throw.
 typedef void (*LimeDeskPhraseVisit)(void* context, LimeDeskPhraseMethod, LimeDeskPhraseState, const LimeDeskPair* units, size_t count);
 int lime_model_phrase_list(LimeDeskModel*, LimeDeskPhraseVisit, void* context);
-// The first wordCount pairs are words without a context. A pair with the context "^#c/" and a code of the table cj is
-// a selection from a list. It adds 1 to the selections of this row, in the same transaction.
+// The first wordCount pairs are words without a context. A pair with the context "^#", the code of an input method, "/", and
+// the keys is a selection from its list, for example "^#cj5/ab". "^#c/" is the short form for cj. It adds 1 to the selections of this row, in
+// the same transaction. The selections move no row. They are for a phone with the same data.
 int lime_model_learn(LimeDeskModel*, const LimeDeskPair*, size_t count, size_t wordCount, int generation);
 // The next words (聯想字): the texts that can follow the text before the cursor. lime_next.h of LIME has the same rules.
 // The kinds are bits. Learned: the user used it before. Own: a pair of the host, or a pair that the user added in LIME.
@@ -168,9 +170,22 @@ int lime_model_cj_ready(LimeDeskModel*);
 typedef int LimeDeskCangjieSearch;
 enum { LimeDeskCangjieSearchSupplied, LimeDeskCangjieSearchExact, LimeDeskCangjieSearchCodes, LimeDeskCangjieSearchPattern, LimeDeskCangjieSearchWord };
 int lime_model_cj_rows(LimeDeskModel*, LimeDeskCangjieSearch, LimeDeskText text, LimeDeskDayiVisit, void* context);
+// The input methods with rows in this database, for example for a list in the settings.
+// table: the name for the functions below. code: the name of the input method for the learning, the phrases, and 連打. The two are different
+// only for a table of a LIME user that DIME keeps beside its own one, for example table "lime_cj5" and code "cj5".
+// name, selkey, endkey, imkeys, and imkeynames are the values in `im`. missing has a bit for each value that the database does not have, and
+// the text is empty then. A missing value never hides a table. longest: the number of keys of the longest code, also of a phrase.
+// ready: 0 while an upgrade fills the table. The helper tables are not in the list, for example array_ext_b, array_phrase, or related.
+typedef int LimeDeskMissingValue;
+enum { LimeDeskMissingValueName = 1, LimeDeskMissingValueSelkey = 2, LimeDeskMissingValueEndkey = 4, LimeDeskMissingValueImkeys = 8, LimeDeskMissingValueImkeynames = 16 };
+struct LimeDeskInputTable { LimeDeskText table, code, name, selkey, endkey, imkeys, imkeynames; int missing, rows, longest, ready; };
+typedef void (*LimeDeskInputTableVisit)(void* context, const LimeDeskInputTable*);
+// The function only reads. Returns 0 after a failure. The visitor runs after the search, so it can use the model. The texts are valid until
+// it returns. It must not throw.
+int lime_model_tables(LimeDeskModel*, LimeDeskInputTableVisit, void* context);
 // The input tables. A name is one of the tables of LIME ("array", "phonetic", ...), "array40", or one of the tables with
 // places: "array_ext_b", "array_ext_cd", "array_ext_ej", "array_shortcode", "array_special", "array_phrase",
-// "phonetic_symbol". Only 行列 can use array_phrase.
+// "phonetic_symbol". Only 行列 can use array_phrase. lime_model_tables gives more names.
 // Table: the supplied order. Entered: the order of the rows only. A selection of the user moves no row. The numbers 1 and 2
 // were the orders of a phone. They are now a wrong argument.
 typedef int LimeDeskTableOrder;

@@ -7,7 +7,7 @@ pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
 use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
-use crate::{cj, phrases, sync_state, uses};
+use crate::{phrases, reader, sync_state, uses};
 use crate::sqlite::{Connection, Result};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -469,8 +469,8 @@ impl Model {
                 if word.is_empty() {
                     return Err(1);
                 }
-                if i >= word_count && context.starts_with(&cj::PICK) {
-                    cj::pick(db, &context[cj::PICK.len()..], word)?;
+                if i >= word_count && let Some((method, code)) = reader::picked(context) {
+                    reader::pick(db, method, code, word)?;
                     continue;
                 }
                 if i >= word_count && context.starts_with(&FORGET) {

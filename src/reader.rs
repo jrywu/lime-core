@@ -2,8 +2,9 @@
 //!
 //! It has no C interface, and it does not know the host. The caller opens the read transaction, so that all rows of a list
 //! come from one version of the data. `charset` has the filters for characters: use them in `visit`.
-use crate::common::{self, PLACED, TABLES};
+use crate::common::{self, KEPT, PLACED, TABLES};
 use crate::sqlite::{Connection, Result, Statement};
+use crate::uses;
 use std::ffi::CString;
 
 /// This table can have added rows: rows with a `basescore` below 0. They came later than the other rows, and they never take
@@ -77,10 +78,103 @@ impl Order {
     }
 }
 
+/// Each table of an input method, and the name of the method. The two names are different only for the tables of a LIME user that DIME keeps,
+/// for example `lime_cj5` for `cj5`. The learning always has the name of the method.
+fn inputs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let kept = KEPT.into_iter().filter(|kept| TABLES.contains(&kept.0)).map(|(method, table)| (table, method));
+    TABLES.into_iter().chain([common::ARRAY40]).map(|name| (name, name)).chain(kept)
+}
+
+/// The titles of the values of `Input`, in the table `im`
+pub const VALUES: [&str; 5] = ["name", "selkey", "endkey", "imkeys", "imkeynames"];
+
+/// An input method with rows in this file
+pub struct Input {
+    pub table: &'static str,
+    pub method: &'static str,
+    pub rows: i32,
+    /// The number of keys of the longest code, also of a phrase
+    pub longest: i32,
+    /// The reader can use the table. An upgrade can still fill it.
+    pub ready: bool,
+    /// In the order of `VALUES`. `None` for a missing or empty value
+    pub values: [Option<Vec<u16>>; 5],
+}
+
+/// All input methods with rows. The function only reads. A value that the file lacks never hides a table.
+pub fn tables(db: &mut Connection) -> Result<Vec<Input>> {
+    let known = common::columns(db, "main", "im", &["code", "title", "desc"])?.len() == 3;
+    let mut found = Vec::new();
+    for (table, method) in inputs() {
+        if !common::exists(db, "main", table)? {
+            continue;
+        }
+        let mut ready = !common::is_unfinished(db, table)?;
+        let mut read = |longest: &str| -> Result<[i32; 2]> {
+            let mut stmt = query(db, &format!("SELECT count(*),{longest} FROM main.[{table}]"), &[])?;
+            stmt.next()?;
+            Ok([stmt.int(0), stmt.int(1)])
+        };
+        let [rows, longest] = match read("coalesce(max(length(code)),0)") {
+            // The table has no codes, so no search can read it.
+            Err(1) => {
+                ready = false;
+                read("0")?
+            }
+            result => result?,
+        };
+        if rows == 0 {
+            continue;
+        }
+        let mut values = [const { None }; 5];
+        if known {
+            let name: Vec<_> = table.encode_utf16().collect();
+            let mut stmt = query(db, "SELECT coalesce(title,''),coalesce(desc,'') FROM main.im WHERE code=?1 ORDER BY rowid", &[&name])?;
+            while stmt.next()? {
+                let title = String::from_utf16_lossy(&stmt.text(0)?);
+                let Some(place) = VALUES.iter().position(|value| *value == title) else { continue };
+                let value = stmt.text(1)?;
+                if values[place].is_none() && !value.is_empty() {
+                    values[place] = Some(value);
+                }
+            }
+        }
+        found.push(Input { table, method, rows, longest, ready, values });
+    }
+    Ok(found)
+}
+
+/// The input method and the code if this context of `lime_model_learn` is a selection from a list: `^#`, the name of the method, `/`, and
+/// the code. `^#c/` is the short form for `cj`.
+pub fn picked(context: &[u16]) -> Option<(&'static str, &[u16])> {
+    let text = context.strip_prefix(&[b'^' as u16, b'#' as u16])?;
+    let end = text.iter().position(|&ch| ch == u16::from(b'/'))?;
+    let name = String::from_utf16(&text[..end]).ok()?;
+    let name = if name == "c" { "cj" } else { &name };
+    let (_, method) = inputs().find(|input| input.1 == name)?;
+    Some((method, &text[end + 1..]))
+}
+
+/// Count one selection. The caller owns the transaction. An older database without the table, a table that an upgrade still
+/// fills, and a word that the table does not have are not errors.
+pub fn pick(db: &mut Connection, method: &str, code: &[u16], word: &[u16]) -> Result<()> {
+    for (table, _) in inputs().filter(|input| input.1 == method) {
+        if !common::exists(db, "main", table)? || common::is_unfinished(db, table)? {
+            continue;
+        }
+        if query(db, &format!("SELECT 1 FROM main.[{table}] WHERE code=? AND word=?"), &[code, word])?.next()? {
+            return uses::add(db, &uses::order(method, code), word, 1);
+        }
+    }
+    Ok(())
+}
+
 /// One table of a search
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     name: &'static str,
+    /// The input method. A helper table has its own name here.
+    method: &'static str,
     placed: bool,
     order: Order,
     /// Only a table with this start of its version counts. A table of the user can have the same name.
@@ -92,9 +186,9 @@ impl Source {
     /// host is never a part of a statement.
     pub fn new(name: &str, order: Order, supplied: bool) -> Option<Self> {
         let placed = PLACED.into_iter().find(|table| *table == name);
-        let name = placed.or_else(|| TABLES.into_iter().chain([common::ARRAY40]).find(|table| *table == name))?;
+        let (name, method) = placed.map(|name| (name, name)).or_else(|| inputs().find(|input| input.0 == name))?;
         let supplied = if supplied { Some(common::supplier(name)?) } else { None };
-        Some(Self { name, placed: placed.is_some(), order, supplied })
+        Some(Self { name, method, placed: placed.is_some(), order, supplied })
     }
 }
 
@@ -185,7 +279,7 @@ fn named(db: &mut Connection, source: &Source) -> Result<Option<Vec<u16>>> {
         (keys, names) => (keys?.filter(|keys| !keys.is_empty()), names?),
     };
     let Some(keys) = keys else {
-        return Ok(CANGJIE.contains(&source.name).then(|| (b'a'..=b'z').map(u16::from).collect()));
+        return Ok(CANGJIE.contains(&source.method).then(|| (b'a'..=b'z').map(u16::from).collect()));
     };
     let names = names.unwrap_or_default();
     let names: Vec<_> = names.split(|unit| *unit == b'|' as u16).collect();
@@ -348,8 +442,8 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
     } else {
         format!(
             "0,coalesce((SELECT n.userscore FROM main.ngram AS n WHERE n.context='{}{}/'||t.code AND n.word=t.word),0) AS uses,basescore",
-            crate::uses::ORDER,
-            source.name
+            uses::ORDER,
+            source.method
         )
     };
     // An exact search uses the place, because a merge can change `_id`.
@@ -360,7 +454,7 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
         (false, _) => source.order.columns(),
     };
     // The first term reads the complete list before the first row, so only a table that can have added rows gets it.
-    let added = if search == Search::Codes && source.name == ADDED { source.order.added_last() } else { "" };
+    let added = if search == Search::Codes && source.method == ADDED { source.order.added_last() } else { "" };
     let code = if search == Search::Codes && !source.placed { "code," } else { "" };
     if without.is_empty() {
         return format!("SELECT _id,{values},coalesce(code,''),coalesce(word,'') FROM main.[{}] AS t WHERE {condition} ORDER BY {added}{code}{order}", source.name);

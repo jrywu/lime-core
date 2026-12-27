@@ -26,6 +26,8 @@ The library for macOS with the features `backup` and `continuous` has these C fu
 
 Import [lime_smart.h](../include/lime_smart.h) for the model, 智慧選字 and the desktop session. These functions use UTF-16 for text and paths. [The Swift test](../tests/smart.swift) reads a candidate, recalculates the graph and accepts a commit.
 
+`lime_model_tables` lists the input methods with rows, for example for the settings.
+
 Use `lime_model_table_rows` with one source and order 0 for exact codes, patterns and reverse lookup. For 行列30, `lime_model_array_rows` selects the tables for 簡碼, 特別碼, extensions and 行列詞庫. The host maps keys before lookup and converts 繁簡 after selection. Keep all rows in order. For private input, omit the context, use a read-only model and skip all learning.
 
 ## 3. What is different on macOS

@@ -155,6 +155,100 @@ fn without_a_limit_each_text_comes_except_the_deleted_ones() {
     }
 }
 
+type Found = Vec<(String, String, Vec<String>, [i32; 4])>;
+
+unsafe extern "C" fn take_table(context: *mut std::ffi::c_void, one: *const InputTable) {
+    let one = unsafe { &*one };
+    let text = |text: &Text| String::from_utf16(text.units()).unwrap();
+    let values = one.values.iter().map(text).collect();
+    unsafe { &mut *context.cast::<Found>() }.push((text(&one.table), text(&one.code), values, [one.missing, one.rows, one.longest, one.ready]));
+}
+
+fn input_tables(model: &mut Model) -> Found {
+    let mut found = Found::new();
+    assert_eq!(unsafe { lime_model_tables(model, Some(take_table), (&raw mut found).cast()) }, 1);
+    found
+}
+
+#[test]
+fn the_list_has_each_input_table_with_rows() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    let db = open(&path);
+    common::create(&db, |_| Ok(())).unwrap();
+    common::create_desktop(&db).unwrap();
+    let mut model = Model::open(&path, "", true, false).unwrap();
+    assert_eq!(input_tables(&mut model), []);
+    for sql in [
+        "INSERT INTO ez(code,word) VALUES('ab','一'),('abcd','二三')",
+        "INSERT INTO im(code,title,desc) VALUES('ez','name','輕鬆'),('ez','selkey','123'),('ez','endkey','-'),('ez','imkeys','ab'),('ez','imkeynames','日|月'),('ez','name','later')",
+        // A table without values, an empty value, and an empty code
+        "INSERT INTO imtable10(code,word) VALUES('a','一'),(NULL,'二')",
+        "INSERT INTO im(code,title,desc) VALUES('imtable10','imkeys',''),('imtable10','selkey',NULL)",
+        "INSERT INTO array40(code,word) VALUES('1','一')",
+        // The table of a LIME user that DIME keeps
+        "CREATE TABLE lime_cj5 AS SELECT * FROM ez",
+        "INSERT INTO im(code,title,desc) VALUES('lime_cj5','name','倉頡五代')",
+        // An upgrade fills this one now.
+        "INSERT INTO phonetic(code,word) VALUES('a','一')",
+        "INSERT OR REPLACE INTO metadata(key,value) VALUES('unfinished_tables','phonetic')",
+        // The helper tables are no input method.
+        "INSERT INTO array_shortcode(code,position,word) VALUES('a',1,'一')",
+        "INSERT INTO related(pword,cword) VALUES('一','二')",
+        "CREATE TABLE lime_array_shortcode AS SELECT * FROM array_shortcode",
+    ] {
+        common::run(&db, sql).unwrap();
+    }
+    let row = |table: &str, code: &str, values: [&str; 5], numbers| (table.to_string(), code.to_string(), values.map(String::from).to_vec(), numbers);
+    let none = [""; 5];
+    let wanted = [
+        row("ez", "ez", ["輕鬆", "123", "-", "ab", "日|月"], [0, 2, 4, 1]),
+        row("phonetic", "phonetic", none, [31, 1, 1, 0]),
+        row("imtable10", "imtable10", none, [31, 2, 1, 1]),
+        row("array40", "array40", none, [31, 1, 1, 1]),
+        row("lime_cj5", "cj5", ["倉頡五代", "", "", "", ""], [30, 2, 4, 1]),
+    ];
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(input_tables(&mut model), wanted);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    // Each name of the list is a name for the searches, and the values have the same source.
+    for (table, _, values, [.., ready]) in &wanted {
+        let (name, title) = (wide(table), wide("name"));
+        let source = TableSource { name: Text::view(&name), order: 0, supplied: 0 };
+        let null = std::ptr::null_mut();
+        assert_eq!(unsafe { lime_model_table_rows(&mut model, &source, 1, 0, Text::view(&wide("ab")), None, null) }, *ready, "{table}");
+        let mut found = Vec::<Vec<u16>>::new();
+        unsafe extern "C" fn take(context: *mut std::ffi::c_void, value: Text) {
+            unsafe { &mut *context.cast::<Vec<Vec<u16>>>() }.push(value.units().to_vec());
+        }
+        unsafe { lime_model_table_info(&mut model, Text::view(&name), Text::view(&title), Some(take), (&raw mut found).cast()) };
+        assert_eq!(found.concat(), wide(&values[0]), "{table}");
+    }
+    // A database without `im`, and a call without a visitor
+    common::run(&db, "DROP TABLE im").unwrap();
+    assert_eq!(input_tables(&mut model)[0], row("ez", "ez", none, [31, 2, 4, 1]));
+    assert_eq!(unsafe { lime_model_tables(&mut model, None, null_mut()) }, 0);
+    assert_eq!(unsafe { lime_model_tables(null_mut(), Some(take_table), null_mut()) }, 0);
+}
+
+/// The time of the list for the settings. LIME_TEST_SEED is the database of a release.
+#[test]
+#[ignore = "needs LIME_TEST_SEED and a release build"]
+fn how_long_is_the_list_of_the_tables() {
+    let folder = Fixture::new();
+    let path = folder.path("lime.db");
+    std::fs::copy(std::env::var("LIME_TEST_SEED").expect("LIME_TEST_SEED"), &path).unwrap();
+    for round in 0..3 {
+        let mut model = Model::open(&path, "", true, false).unwrap();
+        let start = std::time::Instant::now();
+        let found = input_tables(&mut model);
+        println!("round {round}: {} tables in {:?}", found.len(), start.elapsed());
+        if round == 0 {
+            found.iter().for_each(|one| println!("{} {} {} {:?}", one.0, one.1, one.2[0], one.3));
+        }
+    }
+}
+
 /// The time of the complete list of 聯想字 with the supplied model of a release. LIME_TEST_SEED is this database.
 #[test]
 #[ignore = "needs LIME_TEST_SEED and a release build"]

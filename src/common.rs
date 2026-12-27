@@ -47,7 +47,6 @@ pub fn supplier(table: &str) -> Option<&'static str> {
 pub const WINDOWS_DAYI: &str = "dime-dayi-";
 
 /// DIME fills these tables. It keeps the table of a LIME user under the second name and does not use it.
-#[cfg(feature = "backup")]
 pub const KEPT: [(&str, &str); 7] =
     [("cj", "lime_cj"), ("cj5", "lime_cj5"), ("dayi", "lime_dayi"), KEPT_INPUT[0], KEPT_INPUT[1], KEPT_INPUT[2], KEPT_INPUT[3]];
 /// The same for the tables without data of the user in DIME: a selection in a list does not change their order.
