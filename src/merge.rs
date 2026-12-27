@@ -1356,21 +1356,24 @@ fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> 
     tell(Phase::Learning, 0, 1)?;
     let model = learned.and_then(|learned| learned.model.as_deref());
     let lines = with_package(db, pack, model, |db| {
-        let (first, target) = match learned {
-            Some(learned) => (merge_learning(db, learned)?, Target::BothLime),
-            None => (merge_model(db, "pack")?, Target::Lime),
-        };
-        let mut lines = vec![first];
-        #[cfg(test)]
-        tests::step("model");
-        let before = Learning::read(db)?;
-        lines.extend(merge_tables(db, target)?);
-        if model.is_some() {
-            unknown_tables(db, "model", &mut lines)?;
-        }
-        converter::merge_places(db, &before, "pack")?;
-        converter::State::after_merge(&before, db)?;
-        crate::learn::changed(db)?;
+        let mut lines = Vec::new();
+        let changed = crate::sync_state::changes(db, |db| {
+            let (first, target) = match learned {
+                Some(learned) => (merge_learning(db, learned)?, Target::BothLime),
+                None => (merge_model(db, "pack")?, Target::Lime),
+            };
+            lines.push(first);
+            #[cfg(test)]
+            tests::step("model");
+            let before = Learning::read(db)?;
+            lines.extend(merge_tables(db, target)?);
+            if model.is_some() {
+                unknown_tables(db, "model", &mut lines)?;
+            }
+            converter::merge_places(db, &before, "pack")?;
+            converter::State::after_merge(&before, db)
+        })?;
+        if changed { crate::learn::changed(db)? } else { crate::learn::merged(db)? }
         Ok(lines)
     })?;
     tell(Phase::Tables, TABLES.len() as u64 + 1, TABLES.len() as u64 + 1)?;

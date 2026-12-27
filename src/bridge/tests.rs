@@ -1,4 +1,4 @@
-//! The daily sync between databases with different models and tables. Each run takes the common file, and writes it again only if the device has
+﻿//! The daily sync between databases with different models and tables. Each run takes the common file, and writes it again only if the device has
 //! something new.
 use super::*;
 use crate::common::PRETENDED_TIME;
@@ -590,6 +590,35 @@ fn how_long_is_a_run() {
     // An earlier release has no table for the decisions.
     let all = |path: &str| rows(&open_text(path), LEARNED);
     assert_eq!((all(&a), uses(&b, "一個新詞")), (all(&b), 1));
+}
+
+/// The picks from a list and a correction of 智慧選字 with the same keys, on two devices. Each device gets both, and a deletion of the picks
+/// keeps the correction.
+#[test]
+fn picks_and_corrections_of_the_same_keys_go_through() {
+    let mut cloud = Cloud::new();
+    let [a, b] = ["a.db", "b.db"].map(|name| cloud.device(name));
+    let learn = |device: &str, context: &[u16], word: &str| {
+        Model::open(device, "", false, false).unwrap().learn(&[(context, &wide(word))], 0, ANY_GENERATION).unwrap();
+    };
+    for (table, code) in [("cj5", "ab"), ("array40", "cd")] {
+        let place = crate::uses::order(table, &wide(code));
+        for (word, uses) in [("字", 2), ("次", 1)] {
+            crate::uses::add(&mut open_text(&a), &place, &wide(word), uses).unwrap();
+        }
+        assert_eq!(unsafe { lime_data_changed(Utf8::view(&a)) }, OK);
+        learn(&b, &crate::uses::correction(place), "自");
+    }
+    cloud.settle(&[&a, &b]);
+    let picks = ["@#array40/cd|字|2|~", "@#array40/cd|次|1|~", "@#cj5/ab|字|2|~", "@#cj5/ab|次|1|~"];
+    let corrections = ["@#array40/cd #array40/|自|1|~", "@#cj5/ab #cj5/|自|1|~"];
+    for path in [&a, &b, &cloud.database()] {
+        let state = learned(path);
+        assert!(picks.iter().chain(&corrections).all(|row| state.contains(&row.to_string())), "{state:?}");
+    }
+    crate::learn::forget_table(&a, "cj5").unwrap();
+    let state = learned(&a);
+    assert!(!state.iter().any(|row| row.starts_with("@#cj5/ab|")) && corrections.iter().all(|row| state.contains(&row.to_string())), "{state:?}");
 }
 
 /// The texts of a pair can have each sign and each length. The sync copies the rows as they are, so a program that does not know the form with `@>`

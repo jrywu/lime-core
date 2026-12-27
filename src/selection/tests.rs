@@ -1300,6 +1300,9 @@ struct Listed {
 }
 impl Listed {
     fn new(units: &[(&str, &str, &str)]) -> Self {
+        Self::with("#c/", units)
+    }
+    fn with(prefix: &str, units: &[(&str, &str, &str)]) -> Self {
         let mut db = Learning::new();
         // The model likes these characters more than all others.
         for (context, word) in [("", "丶"), ("", "甲丶"), ("", "丶丙"), ("甲", "丶"), ("甲", "丁")] {
@@ -1309,7 +1312,7 @@ impl Listed {
         let units = units.iter().map(|(key, usual, listed)| {
             let words: Vec<_> = usual.chars().chain(listed.chars()).map(word).collect();
             let shares = (0..words.len()).map(|i| if i < usual.chars().count() { 0.0 } else { LISTED_ONLY }).collect();
-            (wide(&format!("#c/{key}")), words, shares)
+            (wide(&format!("{prefix}{key}")), words, shares)
         });
         Self { units: units.collect(), db }
     }
@@ -1380,6 +1383,87 @@ fn a_character_that_is_only_in_the_list_needs_a_selection() {
             text.send(&[(place, choice)]);
             assert_eq!(text.text(&[], false).chars().nth(place), Some(word));
         }
+    }
+}
+
+/// 自建 with the table cj5, and 行列40: the prefix of 智慧選字 is the full name of the table, so the picks from the list have nearly the same
+/// context. A correction wins in the text and changes no count of the list.
+#[test]
+fn a_correction_keeps_the_picks_of_the_list() {
+    for table in ["cj5", "array40"] {
+        let place = format!("@#{table}/ab");
+        let mut text = Listed::with(&format!("#{table}/"), &[("ab", "甲乙丙丁戊", "")]);
+        let picks = [("乙", 2), ("丙", 1)];
+        for (word, uses) in picks {
+            crate::uses::add(&mut text.db.model.db, &wide(&place), &wide(word), uses).unwrap();
+        }
+        let rows = |text: &Listed, context: &str| {
+            let sql = format!("SELECT word||userscore FROM ngram WHERE context='{context}' AND userscore>0 ORDER BY userscore DESC");
+            crate::fixture::rows(&text.db.model.db, &sql)
+        };
+        let list = |text: &mut Listed| -> Vec<Word> {
+            let menu = Graph::menu(Some(&mut text.db.model), &mut Listed::units(&text.units, &[], false), 0, &[], false, false, true).unwrap();
+            menu.into_iter().map(|item| item.word).collect()
+        };
+        let before = list(&mut text);
+        for (choice, word) in [(3, "丁"), (4, "戊"), (3, "丁")] {
+            text.send(&[(0, choice)]);
+            assert_eq!(rows(&text, &format!("{place} #{table}/")), [format!("{word}1")], "{table}: only the last correction counts");
+            assert_eq!(rows(&text, &place), ["乙2", "丙1"], "{table}: the picks stay");
+            assert_eq!(list(&mut text), before, "{table}: no candidate moves");
+        }
+        // Only the row with the keys, without the uses of the text in all input methods. Many picks do not hide it.
+        let model = &mut text.db.model;
+        crate::common::run(&model.db, "UPDATE ngram SET userscore=0 WHERE context=''").unwrap();
+        crate::uses::add(&mut model.db, &wide(&place), &wide("乙"), 40).unwrap();
+        model.cache.clear();
+        assert_eq!(text.text(&[], false), "丁", "{table}: the correction wins");
+        assert_eq!(list(&mut text), before, "{table}: no candidate moves");
+    }
+}
+
+/// The own `Generic.cin` of DIME and the table `custom` of LIME have the same prefix `#g/`. A phrase that the user learned or added with one
+/// table never appears for the same keys of a table with other characters: each character must be a candidate of its key.
+#[test]
+fn a_phrase_of_another_own_table_does_not_appear() {
+    let first = [("a", "天地", ""), ("b", "汽氣", "")];
+    // No common character, only one common character, and both characters at the wrong key
+    for second in [[("a", "日月", ""), ("b", "山水", "")], [("a", "日天", ""), ("b", "山水", "")], [("a", "日月", ""), ("b", "山氣", "")], [("a", "日氣", ""), ("b", "山天", "")]] {
+        let mut text = Listed::with("#g/", &second);
+        let other = Listed::with("#g/", &second);
+        let list = |text: &mut Listed, cursor: usize| {
+            let menu = Graph::menu(Some(&mut text.db.model), &mut Listed::units(&text.units, &[], false), cursor, &[], false, false, true).unwrap();
+            menu.into_iter().map(|item| String::from_utf16(&item.word).unwrap()).collect::<Vec<_>>()
+        };
+        let before = (text.text(&[], false), list(&mut text, 0), list(&mut text, 1));
+        let own = std::mem::replace(&mut text.units, Listed::with("#g/", &first).units);
+        for _ in 0..5 {
+            text.send(&[(0, 0), (1, 1)]);
+        }
+        crate::common::run(&text.db.model.db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@#g/a #g/b','天汽',9,-1),('@#g/a #g/b','天氣',9,-1)
+            ON CONFLICT(context,word) DO UPDATE SET userscore=9,customorder=-1").unwrap();
+        text.db.model.cache.clear();
+        assert_eq!(text.text(&[], false), "天氣");
+        text.units = own;
+        assert_eq!((list(&mut text, 0), list(&mut text, 1)), (before.1, before.2), "{second:?}");
+        let found = text.text(&[], false);
+        assert!(!["天氣", "天汽"].contains(&&found[..]), "{second:?}: {found}");
+        // A common character has the count of the word in all input methods, but no phrase comes from the other table.
+        assert!(found.chars().zip(&other.units).all(|(c, unit)| unit.1.contains(&wide(&c.to_string()))), "{second:?}: {found}");
+    }
+}
+
+/// An earlier version wrote the correction in the place of the list. It counts until the user corrects the code again.
+#[test]
+fn an_earlier_correction_in_the_place_of_the_list_counts() {
+    for (prefix, own) in [("#cj5/", "@#cj5/ab"), ("#array40/", "@#array40/ab"), ("#c/", "@#c/ab"), ("", "@ab")] {
+        let mut text = Listed::with(prefix, &[("ab", "甲乙丙", "")]);
+        assert_eq!(text.text(&[], false), "甲", "{prefix}");
+        crate::uses::add(&mut text.db.model.db, &wide(own), &wide("乙"), 1).unwrap();
+        text.db.model.cache.clear();
+        assert_eq!(text.text(&[], false), "乙", "{prefix}");
+        text.send(&[(0, 2)]);
+        assert_eq!(text.text(&[], false), "丙", "{prefix}");
     }
 }
 

@@ -1,4 +1,4 @@
-//! The change counter for the sync, see docs/DESIGN_MERGE_SYNC.md, section 4. Each change that the sync carries gives the file a new state in
+﻿//! The change counter for the sync, see docs/DESIGN_MERGE_SYNC.md, section 4. Each change that the sync carries gives the file a new state in
 //! the same transaction: a number that goes up, and a random text. So a restored or replaced file never has the state of another content.
 //!
 //! The state only says if a run has something to do. It never decides which data wins. A file without it gets a full merge.
@@ -17,6 +17,43 @@ pub fn changed(db: &Connection) -> Result<()> {
         Err(1) if !exists(db, "main", "lime_core")? => Ok(()),
         result => result,
     }
+}
+
+/// The rows that the sync carries, as `bridge::copy_live` reads them
+#[cfg(feature = "backup")]
+const CARRIED: [(&str, &str); 4] = [
+    ("ngram", "context,word,userscore,customorder FROM main.ngram WHERE userscore>0 OR customorder IS NOT NULL"),
+    ("pair_decision", "first,second,removed,time FROM main.pair_decision"),
+    ("phrase_time", "word,time FROM main.phrase_time"),
+    (crate::table_decision::TABLE, "name,removed,time FROM main.table_decision"),
+];
+
+/// Do the work of a merge and tell if it changed data that the sync carries. A merge of known data changes nothing, and a new state would
+/// start a sync on each device. The caller owns the transaction.
+#[cfg(feature = "backup")]
+pub fn changes(db: &mut Connection, work: impl FnOnce(&mut Connection) -> Result<()>) -> Result<bool> {
+    use crate::common::{count, filled, run};
+    for (table, rows) in CARRIED {
+        run(db, &format!("DROP TABLE IF EXISTS temp.before_{table}"))?;
+        if exists(db, "main", table)? {
+            run(db, &format!("CREATE TEMP TABLE before_{table} AS SELECT {rows}"))?;
+        }
+    }
+    work(db)?;
+    let mut changed = false;
+    for (table, rows) in CARRIED {
+        let before = format!("temp.before_{table}");
+        changed |= if !exists(db, "main", table)? {
+            filled(db, "temp", &format!("before_{table}"))?
+        } else if !exists(db, "temp", &format!("before_{table}"))? {
+            count(db, &format!("SELECT EXISTS(SELECT {rows})"))? != 0
+        } else {
+            count(db, &format!("SELECT (SELECT count(*) FROM (SELECT {rows}))<>(SELECT count(*) FROM {before})
+                OR EXISTS(SELECT {rows} EXCEPT SELECT * FROM {before})"))? != 0
+        };
+        run(db, &format!("DROP TABLE IF EXISTS {before}"))?;
+    }
+    Ok(changed)
 }
 
 /// The state of the file. None for a file that no change of this version reached.

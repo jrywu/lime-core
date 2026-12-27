@@ -1,4 +1,4 @@
-//! The manual merge of a backup, in each direction: DIME and LIME 7 each take a backup of DIME, LIME 6, and LIME 7.
+﻿//! The manual merge of a backup, in each direction: DIME and LIME 7 each take a backup of DIME, LIME 6, and LIME 7.
 use super::common_database::{new_release, sql, upgraded};
 use super::lime_package::lime;
 use super::*;
@@ -17,7 +17,8 @@ const FIRST: [&str; 4] = [
 ];
 const SECOND: [&str; 4] = [
     "INSERT INTO ngram(context,word,userscore) VALUES('','天氣',8),('','甲乙',2),('','只有二',1),('今天','天氣',1),('明天','天氣',2),
-        ('@#cj/a','日',2),('@#cj/b','月',3)
+        ('@#cj/a','日',2),('@#cj/b','月',3),
+        ('@#cj5/ab','字',2),('@#cj5/ab #cj5/','自',1),('@#array40/cd','字',2),('@#array40/cd #array40/','自',1)
         ON CONFLICT(context,word) DO UPDATE SET userscore=max(userscore,excluded.userscore)",
     "INSERT INTO ngram(context,word,userscore,customorder) VALUES('@a b','移除',0,-1),('@a c','加入',0,-2),('@a e','只有移',0,-2)",
     "INSERT INTO phrase_time VALUES('移除',40),('加入',20),('只有移',10)",
@@ -183,8 +184,12 @@ fn no_learned_word_gets_lost_in_any_direction() {
             let place = |row: &String| found.iter().position(|one| one == row).unwrap_or_else(|| panic!("{case}: {row} is gone"));
             assert!(before.iter().map(place).is_sorted(), "{case}: a row moved");
             let state = content(&target.database());
+            // A merge without news does not start a sync.
+            let counter = || rows(&open(&target.database()), "SELECT value FROM lime_core WHERE key='sync_state'");
+            let number = counter();
             for _ in 0..2 {
                 target.merge(&package);
+                assert_eq!(counter(), number, "{case}");
                 let again = content(&target.database());
                 for (one, two) in state.iter().zip(&again) {
                     assert_eq!(one, two, "{case}");

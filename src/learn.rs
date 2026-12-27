@@ -255,6 +255,14 @@ pub fn changed(db: &mut Connection) -> Result<()> {
         return Ok(());
     }
     crate::sync_state::changed(db)?;
+    merged(db)
+}
+
+/// A merge ran, and it can have changed no learned data. The exchange on iOS needs a new state, and the sync needs none.
+pub fn merged(db: &mut Connection) -> Result<()> {
+    if !exists(db, "main", "lime_core")? {
+        return Ok(());
+    }
     let last = number_of_state(get(db, STATE)?);
     set(db, STATE, &wide(format!("{}-{}", last.saturating_add(1), random())))
 }

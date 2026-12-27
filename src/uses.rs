@@ -33,7 +33,6 @@ pub fn order(table: &str, code: &[u16]) -> Vec<u16> {
 }
 
 /// Can this be the full name of a table? A shorter name is a prefix of 智慧選字, for example `@#c/ab`, see `phrases::PREFIXES`.
-#[cfg(feature = "backup")]
 pub fn is_name(table: &str) -> bool {
     table.len() > 1 && table.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
 }
@@ -49,7 +48,7 @@ pub fn is_table(name: &str) -> bool {
 /// A phrase with its keys in a table without a short prefix starts in the same way: `@#cj5/ab #cj5/cd`. It has a second key with
 /// the prefix of the table, and a place has not. A space alone says nothing, because a code of 注音 can have one. In a row, the
 /// place has only `userscore`. A mark in `customorder` is always a decision about a phrase, also with one key.
-#[cfg(feature = "backup")]
+/// The correction of one character has the prefix again without a code, see `correction`. So it is no place.
 pub fn place(context: &[u16]) -> Option<(String, Vec<u16>)> {
     let text = context.strip_prefix(&[b'@' as u16, b'#' as u16])?;
     let end = text.iter().position(|&ch| ch == u16::from(b'/'))?;
@@ -57,6 +56,17 @@ pub fn place(context: &[u16]) -> Option<(String, Vec<u16>)> {
     let second: Vec<u16> = format!(" #{table}/").encode_utf16().collect();
     let good = is_name(&table) && !text.windows(second.len()).any(|part| part == second);
     good.then(|| (table, text[end + 1..].to_vec()))
+}
+
+/// The context of one corrected character in 智慧選字. `keys` is `@` and the key of the unit. With a short prefix, this is the context:
+/// `@#c/ab`. With the full name of a table, `@#cj5/ab` is the place in the list of this code. So the correction gets the prefix of the table
+/// one more time, as a second key without a code: `@#cj5/ab #cj5/`. Each test for a place refuses this form, also in an earlier version. A
+/// correction thus never changes the counts of the list, and `selection::corrected_character` reads both forms.
+pub fn correction(mut keys: Vec<u16>) -> Vec<u16> {
+    if let Some((table, _)) = place(&keys) {
+        keys.extend(format!(" #{table}/").encode_utf16());
+    }
+    keys
 }
 
 /// The same test in SQL, for the column `context`
