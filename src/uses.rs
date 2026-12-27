@@ -12,10 +12,14 @@
 //!   these rows too, see `picked`.
 //! - A text that the user typed after another one counts in a row with the context `@>` and the first text, see `typed`. Only the
 //!   next words read it. 智慧選字 takes each used pair as a strong correction, and typed text is no correction.
+//!
+//! A text of a pair can start with a sign of the other rows, for example @home. `ngram::context_of` and `ngram::word_of` give its form in
+//! the file. The functions here get and give the texts as the user sees them. Only `count` gets a row as it is in the file.
 #[cfg(feature = "backup")]
 use crate::common;
 use crate::chinese;
 use crate::next;
+use crate::ngram::{context_of, storable, word_of};
 use crate::pairs;
 use crate::phrases::blocked;
 use crate::sqlite::{Connection, Result};
@@ -77,9 +81,9 @@ impl Switches {
     pub const ON: Self = Self { order: true, phrases: true, pairs: true };
 }
 
-/// The start of the context of a typed pair. No key of an input method starts with it, and `ngram::reserved` refuses it for a
-/// pair.
-pub const TYPED: [u16; 2] = [b'@' as u16, b'>' as u16];
+/// The start of the context of a typed pair. A picked pair has it only if its first text starts as an internal row, see `ngram::context_of`. The
+/// rows of 智慧選字 for the key `>` of 注音 have the context `@>` alone, or `@>`, a space, and the next key.
+pub const TYPED: [u16; 2] = crate::ngram::TEXT;
 
 /// The context of the texts that the user typed after this one
 pub fn typed_after(first: &[u16]) -> Vec<u16> {
@@ -106,11 +110,13 @@ pub fn count(db: &mut Connection, context: &[u16], word: &[u16], known: bool, sw
     } else if place(context).is_some() {
         switches.order
     } else {
+        // A row of another kind is no pair.
+        let Some((first, second)) = pairs::of_row(context, word) else { return Ok(false) };
         let there = switches.pairs && db.query(c"SELECT 1 FROM main.ngram WHERE context=? AND word=?", &[context, word])?.next()?;
         // The host gives only texts of its lists, so each one counts, for example OK, 3C, or an emoji. A text of punctuation only starts and
         // ends no new pair. A deleted pair stays away until the user adds it.
-        let new = next::is_word(context.strip_prefix(&TYPED).unwrap_or(context)) && next::is_word(word);
-        switches.pairs && !pairs::is_removed(db, context, word)? && (there || new || pairs::is_added(db, context, word)?)
+        let new = next::is_word(first) && next::is_word(second);
+        switches.pairs && !pairs::is_removed(db, first, second)? && (there || new || pairs::is_added(db, first, second)?)
     };
     if allowed {
         add(db, context, word, 1)?;
@@ -162,6 +168,11 @@ fn uses_of(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<i32> {
 /// The typed pairs have a first text of one character and one of two characters. The second one makes the list much better.
 const TYPED_ENDS: usize = 2;
 
+/// An error for a text that the file cannot keep, so the host sees that nothing counts. An empty text only has nothing to count.
+fn keeps(texts: &[&[u16]]) -> Result<()> {
+    if texts.iter().all(|text| text.is_empty() || storable(text)) { Ok(()) } else { Err(crate::phrases::MISUSE) }
+}
+
 /// Count one use of `word` directly after `before`. The host gives the texts of its lists only, whatever their characters are, and no
 /// text that the user typed letter by letter. `last` is the number of characters of the last commit, or 0 if the host does not know it.
 ///
@@ -170,6 +181,7 @@ const TYPED_ENDS: usize = 2;
 ///
 /// A pair that the user deleted counts nothing. The caller owns the transaction.
 pub fn typed(db: &mut Connection, before: &[u16], last: usize, word: &[u16]) -> Result<bool> {
+    keeps(&[next::end(before, last), word])?;
     if !next::is_word(word) {
         return Ok(false);
     }
@@ -182,7 +194,7 @@ pub fn typed(db: &mut Connection, before: &[u16], last: usize, word: &[u16]) -> 
         if pairs::is_removed(db, first, word)? {
             break;
         }
-        add(db, &typed_after(first), word, 1)?;
+        add(db, &typed_after(first), &word_of(word), 1)?;
         counted = true;
     }
     Ok(counted)
@@ -193,15 +205,18 @@ pub fn typed(db: &mut Connection, before: &[u16], last: usize, word: &[u16]) -> 
 ///
 /// A result that is both kinds counts as a next word, because the first text is then a word of its own.
 pub fn picked(db: &mut Connection, first: &[u16], word: &[u16], kind: i32) -> Result<bool> {
-    if first.is_empty() || word.is_empty() || crate::ngram::reserved(first) || crate::ngram::reserved(word) || pairs::is_removed(db, first, word)? {
+    keeps(&[first, word])?;
+    if first.is_empty() || word.is_empty() || pairs::is_removed(db, first, word)? {
         return Ok(false);
     }
     if kind & next::FOLLOWING != 0 {
-        add(db, first, word, 1)?;
+        add(db, &context_of(first), &word_of(word), 1)?;
         return Ok(true);
     }
+    // Only the complete phrase goes into the file, for example 卡拉-OK. A list has completions only after a Chinese character, so no phrase of a
+    // list has a reserved start.
     let whole = [first, word].concat();
-    let allowed = kind & next::COMPLETION != 0 && !blocked(db, &whole)?;
+    let allowed = kind & next::COMPLETION != 0 && !crate::ngram::reserved(&whole) && !blocked(db, &whole)?;
     if allowed {
         add(db, &[], &whole, 1)?;
     }
@@ -225,6 +240,8 @@ fn is_known(db: &mut Connection, word: &[u16]) -> Result<bool> {
     Ok(row || db.query(c"SELECT 1 FROM main.ngram WHERE customorder<0 AND substr(context,1,1)='@' AND word=?", &[word])?.next()?)
 }
 
+#[cfg(test)]
+pub(crate) mod any_text;
 #[cfg(test)]
 mod next_tests;
 #[cfg(all(test, feature = "backup"))]

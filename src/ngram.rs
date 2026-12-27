@@ -7,6 +7,7 @@ use crate::entry::{Entry, Result, Rows};
 use crate::phrases::ADDED;
 use crate::selection::character;
 use crate::sqlite::{Connection, Statement};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::CStr;
 #[cfg(feature = "continuous")]
@@ -48,11 +49,45 @@ pub(crate) fn reserved(text: &[u16]) -> bool {
     text.first().is_some_and(|ch| SIGNS.contains(ch)) || text.starts_with(&REPLACED)
 }
 
-/// The start and the end of a sentence have such a context, for example `^^`. A user can also type these signs, so they are never
-/// the first text of a pair.
-#[cfg_attr(not(feature = "backup"), allow(dead_code))]
+/// The start and the end of a sentence have such a context, for example `^^`. A user can also type these signs, see `context_of`.
 pub(crate) fn boundary(context: &[u16]) -> bool {
     context == [b'^' as u16; 2] || context == [b'$' as u16; 2] || context.starts_with(&[b'^' as u16, b'#' as u16])
+}
+
+/// `@>` at the start of a context or of a word: the rest is a text of the user, whatever its first signs are.
+/// docs/DESIGN_NEXT_WORD_ANY_TEXT.md has the design. The next four functions are the only place that writes or reads this form.
+pub(crate) const TEXT: [u16; 2] = [b'@' as u16, b'>' as u16];
+
+/// Can a column keep this text without a change? An empty text is no text. SQLite ends a text at a NUL, it takes U+FEFF at the start as the order of the
+/// bytes, and it gives U+FFFD back for U+FFFE and U+FFFF, which are no characters. A text with half of a surrogate pair has no form in UTF-8. Each
+/// other character is good, also a line break.
+pub(crate) fn storable(text: &[u16]) -> bool {
+    let good = |ch: char| !matches!(ch, '\0' | '\u{fffe}' | '\u{ffff}');
+    !matches!(text.first(), None | Some(0xfeff)) && char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(good))
+}
+
+/// The column `word` for this second text of a pair. Only a text with a reserved start has the form with `@>`, so each text has one form.
+pub(crate) fn word_of(text: &[u16]) -> Cow<'_, [u16]> {
+    if reserved(text) { [&TEXT, text].concat().into() } else { text.into() }
+}
+
+/// The second text of a pair in this column. `None` is an internal row, for example `@su3:你` or `@>:。` of 智慧選字.
+pub(crate) fn text_of(word: &[u16]) -> Option<&[u16]> {
+    let text = word.strip_prefix(&TEXT).filter(|text| reserved(text));
+    text.or_else(|| (!reserved(word)).then_some(word)).filter(|text| storable(text))
+}
+
+/// The column `context` for this first text of a pair. The words after `^^` belong to the start of a sentence, so this text also gets the form
+/// with `@>`. A typed pair always has it, see `uses::typed_after`.
+pub(crate) fn context_of(first: &[u16]) -> Cow<'_, [u16]> {
+    if reserved(first) || boundary(first) { [&TEXT, first].concat().into() } else { first.into() }
+}
+
+/// The first text of a pair in this column, also of a typed pair. `None` is an internal row.
+#[cfg(feature = "backup")]
+pub(crate) fn first_of(context: &[u16]) -> Option<&[u16]> {
+    let first = context.strip_prefix(&TEXT).or_else(|| (*context_of(context) == *context).then_some(context));
+    first.filter(|first| storable(first))
 }
 
 /// The three values of a row, from this column on

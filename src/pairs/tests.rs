@@ -145,15 +145,19 @@ fn a_pair_has_chinese_characters_or_another_commit_and_a_text() {
         ("3C", "產品", true),
         ("買3C", "產品", true),
         ("3C店", "好", false),
-        ("@A", "好", false),
-        ("A\n", "好", false),
+        ("@A", "好", true),
+        ("^^", "好", true),
+        ("A\n", "好", true),
         ("中", "", false),
-        ("中", "@好", false),
-        ("中", "a\nb", false),
+        ("中", "@好", true),
+        ("中", "a\nb", true),
+        ("中", "a\0b", false),
+        ("a\0", "好", false),
+        ("中", "\u{feff}好", false),
+        ("\u{fffe}a", "好", false),
     ] {
         assert_eq!(valid(&wide(first), &wide(second)), good, "{first} {second}");
     }
-    assert!(valid(&wide("中"), &wide(&"字".repeat(64))) && !valid(&wide("中"), &wide(&"字".repeat(65))));
-    assert!(valid(&wide(&"A".repeat(64)), &wide("好")) && !valid(&wide(&"A".repeat(65)), &wide("好")));
-    assert!(!valid(&[0xd800], &wide("好")));
+    assert!(valid(&wide("中"), &wide(&"字".repeat(5_000))) && valid(&wide(&"A".repeat(5_000)), &wide("好")));
+    assert!(!valid(&[0xd800], &wide("好")) && !valid(&wide("好"), &[0x5929, 0xdc00]));
 }

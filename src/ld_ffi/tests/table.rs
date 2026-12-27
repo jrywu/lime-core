@@ -605,3 +605,35 @@ fn the_longer_codes_have_each_word_one_time() {
     assert_eq!(texts(true, 1), ["不"]);
     assert!(texts(true, 0).is_empty());
 }
+
+/// The keyboard can have the key `>`. The pairs with `@>` in the file give no result to an input and change none.
+#[test]
+fn a_pair_with_a_reserved_sign_changes_no_result() {
+    let mut results = Vec::new();
+    for pairs in [false, true] {
+        let (_folder, database) = common_file();
+        let db = open_file(&database);
+        for (code, word) in [(">", "。"), (">", "之"), (">3", "知"), ("@", "@"), ("@>", "@>")] {
+            add(&db, "phonetic", code, word, 0, 0);
+        }
+        sql(&db, "INSERT INTO ngram VALUES('','之',-2.0,0,NULL),('','你之',-4.0,0,NULL),('天','氣',-0.5,2,NULL),('@>','之',NULL,2,NULL)").unwrap();
+        if pairs {
+            sql(&db, "INSERT INTO ngram VALUES('天','@>@',NULL,9,NULL),('天','@>@home',NULL,9,NULL),('天','@>-之',NULL,9,NULL),('@>天','@>@',NULL,9,NULL),
+                ('@>^^','你',NULL,9,NULL),('@>@','天',NULL,9,NULL),('@>@>','之',NULL,9,NULL),('@>+你','好',NULL,9,NULL),('你','@>~之',NULL,9,NULL)").unwrap();
+        }
+        let ld = open(&database, "phonetic", SETUP).unwrap();
+        for before in ["", "天", "@", "@>", "^^"] {
+            let mut revision = 0;
+            assert_eq!(unsafe { lime_ld_before(ld.0, Utf8::view(before), &mut revision) }, OK);
+            for keys in [">", "su3>", "su3cl3>3", "wu0fu4", ">wu0", "wu0>", "su3@", "@>su3", ">>", "su"] {
+                results.push((pairs, before, keys, ld.search(keys).unwrap()));
+            }
+        }
+        ld.close();
+    }
+    let (without, with) = results.split_at(results.len() / 2);
+    for (one, other) in without.iter().zip(with) {
+        assert_eq!((one.1, one.2, &one.3), (other.1, other.2, &other.3));
+    }
+    assert!(without.iter().any(|one| one.3.iter().any(|one| one.text == "你之")));
+}

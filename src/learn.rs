@@ -373,7 +373,7 @@ fn wait(db: &mut Connection, kind: Kind, context: &[u16], word: &[u16], uses: i3
 /// One use of a phrase, of a pair, or of a character in the list of a code. `uses::count` has the rules.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Use {
-    /// The first text of a pair, or `uses::order` for a character. It is empty for a phrase.
+    /// The first text of a pair, or `uses::order` for a character. It is empty for a phrase. A pair has the form of `pairs::row`.
     pub context: Vec<u16>,
     pub word: Vec<u16>,
     /// The generation of the learning file at this time
@@ -568,7 +568,7 @@ impl Cleared {
         for (number, context, word, uses, revision) in waiting.iter().filter(|one| pairs::is_context(&one.1)) {
             if *revision < self.revision {
                 db.execute(c"DELETE FROM main.learn_waiting WHERE number=CAST(? AS INTEGER)", &[&wide(number)])?;
-            } else if !pairs::is_removed(db, context, word)? {
+            } else if !is_removed(db, context, word)? {
                 uses::add(db, context, word, *uses)?;
             }
         }
@@ -607,6 +607,11 @@ pub fn clear_pairs(path: &str, side: Side, generation: i32) -> Result<()> {
         changed(db)?;
         step("clear pairs")
     })
+}
+
+/// The user deleted the pair in this row of `ngram`.
+fn is_removed(db: &mut Connection, context: &[u16], word: &[u16]) -> Result<bool> {
+    pairs::of_row(context, word).map_or(Ok(false), |(first, second)| pairs::is_removed(db, first, second))
 }
 
 /// The app needs the decisions about the pairs from this time on.
@@ -675,7 +680,7 @@ fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) 
         Ok(Some((number, list, Cleared::read(keyboard)?)))
     })();
     keyboard.execute(c"ROLLBACK", &[])?;
-    let Some((number, part, followed)) = read? else { return Ok((0, false)) };
+    let Some((number, (part, full), followed)) = read? else { return Ok((0, false)) };
     if !part.is_empty() {
         app.write(|db| {
             common::current(db, generation)?;
@@ -698,7 +703,7 @@ fn send_pairs(keyboard: &mut Connection, app: &mut Connection, generation: i32) 
         // After a decision during this work, the next call starts again.
         if get(db, PAIRS)?.as_ref() == Some(&number) {
             drop_place(db)?;
-            if let Some(last) = part.last().filter(|_| part.len() == limits().0) {
+            if let Some(last) = part.last().filter(|_| full) {
                 for (key, value) in PAIRS_PLACE.iter().zip([&number, &last.first, &last.second]) {
                     set(db, key, value)?;
                 }
@@ -719,9 +724,10 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
         c"SELECT number,run,kind,context,word,uses,revision,generation FROM main.learn_waiting ORDER BY number LIMIT CAST(? AS INTEGER)",
         &[&wide(limits().0)],
     )?;
-    let mut result = Vec::new();
-    while stmt.next()? {
-        result.push(Entry {
+    let (mut result, mut size) = (Vec::new(), 0);
+    // The other entries wait for the next part.
+    while size < pairs::PART && stmt.next()? {
+        let entry = Entry {
             number: stmt.int(0),
             run: stmt.text(1)?,
             kind: Kind::of(stmt.int(2)),
@@ -732,7 +738,9 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
             generation: stmt.int(7),
             time: 0,
             last: false,
-        });
+        };
+        size += entry.context.len() + entry.word.len();
+        result.push(entry);
     }
     drop(stmt);
     for entry in result.iter_mut().filter(|entry| matches!(entry.kind, Some(Kind::Add | Kind::Remove))) {
@@ -748,8 +756,9 @@ fn entries(db: &mut Connection) -> Result<Vec<Entry>> {
     Ok(result)
 }
 
-/// The rows of the user after this place in the order of their keys. A row of the model without a use or a mark stays out.
-fn rows(db: &mut Connection, schema: &str, after: &[Vec<u16>; 2]) -> Result<Vec<Row>> {
+/// The rows of the user after this place in the order of their keys, and true if more can follow. A row of the model without a use or a mark stays
+/// out.
+fn rows(db: &mut Connection, schema: &str, after: &[Vec<u16>; 2]) -> Result<(Vec<Row>, bool)> {
     let sql = match schema {
         "main" => c"SELECT context,word,userscore,coalesce(customorder,0) FROM main.ngram WHERE (context,word)>(?,?)
             AND (userscore<>0 OR customorder IS NOT NULL) ORDER BY context,word LIMIT CAST(? AS INTEGER)",
@@ -757,15 +766,18 @@ fn rows(db: &mut Connection, schema: &str, after: &[Vec<u16>; 2]) -> Result<Vec<
             AND (userscore<>0 OR customorder IS NOT NULL) ORDER BY context,word LIMIT CAST(? AS INTEGER)",
     };
     let mut stmt = db.query(sql, &[&after[0], &after[1], &wide(limits().0)])?;
-    let mut result = Vec::new();
-    while stmt.next()? {
-        result.push(Row { context: stmt.text(0)?, word: stmt.text(1)?, uses: stmt.int(2), order: stmt.int(3), time: 0 });
+    let (mut result, mut size) = (Vec::new(), 0);
+    while size < pairs::PART && stmt.next()? {
+        let row = Row { context: stmt.text(0)?, word: stmt.text(1)?, uses: stmt.int(2), order: stmt.int(3), time: 0 };
+        size += row.context.len() + row.word.len();
+        result.push(row);
     }
     drop(stmt);
+    let more = result.len() == limits().0 || size >= pairs::PART;
     for row in result.iter_mut().filter(|row| is_mark(row)) {
         row.time = phrases::time(db, schema, &row.word)?;
     }
-    Ok(result)
+    Ok((result, more))
 }
 
 /// The user changed this word in the app.
@@ -900,7 +912,9 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     // A move of a pair comes with its two decisions. Otherwise the keyboard still counts the old pair, and the app does not.
     let mut moved = Vec::new();
     for (first, second) in forget::newer_pairs(&theirs, &forget::markers(&keyboard, "main")?) {
-        moved.extend(pairs::find(&mut app, &first, &second)?.map(|(removed, time)| pairs::Decision { first, second, removed, time }));
+        let Some((first, second)) = pairs::of_row(&first, &second) else { continue };
+        let found = pairs::find(&mut app, first, second)?;
+        moved.extend(found.map(|(removed, time)| pairs::Decision { first: first.into(), second: second.into(), removed, time }));
     }
     let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);
@@ -1049,19 +1063,18 @@ fn send_rows(keyboard: &mut Connection, app: &mut Connection, name: &[u16], gene
     }
     // The uses and the entries are from the same moment. The uses that wait come later as entries.
     keyboard.execute(c"BEGIN", &[])?;
-    let read = (|| -> Result<(Vec<Row>, Option<Cleared>)> {
-        let mut part = rows(keyboard, "main", &place)?;
+    let read = (|| -> Result<(Vec<Row>, bool, Option<Cleared>)> {
+        let (mut part, more) = rows(keyboard, "main", &place)?;
         for row in &mut part {
             row.uses = forget::before_waiting(keyboard, &row.context, &row.word, row.uses)?;
             if is_mark(row) && keyboard.query(c"SELECT 1 FROM main.learn_waiting WHERE word=? AND kind IN (2,3)", &[&row.word])?.next()? {
                 row.order = 0;
             }
         }
-        Ok((part, Cleared::read(keyboard)?))
+        Ok((part, !more, Cleared::read(keyboard)?))
     })();
     keyboard.execute(c"ROLLBACK", &[])?;
-    let (part, followed) = read?;
-    let complete = part.len() < limits().0;
+    let (part, complete, followed) = read?;
     app.write(|db| {
         common::current(db, generation)?;
         same_markers(db, own)?;
@@ -1135,7 +1148,7 @@ fn receive<'a>(db: &mut Connection, part: &'a [Entry]) -> Result<(i32, [Vec<&'a 
             // The user emptied the list of the pairs after this use.
             Some(Kind::Use) if entry.revision < cleared && pairs::is_context(&entry.context) => {}
             Some(Kind::Use) if new => {
-                let removed = if entry.context.is_empty() { blocked(db, &entry.word)? } else { pairs::is_removed(db, &entry.context, &entry.word)? };
+                let removed = if entry.context.is_empty() { blocked(db, &entry.word)? } else { is_removed(db, &entry.context, &entry.word)? };
                 if !removed {
                     uses::add(db, &entry.context, &entry.word, entry.uses)?;
                 }
@@ -1336,7 +1349,7 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
         if !same && !old_pairs {
             pairs::merge(db, "app")?;
         }
-        let mut part = rows(db, if second { "main" } else { "app" }, &place)?;
+        let (mut part, full) = rows(db, if second { "main" } else { "app" }, &place)?;
         for row in part.iter_mut().filter(|row| !old_pairs || !pairs::is_context(&row.context)) {
             // The copy is from before a deletion or a change of this place by the user, so its uses say nothing. A mark is a decision
             // about a phrase, and it still counts.
@@ -1352,7 +1365,6 @@ pub fn take(snapshot: &str, keyboard: &str) -> Result<bool> {
             }
             if second { drop_old(db, row, &there_taken)? } else { merge(db, row, reset, revision, &there_taken)? }
         }
-        let full = part.len() == limits().0;
         let last = part.into_iter().last().map(|row| [row.context, row.word]).unwrap_or(place);
         // After a restore, a second part removes the rows that the copy does not have.
         more = full || reset && !second;
@@ -1580,22 +1592,24 @@ impl Correction<'_> {
     /// the waiting uses to the new pair.
     fn pair(&self, db: &mut Connection) -> Result<()> {
         let ([first, second], [new_first, new_second]) = (self.old, self.new);
-        let [old, new] = [self.old, self.new].map(|[first, second]| (first.to_vec(), second.to_vec()));
-        forget::keep_move(db, &old, &new)?;
-        forget::move_waiting(db, &Move { old, new })?;
-        let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &self.old)?;
+        let [old, new] = [self.old, self.new].map(|[first, second]| pairs::row(first, second)).map(|(context, word)| (context.to_vec(), word.to_vec()));
+        let one = Move { old, new };
+        forget::keep_move(db, &one.old, &one.new)?;
+        forget::move_waiting(db, &one)?;
+        let (old, new) = ([&one.old.0[..], &one.old.1], &one.new);
+        let mut stmt = db.query(c"SELECT userscore FROM main.ngram WHERE context=? AND word=?", &old)?;
         let uses = if stmt.next()? { stmt.int(0) } else { 0 };
         drop(stmt);
         if uses > 0 {
-            uses::add(db, new_first, new_second, uses)?;
-            db.execute(c"UPDATE main.ngram SET userscore=0 WHERE context=? AND word=?", &self.old)?;
+            uses::add(db, &new.0, &new.1, uses)?;
+            db.execute(c"UPDATE main.ngram SET userscore=0 WHERE context=? AND word=?", &old)?;
             let empty = c"DELETE FROM main.ngram WHERE context=? AND word=? AND userscore=0 AND customorder IS NULL AND basescore IS NULL";
-            db.execute(empty, &self.old)?;
+            db.execute(empty, &old)?;
         }
         step("pair moved")?;
         if converter::converted(db)? {
             // The host can keep the old score in the corrected row of `related`.
-            forget::keep_bases(db, [(new_first.to_vec(), new_second.to_vec())])?;
+            forget::keep_bases(db, [new.clone()])?;
         }
         pairs::decide(db, first, second, true, true)?;
         pairs::decide(db, new_first, new_second, false, true)?;

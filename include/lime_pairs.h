@@ -15,10 +15,13 @@
  *   pair, and it stays away as after lime_pair_remove. This is done only if the list of the file is certain: all rows come from one
  *   released list, and each missing pair left a gap in `_id`. After an update of `related` in LIME 6, nothing counts as deleted.
  * - The paths have the rules of lime_learn.h. Call these functions in a worker.
- * - `first` is the text that the user committed before, with 1 to 64 characters. LIME gives the complete text. If it ends with a
+ * - `first` is the text that the user committed before. LIME gives the complete text. If it ends with a
  *   Chinese character, lime-core takes only the Chinese characters at its end, at most 8: 3C店 and 家 are the pair 店 and 家, as
- *   lime_next_words looks for it. Each other text stays complete, for example 3C or LINE, with the rules of `second`. `second` has 1 to 64 characters and no control character. A `second` that starts with a
- *   sign that `ngram` uses for other data gives LIME_ARGUMENT, as each other wrong text.
+ *   lime_next_words looks for it. Each other text stays complete, for example 3C or LINE. `second` always stays complete.
+ * - Each text can have each length and each character, also a line break, and each sign at its start, for example @home or +1. LIME shows a
+ *   line break in a list as a visible sign. It gives the text to these functions as it is.
+ * - LIME_ARGUMENT: the file cannot keep the text. It is empty, it is no correct UTF-8, it has a NUL, U+FFFE, or U+FFFF, or it starts with
+ *   U+FEFF. No function cuts a text.
  * - `generation` is the number from lime_phrase_generation, or -1 for each generation. After a restore, an older number gives
  *   LIME_OUTDATED. */
 
@@ -34,8 +37,8 @@ enum { LIME_PAIR_ADDED = 1, LIME_PAIR_KEYBOARD = 2, LIME_PAIR_APP = 4 };
  * back. A later use with lime_learn_pair has no effect. The uses from before stay in the file. LIME_PAIR_ADDED gives LIME_ARGUMENT.
  * On iOS, the uses of the keyboard from after a deletion in the app do not count in the app. If the user allows the pair again, the
  * keyboard can have a larger count of it than the app.
- * This function and lime_pair_allow accept the two texts of each pair of lime_pair_list, also texts that are longer than 64 characters
- * or that have control characters. A merge can bring such a pair.
+ * This function and lime_pair_allow accept the two texts of each pair of lime_pair_list. A merge can bring a pair that the rules above
+ * refuse.
  * For a result of lime_next_words, `first` is the last `before` characters of the text, and `second` is the result. */
 LimeResult lime_pair_remove(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, int32_t options, int32_t generation);
 

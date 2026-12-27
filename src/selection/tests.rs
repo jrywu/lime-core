@@ -731,7 +731,7 @@ struct Readings {
     _folder: Fixture,
 }
 impl Readings {
-    const TABLE: [(&str, &str, &[f64]); 8] = [
+    const TABLE: [(&str, &str, &[f64]); 9] = [
         ("wji", "拖他", &[0.0, -0.92]),
         ("2u4", "地的", &[-0.12, -1.18]),
         ("w8", "他", &[-0.05]),
@@ -740,6 +740,7 @@ impl Readings {
         ("5j/4", "重眾", &[-0.18, 0.0]),
         ("fu/4", "慶", &[0.0]),
         ("d04", "看", &[-0.08]),
+        (">", "。之乎", &[0.0, 0.0, 0.0]),
     ];
     fn new() -> Self {
         let folder = Fixture::new();
@@ -825,6 +826,37 @@ fn a_phrase_with_a_rare_reading_gets_the_deductions_of_its_characters() {
     db.insert("", "他的", "NULL", 0, "NULL");
     assert_eq!(db.read("wji 2u4", false, None, "").0, "他的");
     assert_eq!(db.best("wji 2u4"), "拖地");
+}
+
+/// 注音 has the key `>`, so the rows of 智慧選字 for it also start with `@>`. The usual table has only 。 and other marks there, and 智慧選字 does not
+/// choose them. A table of the user can have characters. The pairs whose texts have this start in the file change no result.
+#[test]
+fn a_pair_with_a_reserved_sign_changes_no_result() {
+    let inputs = [">", "wji >", "> 2k7", "wji > 2k7", "wji 2u4 >", "d04 2k7 > w8 2k7", "tj/6 fu/4 >"];
+    let mut results = Vec::new();
+    for pairs in [false, true] {
+        let mut db = Readings::new();
+        // The user corrected the character alone, after 他, and before 得, and one phrase with two keys.
+        for (context, word) in [("@>", "乎"), ("他", "@>:乎"), ("乎", "@2k7:得"), ("@> 2k7", "乎的")] {
+            db.insert(context, word, "NULL", 2, "NULL");
+        }
+        for (word, base) in [("之", "-2.0"), ("乎", "-2.4")] {
+            db.insert("", word, base, 0, "NULL");
+        }
+        if pairs {
+            for (context, word) in [
+                ("@>他", "之"), ("@>他", "@>@home"), ("@>@home", "的"), ("@>^^", "他"), ("@>@>", "之"), ("@>2k7", "得"), ("@>之", "得"), ("他", "@>@home"), ("他", "@>*"),
+                ("他", "@>@>"), ("看", "@>-的"), ("乎", "@>@2k7"), ("@>+", "看"), ("@>~他", "的"), ("@>!#e/", "他"),
+            ] {
+                db.insert(context, word, "NULL", 9, "NULL");
+            }
+        }
+        let one = |keys: &&str| (db.read(keys, true, None, "的"), db.menu(keys), db.menu_in(keys, true));
+        results.push(inputs.iter().map(one).collect::<Vec<_>>());
+    }
+    assert_eq!(results[0], results[1]);
+    // The corrections have an effect in both cases.
+    assert_eq!((&results[0][0].0.0[..], &results[0][2].0.0[..]), ("乎", "乎的"));
 }
 
 /// The spoken tone of 一 has no deduction, see spoken.rs.

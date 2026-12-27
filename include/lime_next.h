@@ -30,7 +30,7 @@ LimeResult lime_next_open(LimeUtf8 database, LimeNext **next);
 
 /* A pair that LIME has in its own table: the user or LIME wrote it. The supplied rows of `related` are not necessary, because
  * the model replaces them.
- * - `word` is the second text, `cword`. It has 1 to 64 characters.
+ * - `word` is the second text, `cword`. It can have each length. LIME_ARGUMENT: it is empty.
  * - `before` is the number of characters of the first text, `pword`. The first text must be the end of the committed text. A pair
  *   with a number that is larger than 8, or larger than the number of Chinese characters at the end of the text, has no effect. If
  *   the text does not end with a Chinese character, only a pair with the number `last` counts.
@@ -56,7 +56,7 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
 /* Find the texts that can follow `text`.
  * - `text` is the text before the cursor, for example the last 20 characters, or only the last commit. More text gives better
  *   results. The function uses the Chinese characters at the end, at most 8. If the text does not end with a Chinese
- *   character, exactly the last commit (`last` characters, at most 64) is the first text, for example 3C, and the list has only the
+ *   character, exactly the last commit (`last` characters) is the first text, for example 3C, and the list has only the
  *   pairs of the user for it. `before` of the results is then `last`. With `last` 0, the list is empty. The size can be 0.
  *   Give the original text, before lime_han_convert or lime_han_convert_words changes it for the application.
  * - `last` is the number of characters (not bytes) of the last commit. After a word of two or more characters, the words that follow it come
@@ -65,7 +65,8 @@ typedef void (*LimeNextVisit)(void *context, const LimeNextWord *words, size_t c
  * - `pairs` are the pairs of LIME for the end of this text, at most 10,000. It can be null if `count` is 0.
  * - `limit` is 1 to 1,000. A list with a larger limit starts with the same results.
  * - Each text that the user used or added can come, for example an emoji, a comma, or OK after 卡拉. No character and no meaning keeps it
- *   out. LIME must not filter the list either.
+ *   out. LIME must not filter the list either. A text can have a line break or start with a sign such as @. LIME shows a line break as a visible
+ *   sign, and it commits the text as it is.
  * - No result makes a phrase that the user removed.
  * - LIME_ARGUMENT: a wrong number, a null handle or callback, or a text that is no correct UTF-8. LIME_DATABASE_BUSY: another
  *   connection changes the file now. Call it again, or show no list. */

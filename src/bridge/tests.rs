@@ -554,3 +554,52 @@ fn how_long_is_a_run() {
     let all = |path: &str| rows(&open_text(path), LEARNED);
     assert_eq!((all(&a), uses(&b, "一個新詞")), (all(&b), 1));
 }
+
+/// The texts of a pair can have each sign and each length. The sync copies the rows as they are, so a program that does not know the form with `@>`
+/// keeps them too. docs/DESIGN_NEXT_WORD_ANY_TEXT.md has the form.
+#[test]
+fn each_text_of_a_pair_goes_through() {
+    let mut cloud = Cloud::new();
+    let [a, b, c] = ["a.db", "b.db", "c.db"].map(|name| cloud.device(name));
+    let long = "長".repeat(5_000);
+    let pairs = [("天", "@home"), ("@home", "天"), ("^^", "天"), ("天", "行\n二"), ("行\r\n", "\t"), ("天", &long), (&long, "+1"), ("~", "@>x"), ("天", "\u{1b}")];
+    let reserved = |text: &str| text.starts_with(['@', '~', '*', '+', '-']);
+    let form = |text: &str, first: bool| if reserved(text) || first && text == "^^" { format!("@>{text}") } else { text.to_string() };
+    for (i, (first, second)) in pairs.iter().enumerate() {
+        let db = open_text([&a, &b, &c][i % 3]);
+        let row = [wide(&form(first, true)), wide(&form(second, false))];
+        db.execute(c"INSERT INTO ngram(context,word,userscore) VALUES(?,?,3)", &[&row[0], &row[1]]).unwrap();
+        db.execute(c"CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL,second TEXT NOT NULL,removed INTEGER NOT NULL,time INTEGER NOT NULL,PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
+        db.execute(c"INSERT INTO pair_decision VALUES(?,?,0,100)", &[&wide(first), &wide(second)]).unwrap();
+    }
+    for device in [&a, &b, &c] {
+        assert_eq!(unsafe { lime_data_changed(Utf8::view(device)) }, OK);
+    }
+    cloud.settle(&[&a, &b, &c]);
+    let mut wanted: Vec<_> = pairs.iter().map(|(first, second)| (first.to_string(), second.to_string(), 3, false)).collect();
+    wanted.sort();
+    let read = |path: &str| {
+        let mut db = open_text(path);
+        let list = pairs::all(&mut db).unwrap();
+        let mut found: Vec<_> = list.iter().map(|one| {
+            let [first, second] = [&one.first, &one.second].map(|text| String::from_utf16(text).unwrap());
+            let row = [wide(&form(&first, true)), wide(&form(&second, false))];
+            let mut stmt = db.query(c"SELECT userscore FROM ngram WHERE context=? AND word=?", &[&row[0], &row[1]]).unwrap();
+            let uses = if stmt.next().unwrap() { stmt.int(0) } else { 0 };
+            drop(stmt);
+            (first, second, uses, one.removed)
+        }).collect();
+        found.sort();
+        found
+    };
+    for path in [&a, &b, &c, &cloud.database()] {
+        assert_eq!(read(path), wanted);
+    }
+    // A later deletion of one device counts on each one.
+    PRETENDED_TIME.set(Some(200));
+    pairs::decide(&mut open_text(&b), &wide("@home"), &wide("天"), true, true).unwrap();
+    PRETENDED_TIME.set(None);
+    assert_eq!(unsafe { lime_data_changed(Utf8::view(&b)) }, OK);
+    cloud.settle(&[&a, &b, &c]);
+    assert!([&a, &b, &c].iter().all(|path| read(path).iter().filter(|one| one.3).map(|one| &one.0[..]).eq(["@home"])));
+}

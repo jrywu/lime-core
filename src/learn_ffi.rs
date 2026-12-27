@@ -7,6 +7,7 @@ use crate::failure::{Code, Result, fail};
 use crate::ld_ffi::{Ld, lock, run, session};
 use crate::learn::{self, Use};
 use crate::lime_files::{FileResult, Utf8};
+use crate::pairs;
 use crate::sqlite::Connection;
 use crate::typing::Ended;
 use crate::uses::{self, Switches};
@@ -108,14 +109,15 @@ pub(crate) unsafe extern "C" fn lime_learn_phrase(batch: *mut Batch, phrase: Utf
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf8) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_pair(batch: *mut Batch, first: Utf8, second: Utf8) -> FileResult {
     run(|| {
         let batch = unsafe { open_batch(batch) }?;
         let (context, word) = pair(first, second)?;
         if batch.done {
             return fail(Code::Argument, "batch");
         }
-        batch.uses.push(Use { context, word, generation: batch.generation, known: true, ..Use::default() });
+        let (context, word) = pairs::row(&context, &word);
+        batch.uses.push(Use { context: context.into(), word: word.into(), generation: batch.generation, known: true, ..Use::default() });
         Ok(())
     })
 }
@@ -156,12 +158,12 @@ fn place(table: Utf8, code: Utf8, word: Utf8) -> Result<(String, Vec<u16>, Vec<u
     Ok((table.to_string(), units, word.encode_utf16().collect()))
 }
 
-/// The two texts of a pair
+/// The two texts of a pair, as the user sees them
 pub(crate) fn pair(first: Utf8, second: Utf8) -> Result<(Vec<u16>, Vec<u16>)> {
     let wide = |text: Utf8| Ok::<Vec<u16>, crate::failure::Failure>(text.text("pair")?.encode_utf16().collect());
     let (first, second) = (wide(first)?, wide(second)?);
-    let first = crate::pairs::first(&first).to_vec();
-    if crate::pairs::valid(&first, &second) { Ok((first, second)) } else { fail(Code::Argument, "pair") }
+    let first = pairs::first(&first).to_vec();
+    if pairs::valid(&first, &second) { Ok((first, second)) } else { fail(Code::Argument, "pair") }
 }
 
 /// A live file. SQLite gives only a general error for a missing one.
@@ -208,12 +210,12 @@ unsafe fn exchange(from: Utf8, to: Utf8, more: *mut i32, work: fn(&str, &str) ->
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_transfer(keyboard: Utf8, app: Utf8, more: *mut i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_transfer(keyboard: Utf8, app: Utf8, more: *mut i32) -> FileResult {
     unsafe { exchange(keyboard, app, more, learn::transfer) }
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learn_take(snapshot: Utf8, keyboard: Utf8, more: *mut i32) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learn_take(snapshot: Utf8, keyboard: Utf8, more: *mut i32) -> FileResult {
     unsafe { exchange(snapshot, keyboard, more, learn::take) }
 }
 
@@ -223,7 +225,7 @@ unsafe extern "C" fn lime_learning_reset(database: Utf8) -> FileResult {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> FileResult {
+pub(crate) unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> FileResult {
     run(|| {
         let table = table.text("table")?;
         if !uses::is_table(table) {
@@ -234,7 +236,7 @@ unsafe extern "C" fn lime_learning_forget_table(database: Utf8, table: Utf8) -> 
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn lime_learning_move(
+pub(crate) unsafe extern "C" fn lime_learning_move(
     database: Utf8, table: Utf8, old_first: Utf8, old_second: Utf8, new_first: Utf8, new_second: Utf8, generation: i32,
 ) -> FileResult {
     run(|| {

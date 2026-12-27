@@ -452,7 +452,7 @@ fn correct(database: &str, table: &str, old: [&str; 2], new: [&str; 2]) -> FileR
 fn a_correction_of_a_record_and_of_a_pair() {
     let (_folder, database) = files();
     let argument = Code::Argument as i32;
-    for (table, code, word) in [("CJ", "a", "日"), ("cj", "", "日"), ("cj", "a", ""), ("cj", "a\tb", "日"), ("cj", "a", "日\n"), ("", "", "日"), ("", "明", ""), ("", "明", "@a")] {
+    for (table, code, word) in [("CJ", "a", "日"), ("cj", "", "日"), ("cj", "a", ""), ("cj", "a\tb", "日"), ("cj", "a", "日\n"), ("", "", "日"), ("", "明", ""), ("", "明", "a\0")] {
         let good = if table.is_empty() { ["明", "日"] } else { ["b", "日"] };
         assert_eq!(correct(&database, table, [code, word], good).code, argument, "{table} {code} {word}");
         assert_eq!(correct(&database, table, good, [code, word]).code, argument, "{table} {code} {word}");

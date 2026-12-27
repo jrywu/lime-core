@@ -6,13 +6,15 @@
 use crate::common::{exists, run};
 #[cfg(feature = "backup")]
 use crate::common::{self, LAST_TIME};
+#[cfg(feature = "backup")]
+use crate::ngram::{self, context_of, first_of, storable, text_of, word_of};
 use crate::sqlite::{Connection, Result};
 #[cfg(feature = "backup")]
 use crate::uses::TYPED;
+#[cfg(feature = "backup")]
+use std::borrow::Cow;
 
 pub const TABLE: &str = "pair_decision";
-/// The largest number of characters of the two texts
-const LONGEST: [usize; 2] = [8, 64];
 /// The normal form of a time in SQL. An unknown time is older than each other time.
 const TIME: &str = "CASE WHEN typeof(time)='integer' THEN max(0,min(time,1073741824)) ELSE 0 END";
 
@@ -29,26 +31,31 @@ fn wide(number: i32) -> Vec<u16> {
     number.to_string().encode_utf16().collect()
 }
 
-/// The first text has 1 to 8 Chinese characters, or 1 to 64 characters without a Chinese one at the end, for example 3C, and the second one has 1 to 64 characters. `ngram` uses some signs at the
-/// start of a word for other data.
+/// The file can keep the two texts, and the first one is in the form of `first`. A search finds no pair with another first text.
 #[cfg(feature = "backup")]
-pub fn valid(first: &[u16], second: &[u16]) -> bool {
-    let read = |text: &[u16]| char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>().ok();
-    let (Some(chars), Some(word)) = (read(first), read(second)) else { return false };
-    let chinese = (1..=LONGEST[0]).contains(&chars.len()) && crate::chinese::all(first);
-    (chinese || crate::next::other(first))
-        && (1..=LONGEST[1]).contains(&word.len())
-        && !word.iter().any(|ch| ch.is_control())
-        && !crate::ngram::reserved(second)
+pub fn valid(one: &[u16], second: &[u16]) -> bool {
+    storable(one) && storable(second) && first(one) == one
 }
 
 /// The first text of a pair for a text that the user committed. The next words after 3C店 are the words after 店, so a text with a
-/// Chinese character at its end gives only the Chinese characters there, at most 8. Each other text stays complete.
+/// Chinese character at its end gives only the Chinese characters there, at most `next::CONTEXT`. A search looks for the same end, so it finds each
+/// pair. Each other text stays complete, with each length.
 #[cfg(feature = "backup")]
 pub fn first(committed: &[u16]) -> &[u16] {
-    let end = crate::selection::tail(committed, LONGEST[0]);
-    let fits = (1..=LONGEST[1]).contains(&char::decode_utf16(committed.iter().copied()).count());
-    if fits && !end.is_empty() { end } else { committed }
+    let end = crate::selection::tail(committed, crate::next::CONTEXT);
+    if end.is_empty() { committed } else { end }
+}
+
+/// The columns `context` and `word` of `ngram` for a picked pair
+#[cfg(feature = "backup")]
+pub fn row<'a>(first: &'a [u16], second: &'a [u16]) -> (Cow<'a, [u16]>, Cow<'a, [u16]>) {
+    (context_of(first), word_of(second))
+}
+
+/// The two texts of a pair in these columns, also of a typed pair. `None` is a row of another kind.
+#[cfg(feature = "backup")]
+pub fn of_row<'a>(context: &'a [u16], word: &'a [u16]) -> Option<(&'a [u16], &'a [u16])> {
+    if context.is_empty() { None } else { first_of(context).zip(text_of(word)) }
 }
 
 /// The two texts of a pair that the host gives. A decision can have each text, because a merge takes all of them. The user must be able
@@ -179,22 +186,30 @@ pub fn all(db: &mut Connection) -> Result<Vec<Decision>> {
     Ok(found)
 }
 
-/// The first decisions after this pair with this time or a later one, in the order of the pairs
+/// A part of a long list of texts ends after this number of UTF-16 units, because the keyboard of iOS has little memory. A longer text is a part of its
+/// own, so a part is never empty and no text is cut.
 #[cfg(feature = "backup")]
-pub fn part(db: &mut Connection, since: i32, after: &[Vec<u16>; 2], limit: usize) -> Result<Vec<Decision>> {
+pub const PART: usize = 1 << 19;
+
+/// The first decisions after this pair with this time or a later one, in the order of the pairs, and true if more can follow
+#[cfg(feature = "backup")]
+pub fn part(db: &mut Connection, since: i32, after: &[Vec<u16>; 2], limit: usize) -> Result<(Vec<Decision>, bool)> {
     if !exists(db, "main", TABLE)? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let sql = std::ffi::CString::new(format!(
         "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1) AND {TIME}>=CAST(? AS INTEGER) AND (first,second)>(?,?)
         ORDER BY first,second LIMIT CAST(? AS INTEGER)"
     ));
     let mut stmt = db.query(&sql.map_err(|_| 1)?, &[&wide(since), &after[0], &after[1], &limit.to_string().encode_utf16().collect::<Vec<_>>()])?;
-    let mut found = Vec::new();
-    while stmt.next()? {
-        found.push(Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) });
+    let (mut found, mut size) = (Vec::new(), 0);
+    while size < PART && stmt.next()? {
+        let one = Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) };
+        size += one.first.len() + one.second.len();
+        found.push(one);
     }
-    Ok(found)
+    let more = found.len() == limit || size >= PART;
+    Ok((found, more))
 }
 
 /// Take decisions of another file. For each pair, the later time wins, and with equal times the deletion. Return the number of
@@ -234,7 +249,7 @@ pub fn drop_missing(db: &Connection, from: &str, before: i32) -> Result<()> {
 /// sign at its start.
 #[cfg(feature = "backup")]
 pub fn is_context(context: &[u16]) -> bool {
-    context.starts_with(&TYPED) || !context.is_empty() && !crate::ngram::reserved(context) && !crate::ngram::boundary(context)
+    context.len() > TYPED.len() && context.starts_with(&TYPED) || !context.is_empty() && !ngram::reserved(context) && !ngram::boundary(context)
 }
 
 /// Forget the uses of all pairs, also of the typed ones, and the pairs that the user added up to this time. A pair that the user deleted stays away, and
@@ -245,26 +260,28 @@ pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
     let mut last = [Vec::new(), Vec::new()];
     while exists(db, "main", "ngram")? {
         let mut found = Vec::new();
-        let mut stmt = db.query(
+        let (mut size, mut stmt) = (0, db.query(
             c"SELECT context,word FROM main.ngram WHERE (context,word)>(?,?) AND context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-')
             AND (userscore<>0 OR customorder>=-1 OR customorder=-3) ORDER BY context,word LIMIT 4000",
             &[&last[0], &last[1]],
-        )?;
-        while stmt.next()? {
-            found.push([stmt.text(0)?, stmt.text(1)?]);
+        )?);
+        while size < PART && stmt.next()? {
+            let pair = [stmt.text(0)?, stmt.text(1)?];
+            size += pair[0].len() + pair[1].len();
+            found.push(pair);
         }
         drop(stmt);
-        for [first, second] in found.iter().filter(|pair| valid(&pair[0], &pair[1])) {
+        for [first, second] in found.iter().filter(|pair| of_row(&pair[0], &pair[1]).is_some_and(|(first, second)| valid(first, second))) {
             db.query(c"DELETE FROM main.ngram WHERE context=? AND word=? AND basescore IS NULL", &[first, second])?.finish()?;
             db.query(c"UPDATE main.ngram SET userscore=0,customorder=NULL WHERE context=? AND word=?", &[first, second])?.finish()?;
         }
         let Some(pair) = found.pop() else { break };
         last = pair;
     }
-    // The typed pairs. `?` is the character after `>`. No code of an input method starts with `>`, but a mark is always a decision
-    // about a phrase.
+    // The typed pairs, and the pairs whose first text has a reserved start. `?` is the character after `>`. The context `@>` alone is a correction of
+    // 智慧選字 for the key `>` of 注音. A mark is always a decision about a phrase.
     if exists(db, "main", "ngram")? {
-        run(db, "DELETE FROM main.ngram WHERE context>='@>' AND context<'@?' AND customorder IS NULL")?;
+        run(db, "DELETE FROM main.ngram WHERE context>'@>' AND context<'@?' AND customorder IS NULL")?;
     }
     if exists(db, "main", TABLE)? {
         run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;
@@ -340,17 +357,18 @@ pub struct Listed {
 pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
     let mut found: std::collections::BTreeMap<_, _> =
         all(db)?.into_iter().map(|one| ((one.first, one.second), (0, Some(one.removed)))).collect();
-    // The other rows of `ngram` have a sign at the start of the context.
+    // The other rows of `ngram` have a sign at the start of the context. A first text with such a sign has `@>` before it, and so has a typed pair.
     let mut stmt = db.query(
-        c"SELECT context,word,userscore FROM main.ngram WHERE context<>'' AND substr(context,1,1) NOT IN ('@','~','*','+','-') AND userscore>0
-        AND substr(context,1,4)<>'!#e/' AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)",
+        c"SELECT context,word,userscore FROM main.ngram WHERE context<>'' AND (substr(context,1,1) NOT IN ('@','~','*','+','-') OR substr(context,1,2)='@>')
+        AND userscore>0 AND (customorder IS NULL OR customorder>=-1 OR customorder=-3)",
         &[],
     )?;
     while stmt.next()? {
-        let pair = (stmt.text(0)?, stmt.text(1)?);
-        // The model also has rows for the start and the end of a sentence.
-        if valid(&pair.0, &pair.1) {
-            found.entry(pair).or_insert((0, None)).0 = stmt.int(2);
+        let (context, word) = (stmt.text(0)?, stmt.text(1)?);
+        // The model also has rows for the start and the end of a sentence. A pair that the user only typed is not in the list.
+        let pair = of_row(&context, &word).filter(|(first, second)| *context_of(first) == *context && valid(first, second));
+        if let Some((first, second)) = pair {
+            found.entry((first.to_vec(), second.to_vec())).or_insert((0, None)).0 = stmt.int(2);
         }
     }
     Ok(found.into_iter().map(|((first, second), (uses, removed))| Listed { first, second, uses, removed }).collect())

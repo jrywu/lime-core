@@ -121,7 +121,7 @@ fn a_commit_without_a_chinese_character_has_the_pairs_of_the_user() {
     assert_eq!(next.texts("用Microsoft", 9), ["公司"]);
     sql(&db, "INSERT OR REPLACE INTO pair_decision VALUES('3C','產品',1,5)").unwrap();
     assert_eq!(next.texts("3C", 2), ["LINE", "賣場"]);
-    // The length is not known, it is longer than the text, or the commit has a sign that `ngram` uses for other data.
+    // The length is not known, it is longer than the text, or the row is one of 智慧選字.
     for (text, last) in [("3C", 0), ("3C", 3), ("@x", 2), ("", 2)] {
         assert_eq!(next.texts(text, last), Vec::<String>::new(), "{text} {last}");
     }
@@ -166,10 +166,11 @@ fn wrong_arguments_are_errors_and_the_callback_does_not_run() {
     assert_eq!(call(next.0, text, 0, null(), 0, LIMIT + 1, Some(never)), WRONG);
     assert_eq!(call(next.0, text, 0, null(), 1, 10, Some(never)), WRONG);
     assert_eq!(call(next.0, text, 0, &one, PAIRS + 1, 10, Some(never)), WRONG);
-    let long = "天".repeat(LONGEST + 1);
-    for pair in [("", 1, 0), ("空", 0, 0), ("空", -1, 0), (long.as_str(), 1, 0)] {
+    for pair in [("", 1, 0), ("空", 0, 0), ("空", -1, 0)] {
         assert_eq!(next.words("天", 0, &[pair], 10), Err(WRONG));
     }
+    let long = "天".repeat(5_000);
+    assert!(next.words("天", 0, &[(&long, 1, 1)], 10).unwrap().iter().any(|one| one.0 == long));
     // These calls are correct and have no result.
     for text in ["", "天a", "a"] {
         assert_eq!(next.words(text, 0, &[("空", 1, 1)], 10), Ok(vec![]));

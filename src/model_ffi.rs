@@ -332,7 +332,7 @@ unsafe extern "C" fn lime_model_next(
         let own: Vec<_> =
             own.iter().map(|one| next::Pair { word: one.word.units().to_vec(), before: one.before.max(0) as usize, uses: one.uses }).collect();
         // The text before the cursor can be a complete document. The search uses only its end.
-        let most = next::CONTEXT.max((last as usize).min(next::LONGEST));
+        let most = next::CONTEXT.max(last as usize);
         let units = text.units();
         let start = units.len().saturating_sub(2 * most);
         // 0: no limit

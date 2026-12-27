@@ -12,7 +12,7 @@
 use crate::chinese::PHRASE;
 use crate::common::{self, TABLES};
 use crate::merge;
-use crate::ngram::{boundary, reserved};
+use crate::ngram::reserved;
 use crate::own_folder::random;
 use crate::pairs;
 use crate::sqlite::{Connection, Result};
@@ -67,7 +67,7 @@ pub struct Learning {
     /// The places in the lists, with the context of `uses::order`. A larger score than in `ngram` always counts, so they need no state,
     /// but they have a base, see `places_key`. The reports do not count them.
     places: HashMap<Key, i32>,
-    /// The pairs that the user made or moved up and never used
+    /// The two texts of the pairs that the user made or moved up and never used. `rows` has a pair in the form of `pairs::row`.
     own: HashSet<Key>,
     skipped: Counts,
 }
@@ -123,11 +123,11 @@ impl Learning {
         if score <= 0 || [first, second].into_iter().any(|text| matches!(characters(text), None | Some(0))) {
             return;
         }
-        if reserved(first) || boundary(first) || reserved(second) {
-            self.skipped.signs += 1;
-        } else {
-            // The next words after 3C店 are the ones after 店.
-            self.raise(pairs::first(first), second, score);
+        // The next words after 3C店 are the ones after 店.
+        let first = pairs::first(first);
+        if pairs::valid(first, second) {
+            let (context, word) = pairs::row(first, second);
+            self.raise(&context, &word, score);
         }
     }
 
@@ -188,14 +188,11 @@ impl Learning {
             }
             drop(stmt);
             for pair in merge::pairs::of_user(db)? {
-                let good = |text: &[u16]| matches!(characters(text), Some(1..)) && !reserved(text);
-                if !good(&pair.0) || boundary(&pair.0) || !good(&pair.1) {
-                    continue;
-                }
                 // The same first text as in `pair`. Otherwise a used pair looks like one without a use.
-                let pair = (pairs::first(&pair.0).to_vec(), pair.1);
-                if !self.rows.contains_key(&pair) {
-                    self.own.insert(pair);
+                let first = pairs::first(&pair.0);
+                let (context, word) = pairs::row(first, &pair.1);
+                if pairs::valid(first, &pair.1) && !self.rows.contains_key(&(context.into(), word.into())) {
+                    self.own.insert((first.into(), pair.1));
                 }
             }
         }
@@ -441,8 +438,10 @@ impl Deleted {
         for (first, second) in &hidden {
             let phrase = [&first[..], second].concat();
             // `@>` has the uses of a typed text after another one.
-            let sql = c"SELECT 1 FROM main.ngram WHERE userscore>0 AND (context=?1 AND word=?2 OR context='@>'||?1 AND word=?2 OR context='' AND word=?3)";
-            if added.contains(&phrase) || db.query(sql, &[first, second, &phrase])?.next()? {
+            let sql = c"SELECT 1 FROM main.ngram WHERE userscore>0 AND (context=?1 AND word=?2 OR context=?4 AND word=?2 OR context='' AND word=?3)";
+            let typed = uses::typed_after(first);
+            let (context, word) = pairs::row(first, second);
+            if added.contains(&phrase) || db.query(sql, &[&context, &word, &phrase, &typed])?.next()? {
                 used.insert((first.clone(), second.clone()));
             }
         }

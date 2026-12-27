@@ -29,10 +29,9 @@ fn a_text_without_a_word_counts_nothing() {
     let folder = Fixture::new();
     let path = folder.database("lime.db");
     let mut model = Model::open(&path, "", false, false).unwrap();
-    let long = "字".repeat(65);
     for (before, word) in [
-        ("", "天"), ("天", ""), ("天", "，"), ("，", "天"), ("天", "……"), ("天", "!?"), ("天", " "), ("天", "\u{3000}、"), ("天", "天\n"),
-        ("天\n", "天"), ("天", "@天"), ("天", &long),
+        ("", "天"), ("天", ""), ("天", "，"), ("，", "天"), ("天", "……"), ("天", "!?"), ("天", " "), ("天", "\u{3000}、"), ("天", "\n"),
+        ("\t", "天"), ("天", "-"),
     ] {
         assert_eq!(model.typed_next(&wide(before), &wide(word), ANY_GENERATION), Ok(false), "{before} {word}");
         // The host knows the last commit, and the result is the same.
@@ -130,13 +129,14 @@ fn a_picked_sign_counts_and_punctuation_does_not() {
         assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(&mark), 0, ANY_GENERATION), Ok(false), "{mark}");
         assert_eq!(model.picked_next(&wide(&mark), mark.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{mark}");
     }
-    // An open point: these texts start as the internal rows of `ngram`, or they are the marks for the start and the end of a sentence.
-    for text in ["@", "~", "*", "+", "-", "+1", "@a", "!#e/"] {
+    // A sign that starts the internal rows of `ngram` changes nothing. ~ and - alone are punctuation.
+    for text in ["~", "-"] {
         assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(text), 0, ANY_GENERATION), Ok(false), "{text}");
-        assert_eq!(model.picked_next(&wide(text), text.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{text}");
+        assert_eq!(model.picked_next(&wide(text), 1, &wide("店"), 0, ANY_GENERATION), Ok(false), "{text}");
     }
-    for text in ["^^", "$$", "^#a"] {
-        assert_eq!(model.picked_next(&wide(text), text.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(false), "{text}");
+    for text in ["@", "*", "+", "+1", "@a", "!#e/", "^^", "$$", "^#a"] {
+        assert_eq!(model.picked_next(&wide("天氣"), 2, &wide(text), 0, ANY_GENERATION), Ok(true), "{text}");
+        assert_eq!(model.picked_next(&wide(text), text.chars().count(), &wide("店"), 0, ANY_GENERATION), Ok(true), "{text}");
     }
 }
 
@@ -153,12 +153,12 @@ fn a_pick_counts_as_a_word_or_as_a_pair() {
     assert!(pick(&mut model, "我在中華", 1, "山", COMPLETION | FOLLOWING));
     // A pair of the user can have another text.
     assert!(pick(&mut model, "3C", 2, "產品", FOLLOWING));
+    assert!(pick(&mut model, "中", 1, "@華", FOLLOWING));
+    assert!(pick(&mut model, "@a", 2, "華", FOLLOWING));
     // The list does not give such results.
     assert!(!pick(&mut model, "中", 2, "華", FOLLOWING));
-    assert!(!pick(&mut model, "中", 1, "@華", FOLLOWING));
-    assert!(!pick(&mut model, "@a", 2, "華", FOLLOWING));
     assert!(!pick(&mut model, "", 0, "華", FOLLOWING));
-    assert_eq!(rows(&open(&path), LEARNED), ["|中華民國|1", "3C|產品|1", "中華|電信|1", "華|山|1"]);
+    assert_eq!(rows(&open(&path), LEARNED), ["|中華民國|1", "3C|產品|1", "@>@a|華|1", "中|@>@華|1", "中華|電信|1", "華|山|1"]);
 }
 
 #[test]

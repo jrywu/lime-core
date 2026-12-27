@@ -221,17 +221,17 @@ fn rows_without_a_score_have_no_effect() {
 }
 
 /// The texts that the user used after 電: no character and no meaning keeps one out. The last ones are no text of the user: a
-/// correction, wrong rows, and rows without a use.
+/// correction, a wrong row, and rows without a use.
 const USED: [(&str, i32); 16] = [
-    ("，", 12), ("……", 11), ("!?", 10), ("🌞", 9), ("❤️", 8), ("OK", 7), ("5G網路", 6), ("好！", 5), ("Ａ", 4), ("$$", 3), (" ", 2),
-    ("@2u04:墊", 99), ("+墊", 99), ("墊\n", 99), ("OFF", 0), ("。", 0),
+    ("墊\n", 99), ("，", 12), ("……", 11), ("!?", 10), ("🌞", 9), ("❤️", 8), ("OK", 7), ("5G網路", 6), ("好！", 5), ("Ａ", 4), ("$$", 3), (" ", 2),
+    ("@2u04:墊", 99), ("+墊", 99), ("OFF", 0), ("。", 0),
 ];
 
 /// Each search shows each text that the user used, in the kinds of a pair and of a phrase.
 #[test]
 fn a_used_text_can_have_each_character() {
     let search: [fn(&mut Memory, &[u16], usize, &[Pair], usize) -> Result<Vec<Next>>; 2] = [find, weighed::find];
-    let wanted: Vec<_> = USED[..11].iter().map(|(word, _)| *word).collect();
+    let wanted: Vec<_> = USED[..12].iter().map(|(word, _)| *word).collect();
     for find in search {
         let own = |db: &mut Memory, text: &str| -> Vec<String> {
             let found = find(db, &wide(text), 1, &[], 1000).unwrap();
@@ -245,7 +245,7 @@ fn a_used_text_can_have_each_character() {
         // The user deleted a pair, and a phrase that a result would make.
         db.decided = vec![("電".into(), "，".into(), true)];
         db.blocked = vec!["電OK".into()];
-        let rest: Vec<_> = wanted[1..].iter().filter(|word| **word != "OK").copied().collect();
+        let rest: Vec<_> = wanted.iter().filter(|word| !["，", "OK"].contains(word)).copied().collect();
         assert_eq!(own(&mut db, "電"), rest);
 
         // Phrases: 卡拉OK after 卡拉. A reserved sign inside a phrase has no meaning.
@@ -254,10 +254,10 @@ fn a_used_text_can_have_each_character() {
             db.row("", word, -100.0, uses, 0);
         }
         db.row("", "卡拉C", -100.0, 0, -1);
-        assert_eq!(own(&mut db, "卡拉"), ["OK", "，", "-好"]);
+        assert_eq!(own(&mut db, "卡拉"), ["\u{7}", "OK", "，", "-好"]);
         assert!(find(&mut db, &wide("卡拉"), 2, &[], 1000).unwrap().iter().any(|one| narrow(&one.text) == "C" && one.kind & OWN != 0));
         db.blocked = vec!["卡拉OK".into()];
-        assert_eq!(own(&mut db, "卡拉"), ["，", "-好"]);
+        assert_eq!(own(&mut db, "卡拉"), ["\u{7}", "，", "-好"]);
     }
 }
 

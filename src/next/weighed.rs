@@ -79,10 +79,12 @@ impl End {
                 values.insert(word.to_vec(), (probability(entry) / all * if finished { FINISHED } else { 1.0 }, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
+        // The uses after a first text with `@>` in its context are in the rows of the typed pairs, see `find`.
+        let rows = if *context_of(end) == *end { db.scan(end, &[])? } else { Vec::new() };
+        for (word, entry) in second_texts(&rows) {
             result.add(word, FOLLOWING, entry.uses);
             if entry.base > -100.0 {
-                let one = values.entry(word.clone()).or_insert((0.0, -100.0));
+                let one = values.entry(word.to_vec()).or_insert((0.0, -100.0));
                 *one = (one.0.max(whole / all * probability(entry)), one.1.max(entry.base));
             }
         }
@@ -111,9 +113,9 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
     for (i, end) in texts.iter().enumerate() {
         let before = if pairs_only { last } else { texts.len() - i };
         let mut one = End::read(db, end, before, last, !pairs_only)?;
-        for (word, entry) in db.scan(&crate::uses::typed_after(end), &[])? {
-            if entry.uses > 0 && !never.contains(&word) {
-                one.add(&word, FOLLOWING, entry.uses);
+        for (word, entry) in second_texts(&db.scan(&crate::uses::typed_after(end), &[])?) {
+            if entry.uses > 0 && !never.contains(word) {
+                one.add(word, FOLLOWING, entry.uses);
             }
         }
         for (word, _) in decisions[i].iter().filter(|(_, removed)| !removed) {

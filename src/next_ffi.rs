@@ -7,7 +7,7 @@ use crate::failure::{Code, fail};
 use crate::ld::Files;
 use crate::ld_ffi::{lock, run};
 use crate::lime_files::{FileResult, Utf8};
-use crate::next::{self, CONTEXT, LONGEST, Pair};
+use crate::next::{self, CONTEXT, Pair};
 use crate::sqlite;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -74,13 +74,13 @@ unsafe extern "C" fn lime_next_words(
         let mut own = Vec::with_capacity(count);
         for view in views {
             let word = view.word.text("word")?;
-            if view.before < 1 || word.chars().count() > LONGEST {
+            if view.before < 1 {
                 return fail(Code::Argument, "word");
             }
             own.push(Pair { word: word.encode_utf16().collect(), before: view.before as usize, uses: view.uses });
         }
         // The search uses only the last characters, or the last commit. The text before the cursor can be a complete document.
-        let most = CONTEXT.max((last as usize).min(LONGEST));
+        let most = CONTEXT.max(last as usize);
         let start = text.char_indices().rev().nth(most - 1).map_or(0, |(i, _)| i);
         let units: Vec<u16> = text[start..].encode_utf16().collect();
         let found = {

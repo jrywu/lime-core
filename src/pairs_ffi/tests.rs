@@ -6,6 +6,8 @@ use crate::learn_ffi::tests::{learn_pair, take_copy as take, transfer};
 use crate::ld_ffi::tests::files;
 use crate::next_ffi::tests::next_words;
 
+mod any_text;
+
 const OK: FileResult = FileResult { code: 0, sqlite: 0 };
 const ANY: i32 = -1;
 
@@ -131,7 +133,7 @@ fn a_pair_before_and_after_a_word_with_letters() {
 fn wrong_input_has_stable_codes() {
     let (_folder, database) = model();
     let argument = FileResult { code: Code::Argument as i32, sqlite: 0 };
-    for (first, second) in [("", "好"), ("@A", "好"), ("你", ""), ("你", "@x")] {
+    for (first, second) in [("", "好"), ("A\0", "好"), ("你", ""), ("你", "a\0b"), ("你", "\u{feff}好"), ("\u{fffe}a", "好")] {
         assert_eq!(remove(&database, first, second, 0), argument);
         assert_eq!(allow(&database, first, second, ADDED), argument);
     }
@@ -165,8 +167,9 @@ fn each_decision_of_the_file_can_change() {
     assert_eq!((listed(1), listed(2)), (3, 5));
     // Without such a row, the texts have the usual rules.
     let argument = FileResult { code: Code::Argument as i32, sqlite: 0 };
-    assert_eq!(remove(&database, "我", &long, 0), argument);
-    assert_eq!(allow(&database, "你", &long, ADDED), argument);
+    assert_eq!(remove(&database, "我", "x\0y", 0), argument);
+    assert_eq!(allow(&database, "你", "x\0y", ADDED), argument);
+    assert_eq!((remove(&database, "我", &long, 0), allow(&database, "你", &long, ADDED)), (OK, OK));
 }
 
 #[test]
@@ -236,8 +239,10 @@ fn an_empty_list_blocks_nothing() {
     let others = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE context='' OR context LIKE '@%' OR context IN ('^^','$$') ORDER BY context,word";
     let before = rows(&db, others);
     assert_eq!(list(&database).len(), 5);
-    // The user can type the sign for the start of a sentence, but it is no first text of a pair.
-    assert_eq!(allow(&database, "^^", "我", ADDED).code, Code::Argument as i32);
+    // The user can also type the sign for the start of a sentence. This pair is another row.
+    assert_eq!(allow(&database, "^^", "我", ADDED), OK);
+    learn_pair(&database, "^^", "我", false);
+    assert_eq!(rows(&db, "SELECT context,userscore FROM ngram WHERE word='我' AND context GLOB '*^^'"), ["@>^^|1", "^^|1"]);
     assert_eq!(clear(&database, 0), OK);
     assert_eq!(list(&database), ["你好|天|0|2"], "only the deleted pair stays away");
     assert_eq!((next_words(&database, "你"), rows(&db, others)), (next, before));
@@ -260,7 +265,7 @@ fn an_empty_list_has_no_typed_pairs() {
         crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
     }
     for row in ["'@su3','你',NULL,2,NULL", "'@?a','你',NULL,2,NULL", "'@=a','你',NULL,2,NULL", "'@#cj/ab','明',NULL,2,NULL", "'~你','好',NULL,2,NULL", "'+你','好',NULL,2,NULL",
-        "'@>a','們好',NULL,0,-1", "'@>a','們天',NULL,0,-2"] {
+        "'@>a','們好',NULL,0,-1", "'@>a','們天',NULL,0,-2", "'@>','？',NULL,2,NULL"] {
         crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
     }
     learn_pair(&database, "你", "天", false);

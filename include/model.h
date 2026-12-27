@@ -89,7 +89,8 @@ struct NextWord { Text text; int before, kind; };
 // are valid until it returns. It must not throw.
 typedef void (*NextVisit)(void* context, const NextWord*, size_t count);
 // text is the text before the cursor, in 繁體. The search uses at most 8 Chinese characters at its end. last is the number of
-// characters of the last commit, or 0. Each text that the user used or added can come, for example a comma or OK after 卡拉.
+// characters of the last commit, or 0. Each text that the user used or added can come, for example a comma or OK after 卡拉. It can have a line
+// break. Show it as a visible sign, and send the text as it is.
 // limit is 1 to 1,000, or 0 for the complete list. A shorter list is always the start of the complete one. Returns 0 after a failure.
 // Then use another list, and try again later.
 int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t count, int limit, NextVisit, void* context);
@@ -99,7 +100,8 @@ int lime_model_next(Model*, Text text, int last, const NextPair* own, size_t cou
 // typed letter by letter, and nothing from a password field. The library cannot see the difference.
 // Typed: the user committed the word directly after the text before. The word gets one use after the last character, and one use
 // after the last two characters. Each text of a list counts, for example OK, 3C, 1234, %, or an emoji. A text of punctuation and spaces
-// only starts and ends no pair, and also no text that starts with @ ~ * + - or !#e/. 智慧選字 does not use these pairs. This function
+// only starts and ends no pair. Each text counts whole, also with a sign such as @ at its start, with a line break, and with each length. The result
+// is 0 for a text that the file cannot keep: it has a NUL, half of a surrogate pair, U+FFFE, or U+FFFF, or it starts with U+FEFF. 智慧選字 does not use these pairs. This function
 // does not know the last commit, so it counts nothing if before has no Chinese character at its end.
 int lime_model_next_typed(Model*, Text before, Text word, int generation);
 // Picked: the user picked a result from the list. Do not call it for the first result. characters and kind are the values before

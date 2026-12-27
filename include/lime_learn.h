@@ -87,7 +87,7 @@ LimeResult lime_learn_phrase(LimeLearnBatch *batch, LimeUtf8 phrase, int32_t pic
  *   ends no new pair. A sign such as %, ＋, or ° is no punctuation. A pair that the file has already, or that the user added, counts with
  *   each text.
  * - The use of a pair that the user deleted has no effect. The number of pairs has no limit.
- * - LIME_ARGUMENT: a wrong text, or the batch is in the file already. */
+ * - LIME_ARGUMENT: a text that the file cannot keep, see lime_pairs.h, or the batch is in the file already. */
 LimeResult lime_learn_pair(LimeLearnBatch *batch, LimeUtf8 first, LimeUtf8 second);
 
 /* Add one use of a row in the list of its code. The order of the list in normal typing uses it. The host decides which picks count.
@@ -125,7 +125,7 @@ void lime_learn_free(LimeLearnBatch *batch);
 /* On iOS, the app and the keyboard have one lime.db each, with the same tables. The keyboard writes only its own file. These
  * functions exchange the learning in `ngram`. They read only rows with data of the user. The rows of the model stay as they are.
  *
- * Bring at most 500 waiting changes of the keyboard to the file of the app. `more` gets 1 if more wait: call it again. The decisions of
+ * Bring at most 500 waiting changes of the keyboard to the file of the app, or fewer if the texts are long. Each text goes whole. `more` gets 1 if more wait: call it again. The decisions of
  * the user about pairs come first, also at most 500 in one call.
  * - LIME holds its lock for the two files (keyboard.flush.lock) during the call, because the app can replace its file.
  * - Each change counts one time, also after a stop and after a restore of the phone. The app keeps the numbers of the last 2,000 runs of
@@ -143,7 +143,7 @@ void lime_learn_free(LimeLearnBatch *batch);
  * - The paths must be different. */
 LimeResult lime_learn_transfer(LimeUtf8 keyboard, LimeUtf8 app, int32_t *more);
 
-/* Merge at most 500 rows of a copy of the file of the app into the file of the keyboard. `more` gets 1 if more are left:
+/* Merge at most 500 rows of a copy of the file of the app into the file of the keyboard, or fewer if the texts are long. `more` gets 1 if more are left:
  * call it again with the same copy.
  * - The app writes a complete copy under a new name, for example with VACUUM INTO, and renames it. The keyboard needs only the
  *   right to read it. lime-core opens the copy with immutable=1, so nobody can change it during the calls.

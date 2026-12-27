@@ -1,13 +1,12 @@
 ﻿//! The texts that can follow a committed text. docs/DESIGN_NEXT_WORD.md describes the order.
 use crate::chinese;
 use crate::entry::{Entry, Result};
+use crate::ngram::{context_of, storable, text_of};
 use crate::selection::Dictionary;
 use std::collections::{HashMap, HashSet};
 
 /// The number of Chinese characters at the end of the text that the search uses
 pub const CONTEXT: usize = 8;
-/// The number of characters of the longest text in a pair
-pub const LONGEST: usize = 64;
 
 /// The kinds of a result. The values are bits and a part of the C interfaces.
 pub const LEARNED: i32 = 1;
@@ -140,14 +139,10 @@ pub fn commit(text: &[u16], last: usize) -> Option<&[u16]> {
     other(first).then_some(first)
 }
 
-/// Can this be a first text that does not end with a Chinese character? `ngram` uses some signs at the start for other data.
+/// Can this be a first text that does not end with a Chinese character? It can have each length and each sign at its start.
 pub fn other(first: &[u16]) -> bool {
-    let Ok(chars) = char::decode_utf16(first.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
-    (1..=LONGEST).contains(&chars.len())
-        && chars.last().is_some_and(|&ch| !chinese::is(ch as u32))
-        && !chars.iter().any(|ch| ch.is_control())
-        && !crate::ngram::reserved(first)
-        && !crate::ngram::boundary(first)
+    let last = char::decode_utf16(first.iter().copied()).last();
+    storable(first) && last.is_some_and(|ch| ch.is_ok_and(|ch| !chinese::is(ch as u32)))
 }
 
 /// A mark that divides or encloses the words of a text: the marks of 標點符號 in each form, for example half width, full width, or
@@ -159,28 +154,27 @@ fn punctuation(ch: char) -> bool {
         | '！' | '＂' | '＇' | '（' | '）' | '，' | '－' | '．' | '：' | '；' | '？' | '［' | '］' | '＿' | '｛' | '｝' | '～' | '｟'..='･')
 }
 
-/// A space, or a character that has no form of its own, for example U+200B
+/// A space, a line break, or another character that has no form of its own, for example U+200B or U+0007
 fn space(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+    ch.is_whitespace() || ch.is_control() || matches!(ch, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
 }
 
 /// Is this text a word that the learning of pairs can count? A text of punctuation and spaces only is no word. It starts and ends no
 /// pair. Each other text of a list is one, for example OK, 3C, 1234, %, or an emoji.
 pub fn is_word(text: &[u16]) -> bool {
-    let Ok(chars) = char::decode_utf16(text.iter().copied()).collect::<std::result::Result<Vec<_>, _>>() else { return false };
-    chars.len() <= LONGEST && !chars.iter().all(|&ch| punctuation(ch) || space(ch)) && is_text(text)
+    storable(text) && !char::decode_utf16(text.iter().copied()).all(|ch| ch.is_ok_and(|ch| punctuation(ch) || space(ch)))
 }
 
-/// The program shows each text that the user used or added, with each character and each meaning. Only the internal data of `ngram` is
-/// no text: a correction of 智慧選字 and the other rows with a reserved sign, and a wrong row with a control character.
-fn is_text(word: &[u16]) -> bool {
-    !crate::ngram::reserved(word) && char::decode_utf16(word.iter().copied()).all(|ch| ch.is_ok_and(|ch| !ch.is_control()))
+/// The second texts of the rows after one context. The program shows each text that the user used or added, with each character, each length, and each
+/// meaning. Only the internal rows of `ngram` have no text, for example a correction of 智慧選字.
+fn second_texts(rows: &[(Vec<u16>, Entry)]) -> impl Iterator<Item = (&[u16], &Entry)> {
+    rows.iter().filter_map(|(word, entry)| Some((text_of(word)?, entry))).filter(|(text, entry)| useful(text, entry))
 }
 
 /// The model or the user knows this row. The model can have marks for the start and the end of a sentence. The user can also commit the
 /// signs of such a mark, and then they are a text.
 fn useful(word: &[u16], entry: &Entry) -> bool {
-    is_text(word) && (entry.order != 0 || entry.uses > 0 || entry.base > -100.0 && !crate::ngram::boundary(word))
+    storable(word) && (entry.order != 0 || entry.uses > 0 || entry.base > -100.0 && !crate::ngram::boundary(word))
 }
 
 fn probability(entry: &Entry) -> f64 {
@@ -230,8 +224,8 @@ pub fn find(db: &mut impl Dictionary, text: &[u16], last: usize, pairs: &[Pair],
                 one.completion = Some((probability(entry) / all, entry.base));
             }
         }
-        for (word, entry) in db.scan(end, &[])?.iter().filter(|(word, entry)| useful(word, entry)) {
-            let one = known.entry(word.clone()).or_default();
+        for (word, entry) in second_texts(&db.scan(&context_of(end), &[])?) {
+            let one = known.entry(word.to_vec()).or_default();
             one.add(FOLLOWING, *entry);
             if entry.base > -100.0 {
                 one.following = Some((whole / all * probability(entry), entry.base));
