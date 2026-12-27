@@ -5,7 +5,7 @@ use super::removed_tables::{OWN, computer, count, decide, decisions, install, ph
 use super::*;
 use crate::bridge::{self, Step};
 use crate::common::tests::rows;
-use crate::lime_files::{FileResult, Folder as Private, Utf8, lime_bridge_merge, lime_data_changed};
+use crate::lime_files::{Bridge, FileResult, Folder as Private, Utf8, lime_bridge_check, lime_bridge_merge, lime_data_changed};
 use crate::table_decision::{PRETENDED, Side};
 
 /// One run of the sync for each kind of device
@@ -153,6 +153,96 @@ fn an_empty_device_and_the_same_file() {
         same(&state, &a);
         assert_eq!((sync_state(), fs::read(daily.file()).unwrap()), (number, file));
     }
+}
+
+/// The backup comes from a copy of the supplied file that DIME never opened, so it has no table of the common schema, form 3. The restored database
+/// learns at once. DIMESettings then runs the upgrade, as after each restore, and the database merges and syncs.
+#[test]
+fn a_restored_database_works_at_once() {
+    const FORM: [&str; 4] = ["lime_core", "pair_decision", "phrase_time", "table_decision"];
+    let computer = || match Device::new("DIME", &["DELETE FROM ngram WHERE word=''"]) {
+        Device::Dime(computer) => computer,
+        _ => unreachable!(),
+    };
+    let (source, target, cloud) = (computer(), computer(), Folder::new());
+    for database in ["data/lime.db", "installed/lime.db"].iter().flat_map(|path| [source.path(path), target.path(path)]) {
+        FORM.iter().for_each(|table| sql(&database, &format!("DROP TABLE IF EXISTS {table}")));
+        sql(&database, "DELETE FROM metadata WHERE key='common_schema'");
+    }
+    let (from, live, seed) = (source.path("data/lime.db"), target.path("data/lime.db"), target.path("installed/lime.db"));
+    sql(&from, "INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('','天氣',3)");
+    let backup = source.path("backup.limedb");
+    source.backup(&backup).0.unwrap();
+    fs::remove_file(&live).unwrap();
+    target.restore(&backup).0.unwrap();
+    let form = || rows(&open(&live), "SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1").into_iter().filter(|name| FORM.contains(&name.as_str())).collect::<Vec<_>>();
+    assert!(form().is_empty());
+    let learn = |word: &str| {
+        let mut model = crate::model::Model::open(live.to_str().unwrap(), "", false, false).unwrap();
+        model.learn(&[(&[], &wide(word))], 1, common::ANY_GENERATION).unwrap();
+        assert!(model.count_next(common::ANY_GENERATION, |db| crate::uses::typed(db, &wide("今天"), 2, &wide(word))).unwrap());
+    };
+    learn("學習");
+    assert_eq!(common::upgrade(live.to_str().unwrap(), seed.to_str().unwrap()), Ok(true));
+    assert_eq!(form(), FORM);
+    PRETENDED.set(Side::Dime);
+    assert!(sync(&cloud, &live, None, "1"));
+    let step = || bridge::check(&live, Some(&cloud.join("1")), "1").unwrap().0;
+    assert_eq!(step(), Step::Stop);
+    target.merge(&backup).0.unwrap();
+    assert_eq!((step(), uses(&live, "天氣"), uses(&live, "學習")), (Step::Stop, 3, 1));
+    learn("天氣");
+    assert_eq!((step(), uses(&live, "天氣")), (Step::Write, 4));
+    PRETENDED.set(Side::Phone);
+}
+
+/// On iOS, a merge in the app that changes nothing gives the exchange with the keyboard a new state. The exchange then changes no counter of the
+/// app, so no device starts a sync.
+#[test]
+fn a_merge_without_news_and_the_keyboard_start_no_sync() {
+    let (app, folder, mut daily) = (phone(), Folder::new(), Daily::new());
+    let (live, keyboard, copy) = (app.database(), folder.join("keyboard.db"), folder.join("copy.db"));
+    sql(&live, "INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('','天氣',3),('@#cj/a','日',9)");
+    let text = |path: &Path| path.to_str().unwrap().to_string();
+    let exchange = || {
+        while crate::learn::transfer(&text(&keyboard), &text(&live)).unwrap() {}
+        fs::copy(&live, &copy).unwrap();
+        while crate::learn::take(&text(&copy), &text(&keyboard)).unwrap() {}
+    };
+    let learn = |word: &str| {
+        let one = crate::learn::Use { word: wide(word), known: true, ..Default::default() };
+        crate::learn::apply(&text(&keyboard), &[one], true, crate::uses::Switches::ON).unwrap();
+    };
+    fs::copy(&live, &keyboard).unwrap();
+    crate::learn::adopt(&text(&keyboard)).unwrap();
+    learn("天氣");
+    exchange();
+    assert_eq!(uses(&live, "天氣"), 4);
+    daily.sync(Side::Phone, &app);
+    let file = daily.file();
+    let sync_state = || rows(&open(&live), "SELECT value FROM lime_core WHERE key='sync_state'");
+    let check = || {
+        let mut bridge = Bridge::new(Step::Full);
+        let result = unsafe { lime_bridge_check(view(&live), view(&file), Utf8::view("1"), &raw mut bridge) };
+        assert_eq!(result, FileResult { code: 0, sqlite: 0 });
+        bridge.step()
+    };
+    assert_eq!(check(), Step::Stop);
+    let package = folder.join("backup.limedb");
+    app.package(&package);
+    for _ in 0..2 {
+        let (number, state) = (sync_state(), content(&live));
+        app.merge(&package);
+        exchange();
+        assert_eq!((sync_state(), check()), (number, Step::Stop));
+        same(&state, &app);
+    }
+    // A word of the keyboard is news.
+    let number = sync_state();
+    learn("新詞");
+    exchange();
+    assert_ne!(sync_state(), number);
+    assert_eq!(check(), Step::Write);
 }
 
 /// The learned words go in both directions, and the tables, the files and the settings of the computer stay. A backup has no state of the
