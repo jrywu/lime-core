@@ -32,6 +32,7 @@ The C signature of each function that DIME calls is the same in both versions. D
 | `lime_model_upgrade` | It also sets `common_schema` to 3, adds the missing tables, and copies the old selections of `cj` to `ngram`. | None |
 | `lime_model_table_rows` | The order `Table` and the order `Entered` are the same. `Selected` (1) and `Lime` (2) are refused. The value `score` comes from `ngram`. | None. DIME uses only `Table` and `Entered`. |
 | `lime_session_edit`, operation `Release` | It returns `(size_t)-1` if the insertion point is in the first phrase. Before, the insertion point moved. | None. `_ShiftSmart` handles this result. |
+| `lime_model_next` | The limit 0 is new. It gives the complete list in the same order, without the texts that the user deleted. 的 has 5,023 texts, and the list takes 4 ms. | Call it with 0, and remove `nextAll` from `RustModel.h`. |
 | `lime_model_dayi2_rows`, `lime_dayi2_table_rows` | The visitor gets the rows after the search is complete. The rows and their order are the same. | None |
 | `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply` and the menus of the graph | An added phrase has at least the score -2.5. Before, it had -1.5. One corrected character in 注音 or 二碼 has a small effect. 一 and 不 can have their spoken tones. The bit 2 of `Buffer.phonetic` can mark the start of a sentence. | Run the accuracy tests and the parity tests of 智慧選字 again. |
 

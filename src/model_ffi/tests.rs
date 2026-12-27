@@ -87,10 +87,13 @@ fn the_next_words_and_their_learning() {
     let mut list = |text: &[u16], count: usize, limit: i32| unsafe {
         lime_model_next(&mut model, Text::view(text), 1, own.as_ptr(), count, limit, Some(take), (&raw mut found).cast())
     };
-    assert_eq!([list(&text, 1, 10), list(&text, 0, 10), list(&[], 0, 10), list(&text, 0, 0), list(&text, 0, 1001)], [1, 1, 1, 0, 0]);
+    assert_eq!([list(&text, 1, 10), list(&text, 0, 10), list(&[], 0, 10), list(&text, 0, -1), list(&text, 0, 1001)], [1, 1, 1, 0, 0]);
+    // 0 is no limit.
+    assert_eq!([list(&text, 1, 0), list(&[], 0, 0)], [1, 1]);
     assert_eq!(unsafe { lime_model_next(null_mut(), Text::view(&text), 1, null_mut(), 0, 10, Some(take), null_mut()) }, 0);
     let one = |text: &str, kind| (text.to_string(), 1, kind);
-    assert_eq!(found, [vec![one("晴", next::OWN | next::FOLLOWING), one("氣", next::COMPLETION)], vec![one("氣", next::COMPLETION)], vec![]]);
+    let all = vec![one("晴", next::OWN | next::FOLLOWING), one("氣", next::COMPLETION)];
+    assert_eq!(found, [all.clone(), vec![one("氣", next::COMPLETION)], vec![], all, vec![]]);
     unsafe {
         assert_eq!(lime_model_next_typed(&mut model, Text::view(&text), Text::view(&word), -1), 1);
         assert_eq!(lime_model_next_picked(&mut model, Text::view(&text), 1, Text::view(&word), next::COMPLETION, -1), 1);
@@ -105,6 +108,75 @@ fn the_next_words_and_their_learning() {
     assert_eq!(unsafe { lime_model_next_picked(&mut model, Text::view(&ok), -1, Text::view(&word), 0, -1) }, 1);
     assert_eq!(model.lookup(&wide("@>OK"), &word).unwrap().uses, 1);
     assert_eq!(model.lookup(&[], &wide("天氣")).unwrap().uses, 1);
+}
+
+unsafe extern "C" fn take_texts(context: *mut std::ffi::c_void, words: *const NextWord, count: usize) {
+    let words = if count == 0 { &[] } else { unsafe { std::slice::from_raw_parts(words, count) } };
+    unsafe { &mut *context.cast::<Vec<String>>() }.extend(words.iter().map(|one| String::from_utf16(one.text.units()).unwrap()));
+}
+
+fn next_texts(model: &mut Model, text: &str, own: &[NextPair], limit: i32) -> Vec<String> {
+    let (text, mut found) = (wide(text), Vec::new());
+    let last = 1;
+    let done = unsafe {
+        lime_model_next(model, Text::view(&text), last, own.as_ptr(), own.len(), limit, Some(take_texts), (&raw mut found).cast())
+    };
+    assert_eq!(done, 1);
+    found
+}
+
+#[test]
+fn without_a_limit_each_text_comes_except_the_deleted_ones() {
+    let folder = Fixture::new();
+    let path = folder.database("lime.db");
+    // 4,000 texts of the model after 的, and two words that the user deleted: one as a pair, and one as a phrase
+    crate::common::run(&open(&path), "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<3999)
+        INSERT INTO ngram(context,word,basescore) SELECT CASE i%2 WHEN 0 THEN '的' ELSE '' END,
+            CASE i%2 WHEN 0 THEN '' ELSE '的' END||char(20000+i)||'字',-2-i/1000.0 FROM n").unwrap();
+    let mut model = Model::open(&path, "", false, true).unwrap();
+    let text = |i: u32| format!("{}字", char::from_u32(20000 + i).unwrap());
+    let (pair, whole) = (wide(&text(3990)), wide(&format!("的{}", text(3991))));
+    model.db.write(|db| {
+        crate::pairs::decide(db, &wide("的"), &pair, true, true)?;
+        db.query(c"INSERT INTO ngram(context,word,basescore,customorder) VALUES('',?,-100,-2) ON CONFLICT DO UPDATE SET customorder=-2", &[&whole])?.finish()
+    }).unwrap();
+    // The last word of the host is not in the model. The user deleted the first one.
+    let host = wide("主機的字詞");
+    let own = [&pair, &host].map(|word| NextPair { word: Text::view(word), before: 1, uses: 0 });
+    let all = next_texts(&mut model, "的", &own, 0);
+    let known: std::collections::HashSet<_> = all.iter().cloned().collect();
+    assert_eq!(known.len(), all.len(), "a text comes two times");
+    let missing: Vec<_> = (0..4000).map(text).filter(|one| !known.contains(one)).collect();
+    assert_eq!(missing, [text(3990), text(3991)]);
+    assert!(all.iter().position(|one| one == "主機的字詞").unwrap() < 9);
+    // A limit only cuts the same list, so the first pages do not depend on it.
+    for limit in [1, 9, 1000] {
+        assert_eq!(next_texts(&mut model, "的", &own, limit), all[..limit as usize]);
+    }
+}
+
+/// The time of the complete list of 聯想字 with the supplied model of a release. LIME_TEST_SEED is this database.
+#[test]
+#[ignore = "needs LIME_TEST_SEED and a release build"]
+fn how_long_is_the_complete_list() {
+    let folder = Fixture::new();
+    let path = folder.path("lime.db");
+    std::fs::copy(std::env::var("LIME_TEST_SEED").expect("LIME_TEST_SEED"), &path).unwrap();
+    let mut model = Model::open(&path, "", false, true).unwrap();
+    for text in ["的", "一", "不", "他的", "今天天氣很好的"] {
+        for limit in [1000, 0] {
+            let mut times = Vec::new();
+            let mut count = 0;
+            for _ in 0..41 {
+                model.cache.clear();
+                let start = std::time::Instant::now();
+                count = next_texts(&mut model, text, &[], limit).len();
+                times.push(start.elapsed());
+            }
+            times.sort();
+            println!("{text}, limit {limit}: {count} texts, median {:?}, longest {:?}", times[20], times[40]);
+        }
+    }
 }
 
 /// A name can have a surrogate without its partner. Its text form would be the name of another file.

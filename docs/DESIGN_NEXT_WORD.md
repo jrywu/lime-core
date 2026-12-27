@@ -127,7 +127,7 @@ So the model decides while there are few uses. One accident has little weight, a
 - A single character is no phrase, so the mark never hides it alone.
 - **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
 - **Content.** The list shows each text that the user used or added, with each character and each meaning. Examples are 🌞, OK, or a comma after 今天, and OK after 卡拉 if the user learned 卡拉OK. lime-core and the host screen no word ([ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist)). Only internal data stays out: the corrections of 智慧選字 and the other rows with a reserved sign, the marks for the start and the end of a sentence in the model, and wrong rows with a control character. A pair or a phrase that the user deleted stays away.
-- **Limits.** The host asks for 1 to 1,000 results. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
+- **Limits.** The host asks for 1 to 1,000 results. For `lime_model_next`, 0 gives the complete list in the same order. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
 - **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
 
 ## 6. Interface

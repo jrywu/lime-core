@@ -324,7 +324,7 @@ unsafe extern "C" fn lime_model_next(
     visit: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const NextWord, usize)>,
     context: *mut std::ffi::c_void,
 ) -> i32 {
-    let Some(visit) = visit.filter(|_| last >= 0 && (1..=1000).contains(&limit) && (count == 0 || !own.is_null())) else { return 0 };
+    let Some(visit) = visit.filter(|_| last >= 0 && (0..=1000).contains(&limit) && (count == 0 || !own.is_null())) else { return 0 };
     let mut found = Vec::new();
     let done = call(ptr, false, |m| {
         let own = unsafe { slice(own, count) };
@@ -335,7 +335,9 @@ unsafe extern "C" fn lime_model_next(
         let most = next::CONTEXT.max((last as usize).min(next::LONGEST));
         let units = text.units();
         let start = units.len().saturating_sub(2 * most);
-        found = m.next(&units[start..], last as usize, &own, limit as usize)?;
+        // 0: no limit
+        let limit = if limit == 0 { usize::MAX } else { limit as usize };
+        found = m.next(&units[start..], last as usize, &own, limit)?;
         Ok(())
     });
     if done != 0 {
