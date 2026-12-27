@@ -1,20 +1,23 @@
-﻿# Filters for keys, candidates, and text
+﻿# Key maps and text conversion
 
-This document describes the fixed steps between a typed key and the output, and how to add a filter. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
+This document describes the fixed steps between a typed key and the output, and how to add a keyboard or a text conversion. [ARCHITECTURE.md](ARCHITECTURE.md) has the structure of the library.
 
 ## 1. Purpose
 
-A **filter** changes the data between two steps and knows nothing about the search. A pre-filter works on the typed keys. A post-filter works on the candidates or on the text for the application.
+**The rule of the owner:** at user runtime, no word is screened or filtered. Only two changes are allowed:
+
+1. The mapping of the keyboard keys before the search.
+2. The conversion of the text for the application after the pick, for example 繁簡.
+
+A **filter** in this document is one of these two changes. It knows nothing about the search.
 
 | Filter | Kind | Where |
 |---|---|---|
 | Key maps of six keyboards | Key | [src/keys.rs](../src/keys.rs), inside 連打 and 快拼. All other searches have the key maps of the host. |
-| "Can this device show the emoji?" | Candidate | `lime_emoji_filter` |
-| Phrases that the user removed | Candidate | Inside the search of 連打 and inside the graph of 智慧選字 |
 | 繁簡 | Text | `lime_han_convert_words` and the other functions of [lime_text.h](../include/lime_text.h) |
 | Full-width characters | Text | The host |
 
-**There is no filter for words.** lime-core screens no word while a user types. Only the user can remove a word. [ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist) has the rule.
+**There is no filter for candidates, and nobody can add one.** lime-core screens no word while a user types. Only the user can remove a word. Section 5 has the two cases where a list leaves out a row. [ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist) has the rule.
 
 ## 2. The fixed steps
 
@@ -22,8 +25,7 @@ A **filter** changes the data between two steps and knows nothing about the sear
 flowchart LR
     typed["typed keys"] --> kf["KEY FILTER"]
     kf --> search["search<br/>+ sources"]
-    search --> cf["CANDIDATE FILTER"]
-    cf --> pick["pick"]
+    search --> pick["pick"]
     pick -->|"original text"| learn["learning, context"]
     pick --> tf["TEXT FILTER"]
     tf --> out["output"]
@@ -32,12 +34,11 @@ flowchart LR
 | Step | Does | Must not |
 |---|---|---|
 | Key filter | Gives the table key of each typed key | Read a table or a file |
-| Search | Finds words. The sources are the tables, the model, the learned and added phrases, related words, and emoji. | Convert a text |
-| Candidate filter | Leaves out a candidate, or marks it | Change a text, add a candidate, change the order |
+| Search | Finds words. The sources are the tables, the model, the learned and added phrases, related words, and emoji. | Convert a text, or leave out a word because of its content |
 | Pick | Takes the original text and its typed keys | Use the converted text |
 | Text filter | Changes the text for the application | Change the keys or the learned text |
 
-- **The order never changes.** A setting switches a filter on or off. It cannot move it.
+- **The order of the steps never changes.** A setting selects the keyboard or the 繁簡 conversion. It cannot move a step, and no setting leaves out a word.
 - The keys for the selection and for the end of the input come before the key filter. They stay in the host.
 - The candidate list shows the original text, also if the output is 簡體.
 - Emoji and related words are **sources** and not filters, because they add candidates.
@@ -96,13 +97,15 @@ On 許氏, `l` is ㄌ, ㄥ, or ㄦ. The keyboard has fewer keys than 注音 has 
 | The map asks the table | Then it needs a database, and it gives other results for each table |
 | Modules of the user | A module could break the order of the steps, and it would see each typed key |
 
-## 5. The candidate filters
+## 5. Rows that a list leaves out
 
-**Emoji.** `lime_emoji_filter` asks the host for each emoji and keeps the answers. [DESIGN_EMOJI.md](DESIGN_EMOJI.md#5-can-this-device-show-it) describes it.
+The search leaves out a row in two cases. Neither case looks at the meaning of a word. This is the complete list, and a new case is not allowed.
 
-**Blocked phrases.** The 連打 search leaves out a phrase that the user removed. This is a part of the search and not a separate step, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
+**Emoji that the device cannot draw.** `lime_emoji_filter` in [src/emoji.rs](../src/emoji.rs) asks the host for each emoji and keeps the answers. Without this step, the user sees an empty box. It never sees a word. [DESIGN_EMOJI.md](DESIGN_EMOJI.md#5-can-this-device-show-it) describes it.
 
-**A filter must run before the limit of a list.** Otherwise a list for eight emoji shows only five if the device cannot show three of them.
+**Phrases and pairs that the user removed.** The 連打 search leaves out a phrase that the user removed. This is a part of the search, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph, and 聯想字 does it for its list, also for a pair that the user deleted. The user decides each such text and can take the decision back. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
+
+**Both run before the limit of a list.** Otherwise a list for eight emoji shows only five if the device cannot show three of them.
 
 ## 6. The text filters
 
@@ -117,16 +120,15 @@ On 許氏, `l` is ㄌ, ㄥ, or ㄦ. The keyboard has fewer keys than 注音 has 
 
 [DESIGN_HAN.md](DESIGN_HAN.md#4-c-interface) has an example.
 
-## 7. How to add a filter
+## 7. How to add a keyboard or a text conversion
 
-1. **Find its step.** If it adds a candidate, it is a source and not a filter. If it needs a table or a file of the user, it belongs to the search.
-2. **Write a pure function.** The same input gives the same output. No state, no file, no lock. An answer that only the host knows comes by a callback, as in `lime_emoji_filter`.
-3. **Keep the rule of the original text.** A new filter must not change what is learned.
-4. **Give it a fixed place** in the diagram of section 2, and write down the order if the step has several filters.
-5. **An error changes nothing.** The host goes on with the input of the filter.
+1. **Find its step.** It maps typed keys before the search, or it converts the text after the pick. Nothing else can be added here. If it adds a candidate, it is a source.
+2. **Write a pure function.** The same input gives the same output. No state, no file, no lock.
+3. **Keep the rule of the original text.** The addition must not change what is found or learned.
+4. **Give it a fixed place** in the diagram of section 2, and write down the order if the step has several conversions.
+5. **An error changes nothing.** The host goes on with the input of the function.
 6. **Add the C function** to `lime_text.h` if it needs no file. Add new constants at the end of their list.
 7. **Make one list of test cases** for all hosts: input, setting, expected output. Compare with the old code of each host, and list each difference that is wanted.
-8. **Give it a switch in the host** that is off at first. The old code stays until the new one has run on a real device.
 
 **Example: a new keyboard with one meaning for each key.** Add a map and a value of `Keyboard` in `src/keys.rs`, a constant after `LIME_LD_KEYS_ETEN26` in `lime_ld.h`, and the number in `src/ld_ffi.rs`. The test `each_key_gives_one_key` must have the new map. A keyboard with several meanings for a key also needs a list like `HSU`.
 
@@ -141,5 +143,5 @@ On 許氏, `l` is ㄌ, ㄥ, or ㄦ. The keyboard has fewer keys than 注音 has 
 |---|---|
 | Key maps | In [src/keys.rs](../src/keys.rs): each key gives one key, and examples. In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `the_keyboard_changes_the_typed_keys`. In [src/continuous/tests.rs](../src/continuous/tests.rs): the readings of 許氏 and 倚天 26. |
 | Emoji | [DESIGN_EMOJI.md](DESIGN_EMOJI.md#12-tests) |
-| Blocked phrases | In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `a_removed_phrase_does_not_come_back` |
+| Phrases that the user removed | In [src/ld_ffi/tests.rs](../src/ld_ffi/tests.rs): `a_removed_phrase_does_not_come_back` |
 | 繁簡 | [DESIGN_HAN.md](DESIGN_HAN.md#9-tests) |
