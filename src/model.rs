@@ -7,7 +7,7 @@ pub(crate) use crate::entry::FORGET_ANY;
 use crate::next::{self, Next};
 use crate::ngram::{self, Words};
 use crate::selection::Dictionary;
-use crate::{cj, phrases, uses};
+use crate::{cj, phrases, sync_state, uses};
 use crate::sqlite::{Connection, Result};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -429,7 +429,8 @@ impl Model {
         }
         self.db.write(|db| {
             current(db, expected)?;
-            phrases::add(db, reading, word).map(drop)
+            phrases::add(db, reading, word)?;
+            sync_state::changed(db)
         })?;
         self.cache.clear();
         Ok(())
@@ -503,7 +504,7 @@ impl Model {
                 }
                 uses::add(db, context, word, 1)?;
             }
-            Ok(())
+            sync_state::changed(db)
         })
     }
 
@@ -524,7 +525,7 @@ impl Model {
         self.db.write(|db| {
             current(db, expected)?;
             counted = count(db)?;
-            Ok(())
+            if counted { sync_state::changed(db) } else { Ok(()) }
         })?;
         Ok(counted)
     }
@@ -578,7 +579,7 @@ impl Model {
                 db.query(c"INSERT INTO ngram(context,word,customorder) VALUES('',?,CAST(? AS INTEGER))
                     ON CONFLICT(context,word) DO UPDATE SET customorder=excluded.customorder", &[word, &order])?.finish()?;
             }
-            Ok(())
+            sync_state::changed(db)
         })
     }
 

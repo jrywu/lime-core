@@ -119,6 +119,10 @@ mod package;
 mod pairs;
 #[cfg(all(feature = "backup", feature = "continuous"))]
 mod pairs_ffi;
+#[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
+mod sync_state;
+#[cfg(feature = "backup")]
+mod bridge;
 #[cfg(feature = "backup")]
 #[cfg_attr(not(feature = "continuous"), allow(dead_code))] // Only LIME writes a decision.
 mod table_decision;

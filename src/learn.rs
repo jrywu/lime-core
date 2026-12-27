@@ -254,6 +254,7 @@ pub fn changed(db: &mut Connection) -> Result<()> {
     if !exists(db, "main", "lime_core")? {
         return Ok(());
     }
+    crate::sync_state::changed(db)?;
     let last = number_of_state(get(db, STATE)?);
     set(db, STATE, &wide(format!("{}-{}", last.saturating_add(1), random())))
 }

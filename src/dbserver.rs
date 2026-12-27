@@ -12,6 +12,7 @@ use crate::model::{self, Model};
 use crate::own_folder::{OwnFolder, remove_old};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::renew;
+use crate::sync_state;
 use crate::sqlite::{Connection, DbCopy};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -448,6 +449,7 @@ fn copy_live(
                 copy.write(crate::lime_files::remove_model)?;
             }
             crate::first_model::forget(&copy)?;
+            sync_state::forget_last(&copy)?;
             // The copy also has the deleted rows of the live database. The package must not contain their text.
             match copy.execute(c"VACUUM", &[]) {
                 Err(e) if e & 255 == 13 => return Err(e.into()),
@@ -1152,6 +1154,7 @@ impl Prepared {
                 if model.is_some() {
                     merge::unknown_tables(db, "model", &mut lines)?;
                 }
+                sync_state::changed(db)?;
                 step("tables-merged");
                 Ok(())
             });

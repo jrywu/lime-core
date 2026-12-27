@@ -181,6 +181,80 @@ LimeResult lime_merge_files(LimeUtf8 database, LimeUtf8 package, LimeUtf8 temp,
  * table back on that device. LIME_ARGUMENT: the table is no input method. */
 LimeResult lime_table_decide(LimeUtf8 database, LimeUtf8 table, int32_t removed);
 
+/* The daily sync of all devices with one common file. DIME, LIME on phones and LIME on a Mac use the same functions.
+ * The file has only what the user taught the program:
+ * - The rows of `ngram` with a use, an order or a mark: context, word, userscore, customorder. The picks in the lists of the codes are such rows.
+ * - pair_decision: the added and the deleted pairs with their time. Without it, a deleted pair comes back.
+ * - phrase_time: the time of each added and removed phrase. Without it, an old addition can win over a later removal.
+ * It has no supplied row, no `basescore`, no input table, no setting, and no name of a device. So the programs can have different models and
+ * tables. It is not encrypted. It is no backup: lime_merge_files and a restore refuse it with LIME_NOT_BACKUP, and these functions refuse a backup.
+ *
+ * Merge: the larger number of uses counts and never the sum, so the same use never counts two times. The later decision wins. With equal times,
+ * the removal wins. A lower count of one device does not travel: the larger number comes back.
+ *
+ * `database` is the live file in each function, and the program can have it open. The program converted it before (lime_convert_files; DIME:
+ * lime_model_upgrade). A program holds its own lock for one run, so that only one run works with this database.
+ *
+ * One run:
+ * 1. lime_bridge_check with an empty `file`. `seen` is the date and the size of the common file as the storage shows them without a
+ *    download, as one text that the program makes. Give an empty text if there is no usable date. LIME_BRIDGE_STOP: the run is over.
+ *    On Windows, read the entry of the folder and do not open the file, so that OneDrive does not download it.
+ * 2. Take a private copy of the common file. Read the date and the size before and after it. If they differ, give an empty `seen` in step 6.
+ * 3. After LIME_BRIDGE_READ, call lime_bridge_check with the private copy. LIME_BRIDGE_STOP: call lime_bridge_done with this result and the
+ *    present `seen`, and the run is over. So the next run needs no download.
+ * 4. After LIME_BRIDGE_FULL, make a safety backup, and call lime_bridge_merge. After LIME_BRIDGE_WRITE there is no merge, because only this
+ *    device has something new.
+ * 5. lime_bridge_write with the private copy as `old`. If `changed` is 1, look at the common file again. If it changed since step 2, start again
+ *    at step 2. Else put `output` in its place. If `changed` is 0, the common file has everything already.
+ * 6. After the common file is at its place, call lime_bridge_done with the `LimeBridge` of step 5 and the date and the size that the storage
+ *    shows now.
+ * If a step fails, stop. Do not write the common file, and do not call lime_bridge_done. The next run then does the work again. A common
+ * file that the program cannot read is an error, and never a reason to write a new one. Only the user can start a new common file.
+ *
+ * A new device and a device that joins do the same run. The first device has no common file and gives an empty `old`. */
+enum {
+    LIME_BRIDGE_FULL = 0,      /* Merge the common file, and then write what it lacks. Also without a last run, each seven days, after an update
+                                * of lime-core, and after a restore. */
+    LIME_BRIDGE_WRITE = 1,     /* The common file is the one of the last run, and only this device has something new. */
+    LIME_BRIDGE_STOP = 2,      /* Nothing is new. */
+    LIME_BRIDGE_READ = 3       /* Only for an empty `file`: call the function again with the file. */
+};
+typedef struct {
+    int32_t step;              /* lime_bridge_check sets it. For lime_bridge_write, it is LIME_BRIDGE_FULL or LIME_BRIDGE_WRITE. */
+    int32_t changed;           /* Set by lime_bridge_write. 1: `output` is a new common file. 0: there is no `output`. */
+    char last[192];            /* The state for lime_bridge_done. The program does not read or change it. */
+} LimeBridge;
+
+/* Find out what a run must do. The function only reads. From `file` it reads only the list of the files and the random name of this version. The
+ * name says only if the common file is another one. It never decides which data wins.
+ * LIME_NEWER: the file has a later format. The program must not write it. Tell the user to update. A different version of lime.db or of the
+ * model never gives this result. */
+LimeResult lime_bridge_check(LimeUtf8 database, LimeUtf8 file, LimeUtf8 seen, LimeBridge *bridge);
+
+/* Merge the common file into the database, in one short transaction. The lines of the report are "ngram" and "pair_decision". The words of a new
+ * phrase count from the next search. If nothing is new, no row changes. After an error, the database is as before. */
+LimeResult lime_bridge_merge(LimeUtf8 database, LimeUtf8 file, LimeUtf8 temp, LimeProgress, LimeReport, void *context);
+
+/* Make the new common file from a copy of `old` and the data of the database. So everything that this program does not know stays for the other
+ * devices: tables, columns, files and fields of a later version. A new or empty device takes nothing away. The function compares the
+ * result with `old`, and it writes `output` only if a row is new. `output` must not exist. After an error there is no `output`, and `old`
+ * and the database are as before. */
+LimeResult lime_bridge_write(LimeUtf8 database, LimeUtf8 old, LimeUtf8 output, LimeUtf8 temp, LimeBridge *bridge,
+                             LimeProgress, LimeReport, void *context);
+
+/* The run is complete. The function writes the state of the run and `seen` into the database. A word that the user learned after
+ * lime_bridge_write read the database is new for the next run. A backup never has these values, so a full run follows a restore. `seen` has up
+ * to 1,000 bytes. LIME_ARGUMENT: `bridge` has no state of a run. */
+LimeResult lime_bridge_done(LimeUtf8 database, LimeUtf8 seen, const LimeBridge *bridge);
+
+/* The program changed learned data with its own SQL. The change counter of the database goes up, so that the next run of the sync takes the
+ * change. The functions of lime-core do this themselves. The program can also do it in its own transaction. This is better, because a stop
+ * between the change and the call then loses nothing:
+ *   INSERT INTO lime_core(key,value) VALUES('sync_state','1-'||lower(hex(randomblob(8))))
+ *   ON CONFLICT(key) DO UPDATE SET value=(CAST(value AS INTEGER)%1000000000+1)||'-'||lower(hex(randomblob(8)));
+ * Without the call, the change goes with the next full run. */
+LimeResult lime_data_changed(LimeUtf8 database);
+
 /* Give a LIME user new supplied rows of `related` without a loss of learned words.
  *   Source of the new rows: `supplied`, the database in the download file. The function only reads it.
  *   Target: `lime`, the database of the user. Only its table `related` and the list below change.

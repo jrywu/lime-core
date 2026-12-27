@@ -4,6 +4,7 @@
 //! LIME gives private copies. After an error, the copies have no defined content, and LIME deletes them.
 //!
 //! Safety: the host keeps each input alive until the call returns. The callbacks must not throw.
+use crate::bridge;
 use crate::check::{self, SCHEMA, text};
 use crate::common;
 use crate::converter::{self, Learning};
@@ -114,7 +115,7 @@ fn run(
 
 /// A new empty folder in the temporary folder of the host. Drop deletes it. A stopped process leaves its folder, which has words of the
 /// user, and the next call with the same parent deletes it.
-struct Folder {
+pub(crate) struct Folder {
     own: OwnFolder,
     /// This process holds a lock on this file as long as it uses the folder.
     in_use: Option<File>,
@@ -133,7 +134,7 @@ const OLD: [&str; 10] = [
 const LONGEST_WORK: Duration = Duration::from_secs(3600);
 
 impl Folder {
-    fn new(parent: &Path) -> Result<Self> {
+    pub(crate) fn new(parent: &Path) -> Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         sweep(parent, SystemTime::now());
         loop {
@@ -155,7 +156,7 @@ impl Folder {
         }
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.own.file(name)
     }
 }
@@ -203,7 +204,7 @@ fn in_use(folder: &Path, marker: &Path, now: SystemTime) -> bool {
 }
 
 /// Give a complete file its name. This never replaces a file.
-fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         // Another program, for example a virus scanner, can hold a new file for a short time.
@@ -244,7 +245,7 @@ fn take_name(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Open a private copy. The journal is one file that SQLite deletes after each transaction.
-fn open(path: &Path) -> Result<Connection> {
+pub(crate) fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(text(path)?, false)?;
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     // Android has no folder for temporary files of SQLite.
@@ -282,7 +283,7 @@ fn check_database(db: &Connection) -> Result<()> {
 }
 
 /// Open the live database. Other connections of this SQLite library can use it at the same time, and its journal mode stays.
-fn open_live(path: &Path) -> Result<Connection> {
+pub(crate) fn open_live(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(text(path)?, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
@@ -570,6 +571,7 @@ pub(crate) fn copy_of_user(database: &Path, copy: &Path) -> Result<()> {
         remove_model(db)?;
         // The path of a file on this device
         first_model::forget(db)?;
+        crate::sync_state::forget_last(db)?;
         // A restore starts a new generation. The exchange on iOS then begins again, and it needs no old state.
         for table in ["learn_waiting", "learn_decided", "learn_rejected", "learn_taken", "learn_changed", "learn_files"] {
             common::run(db, &format!("DROP TABLE IF EXISTS main.{table}"))?;
@@ -691,6 +693,125 @@ pub(crate) unsafe extern "C" fn lime_merge_files(
 ) -> FileResult {
     run(report, progress, context, |report| {
         merge(&database.path()?, &package.path()?, &temp.path()?, report)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_bridge_merge(
+    database: Utf8,
+    file: Utf8,
+    temp: Utf8,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| {
+        for line in bridge::merge(&database.path()?, &file.path()?, &Folder::new(&temp.path()?)?)? {
+            report.line(&line, "");
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_bridge_write(
+    database: Utf8,
+    old: Utf8,
+    output: Utf8,
+    temp: Utf8,
+    bridge: *mut Bridge,
+    progress: Option<Callback>,
+    report: Option<Report>,
+    context: *mut c_void,
+) -> FileResult {
+    run(report, progress, context, |report| {
+        let (bridge, step) = unsafe { Bridge::given(bridge) }?;
+        let (database, output) = (database.path()?, output.path()?);
+        let old = if old.is_empty() { None } else { Some(old.path()?) };
+        if database == output || old.as_ref().is_some_and(|old| *old == database || *old == output) {
+            return fail(Code::Argument, "The paths are equal.");
+        }
+        let written = bridge::write(&database, old.as_deref(), step, &output, &Folder::new(&temp.path()?)?)?;
+        for line in &written.lines {
+            report.line(line, "");
+        }
+        bridge.set(step, written.changed, &written.last);
+        Ok(())
+    })
+}
+
+/// The state of one run of the sync. The header describes the fields.
+#[repr(C)]
+pub struct Bridge {
+    step: i32,
+    changed: i32,
+    last: [u8; 192],
+}
+
+impl Bridge {
+    /// The struct of the host and its step
+    pub(crate) unsafe fn given<'a>(bridge: *mut Self) -> Result<(&'a mut Self, bridge::Step)> {
+        let Some(bridge) = (unsafe { bridge.as_mut() }) else { return fail(Code::Argument, "bridge") };
+        let Some(step) = bridge::Step::from_number(bridge.step) else { return fail(Code::Argument, "step") };
+        (bridge.changed, bridge.last) = (0, [0; 192]);
+        Ok((bridge, step))
+    }
+
+    pub(crate) fn set(&mut self, step: bridge::Step, changed: bool, last: &str) {
+        (self.step, self.changed, self.last) = (step as i32, changed.into(), [0; 192]);
+        self.last[..last.len()].copy_from_slice(last.as_bytes());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new(step: bridge::Step) -> Self {
+        Self { step: step as i32, changed: 9, last: [7; 192] }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn changed(&self) -> bool {
+        self.changed == 1
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step(&self) -> bridge::Step {
+        use bridge::Step::*;
+        [Full, Write, Stop, Read][self.step as usize]
+    }
+
+    pub(crate) fn last(&self) -> &str {
+        let end = self.last.iter().position(|&ch| ch == 0).unwrap_or(0);
+        std::str::from_utf8(&self.last[..end]).unwrap_or("")
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_bridge_check(database: Utf8, file: Utf8, seen: Utf8, bridge: *mut Bridge) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| {
+        let Some(bridge) = (unsafe { bridge.as_mut() }) else { return fail(Code::Argument, "bridge") };
+        bridge.set(bridge::Step::Full, false, "");
+        let file = if file.is_empty() { None } else { Some(file.path()?) };
+        let seen = if seen.is_empty() { "" } else { seen.text("seen")? };
+        let (step, last) = bridge::check(&database.path()?, file.as_deref(), seen)?;
+        bridge.set(step, false, &last);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_bridge_done(database: Utf8, seen: Utf8, bridge: *const Bridge) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| {
+        let Some(bridge) = (unsafe { bridge.as_ref() }) else { return fail(Code::Argument, "bridge") };
+        let seen = if seen.is_empty() { "" } else { seen.text("seen")? };
+        bridge::done(&database.path()?, bridge.last(), seen)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_data_changed(database: Utf8) -> FileResult {
+    run(None, None, std::ptr::null_mut(), |_| {
+        let mut db = open_live(&database.path()?)?;
+        db.write(|db| crate::sync_state::changed(db))?;
+        Ok(db.close()?)
     })
 }
 

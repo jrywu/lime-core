@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 mod common_database;
 mod lime_package;
+mod bridge;
 mod merge_backups;
 mod shared_file;
 mod regression;

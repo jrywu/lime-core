@@ -45,7 +45,7 @@ pub fn content(path: &Path) -> Vec<Vec<String>> {
     tables.iter().map(|table| {
         let columns = rows(&db, &format!("SELECT group_concat('quote(['||name||'])','||''|''||') FROM pragma_table_info('{table}')")).remove(0);
         // The state of the exchange on iOS says that a merge ran.
-        let rule = if table == "lime_core" { " WHERE key<>'learning_state'" } else { "" };
+        let rule = if table == "lime_core" { " WHERE key NOT IN ('learning_state','sync_state','sync_last','sync_seen')" } else { "" };
         let mut found = vec![table.clone()];
         found.extend(rows(&db, &format!("SELECT {columns} FROM [{table}]{rule}")));
         found
@@ -258,10 +258,12 @@ fn a_merge_adds_the_missing_lines_of_the_own_phrases() {
     for wanted in ["Table Done DAYI-CUSTOM.txt added 1", "Table Done DAYI-CUSTOM.cin added 4", "Table Done Generic.cin added 3"] {
         assert!(lines.contains(&wanted.to_string()), "{wanted}: {lines:?}");
     }
-    let state = second.state();
+    // The change counter of the database goes up with each merge.
+    let state = || (content(&second.path("data/lime.db")), second.read("DAYI-CUSTOM.txt"), second.read("DAYI-CUSTOM.cin"), second.read("Generic.cin"));
+    let before = state();
     let (result, lines) = second.merge(&package);
     result.unwrap();
-    assert!(state == second.state() && lines.contains(&"Table Kept DAYI-CUSTOM.txt".to_string()), "{lines:?}");
+    assert!(before == state() && lines.contains(&"Table Kept DAYI-CUSTOM.txt".to_string()), "{lines:?}");
     // The safety backup brings the earlier file back.
     let safety = files::safety_backups(&second.path("data/Backup")).remove(0).1;
     second.restore(&safety).0.unwrap();

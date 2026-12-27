@@ -53,7 +53,7 @@ fn state(path: &str) -> Vec<Vec<String>> {
     let db = open(path);
     let tables = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%' AND name NOT LIKE 'emoji_fts%' ORDER BY 1");
     let no_state = |mut rows: Vec<String>| {
-        rows.retain(|row| !row.starts_with("learning_state|"));
+        rows.retain(|row| !row.starts_with("learning_state|") && !row.starts_with("sync_state|"));
         rows
     };
     tables.iter().map(|t| no_state(rows(&db, t))).collect()

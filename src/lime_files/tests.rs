@@ -687,7 +687,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     learn::transfer(&path, &copy).unwrap();
     learn::apply(&path, &[use_one(), use_one()], true, crate::uses::Switches::ON).unwrap();
     // Each change of the learning gives the file a new random state.
-    let state = || ["SELECT * FROM lime_core WHERE key<>'learning_state' ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
+    let state = || ["SELECT * FROM lime_core WHERE key NOT IN ('learning_state','sync_state') ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
     assert_eq!((before[0].len(), before[1].len()), (8, 2));

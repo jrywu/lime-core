@@ -61,7 +61,9 @@ enum class PhraseState : int { Failed = -1, None, Added, Blocked, Reserved = Blo
 // added before. Give the same option to the undo, which then takes back this use.
 enum class PhraseOption : int { None, CountUse };
 PhraseState lime_model_phrase_add(Model*, PhraseMethod, const Pair* units, size_t count, PhraseOption, int generation);
-// Take back the mark. The scores stay. The row goes away only if it has no score.
+// Take back the mark. The scores stay. The row goes away only if it has no score. This is the undo of an add, and it
+// leaves no text and no record. So another device or a backup with the phrase brings it back. For a removal by the user that stays in each merge
+// and in the sync, call lime_phrase_block of lime_phrases.h.
 PhraseState lime_model_phrase_remove(Model*, PhraseMethod, const Pair* units, size_t count, PhraseOption,
     int generation);
 PhraseState lime_model_phrase_state(Model*, PhraseMethod, const Pair* units, size_t count);

@@ -265,7 +265,9 @@ fn older_decisions(db: &Connection, from: &str) -> Result<i32> {
         "customorder IS NOT NULL AND ({} OR {}) AND word IN (SELECT word FROM temp.newer WHERE wins)",
         phrases::IS_ADDED, phrases::IS_BLOCKED
     );
-    let removed = changed(db, &format!("DELETE FROM main.ngram WHERE {marks} AND basescore IS NULL AND userscore=0"))?;
+    // The common file of the sync has no supplied row and no such column.
+    let own = if has(db, "main", "ngram", &["basescore"])? { "basescore IS NULL AND userscore=0" } else { "userscore=0" };
+    let removed = changed(db, &format!("DELETE FROM main.ngram WHERE {marks} AND {own}"))?;
     run(db, &format!("UPDATE main.ngram SET customorder=NULL WHERE {marks}"))?;
     run(db, "CREATE TEMP TABLE older AS SELECT word FROM temp.newer WHERE NOT wins")?;
     run(db, "DROP TABLE temp.newer")?;
@@ -430,13 +432,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         }
     }
     // The decisions come first, so that a deleted pair does not come into `related`.
-    if let Some(found) = decisions::merge(db, "pack")? {
-        let mut line = Line::new(decisions::TABLE, Outcome::Merged);
-        (line.added, line.changed) = (found.added, found.changed);
-        line.leave(found.left, "not-usable");
-        line.leave(unknown_columns(db, "pack", decisions::TABLE, &["first", "second", "removed", "time"])?, UNKNOWN_COLUMN);
-        lines.push(line);
-    }
+    lines.extend(merge_decisions(db)?);
     if !exists(db, "pack", "related")? {
         // There are no pairs to merge.
     } else if pairs::is_newer(db, "pack")? || pairs::is_newer(db, "main")? {
@@ -465,6 +461,43 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         run(db, &format!("DROP TABLE IF EXISTS temp.{name}"))?;
     }
     Ok(lines)
+}
+
+/// The decisions of the user about pairs
+fn merge_decisions(db: &Connection) -> Result<Option<Line>> {
+    let Some(found) = decisions::merge(db, "pack")? else { return Ok(None) };
+    let mut line = Line::new(decisions::TABLE, Outcome::Merged);
+    (line.added, line.changed) = (found.added, found.changed);
+    line.leave(found.left, "not-usable");
+    line.leave(unknown_columns(db, "pack", decisions::TABLE, &["first", "second", "removed", "time"])?, UNKNOWN_COLUMN);
+    Ok(Some(line))
+}
+
+/// Merge only the learned data of the file `pack`, in one transaction: the uses, the phrases, and the decisions with their time. This is the
+/// merge of the daily sync, in both directions. The second value is true if something changed. Without a change, no row of `lime_core`
+/// changes.
+pub fn merge_learned(db: &mut Connection, pack: &str) -> Result<(Lines, bool)> {
+    tell(Phase::Learning, 0, 1)?;
+    let result = with_package(db, pack, None, |db| {
+        // A later time replaces an earlier one, so the sum grows with each change.
+        let times = |db: &Connection| -> Result<String> {
+            if !exists(db, "main", TIMES)? {
+                return Ok("0".into());
+            }
+            let mut stmt = db.once(c"SELECT CAST(total(time) AS INTEGER)||' '||count(*) FROM main.phrase_time")?;
+            Ok(if stmt.next()? { String::from_utf16_lossy(&stmt.text(0)?) } else { String::new() })
+        };
+        let before = times(db)?;
+        let mut lines = vec![merge_model(db, "pack")?];
+        lines.extend(merge_decisions(db)?);
+        let changed = lines.iter().any(|line| line.added != 0 || line.changed != 0) || times(db)? != before;
+        if changed {
+            crate::learn::changed(db)?;
+        }
+        Ok((lines, changed))
+    })?;
+    tell(Phase::Learning, 1, 1)?;
+    Ok(result)
 }
 
 /// The reason for rows with data in a column that this version does not know

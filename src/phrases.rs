@@ -319,7 +319,8 @@ impl Phrase {
                 (Change::Add, State::None | State::Blocked) if options == COUNT_USE => self.count_use(db),
                 (Change::Remove, State::Added) if options == COUNT_USE => self.take_use(db),
                 _ => Ok(()),
-            }
+            }?;
+            crate::sync_state::changed(db)
         })?;
         Ok(before)
     }
