@@ -105,7 +105,7 @@ The search leaves out a row in two cases. Neither case looks at the meaning of a
 
 **Phrases and pairs that the user removed.** The 連打 search leaves out a phrase that the user removed. This is a part of the search, because the search must also not build the phrase from its parts. 智慧選字 does the same for whole words in its graph, and 聯想字 does it for its list, also for a pair that the user deleted. The user decides each such text and can take the decision back. [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md#6-forced-learning-and-blocked-phrases) describes it.
 
-**A gap in 聯想字.** It does not yet learn or list a text with a reserved start, for example @home, or with more than 64 characters. The reason is the form of the file. [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md) has the design that closes the gap.
+**聯想字 has no gap.** It learns and lists each text, also with a reserved start, for example @home, with a line break, and with each length. It refuses only a text that the file cannot keep, for example one with a NUL, and the host gets an error for it. [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md) has the form in the file.
 
 **Both cases run before the limit of a list.** Otherwise a list for eight emoji shows only five if the device cannot show three of them.
 

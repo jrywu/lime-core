@@ -126,8 +126,8 @@ So the model decides while there are few uses. One accident has little weight, a
 - A phrase that only starts with a removed phrase stays. It is another phrase.
 - A single character is no phrase, so the mark never hides it alone.
 - **Duplicates.** The same text comes one time, at its best place. It keeps the kinds of the same end of the text.
-- **Content.** The list shows each text that the user used or added, with each character and each meaning. Examples are 🌞, OK, or a comma after 今天, and OK after 卡拉 if the user learned 卡拉OK. lime-core and the host screen no word ([ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist)). Only internal data stays out: the corrections of 智慧選字 and the other rows with a reserved sign, the marks for the start and the end of a sentence in the model, and wrong rows with a control character. A pair or a phrase that the user deleted stays away.
-- **Limits.** The host asks for 1 to 1,000 results. For `lime_model_next`, 0 gives the complete list in the same order. An own pair has 1 to 64 characters, and a call has at most 10,000 pairs.
+- **Content.** The list shows each text that the user used or added, with each character and each meaning. Examples are 🌞, OK, or a comma after 今天, and OK after 卡拉 if the user learned 卡拉OK. lime-core and the host screen no word ([ARCHITECTURE.md](ARCHITECTURE.md#12-the-user-decides-which-words-exist)). Only internal data stays out: the corrections of 智慧選字 and the other rows with a reserved sign, and the marks for the start and the end of a sentence in the model. A text of the user with a reserved sign at its start has another form in the file, see [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md). A text can have a line break, and the host shows it as a visible sign. A pair or a phrase that the user deleted stays away.
+- **Limits.** The host asks for 1 to 1,000 results. For `lime_model_next`, 0 gives the complete list in the same order. An own pair can have each length, and a call has at most 10,000 pairs.
 - **No model rows.** If the model does not know the text, the shorter ends give results. After most characters, there is at least one.
 
 ## 6. Interface
@@ -235,8 +235,8 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 
 | Column | Content |
 |---|---|
-| `first` | The committed text before the pick: 1 to 8 Chinese characters, or a commit of 1 to 64 characters without a Chinese character at the end |
-| `second` | The text of the result: 1 to 64 characters |
+| `first` | The committed text before the pick: 1 to 8 Chinese characters, or a complete commit without a Chinese character at the end. It is the plain text, without `@>`. |
+| `second` | The complete text of the result, also without `@>` |
 | `removed` | 1: the user deleted the pair. 0: the user allowed it again, or added it. |
 | `time` | The time of this decision, in seconds since 1 January 2020 (UTC), as in `phrase_time` |
 
@@ -322,5 +322,5 @@ The library has only the places of the supplied pairs, without their text. `lime
 
 ## 11. Limits
 
-- **卡拉-OK.** The user learned the phrase 卡拉-OK. After 卡拉, the list shows -OK as a completion. If the user picks it, nothing counts. The reason is the sign at its start: `ngram` uses a text that starts with `@`, `~`, `*`, `+`, or `-` for internal data, and `uses::picked` refuses each such text. For a completion, only the complete phrase goes into the file, so the refusal is not necessary there. A next word with such a sign at its start would need another form in the file. The rule stays, because it protects the internal rows. [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md) proposes a form for these texts.
-- **Texts with a reserved start.** A text that starts with `@`, `~`, `*`, `+`, `-`, or `!#e/` starts and ends no pair, for example +1 or @a. The reason is the same: `ngram` uses these starts for internal rows. The full-width signs ＋, ＊, and ＠ count. After `^^`, `$$`, or a text that starts with `^#`, no pair starts, because these are the marks for the start and the end of a sentence.
+- **A text that the file cannot keep.** It is empty, or it has a NUL, half of a surrogate pair, U+FFFE, or U+FFFF, or it starts with U+FEFF. The functions return an error for it. [DESIGN_NEXT_WORD_ANY_TEXT.md](DESIGN_NEXT_WORD_ANY_TEXT.md#what-the-library-refuses) has the reasons.
+- **A completion on the phones.** `lime_learn_phrase` counts a picked phrase of 2 to 8 characters, because 連打 has this limit. So 卡拉-OK counts. A longer phrase has no effect there, and the result is `LIME_OK`. A pair has no such limit.
