@@ -285,7 +285,7 @@ The comment in [many_pairs.rs](../src/ld_ffi/tests/many_pairs.rs) says how to re
 
 ## 13. The state in DIME 2.0
 
-DIME 2.0 contains lime-core at the commit 2139258. It is an earlier state of lime-core with some corrections of version 0.8.7. DIME 2.0 and LIME 7 can read the data of each other. These points are different:
+DIME 2.0 contains lime-core at the commit 2139258. It is an earlier state of lime-core with some corrections of version 0.8.7. DIME 2.0 and LIME 7 can read the data of each other. The [common version](COMMON_VERSION_DIME_LIME.md) replaces this state before the release of DIME 2.0. These points are different until then:
 
 | Point | DIME 2.0 | This version |
 |---|---|---|

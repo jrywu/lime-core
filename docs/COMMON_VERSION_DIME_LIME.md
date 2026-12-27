@@ -1,0 +1,43 @@
+﻿# The common version for DIME 2.0 and LIME 7
+
+DIME 2.0 and LIME 7 use one version of lime-core. This document compares that version with the commit `0a10897`, which DIME 2.0 used before. It also lists what DIME must change.
+
+## 1. The five changes of the DIME line
+
+| Change | State | Tests |
+|---|---|---|
+| `156503a`: each picked text counts for 聯想字 | It was already in the common version. | `uses::next_tests::each_picked_text_counts_after_the_last_commit`, `uses::next_tests::a_text_without_a_word_counts_nothing`, `next::tests::a_used_text_can_have_each_character` |
+| `53f9eac`: a picked sign counts, and learned texts are in the list | It was already in the common version. | `uses::next_tests::a_picked_sign_counts_and_punctuation_does_not` |
+| `332bd13`: the counts of `cj` | It was already in the common version. | `cj::tests::an_added_row_never_takes_the_place_of_another_row` |
+| `d71854c`: a locked database gives an answer soon | It was already in the common version. | `model::tests::a_locked_database_gives_an_answer_soon` |
+| `0a10897`: a safety copy at a restore, and a cleanup that deletes only own files | It was not in the common version. This branch contains it with its tests. | `dbserver::tests::a_restore_stops_if_the_newest_state_is_not_safe`, `dbserver::tests::the_newest_state_is_safe_before_the_replacement`, `dbserver::tests::a_backup_deletes_no_file_of_the_user`, `dbserver::tests::regression::private_files_do_not_stay_after_a_power_loss`, `dbserver::tests::regression::private_files_in_use_stay` |
+
+The change `9d01598` has an identical patch in the common version.
+
+## 2. The functions that DIME calls
+
+The C signature of each function that DIME calls is the same in both versions. DIME.dll for x64 and DIMESettings for Win32 compile and link with this version, and no source file of DIME changes for that. The next table lists the functions with a different result.
+
+| Function | Difference | Change in DIME |
+|---|---|---|
+| `lime_restore_open`, `lime_restore_apply` | An unknown table of a LIME backup no longer has its own report line. One line with the name `other-tables`, the status `Ignored` and `tables=<number>` counts all of them. | Give `other-tables` a label in `DIMESettings/Backup.cpp`, and show the number of tables. |
+| `lime_restore_open`, `lime_restore_apply` | The report has the new count words `own-pairs` and `deleted-pairs`. | Add a text for each word if the report must show them. |
+| `lime_backup_create`, `lime_restore_open` | `Code::Argument` (18) is new. It reports a null pointer or an impossible length. | Optional: add a message. The default message is correct. |
+| `lime_model_open`, `lime_model_upgrade` | A path with invalid UTF-16 fails. Before, the invalid unit was replaced. | None |
+| `lime_model_upgrade` | It also sets `common_schema` to 2, adds the missing tables, and copies the old selections of `cj` to `ngram`. | None |
+| `lime_model_table_rows` | The order `Table` and the order `Entered` are the same. `Selected` (1) and `Lime` (2) are refused. The value `score` comes from `ngram`. | None. DIME uses only `Table` and `Entered`. |
+| `lime_session_edit`, operation `Release` | It returns `(size_t)-1` if the insertion point is in the first phrase. Before, the insertion point moved. | None. `_ShiftSmart` handles this result. |
+| `lime_model_dayi2_rows`, `lime_dayi2_table_rows` | The visitor gets the rows after the search is complete. The rows and their order are the same. | None |
+| `lime_graph_build`, `lime_graph_extend`, `lime_graph_apply` and the menus of the graph | An added phrase has at least the score -2.5. Before, it had -1.5. One corrected character in 注音 or 二碼 has a small effect. 一 and 不 can have their spoken tones. The bit 2 of `Buffer.phonetic` can mark the start of a sentence. | Run the accuracy tests and the parity tests of 智慧選字 again. |
+
+`tests/CangjieTableTest.cpp` and `tests/DayiTwoCodeTest.cpp` of DIME read or write `cj.score`. The selections are in `ngram` now, in the rows `@#cj/code`. Compare the expected values of these tests with that place.
+
+## 3. The build of DIME
+
+`DIME.dll` compiles `src/lib.rs` with rustc and without Cargo. The library reads its version number from `include/lime_version.h`, so this build needs no value of Cargo. Add `include\lime_version.h` to `RustStoreInputs` in `RustStore.props`. Then a new version number starts a new build.
+
+`LIME_OK` of `lime_core.h` has the name `LIME_TEXT_OK` now. DIME does not use it.
+
+## 4. Functions that changed and that DIME does not call
+
+`lime_convert_files`, `lime_merge_files` and `lime_package_write` have other parameters. The functions for the Array tables, for LIME 連打 and for the pairs of words are new. `lime_model_cj_rows` no longer moves a selected row. `lime_model_phrase_add` accepts a phrase of 2 to 8 characters with at least one Chinese character.

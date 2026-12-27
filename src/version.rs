@@ -1,17 +1,30 @@
 ﻿//! The version of the library for the hosts. `lime_version.h` describes it.
 
-/// The number of one part of the version in Cargo.toml
-const fn part(text: &str) -> i32 {
-    let (digits, mut value, mut i) = (text.as_bytes(), 0, 0);
-    while i < digits.len() {
-        value = value * 10 + (digits[i] - b'0') as i32;
+const HEADER: &[u8] = include_bytes!("../include/lime_version.h");
+const NAME: &[u8] = b"#define LIME_CORE_VERSION ";
+
+/// The number in the header. DIME compiles this library with rustc alone, so the values of Cargo are not there.
+const fn number(header: &[u8]) -> i32 {
+    let mut start = 0;
+    loop {
+        let mut same = 0;
+        while same < NAME.len() && header[start + same] == NAME[same] {
+            same += 1;
+        }
+        if same == NAME.len() {
+            break;
+        }
+        start += 1;
+    }
+    let (mut value, mut i) = (0, start + NAME.len());
+    while i < header.len() && header[i].is_ascii_digit() {
+        value = value * 10 + (header[i] - b'0') as i32;
         i += 1;
     }
     value
 }
 
-const VERSION: i32 =
-    part(env!("CARGO_PKG_VERSION_MAJOR")) * 10000 + part(env!("CARGO_PKG_VERSION_MINOR")) * 100 + part(env!("CARGO_PKG_VERSION_PATCH"));
+const VERSION: i32 = number(HEADER);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lime_core_version() -> i32 {
@@ -20,8 +33,8 @@ pub extern "C" fn lime_core_version() -> i32 {
 
 #[test]
 fn the_header_has_the_version_of_the_library() {
-    let header = include_str!("../include/lime_version.h");
-    let line = header.lines().find_map(|line| line.strip_prefix("#define LIME_CORE_VERSION "));
-    assert_eq!(line.unwrap().trim().parse(), Ok(lime_core_version()));
-    assert_eq!((part("0"), part("8"), part("120")), (0, 8, 120));
+    let part = |text: &str| text.parse::<i32>().unwrap();
+    let cargo = part(env!("CARGO_PKG_VERSION_MAJOR")) * 10000 + part(env!("CARGO_PKG_VERSION_MINOR")) * 100 + part(env!("CARGO_PKG_VERSION_PATCH"));
+    assert_eq!(lime_core_version(), cargo);
+    assert_eq!(number(b"// 1\n#define LIME_CORE_VERSION 12034\r\n#define X 5"), 12034);
 }
