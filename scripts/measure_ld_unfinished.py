@@ -1,8 +1,10 @@
 """Measure 連打 for each key, for two builds of lime-core, and check the examples of docs/DESIGN_LD_UNFINISHED.md with real tables.
 
-    cargo build --release --features backup,continuous     (one time for each version)
+    CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --features backup,continuous     (one time for each version)
     python3 scripts/measure_ld_unfinished.py --model lime.db --table dayi=dayi.db --table phonetic=phonetic.db --table cj=cj.db \\
         --table array=array.db --library base=old/liblime_core.dylib --library new=new/liblime_core.dylib --output raw.json
+
+macOS 27 does not load the stripped library, so the build keeps the symbols.
 
 The script copies the model to a temporary folder and puts the rows of the tables into the copy, so it changes none of the files. Each pair
 of library and table has its own process, and the libraries take turns. The time is the one of `lime_ld_search` for the input after each

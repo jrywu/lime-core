@@ -375,6 +375,7 @@ The hosts test the features in their own applications, also on real devices.
 | 智慧選字, 智慧組詞, added and removed phrases | DIME. The phrases also LIME | [DESIGN_SMART_IM.md](DESIGN_SMART_IM.md) |
 | 二碼模式 of 大易 | DIME | [LIME_CORE_DAYI2.md](LIME_CORE_DAYI2.md) |
 | 連打 and 快拼, with the exchange on the iPhone | LIME | [DESIGN_LD_QP.md](DESIGN_LD_QP.md) |
+| 連打: prediction with an unfinished last code | LIME | [DESIGN_LD_UNFINISHED.md](DESIGN_LD_UNFINISHED.md) |
 | Next words after a committed text | All | [DESIGN_NEXT_WORD.md](DESIGN_NEXT_WORD.md) |
 | 繁簡 conversion, scores for an import | All | [DESIGN_HAN.md](DESIGN_HAN.md) |
 | Emoji | All | [DESIGN_EMOJI.md](DESIGN_EMOJI.md) |
