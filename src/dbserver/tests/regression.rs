@@ -396,28 +396,40 @@ fn private_files_do_not_stay_after_a_power_loss() {
     let package = user.path("one.limedb");
     user.backup(&package).0.unwrap();
     let data = user.path("data");
-    let leftover = |name: &str| {
+    let leftover = |name: &str, own: bool| {
         let folder = data.join(name);
         fs::create_dir(&folder).unwrap();
+        if own {
+            files::own(&folder).unwrap();
+        }
         fs::write(folder.join("prepared.db"), b"words").unwrap();
         // Windows did not delete the marker, because the power was off.
         fs::write(folder.join("in-use"), b"").unwrap();
     };
-    leftover("staging-1-0");
-    leftover("staging-notes-1");
+    leftover("staging-1-0", true);
+    leftover("staging-notes-1", true);
+    // The user made one folder, and a file in the folder of a stopped task.
+    leftover("staging-2-0", false);
+    leftover("staging-3-0", true);
+    fs::write(data.join("staging-3-0/notes.txt"), b"file of the user").unwrap();
     // A stop leaves a temporary safety backup, table, and backup file.
     for stop in ["backup-written", "file-written"] {
         assert!(!child(&user, package.to_str().unwrap(), stop).wait().unwrap().success());
     }
     assert!(!child(&user, "backup", "backup-written").wait().unwrap().success());
+    // The record of a stopped task is about another file with this name.
     user.write("Dayi.cin.77.tmp", b"words");
+    let record = files::record(&user.path("user/Dayi.cin.77.tmp"), &File::open(&package).unwrap()).unwrap();
+    fs::write(data.join("staging-3-0/pending-1"), record).unwrap();
     user.write("Notes.txt.77.tmp", b"file of the user");
     user.write("Dayi.cin.x7.tmp", b"file of the user");
     user.backup(&user.path("two.limedb")).0.unwrap();
     restore(&user, &package).0.unwrap();
-    assert_eq!(names(&data), ["Backup", "lime.db", "staging-notes-1"]);
+    assert_eq!(names(&data), ["Backup", "lime.db", "staging-2-0", "staging-3-0", "staging-notes-1"]);
+    assert_eq!(names(&data.join("staging-3-0")), ["lime-core.txt", "notes.txt"]);
+    assert_eq!(names(&data.join("staging-2-0")), ["in-use", "prepared.db"]);
     assert!(safety_names(&user).iter().all(|name| name.ends_with(".limedb")));
-    assert_eq!(names(&user.path("user")), ["Dayi.cin", "Dayi.cin.x7.tmp", "Notes.txt.77.tmp"]);
+    assert_eq!(names(&user.path("user")), ["Dayi.cin", "Dayi.cin.77.tmp", "Dayi.cin.x7.tmp", "Notes.txt.77.tmp"]);
     assert_eq!(
         names(&user.root.0),
         ["data", "installed", "one.limedb", "two.limedb", "user"]
@@ -432,7 +444,8 @@ fn private_files_in_use_stay() {
     let mut prepared = Prepared::open(user.profile(), &package).unwrap();
     user.backup(&user.path("two.limedb")).0.unwrap();
     // Another computer can write a backup into the same folder.
-    let (pending, _file) = Pending::new(&user.path("three.limedb")).unwrap();
+    let staging = Staging::new(&user.path("data")).unwrap();
+    let (pending, _file) = Pending::new(&user.path("three.limedb"), &staging).unwrap();
     user.backup(&user.path("two.limedb")).0.unwrap();
     pending.publish(&user.path("three.limedb")).unwrap();
     prepared.apply(&mut |_, _, _, _| ()).unwrap();
