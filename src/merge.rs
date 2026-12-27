@@ -26,6 +26,9 @@ pub enum Target {
     Lime,
     /// A package of LIME for LIME: both sides have the same layout of the tables.
     BothLime,
+    /// A package of DIME for DIME: the same. Only Windows has DIME.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    BothDime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,6 +278,8 @@ pub struct Learned {
     pub own: bool,
     /// Rows of the tables with a larger score than in the model, although the converter did not run.
     pub behind: i32,
+    /// The supplied pairs that the user deleted in LIME 6
+    pub deleted: Option<converter::Deleted>,
 }
 
 impl Learned {
@@ -290,7 +295,7 @@ impl Learned {
         }
         let model = model.map(str::to_string);
         if !converted {
-            return Ok(Self { rows: Some(rows), model, own, behind: 0 });
+            return Ok(Self { rows: Some(rows), model, own, behind: 0, deleted: converter::Deleted::of_package(lime)? });
         }
         // A phrase that the user deleted must not come back, so these rows stay in the tables.
         if own {
@@ -299,7 +304,7 @@ impl Learned {
         if let Some(file) = &mut file {
             rows.keep_behind(file)?;
         }
-        Ok(Self { rows: None, model, own, behind: rows.len() })
+        Ok(Self { rows: None, model, own, behind: rows.len(), deleted: None })
     }
 }
 
@@ -324,13 +329,28 @@ pub fn merge_learning(db: &mut Connection, learned: &Learned) -> Result<Line> {
         line.added += added;
         line.changed += changed;
     }
+    if let Some(deleted) = &learned.deleted {
+        line.note(deleted.hide_unused(db)?, "deleted-pairs");
+    }
     Ok(line)
+}
+
+/// Merge the learning of a DIME package into DIME. The database of the package has the name `pack`. The caller owns the transaction.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn join_dime(db: &mut Connection) -> Result<Lines> {
+    let mut lines = vec![merge_model(db, "pack")?];
+    lines.extend(merge_tables(db, Target::BothDime)?);
+    // An earlier version of DIME has the selections of 倉頡 in the table.
+    if exists(db, "main", "cj")? {
+        crate::cj::copy_places(db)?;
+    }
+    Ok(lines)
 }
 
 /// Merge the tables of the attached database `pack` into `main`. The caller owns the transaction.
 pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
     let mut lines = Vec::new();
-    let dime = target == Target::Dime;
+    let dime = matches!(target, Target::Dime | Target::BothDime);
     for (i, table) in TABLES.into_iter().enumerate() {
         // The last unit is the work after this loop.
         tell(Phase::Tables, i as u64, TABLES.len() as u64 + 1)?;
@@ -339,6 +359,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
             (Target::BothLime, _) => (table, table),
+            (Target::BothDime, Some(kept)) => (kept, kept),
             // An older DIME did not fill these tables, so it kept the table of a LIME user under the first name.
             (Target::Lime, Some(kept)) if input && !exists(db, "pack", kept)? && !exists(db, "pack", &format!("{kept}_user"))? => (table, table),
             (Target::Lime, Some(kept)) => (kept, table),
@@ -350,7 +371,8 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
             continue;
         }
         let copy = merge_copy(db, from, to)?;
-        let mut line = merge_table(db, from, to, dime)?;
+        // The backup of another computer can have an older table, so it never replaces the table of this one.
+        let mut line = merge_table(db, from, to, target == Target::Dime)?;
         if kept.is_some() && !input {
             let second = if dime { take_scores(db, table)? } else { from_dime(db, table, line.is_some() || copy.is_some())? };
             match (dime, &mut line, second) {
@@ -377,6 +399,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         let (from, to) = match (target, kept) {
             (Target::Dime, Some(kept)) => (table, kept),
             (Target::Lime, Some(kept)) if exists(db, "pack", kept)? => (kept, table),
+            (Target::BothDime, Some(kept)) => (kept, kept),
             _ => (table, table),
         };
         if common::is_supplied(db, "pack", from)? || common::is_supplied(db, "main", to)? {
@@ -405,7 +428,7 @@ pub fn merge_tables(db: &mut Connection, target: Target) -> Result<Lines> {
         own.complete(db)?;
         let mut pack = Base::find(db, "pack", Some(&own))?;
         // These sides are LIME.
-        (own.exact, pack.exact) = (!dime, target != Target::Lime);
+        (own.exact, pack.exact) = (!dime, matches!(target, Target::Dime | Target::BothLime));
         let unknown = pack.prefer(db, "pack", &own)?;
         let changes = pack.places(db, &own)?;
         let mut line = merge_related(db, &pack, &own, &changes.placed)?;
@@ -471,7 +494,7 @@ fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<(
         if left == 0 {
             continue;
         }
-        let kept = KEPT.iter().find(|k| k.0 == table && target == Target::Dime);
+        let kept = KEPT.iter().find(|k| k.0 == table && matches!(target, Target::Dime | Target::BothDime));
         let name = kept.map_or(table, |k| k.1);
         match lines.iter_mut().find(|line| line.table == name) {
             Some(line) => line.leave(left, UNKNOWN_COLUMN),
@@ -1216,7 +1239,8 @@ pub fn join_lime(db: &mut Connection, pack: &str, learned: &Learned) -> Result<L
 
 fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> Result<Lines> {
     tell(Phase::Learning, 0, 1)?;
-    let lines = with_package(db, pack, |db| {
+    let model = learned.and_then(|learned| learned.model.as_deref());
+    let lines = with_package(db, pack, model, |db| {
         let (first, target) = match learned {
             Some(learned) => (merge_learning(db, learned)?, Target::BothLime),
             None => (merge_model(db, "pack")?, Target::Lime),
@@ -1226,6 +1250,9 @@ fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> 
         tests::step("model");
         let before = Learning::read(db)?;
         lines.extend(merge_tables(db, target)?);
+        if model.is_some() {
+            unknown_tables(db, "model", &mut lines)?;
+        }
         converter::merge_places(db, &before, "pack")?;
         converter::State::after_merge(&before, db)?;
         crate::learn::changed(db)?;
@@ -1235,15 +1262,20 @@ fn merge_package(db: &mut Connection, pack: &str, learned: Option<&Learned>) -> 
     Ok(lines)
 }
 
-/// Run one transaction with the attached package. The package is not attached after it, also after an error.
-fn with_package<T>(db: &mut Connection, pack: &str, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+/// Run one transaction with the attached package and its learning file. They are not attached after it, also after an error.
+fn with_package<T>(db: &mut Connection, pack: &str, model: Option<&str>, work: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
     db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
     attach(db, "pack", pack)?;
     let mut value = None;
-    let result = db.write(|db| {
-        value = Some(work(db)?);
-        Ok(())
+    let result = model.map_or(Ok(()), |path| attach(db, "model", path)).and_then(|()| {
+        db.write(|db| {
+            value = Some(work(db)?);
+            Ok(())
+        })
     });
+    if model.is_some() {
+        let _ = db.execute(c"DETACH DATABASE model", &[]);
+    }
     let detached = db.execute(c"DETACH DATABASE pack", &[]);
     result?;
     detached?;

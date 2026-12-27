@@ -53,7 +53,7 @@ enum {
     LIME_READ_ONLY = 16,
     LIME_CANCELLED = 17,       /* The progress callback stopped the work. */
     LIME_ARGUMENT = 18,        /* A path is empty, is not UTF-8, or occurs two times. Or `supplied` has no list. */
-    LIME_SAME_PRODUCT = 19,    /* The package is from LIME 6 or from a test version of LIME 7. Use the full restore. */
+    LIME_SAME_PRODUCT = 19,    /* Not used now. lime_merge_files takes the packages of LIME 6 and of the test versions of LIME 7 too. */
     LIME_OUTDATED = 20,        /* A restore changed the generation, or the table changed. Not in this header. */
     LIME_HOST = 22,            /* A callback of the host returned an error. Only for lime_ld.h. */
     LIME_OLD_SQLITE = 23,      /* The SQLite of the system is older than 3.34. No file changed. */
@@ -134,14 +134,21 @@ LimeResult lime_learning_settle(LimeUtf8 database);
  * The line of "ngram" has the words that stay out ("only-in-tables"). The status is LIME_STATUS_PARTIAL then. */
 LimeResult lime_learning_update(LimeUtf8 database, LimeProgress, LimeReport, void *context);
 
-/* Merge a backup of DIME, or a package of another device with LIME (lime_package_write), into a private copy of lime.db. If two devices
+/* Merge a backup into a private copy of lime.db: a backup of DIME, a package of LIME 7 (lime_package_write), also of a test version with a
+ * second file for the learning, or a backup of LIME 6 without a manifest. If two devices
  * merge the package of each other, both have the learning of both. For each number the larger one counts, so a second merge changes nothing.
  * For a removed phrase and a deleted pair, the later decision counts. If the copy is not converted, the function converts first, as
  * lime_convert_files does. Thus a later conversion changes nothing and cannot bring back a deleted phrase. The
  * line of "ngram" then has the numbers of both steps. `temp` is an existing folder. The function makes its own folder there and deletes
  * it. If the process stops, a folder with the name lime-core-<numbers> can stay. The next call with the same folder deletes it. LIME can also
  * delete it. The file lime-core.txt in the folder has a random mark, and the name of each private file starts with it. A folder without
- * this file stays, and so does each file of the user, with any name.
+ * this file stays, and so does each file of the user, with any name. One exception: versions before 0.8.7 wrote no mark. Such a folder goes away
+ * if each file in it has an exact old name and the content that lime-core wrote there. One other file keeps the complete folder.
+ * A backup of LIME 6 has its learning in the tables, and the function converts it as lime_convert_files does. LIME 6 can have copied its file
+ * during a change. The package then has a rollback journal, and it repairs the private copy. Its line has LIME_PART_PACKAGE and LIME_STATUS_DONE
+ * with "repaired", or LIME_STATUS_IGNORED with "interrupted-change" if the journal was not safe or not usable. A supplied pair that the user
+ * deleted in LIME 6 stays away here too ("deleted-pairs"). Its deletion has no time, so each decision of this device is the later one, and a
+ * pair that this device uses or added stays.
  * This version does not use some tables of a package from a later version. They have one line together: the name "other-tables",
  * LIME_STATUS_IGNORED, and "unknown-table tables=<number>". No name of an unknown table is in the report.
  * The two sides can have different tables `related` with different scales of `basescore`. A pair that the user edited then

@@ -10,7 +10,7 @@ struct Restore;
 enum class Part
 {
     Database, Table, Settings, Safety, Package,
-    Rows       // After a restore of a LIME backup: a table in the database, or "ngram" for the learning.
+    Rows       // After a restore of a LIME backup or a merge: a table in the database, or "ngram" for the learning.
 };
 enum class Status
 {
@@ -57,7 +57,7 @@ extern "C" {
 Code lime_backup_create(const Profile*, Text output, Report, void* context);
 // Check a package and list its content. The live data does not change. Returns null after an error.
 Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Code* code);
-// Write a new safety backup and restore. A DIME backup replaces the database. A LIME backup is merged into
+// Write a new safety backup and restore. A DIME backup replaces the database, see also lime_restore_merge. A LIME backup is merged into
 // it, and each table has a line with Part::Rows. The detail is a list of words with a space between them:
 //   added, merged, replaced, partial, not-in-package, converted-before, other-columns, unknown-table: the result
 //   newer-list: only for "related". A later version wrote the list of the supplied pairs, so no pair changed. The status
@@ -90,7 +90,8 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 //   <name>=<number> with phrases, pairs, characters, long, or signs: the numbers of the converter for "ngram".
 //     long: rows of phrases with more than eight characters. They stay out of "ngram". Tell the user if the number is not 0.
 //     own-pairs: pairs without a use that the user made in `related`. They are in `pair_decision` now.
-//     deleted-pairs: supplied pairs that the user deleted in LIME 6. The next words do not give them.
+//     deleted-pairs: supplied pairs that the user deleted in LIME 6. The next words do not give them, except if the user of this
+//       database uses the pair.
 // A LIME package can have the rollback journal of a change that LIME did not complete. The line of this file says:
 //   Status::Done with "repaired": SQLite used the journal to repair the copy of the package before the merge.
 //   Status::Ignored with "interrupted-change": the journal was not safe or not usable. The merge continued without
@@ -106,6 +107,18 @@ Restore* lime_restore_open(const Profile*, Text input, Report, void* context, Co
 // result for each table and each settings file. The name of the safety backup is the path of the new
 // file. The detail "damaged" means that a restore refuses it. Only a restore without a failed file deletes old safety backups.
 Code lime_restore_apply(Restore*, Report, void* context);
+// Merge the package into the live database. Nothing of the user goes away. The package can be from DIME, LIME 6 or LIME 7. It has the same
+// safety backup, the same report with Part::Rows, and the same results as lime_restore_apply. A second merge of the same package changes
+// nothing. For a LIME package, both functions do the same.
+// - Learning: all learned words of both sides are there. For each use, the larger number counts and never the sum.
+// - Added and removed phrases, and deleted pairs: the later decision of the user counts. A removed phrase of the package goes away here too,
+//   if its removal is later. A word that this user deleted does not come back, except if the other user added it later.
+// - Tables: no row of a present table moves or goes away. The supplied tables and the language model of this computer stay. The kept tables
+//   of LIME get the new rows behind their present rows.
+// - Settings and table files: they stay as they are. A file of the package with other content has the status Ignored and the detail
+//   "not-merged". lime_restore_apply can take it. A file with equal content has the status Kept.
+// If the package has no database, the result is Code::NoDatabase, and nothing changes.
+Code lime_restore_merge(Restore*, Report, void* context);
 void lime_restore_close(Restore*);
 }
 }

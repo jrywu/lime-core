@@ -86,6 +86,8 @@ mod han;
 mod learn;
 #[cfg(feature = "backup")]
 mod lime_files;
+#[cfg(feature = "backup")]
+mod lime_package;
 #[cfg(any(windows, target_vendor = "apple", feature = "backup"))]
 #[cfg_attr(not(windows), allow(dead_code))] // The desktop session of LIME will use the other parts.
 mod maintenance;

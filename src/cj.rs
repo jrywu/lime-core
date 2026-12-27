@@ -68,16 +68,19 @@ pub(crate) fn take_places(path: &str) -> Result<bool> {
     };
     let mut db = Connection::open(path, false)?;
     db.execute(c"PRAGMA busy_timeout=1000", &[])?;
-    db.write(|db| {
-        common::run(
-            db,
-            &format!(
-                "INSERT INTO main.ngram(context,word,userscore) SELECT '@#cj/'||code,word,max(min(score,1000000)) {BEHIND} GROUP BY code,word
-                ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore"
-            ),
-        )
-    })?;
+    db.write(|db| copy_places(db))?;
     Ok(true)
+}
+
+/// The same in a transaction of the caller. The database has the table `cj`.
+pub(crate) fn copy_places(db: &Connection) -> Result<()> {
+    common::run(
+        db,
+        &format!(
+            "INSERT INTO main.ngram(context,word,userscore) SELECT '@#cj/'||code,word,max(min(score,1000000)) {BEHIND} GROUP BY code,word
+            ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore"
+        ),
+    )
 }
 
 impl Model {

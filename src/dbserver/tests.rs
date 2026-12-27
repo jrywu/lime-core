@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 
 mod common_database;
 mod lime_package;
+mod merge_backups;
 mod regression;
 mod safety;
 
@@ -166,6 +167,13 @@ impl Computer {
         let mut lines = Vec::new();
         let result = Prepared::open(self.profile(), file)
             .and_then(|mut p| p.apply(&mut |p, s, n, d| lines.push(line(p, s, n, d))));
+        (result, lines)
+    }
+
+    /// Merge a package into the live database.
+    fn merge(&self, file: &Path) -> (Result<()>, Vec<String>) {
+        let mut lines = Vec::new();
+        let result = Prepared::open(self.profile(), file).and_then(|mut p| p.merge(&mut |p, s, n, d| lines.push(line(p, s, n, d))));
         (result, lines)
     }
 
@@ -791,7 +799,10 @@ fn child_process() {
     };
     let root = PathBuf::from(std::env::var("LIME_RESTORE_ROOT").unwrap());
     let computer = std::mem::ManuallyDrop::new(Computer { root: Folder(root) });
-    let result = if file == "backup" {
+    let merge = std::env::var("LIME_MERGE_CHILD").is_ok();
+    let result = if merge {
+        computer.merge(Path::new(&file)).0
+    } else if file == "backup" {
         computer.backup(&computer.path("child.limedb")).0
     } else {
         computer.restore(Path::new(&file)).0
@@ -1057,6 +1068,41 @@ fn a_file_of_the_user_in_a_private_folder_stays() {
     fs::remove_dir(found.path().join("package")).unwrap();
     user.backup(&user.path("two.limedb")).0.unwrap();
     assert_eq!(names(&data), ["Backup", "lime.db"]);
+}
+
+/// The trial versions of DIME 2.0 wrote private files without a mark.
+#[test]
+fn a_folder_of_a_trial_version_goes_away() {
+    let user = Computer::new(&[("天氣", 40)]);
+    let database = fs::read(user.path("data/lime.db")).unwrap();
+    let proof = &b"lime-core made this folder for a backup or a restore, and it deletes the folder after that.\r\n"[..];
+    let folder = |number: i32, files: &[(&str, &[u8])]| {
+        let path = user.path(&format!("data/staging-77-{number}"));
+        for (name, data) in files {
+            fs::create_dir_all(path.join(name).parent().unwrap()).unwrap();
+            fs::write(path.join(name), data).unwrap();
+        }
+        path
+    };
+    let gone = [
+        folder(1, &[("in-use", b""), ("backup.db", &database)]),
+        folder(2, &[("lime-core.txt", proof), ("package/prepared.db", &database), ("package/prepared.db-journal", b"")]),
+    ];
+    let stays = [
+        folder(3, &[("package/prepared.db", b"a text of the user")]),
+        folder(4, &[("package/prepared.db", &database), ("package/notes.txt", b"mine")]),
+        folder(5, &[("lime-core.txt", b"mine")]),
+        folder(6, &[("in-use", b""), ("backup.db", &database)]),
+    ];
+    // A task of the trial version is at work.
+    let marker = OpenOptions::new().write(true).share_mode(0).open(stays[3].join("in-use")).unwrap();
+    user.backup(&user.path("one.limedb")).0.unwrap();
+    assert_eq!(gone.each_ref().map(|path| path.exists()), [false; 2]);
+    assert_eq!(stays.each_ref().map(|path| fs::read_dir(path).unwrap().count()), [1, 1, 1, 2]);
+    assert_eq!(fs::read_dir(stays[1].join("package")).unwrap().count(), 2);
+    drop(marker);
+    user.backup(&user.path("two.limedb")).0.unwrap();
+    assert!(!stays[3].exists());
 }
 
 /// Another program writes a file of the user after the safety backup. The restore must not replace this data, because no safety

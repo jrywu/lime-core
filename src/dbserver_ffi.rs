@@ -140,6 +140,19 @@ unsafe extern "C" fn lime_restore_apply(
     })
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_restore_merge(
+    restore: *mut Prepared,
+    report: Option<Callback>,
+    context: *mut c_void,
+) -> i32 {
+    boundary_or(ARGUMENT, INTERNAL, || {
+        let (restore, report) = (given(unsafe { restore.as_mut() }), Reporter(given(report), context));
+        let mut send = |part, status, name: &str, detail: &str| report.send(part, status, name, detail);
+        report.code(restore.merge(&mut send))
+    })
+}
+
 /// This function also deletes the private temporary folder.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_restore_close(restore: *mut Prepared) {
@@ -167,6 +180,7 @@ mod tests {
             assert_eq!(code, ARGUMENT);
             assert!(lime_restore_open(std::ptr::null(), Text::view(&[]), None, null, null_mut()).is_null());
             assert_eq!(lime_restore_apply(null_mut(), Some(report), null), ARGUMENT);
+            assert_eq!(lime_restore_merge(null_mut(), Some(report), null), ARGUMENT);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! The private folders for the files of a task. A stopped task leaves its folder, and the next task deletes it.
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::io::{Result, Write};
+use std::io::{Read, Result, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,6 +45,7 @@ impl OwnFolder {
         good.then(|| Self { path: path.to_path_buf(), mark: mark.to_string() })
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -84,4 +85,47 @@ impl OwnFolder {
             }
         }
     }
+}
+
+/// The content that a private file of an earlier version starts with. An empty file has no content of a user.
+const SIGNS: [(&str, &[&[u8]]); 7] = [
+    (".db", &[b"SQLite format 3\0"]),
+    (".db-journal", &[&[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7], &[0; 8]]),
+    (".db-wal", &[&[0x37, 0x7f, 0x06, 0x82], &[0x37, 0x7f, 0x06, 0x83]]),
+    (".db-shm", &[&3_007_000_u32.to_ne_bytes()]),
+    (".limedb", &[b"PK\x03\x04"]),
+    ("in-use", &[]),
+    (OWNER, &[b"lime-core made this folder for a backup or a restore, and it"]),
+];
+
+/// Delete a folder of a version without the random mark. `names` has the exact private files of that version. Each file must have one of
+/// these names and the content that belongs to it. If one file is different, all files stay, because a user can have made the folder.
+pub fn remove_old(folder: &Path, names: &[&str]) {
+    let (mut files, mut folders) = (Vec::new(), vec![(folder.to_path_buf(), String::new())]);
+    let mut next = 0;
+    while let Some((path, start)) = folders.get(next).cloned() {
+        next += 1;
+        let Ok(entries) = fs::read_dir(&path) else { return };
+        for entry in entries {
+            let Ok(entry) = entry else { return };
+            let (Ok(kind), Some(name)) = (entry.file_type(), entry.file_name().to_str().map(|name| format!("{start}{name}"))) else { return };
+            let own = entry.path();
+            if kind.is_dir() && names.iter().any(|known| known.starts_with(&format!("{name}/"))) {
+                folders.push((own, format!("{name}/")));
+            } else if kind.is_file() && names.contains(&name.as_str()) && has_sign(&own, &name) {
+                files.push(own);
+            } else {
+                return;
+            }
+        }
+    }
+    files.iter().for_each(|file| drop(fs::remove_file(file)));
+    folders.iter().rev().for_each(|(folder, _)| drop(fs::remove_dir(folder)));
+}
+
+fn has_sign(path: &Path, name: &str) -> bool {
+    let mut start = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(64).read_to_end(&mut start));
+    let signs = SIGNS.iter().find(|sign| name.ends_with(sign.0)).map_or(&[][..], |sign| sign.1);
+    read.is_ok() && (start.is_empty() || signs.iter().any(|sign| start.starts_with(sign)))
 }

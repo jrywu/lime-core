@@ -5,10 +5,11 @@ use crate::common;
 use crate::converter;
 pub use crate::failure::{Code, Failure, Result, fail};
 use crate::files::{self, Identity};
+use crate::lime_package::{self, PREPARED, REPAIRED};
 use crate::maintenance::{Lock, lock, updating};
 use crate::merge::{self, Learned, Outcome, Target};
 use crate::model::{self, Model};
-use crate::own_folder::OwnFolder;
+use crate::own_folder::{OwnFolder, remove_old};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::renew;
 use crate::sqlite::{Connection, DbCopy};
@@ -160,12 +161,25 @@ const ASIDE: &str = "aside-";
 /// The live database at the moment of the replacement
 const LATE: &str = "late.db";
 
+/// The private files of the trial versions of DIME 2.0. Their names had no mark. A folder with another file stays.
+const OLD: [&str; 15] = [
+    "in-use", "lime-core.txt", "backup.db", "backup.db-journal", "proof.db", "proof.db-journal", "late.db", "late.db-journal", "prepared.db", "prepared.db-journal",
+    "package/prepared.db", "package/prepared.db-journal", "package/prepared.db-wal", "package/prepared.db-shm", "learning/learning.db",
+];
+
 /// Delete the private files of interrupted tasks. They contain words of the user. The caller holds
 /// the lock. The file `keep` is the input of a restore. Only a proof in the folder shows that a file is private: a name does not.
 fn tidy(profile: &Profile, keep: Option<Identity>) {
     for entry in fs::read_dir(profile.folder()).into_iter().flatten().flatten() {
         let named = entry.file_name().to_str().is_some_and(files::is_staging) && entry.file_type().is_ok_and(|kind| kind.is_dir());
-        let Some(folder) = named.then(|| OwnFolder::find(&entry.path())).flatten() else { continue };
+        if !named {
+            continue;
+        }
+        let Some(folder) = OwnFolder::find(&entry.path()) else {
+            // Windows refuses to read the marker of a task at work. Then all files stay.
+            remove_old(&entry.path(), &OLD);
+            continue;
+        };
         // After a loss of power, the marker stays. Windows refuses the deletion only for a marker
         // that a task holds.
         let marker = fs::remove_file(folder.file(MARKER));
@@ -785,72 +799,12 @@ fn supply_model(path: &Path, seed: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Each database of a package gets its own new folder. SQLite uses files next to a database, and a rollback
-/// journal can contain the path of any file. Thus the only other file of a package that goes into these folders
-/// is a rollback journal without such a path.
-const PREPARED: &str = "package/prepared.db";
-const LEARNING: &str = "learning/learning.db";
-/// The details for a rollback journal with content: SQLite used it to repair the copy of the package, or it did not
-/// get the journal.
-const REPAIRED: &str = "repaired";
-const INTERRUPTED: &str = "interrupted-change";
+/// The detail for a table file or the settings in a package that a merge does not take
+const NOT_MERGED: &str = "not-merged";
 
 /// The status of a file in `Prepared::ignored`
 fn file_status(detail: &str) -> Status {
     if detail == REPAIRED { Status::Done } else { Status::Ignored }
-}
-
-/// The rollback journal of a package before the check
-const JOURNAL: &str = "journal";
-
-/// Give the rollback journal to SQLite if it is safe, or delete it. Return the detail for the report.
-fn give_journal(staging: &Staging) -> Result<&'static str> {
-    let path = staging.file(JOURNAL);
-    let mut start = Vec::new();
-    File::open(&path)?.take(8).read_to_end(&mut start)?;
-    if safe_journal(&path, &staging.file(PREPARED))? {
-        fs::rename(&path, files::append(&staging.file(PREPARED), "-journal"))?;
-        return Ok(REPAIRED);
-    }
-    fs::remove_file(path)?;
-    // A journal without content belongs to a complete database.
-    Ok(if start == JOURNAL_START { INTERRUPTED } else { "" })
-}
-
-/// Check the files of a LIME package and read their learning.
-fn prepare_lime(staging: &Staging, manifest: &Manifest) -> Result<Learned> {
-    let mut db = Connection::open(text(&staging.file(PREPARED))?, false)?;
-    check_for_merge(&mut db)?;
-    db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
-    let version = db.number(c"PRAGMA user_version")?;
-    if version > common::VERSION {
-        return fail(Code::Newer, "database");
-    }
-    // A package of released LIME has no version outside the database.
-    if manifest.schema != package::LIME_SCHEMA && version != manifest.schema_version {
-        return fail(Code::Damaged, "version");
-    }
-    let mut known = 0;
-    for table in common::TABLES.into_iter().chain(["related"]) {
-        known += i32::from(common::exists(&db, "main", table)?);
-    }
-    if known == 0 {
-        return fail(Code::OtherSchema, "tables");
-    }
-    // The learning can be in the same database.
-    if common::ngram_schema(&db)? > common::NGRAM_SCHEMA {
-        return fail(Code::Newer, "learning");
-    }
-    let path = staging.file(LEARNING);
-    let path = if path.is_file() { Some(text(&path)?) } else { None };
-    if let Some(path) = path {
-        let mut model = Connection::open(path, false)?;
-        model.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
-        if inspect(&mut model)? < common::NGRAM_SCHEMA {
-            return fail(Code::OtherSchema, "learning");
-        }
-    }
-    Ok(Learned::read(&mut db, path)?)
 }
 
 impl Prepared {
@@ -869,20 +823,12 @@ impl Prepared {
         tidy(&profile, Some(input));
         let staging = Staging::new(profile.folder())?;
         let (mut items, mut ignored) = (Vec::new(), Vec::new());
-        let mut journal = None;
         for (i, file) in manifest.files.iter().enumerate() {
             if file.path == manifest.database {
                 unpack(&reader, file, &staging.file(PREPARED))?;
                 continue;
             }
-            if lime && file.role == package::LEARNING {
-                unpack(&reader, file, &staging.file(LEARNING))?;
-                continue;
-            }
-            if lime && file.role == package::JOURNAL {
-                // SQLite sees this file only after a check. The report says if LIME did not complete a change.
-                check(&reader, file, &mut File::create_new(staging.file(JOURNAL))?)?;
-                journal = Some(file.path.clone());
+            if lime && lime_package::unpack(&reader, file, &staging.folder)? {
                 continue;
             }
             // The role selects the live file. The path in the package has no effect.
@@ -896,18 +842,10 @@ impl Prepared {
             check(&reader, file, &mut File::create_new(&target)?)?;
             items.push((index, target));
         }
-        if let Some(name) = &journal {
-            ignored.push((name.clone(), give_journal(&staging)?));
-        }
         let learned = if lime {
-            let result = prepare_lime(&staging, &manifest);
-            // Without this text, the user cannot see that LIME did not complete a change.
-            Some(result.map_err(|mut e| {
-                if let Some((name, detail)) = ignored.iter().find(|i| journal.as_ref() == Some(&i.0) && !i.1.is_empty()) {
-                    e.detail = format!("{} {name} {detail}", e.detail);
-                }
-                e
-            })?)
+            let (learned, journal) = lime_package::read(&staging.folder, &manifest)?;
+            ignored.extend(journal);
+            Some(learned)
         } else if manifest.database == NO_DATABASE {
             None
         } else {
@@ -974,6 +912,19 @@ impl Prepared {
     /// Change the live data. An error means that the database did not change. The report contains
     /// the result for each table and each settings file.
     pub fn apply(&mut self, report: Report) -> Result<()> {
+        self.write(self.learned.is_none(), report)
+    }
+
+    /// Merge the learning of the package into the live database. The tables and the settings of the user stay.
+    pub fn merge(&mut self, report: Report) -> Result<()> {
+        if !self.has_database() {
+            return fail(Code::NoDatabase, "package");
+        }
+        self.write(false, report)
+    }
+
+    /// A LIME package has no file of the user for DIME, so only a restore of a DIME package writes them.
+    fn write(&mut self, replace_all: bool, report: Report) -> Result<()> {
         let profile = &self.profile;
         let _lock = profile.lock()?;
         tidy(profile, Some(self.input));
@@ -1004,7 +955,7 @@ impl Prepared {
                 Err(e)
             }
         };
-        let result = if self.learned.is_none() { self.replace_database(watch?, seized.as_ref(), &mut keep) } else { Ok(()) };
+        let result = if replace_all { self.replace_database(watch?, seized.as_ref(), &mut keep) } else { Ok(()) };
         if let Some((path, package)) = &safety {
             if late.is_some() && seized.is_none() {
                 files::remove(path, Some(self.input));
@@ -1023,7 +974,7 @@ impl Prepared {
             report(Part::Safety, Status::Absent, "", "");
         }
         result?;
-        if self.learned.is_some() {
+        if !replace_all {
             // The damaged database has no learning that a merge can keep. A DIME backup can replace it.
             if seized.is_some() {
                 return fail(Code::LiveDatabase, "live database");
@@ -1035,11 +986,14 @@ impl Prepared {
         report(Part::Database, if self.has_database() { Status::Done } else { Status::Absent }, &self.manifest.database, "");
         step("database-restored");
         let mut complete = true;
+        if !replace_all {
+            self.report_files(report)?;
+        }
         // An error in one file does not cancel the others.
         for part in [Part::Table, Part::Settings] {
             for (index, source) in &self.items {
                 let item = &profile.items[*index];
-                if item.part != part {
+                if !replace_all || item.part != part {
                     continue;
                 }
                 match replace(source, item, &profile.installed, &self.staging, seen.get(*index).unwrap_or(&Seen::Missing)) {
@@ -1053,7 +1007,7 @@ impl Prepared {
             }
         }
         for (index, item) in profile.items.iter().enumerate() {
-            if item.part != Part::Table || self.items.iter().any(|(i, _)| *i == index) {
+            if !replace_all || item.part != Part::Table || self.items.iter().any(|(i, _)| *i == index) {
                 continue;
             }
             let content = File::open(&item.path)
@@ -1072,12 +1026,25 @@ impl Prepared {
         Ok(())
     }
 
-    /// Merge a LIME package into the live database in one transaction. The generation stays, because the
+    /// After a merge: the files of the package that are different here. The user can take them with a restore.
+    fn report_files(&self, report: Report) -> Result<()> {
+        for (index, source) in &self.items {
+            let item = &self.profile.items[*index];
+            let same = fs::read(&item.path).is_ok_and(|own| fs::read(source).is_ok_and(|other| own == other));
+            report(item.part, if same { Status::Kept } else { Status::Ignored }, &item.name, if same { "" } else { NOT_MERGED });
+        }
+        Ok(())
+    }
+
+    /// Merge the package into the live database in one transaction. The generation stays, because the
     /// learning of an open composition stays correct.
     fn merge_database(&self, report: Report) -> Result<()> {
-        let (profile, Some(learned)) = (&self.profile, &self.learned) else {
-            return Ok(());
-        };
+        let (profile, learned) = (&self.profile, self.learned.as_ref());
+        let prepared = self.staging.file(PREPARED);
+        if learned.is_none() {
+            // An earlier version of DIME had the selections of 倉頡 in another place.
+            common::upgrade_private(text(&prepared)?, text(&profile.seed)?)?;
+        }
         let live = match profile.live() {
             Some(live) => live,
             None => {
@@ -1104,17 +1071,22 @@ impl Prepared {
         db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
         #[cfg(test)]
         tests::limit(&db);
-        merge::attach(&db, "pack", text(&self.staging.file(PREPARED))?)?;
-        if let Some(path) = &learned.model {
+        merge::attach(&db, "pack", text(&prepared)?)?;
+        let model = learned.and_then(|learned| learned.model.as_deref());
+        if let Some(path) = model {
             merge::attach(&db, "model", path)?;
         }
         let lines = loop {
             let mut lines = Vec::new();
             let result = db.write(|db| {
-                lines = vec![merge::merge_learning(db, learned)?];
-                step("learning-merged");
-                lines.extend(merge::merge_tables(db, Target::Dime)?);
-                if learned.model.is_some() {
+                if let Some(learned) = learned {
+                    lines = vec![merge::merge_learning(db, learned)?];
+                    step("learning-merged");
+                    lines.extend(merge::merge_tables(db, Target::Dime)?);
+                } else {
+                    lines = merge::join_dime(db)?;
+                }
+                if model.is_some() {
                     merge::unknown_tables(db, "model", &mut lines)?;
                 }
                 step("tables-merged");
@@ -1125,7 +1097,7 @@ impl Prepared {
                 result => break result.map(|_| lines)?,
             }
         };
-        let counts = learned.rows.as_ref().map(|rows| rows.counts()).unwrap_or_default();
+        let counts = learned.map(|learned| learned.rows.as_ref().map(|rows| rows.counts()).unwrap_or_default());
         for line in &lines {
             let status = match line.outcome {
                 Outcome::Failed | Outcome::Newer => Status::Failed,
@@ -1136,7 +1108,9 @@ impl Prepared {
                 _ => Status::Done,
             };
             let (word, mut detail) = line.words();
-            if line.table == "ngram" {
+            if line.table == "ngram"
+                && let Some(counts) = &counts
+            {
                 detail = format!("{detail} {}", counts.words());
             }
             report(Part::Rows, status, &line.table, format!("{word} {}", detail.trim()).trim());

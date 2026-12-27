@@ -2,9 +2,10 @@
 use super::common_database::{new_release, sql, upgraded};
 use super::*;
 use crate::common::tests::rows;
+use crate::lime_package::{INTERRUPTED, LEARNING};
 
 /// A LIME database with learning and its own Dayi table.
-fn lime(path: &Path) {
+pub fn lime(path: &Path) {
     let db = Connection::create(path.to_str().unwrap()).unwrap();
     common::create_tables(&db).unwrap();
     for text in [
@@ -193,7 +194,7 @@ fn a_backup_of_the_next_lime() {
 
 /// Where a package of LIME 7 has its learning
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Place {
+pub enum Place {
     File,
     Database,
     Both,
@@ -203,7 +204,7 @@ const NGRAM: &str = "CREATE TABLE ngram(context TEXT NOT NULL,word TEXT NOT NULL
     customorder INTEGER,PRIMARY KEY(context,word)) WITHOUT ROWID";
 
 /// A package of LIME 7. `changes` go into each database with learning. The tables have the identity of the conversion.
-fn lime_seven(folder: &Folder, place: Place, changes: &[&str]) -> PathBuf {
+pub fn lime_seven(folder: &Folder, place: Place, changes: &[&str]) -> PathBuf {
     lime_seven_with(folder, place, changes, &[])
 }
 
@@ -246,7 +247,7 @@ fn lime_seven_with(folder: &Folder, place: Place, changes: &[&str], other: &[&st
 
 /// The learning of the user in LIME 7: uses, a pair, an added phrase, and a removed phrase. The database can have the supplied
 /// rows of another model.
-const LEARNING_ROWS: [&str; 3] = [
+pub const LEARNING_ROWS: [&str; 3] = [
     "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('你','們',NULL,6,NULL),('@su3 cl3','自造',NULL,0,-1),('@a b','刪除',NULL,0,-2),
         ('','天氣',-9,41,NULL),('','別的模型',-3,0,NULL),('~天','氣',-8,0,NULL)",
     "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",

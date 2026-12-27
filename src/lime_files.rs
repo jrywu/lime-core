@@ -10,8 +10,9 @@ use crate::converter::{self, Learning};
 use crate::failure::{Code, Failure, Result, fail};
 pub(crate) use crate::ffi::{FileResult, INTERNAL, Utf8};
 use crate::first_model;
+use crate::lime_package::{self, PREPARED, REPAIRED};
 use crate::merge::{self, Line, Outcome};
-use crate::own_folder::OwnFolder;
+use crate::own_folder::{self, OwnFolder};
 use crate::package::{self, Manifest, Reader, Writer};
 use crate::progress::{Active, Callback, Phase, tell};
 use crate::renew;
@@ -123,8 +124,11 @@ const FOLDER: &str = "lime-core-";
 const IN_USE: &str = "in-use";
 const LIME: &str = "lime.db";
 const PACKAGE: &str = "package.limedb";
-/// The merge unpacks the database here.
-const UNPACKED: &str = "package/package.db";
+/// The private files of the versions without a mark in the names
+const OLD: [&str; 10] = [
+    "package/package.db", "package/package.db-journal", "package/package.db-wal", "package/package.db-shm", IN_USE, LIME, "lime.db-journal", "lime.db-wal",
+    "lime.db-shm", PACKAGE,
+];
 /// A folder without a lock is in use for this time at most.
 const LONGEST_WORK: Duration = Duration::from_secs(3600);
 
@@ -171,22 +175,30 @@ fn sweep(parent: &Path, now: SystemTime) {
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let ours = name.to_str().and_then(|name| name.strip_prefix(FOLDER)?.split_once('-')).is_some_and(|(process, id)| digits(process) && digits(id));
-        if ours
-            && entry.file_type().is_ok_and(|kind| kind.is_dir())
-            && let Some(folder) = OwnFolder::find(&entry.path())
-            && !in_use(&folder, now)
-        {
-            folder.clear(&|_| false);
+        if !ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let path = entry.path();
+        if let Some(folder) = OwnFolder::find(&path) {
+            if !in_use(&path, &folder.file(IN_USE), now) {
+                folder.clear(&|_| false);
+            }
+            continue;
+        }
+        // Version 0.8 had the file `in-use`. The earlier versions had only the database of the package.
+        let marker = path.join(IN_USE);
+        if !in_use(&path, &marker, now) {
+            own_folder::remove_old(&path, if marker.exists() { &OLD } else { &OLD[..4] });
         }
     }
 }
 
-fn in_use(folder: &OwnFolder, now: SystemTime) -> bool {
-    match File::open(folder.file(IN_USE)).map(|file| file.try_lock()) {
+fn in_use(folder: &Path, marker: &Path, now: SystemTime) -> bool {
+    match File::open(marker).map(|file| file.try_lock()) {
         Ok(Ok(())) => false,
         Ok(Err(TryLockError::WouldBlock)) => true,
         // The other process did not make the file yet, or this place has no locks.
-        _ => fs::metadata(folder.path()).and_then(|data| data.modified()).is_ok_and(|time| now.duration_since(time).unwrap_or_default() < LONGEST_WORK),
+        _ => fs::metadata(folder).and_then(|data| data.modified()).is_ok_and(|time| now.duration_since(time).unwrap_or_default() < LONGEST_WORK),
     }
 }
 
@@ -380,15 +392,11 @@ fn convert(database: &Path, report: &Reporter) -> Result<()> {
 
 fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Result<()> {
     let reader = Reader::open(File::open(package)?)?;
-    if Manifest::of_released_lime(&reader)?.is_some() {
-        return fail(Code::SameProduct, package::LIME);
-    }
-    let manifest = Manifest::read(&reader)?;
+    let manifest = match Manifest::of_released_lime(&reader)? {
+        Some(manifest) => manifest,
+        None => Manifest::read(&reader)?,
+    };
     let lime = manifest.product == package::LIME;
-    // A test version of LIME 7 had a second file for the learning.
-    if lime && manifest.files.iter().any(|file| file.role == package::LEARNING) {
-        return fail(Code::SameProduct, package::LIME);
-    }
     check::check_version(&manifest)?;
     if manifest.database.is_empty() {
         return fail(Code::NoDatabase, "package");
@@ -396,25 +404,33 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     let total = manifest.files.iter().map(|f| f.size).sum();
     tell(Phase::Package, 0, total)?;
     let folder = Folder::new(temp)?;
-    let pack = folder.file(UNPACKED);
+    let pack = folder.file(PREPARED);
+    // The settings of a package and the table files of DIME have no use in a merge.
+    let mut ignored = Vec::new();
     for file in &manifest.files {
         if file.path == manifest.database {
             check::unpack(&reader, file, &pack)?;
-        } else {
+        } else if !lime || !lime_package::unpack(&reader, file, &folder.own)? {
             check::check(&reader, file, &mut std::io::sink())?;
+            ignored.push((file.path.clone(), ""));
         }
     }
-    let mut db = Connection::open(text(&pack)?, false)?;
-    db.watch();
-    check::check_objects(&mut db, lime)?;
-    db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
-    check::check_for_merge(&mut db)?;
-    let version = if lime { check_lime(&db)? } else { check::inspect(&mut db)? };
-    if version != manifest.schema_version {
-        return fail(Code::Damaged, "version");
-    }
-    let learned = if lime { Some(merge::Learned::read(&mut db, None)?) } else { None };
-    db.close()?;
+    let learned = if lime {
+        let (learned, journal) = lime_package::read(&folder.own, &manifest)?;
+        ignored.extend(journal);
+        Some(learned)
+    } else {
+        let mut db = Connection::open(text(&pack)?, false)?;
+        db.watch();
+        check::check_objects(&mut db, false)?;
+        db.query(c"PRAGMA journal_mode=DELETE", &[])?.finish()?;
+        check::check_for_merge(&mut db)?;
+        if check::inspect(&mut db)? != manifest.schema_version {
+            return fail(Code::Damaged, "version");
+        }
+        db.close()?;
+        None
+    };
     let mut db = open(database)?;
     check_database(&db)?;
     // The merge puts learned rows of DIME into the tables. A later conversion would take them for old learning and
@@ -437,25 +453,10 @@ fn merge(database: &Path, package: &Path, temp: &Path, report: &Reporter) -> Res
     for line in &lines {
         report.line(line, if line.table == "ngram" { &counts } else { "" });
     }
-    // The settings of a package and the table files of DIME have no use in a merge.
-    for file in manifest.files.iter().filter(|f| f.path != manifest.database) {
-        report.send(PART_PACKAGE, IGNORED, &file.path, [0; 3], "");
+    for (name, detail) in &ignored {
+        report.send(PART_PACKAGE, if *detail == REPAIRED { DONE } else { IGNORED }, name, [0; 3], detail);
     }
     Ok(())
-}
-
-/// Check the database of a LIME package. Return its schema version.
-fn check_lime(db: &Connection) -> Result<i32> {
-    let version = number(db, c"PRAGMA user_version")?;
-    if version > common::VERSION || common::ngram_schema(db)? > common::NGRAM_SCHEMA {
-        return fail(Code::Newer, "database");
-    }
-    for table in common::TABLES.into_iter().chain(["related"]) {
-        if common::exists(db, "main", table)? {
-            return Ok(version);
-        }
-    }
-    fail(Code::OtherSchema, "tables")
 }
 
 fn update_related(lime: &Path, supplied: &Path, report: &Reporter) -> Result<()> {

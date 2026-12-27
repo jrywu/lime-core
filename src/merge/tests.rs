@@ -403,7 +403,7 @@ impl Taker {
 
     fn take(self, path: &str, pack: &str) -> Vec<(i32, &'static str)> {
         let work = |db: &mut Connection| merge_tables(db, if self == Self::Dime { Target::Dime } else { Target::Lime });
-        left(&with_package(&mut open(path), pack, work).unwrap(), "related")
+        left(&with_package(&mut open(path), pack, None, work).unwrap(), "related")
     }
 }
 
@@ -1128,7 +1128,7 @@ fn new_supplied_pairs_keep_the_learning_of_the_old_database() {
     let folder = Fixture::new();
     let (old, new) = (lime(&folder, "old.db"), lime(&folder, "new.db"));
     // Only the tables. The pack is a LIME database, so it has no `ngram`.
-    let into = |target: &str, pack: &str| with_package(&mut open(target), pack, |db| merge_tables(db, Target::Lime)).unwrap();
+    let into = |target: &str, pack: &str| with_package(&mut open(target), pack, None, |db| merge_tables(db, Target::Lime)).unwrap();
     // Two supplied rows without learning, two supplied rows with learning, and two rows of the user.
     sql(&old, "INSERT INTO related(_id,pword,cword,score,basescore) VALUES(1,'電','池',0,4),(2,'電','話',0,3),(3,'電','視',2,2),
         (4,'電','扇',5,1),(64327,'電','路',1,0),(64328,'我','家',3,0)");

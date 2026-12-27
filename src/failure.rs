@@ -35,7 +35,8 @@ pub enum Code {
     Cancelled,
     /// A path is empty, is not UTF-8, or occurs two times.
     Argument,
-    /// The package is from the same product. A full restore is the correct function.
+    /// Earlier versions refused a package of LIME 6 in a merge with this number. No function gives it now.
+    #[allow(dead_code)]
     SameProduct,
     /// A restore or an import changed the generation.
     Outdated,

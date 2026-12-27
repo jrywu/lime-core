@@ -244,7 +244,9 @@ A LIME 7 package has one `lime.db`, the settings, and the manifest. **It has no 
 | LIME 7 | LIME 7, all platforms, `lime_merge_files` | It joins the learning, the decisions, and the tables of two devices. If each device merges the package of the other one, both have the same data. |
 | LIME 7 | DIME 2.0 | It merges `ngram`, `phrase_time`, and the tables. The model of DIME stays. The next words of DIME also use the pairs that the user deleted or added in LIME. |
 | DIME 2.0 | LIME 7 | It merges the rows with data of the user from the complete database in the package. It ignores the model rows of the package. |
-| LIME 6 | LIME 7, DIME 2.0 | It converts the scores of the tables into `ngram`. |
+| DIME 2.0 | DIME 2.0, `lime_restore_apply` | It replaces the database. |
+| DIME 2.0 | DIME 2.0, `lime_restore_merge` | It joins the learning, the decisions, and the kept tables of LIME. The model, the supplied tables, the table files, and the settings of the target stay. |
+| LIME 6 | LIME 7, `lime_merge_files`, and DIME 2.0 | It converts the scores of the tables into `ngram`. |
 
 **Backup files.** `lime_package_write` never replaces a file. Windows uses a move that fails if the destination exists. macOS, iOS, Linux and Android 11 use a rename with the same rule. Where a system or a volume does not have it, the function uses a hard link. Android before version 11 has neither. There the function first makes an empty file with the destination name, and only one program can get this name. Then the rename replaces the empty file. A stop can leave the empty file. A program that writes into this file directly before the rename can lose its data, so give a name that no other program uses. See `publish` in [lime_files.rs](../src/lime_files.rs).
 
@@ -259,7 +261,9 @@ Rules for each merge:
 - **Converted tables:** if `lime_core` and `metadata` of the package have the same value `lime_learning`, the scores of the old tables are already in `ngram`. The restore does not read them again. Otherwise a deleted phrase comes back.
 - **A LIME package never has the product name DIME.** DIME restores a package of DIME completely, and it merges a package of LIME. If a package for DIME lacks the model rows, DIME takes them from its installed file.
 
-`lime_merge_files` also reads the packages of the test versions of LIME 7, which had the learning in `learning.sqlite`.
+`lime_merge_files` also reads the backups of LIME 6, and the packages of the test versions of LIME 7, which had the learning in `learning.sqlite`. DIME and LIME read them with the same code, [lime_package.rs](../src/lime_package.rs), and nothing is lost. The tests in [merge_backups.rs](../src/dbserver/tests/merge_backups.rs) do each direction of a merge.
+
+**One limit for LIME 6.** LIME 6 keeps no time for a deleted pair. So a pair that the target uses or added stays, and each other deleted pair of the backup goes away. The places of deleted pairs that the model of the target does not have are not kept, so a later model can show such a pair.
 
 ## 7. The way back to LIME 6
 

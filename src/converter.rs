@@ -417,6 +417,40 @@ impl Deleted {
         db.write(|db| deleted.0.write_key(db, DELETED))
     }
 
+    /// The deleted pairs of a package of LIME 6, or None if the user deleted none. LIME 7 writes a decision for each pair instead.
+    pub fn of_package(db: &Connection) -> Result<Option<Self>> {
+        let deleted = Self::find(db)?;
+        Ok((!deleted.0.0.is_empty()).then_some(deleted))
+    }
+
+    /// Hide the deleted pairs of a package. The decisions of LIME 6 have no time, so a present decision stays. A pair stays too if the
+    /// user of the target uses it, because a merge must not remove a learned word. Return the number of hidden pairs. The caller owns the
+    /// transaction.
+    pub fn hide_unused(&self, db: &mut Connection) -> Result<i32> {
+        let mut hidden = self.pairs(db)?;
+        if hidden.is_empty() {
+            return Ok(0);
+        }
+        let mut added = HashSet::new();
+        let mut stmt = db.once(c"SELECT word FROM main.ngram WHERE customorder IS NOT NULL AND customorder NOT IN (-2,-3)")?;
+        while stmt.next()? {
+            added.insert(stmt.text(0)?);
+        }
+        drop(stmt);
+        let mut used = HashSet::new();
+        for (first, second) in &hidden {
+            let phrase = [&first[..], second].concat();
+            // `@>` has the uses of a typed text after another one.
+            let sql = c"SELECT 1 FROM main.ngram WHERE userscore>0 AND (context=?1 AND word=?2 OR context='@>'||?1 AND word=?2 OR context='' AND word=?3)";
+            if added.contains(&phrase) || db.query(sql, &[first, second, &phrase])?.next()? {
+                used.insert((first.clone(), second.clone()));
+            }
+        }
+        hidden.retain(|pair| !used.contains(pair));
+        pairs::hide(db, hidden.iter())?;
+        Ok(hidden.len() as i32)
+    }
+
     /// Hide the deleted pairs of a new model. A present decision stays.
     pub fn hide(db: &mut Connection) -> Result<()> {
         let hidden = Self::in_model(db, db)?;

@@ -718,6 +718,46 @@ fn a_pair_that_the_user_deleted_in_lime_6_stays_away() {
     }
 }
 
+/// A merge of a backup of LIME 6 hides its deleted pairs too. A pair that the user of this device uses or added stays, and a decision of LIME 7 is
+/// the later one.
+#[test]
+fn a_merge_hides_the_pairs_that_the_user_of_lime_6_deleted() {
+    use crate::lime_files::{Utf8, lime_merge_files};
+    let (six, seven) = (Fixture::new(), Fixture::new());
+    let db = file_of_lime_6(&six, &supplied(0), 1);
+    for id in [1, 8, 21, 1201, 1202, 2000] {
+        run(&db, &format!("DELETE FROM related WHERE _id={id}")).unwrap();
+    }
+    run(&db, "DROP TABLE ngram").unwrap();
+    drop(db);
+    let package = seven.path("backup.zip");
+    let mut writer = crate::package::Writer::new(std::fs::File::options().read(true).write(true).create_new(true).open(&package).unwrap());
+    writer.add("databases/lime.db", &mut &std::fs::read(six.path("lime.db")).unwrap()[..], true).unwrap();
+    writer.finish().unwrap();
+    let mut db = file_of_lime_6(&seven, &supplied(0), 1);
+    convert(&mut db).unwrap().unwrap();
+    let pair = |i: usize| (supplied(0)[i].0.clone(), supplied(0)[i].1.clone());
+    let ((a, b), (c, d), (e, f), (g, h)) = (pair(0), pair(7), pair(20), pair(1200));
+    for sql in [
+        format!("INSERT INTO ngram(context,word,userscore) VALUES('{a}','{b}',2) ON CONFLICT DO UPDATE SET userscore=2"),
+        format!("INSERT INTO ngram(context,word,userscore) VALUES('@>{c}','{d}',1)"),
+        format!("INSERT INTO ngram(context,word,customorder) VALUES('@k','{e}{f}',-1)"),
+        format!("INSERT INTO pair_decision VALUES('{g}','{h}',0,9)"),
+    ] {
+        run(&db, &sql).unwrap();
+    }
+    drop(db);
+    let text = [seven.path("lime.db"), package, seven.0.to_str().unwrap().to_string()];
+    let [database, package, temp] = text.each_ref().map(|text| Utf8::view(text));
+    let mut wanted = [1201, 1999].map(|i| pair(i).0 + &pair(i).1).to_vec();
+    wanted.sort();
+    for _ in 0..2 {
+        let result = unsafe { lime_merge_files(database, package, temp, None, None, std::ptr::null_mut()) };
+        assert_eq!(result.code, 0);
+        assert_eq!(removed_pairs(&open(&text[0])), wanted);
+    }
+}
+
 /// The first call of LIME 7 can be the renewal of the model. It replaces the list, and the model comes only then.
 #[test]
 fn a_new_model_hides_the_pairs_that_the_user_deleted_before() {

@@ -1792,14 +1792,14 @@ fn a_backup_of_lime_deletes_no_file_of_the_user() {
     let ours = folder("lime-core-123-6", &["lime.db", "lime.db-journal", "package.limedb", "photo.jpg"]);
     let own = OwnFolder::new(&ours).unwrap();
     fs::create_dir(own.file("package")).unwrap();
-    for name in [LIME, "lime.db-journal", PACKAGE, UNPACKED] {
+    for name in [LIME, "lime.db-journal", PACKAGE, PREPARED] {
         fs::write(own.file(name), b"text").unwrap();
     }
     for name in ["package", "mine"] {
         fs::create_dir(ours.join(name)).unwrap();
         fs::write(ours.join(name).join("package.db"), b"text").unwrap();
     }
-    let inside = own.file(UNPACKED).with_file_name("package.db");
+    let inside = own.file(PREPARED).with_file_name("package.db");
     fs::write(&inside, b"text").unwrap();
     sweep(&parent, later);
     let private = own.file("package").file_name().unwrap().to_str().unwrap().to_string();
@@ -1808,6 +1808,37 @@ fn a_backup_of_lime_deletes_no_file_of_the_user() {
     assert_eq!(left, ["lime-core.txt", "lime.db", "lime.db-journal", "mine", "package", "package.limedb", "photo.jpg"]);
     assert!(["mine", "package"].iter().all(|name| ours.join(name).join("package.db").exists()));
     assert_eq!(fs::read_dir(own.file("package")).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>(), [inside]);
+    // Folders of the versions without a mark: a merge, a merge and a backup of version 0.8, and a stop at the start
+    let data = |name: &str| if name.ends_with(".db") { &b"SQLite format 3\0 and more"[..] } else if name.ends_with(".limedb") { &b"PK\x03\x04 and more"[..] } else { b"" };
+    let old = |number: i32, files: &[(&str, &[u8])]| {
+        let path = parent.join(format!("lime-core-77-{number}"));
+        fs::create_dir(&path).unwrap();
+        for (name, data) in files {
+            fs::create_dir_all(path.join(name).parent().unwrap()).unwrap();
+            fs::write(path.join(name), data).unwrap();
+        }
+        path
+    };
+    let lists: [&[&str]; 4] = [&["package/package.db"], &[IN_USE, "package/package.db", "package/package.db-journal"], &[IN_USE, "lime.db", "package.limedb"], &[]];
+    let gone: Vec<_> = (0..).zip(lists).map(|(number, names)| old(number, &names.iter().map(|name| (*name, data(name))).collect::<Vec<_>>())).collect();
+    // One other file, another content, or no file `in-use`: everything stays, because a user can have made the folder.
+    let stays: [&[(&str, &[u8])]; 6] = [
+        &[("package/package.db", data(".db")), ("package/notes.txt", b"mine")],
+        &[(IN_USE, b""), ("lime.db", data(".db")), ("photo.jpg", b"mine")],
+        &[("package/package.db", b"mine")],
+        &[(IN_USE, b"mine"), ("lime.db", data(".db"))],
+        &[("lime.db", data(".db"))],
+        &[(IN_USE, b""), ("lime.db", data(".db")), ("other/lime.db", data(".db"))],
+    ];
+    let stays: Vec<_> = (10..).zip(stays).map(|(number, files)| (old(number, files), files)).collect();
+    sweep(&parent, SystemTime::now());
+    // Without a lock, the age decides. The file `in-use` without a lock shows a stopped process.
+    assert_eq!(gone.iter().map(|path| path.exists()).collect::<Vec<_>>(), [true, false, false, true]);
+    sweep(&parent, later);
+    assert!(!gone.iter().any(|path| path.exists()));
+    for (path, files) in &stays {
+        assert!(files.iter().all(|(name, data)| fs::read(path.join(name)).unwrap() == *data), "{path:?}");
+    }
     // The file of a user with the name of the proof is no proof.
     let user = folder("lime-core-123-7", &["lime.db", "lime-core.txt"]);
     sweep(&parent, later);
