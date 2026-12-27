@@ -26,7 +26,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 
 1. **Tables that the user imported from an own file.** GitHub cannot return them. Proposed: they go into the file whole. The file is then not small: a table can be several MB, and each daily run reads and writes it.
 2. The exact list of decision records (to be confirmed by DIME).
-3. Recent emoji (`emoji_user`) and English word scores (`dictionary.score`). The merge of today takes them; the proposed content does not (section 8).
+3. A lowered count that comes back (section 6). A solution is proposed there, unverified.
 4. A table that appears in the list during a daily sync: does the device download it at once, or ask?
 5. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 6. How a delta of the base model reaches a device.
@@ -41,17 +41,19 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 | Input methods | Name, version code, origin (downloaded or the user's own file), and removal marks with time |
 | Learned records | `context`, `word`, `userscore`, `customorder` of `ngram` |
 | Decisions, with time | `phrase_time`, `pair_decision`; exact list to be confirmed by DIME |
-| Table rows of the user | Rows added, changed or deleted in a downloaded table |
+| Table rows of the user | Rows added, changed or deleted in a downloaded table, also rows added in the desktop tables |
+| Recent emoji | `emoji_user`: value, last use, number of uses |
+| English word scores | `dictionary`: word and `score`, without `basescore` |
 | Own tables | Whole (open question 1) |
 | Settings | Phone group and desktop group |
 | Base model version | For information only |
 
 - **Code:** the places that the user picked in the list of a code are rows of `ngram` with the context `@#table/code` (`converter.rs:4-9`), so they are learned records.
-- **Proposed:** the file is a ZIP with a `manifest.json` and a small SQLite file with these tables, so that the merge code of today can read it. **No entry is named `lime.db`** (section 9).
+- **Proposed:** the file is a ZIP with a `manifest.json` and a small SQLite file with these tables, so that the merge code of today can read it. **Code:** the merge takes `emoji_user` and `dictionary` scores from a database today (`merge.rs:1149`). **No entry is named `lime.db`** (section 9).
 - **Decided:** LIME 大易 is shared between LIME devices, as a list entry. DIME ignores the entry and must keep it when it writes the file.
 - **Decided:** Windows 大易 is out of the sync.
 - **Proposed:** a writer keeps every entry that it does not use: tables it does not have, the other settings group, unknown entries. A new file is always the old file plus the data of the device.
-- Size, measured with sample words and made-up scores: 5,000 learned records about 60 KB zipped, 20,000 about 210 KB. Decisions, user rows, settings and own tables are not in this measurement.
+- Size, measured with sample words and made-up scores: 5,000 learned records about 60 KB zipped, 20,000 about 210 KB. Decisions, user rows, recent emoji, English scores, settings and own tables are not in this measurement. Those of the user rows, emoji and scores are expected to be small.
 - The file has words that the user typed, also removed ones. **Proposed:** the screen says so.
 - **Proposed:** the password uses AES-256 in a standard ZIP. There is one result for "password needed" and one for "wrong password or damaged file". **Code:** the package reader refuses encrypted entries today (`package.rs:279`), so this is to build.
 
@@ -86,12 +88,13 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - **Decided:** once a day.
 - **Proposed:** read the whole file, check it, make a safety backup if the database will change, merge, read the file again, and write it. If the read or the merge fails, do not write.
 - **Proposed:** the safety backup is a full package of the local database (`lime_package_write`). It stays on the device. It is the only way to undo a merge completely.
-- **Proposed:** 還原 pauses the daily sync on that device until the user turns it on again. A restore removes nothing on other devices.
+- **Proposed:** 還原 pauses the daily sync on that device until the user turns it on again. **Why:** the shared file still has what the restore removed, and a merge only adds, raises and follows newer decisions. So the next sync would bring it back. The screen must say that sync is paused. A restore removes nothing on other devices.
 - **Proposed:** 清除關聯字庫 acts on one device, so a later sync can bring those phrases back.
 
 ### A new device
 
 - **Decided:** it points at the shared file and is set up like a restore.
+- **Proposed:** this setup does **not** pause the sync. The device takes everything from the shared file, so there is nothing to bring back.
 - **Proposed:** an empty device and a device with data use the same merge step. At the first join the file wins for each setting that it has.
 
 ## 5. Rows that the user added, changed or deleted in a downloaded table
@@ -123,7 +126,8 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - **Code:** `userscore` takes the larger value, at most 1,000,000 (`merge.rs:153-169`). `@#` places are such rows too.
 - So the same file read every day adds nothing twice.
 - **The limit, plainly:** uses on two devices are not added. 3 picks here and 3 there give 3, not 6.
-- **A lowered count comes back.** When the user rejects a first result, lime-core halves its count (`uses.rs:216-218`). The file still has the old value, and the next merge raises it again. With "larger wins" this cannot work. A decision with a time for a lowered count would be needed **[open]**.
+- **A lowered count comes back.** When the user rejects a first result, lime-core halves its count (`uses.rs:216-218`). The file still has the old value, and the next merge raises it again. With "larger wins" alone this cannot work. It is **open**.
+- **Proposed, unverified:** keep for each rejected word a small record: how many times its count was lowered, and the time. A merge compares that number first: the side with the higher number gives its count, also if it is lower. With equal numbers the larger count wins, as today. So an old higher count cannot undo a rejection. **Cost:** a new record in `lime.db` and in the file, one row for each word that was ever rejected; new merge rules in lime-core; and uses that another device made before it received the rejection are dropped, also those made after it in real time. A program without the rule brings the old count back.
 
 ### Decisions
 
@@ -167,10 +171,10 @@ The present backup is a copy of `lime.db` (on Android without the supplied model
 | `im`: version, source, names | The list | Names or 版本 texts that the user changed |
 | `im`: on or off, keyboard, `selkey`, `endkey` | Proposed, as settings | Not restored from the other group (phone to desktop) |
 | `keyboard` (layouts) | No | Any layout that the app does not supply **[not checked]** that there is one |
-| `emoji_user` (recent emoji) | No | **Recent emoji** (open question 3) |
-| `dictionary` scores (English) | No | **Such scores**, if a program writes them; no write was found in LIME, DIME not checked |
+| `emoji_user` (recent emoji) | Proposed | Nothing |
+| `dictionary` scores (English) | Proposed | Nothing. No write of these scores was found in LIME; DIME not checked |
 | `emoji_data`, `emoji_fts`, `android_metadata`, `imlist`, `mapping` | No | Nothing for the first three. `imlist` and `mapping` **[not checked]** |
-| Desktop tables (`array40`, `array_ext_*`, `array_shortcode`, `array_special`, `array_phrase`, `phonetic_symbol`) | No | Supplied again by the program. **Rows that a user added there are lost** unless DIME adds them to the content |
+| Desktop tables (`array40`, `array_ext_*`, `array_shortcode`, `array_special`, `array_phrase`, `phonetic_symbol`) | Rows that the user added: Proposed. Supplied rows: no | Supplied rows come with the program. Rows added before the record exists cannot be told from supplied ones (section 5) |
 | `metadata`: `removed_tables` | Removal marks | Nothing, once `table_decision` exists |
 | `metadata`: schema numbers, model identity | No | Nothing, the app writes them |
 | `lime_core`, `lime_related_base`, `lime_score_base`, `lime_score_mark` | No | The bases that tell later what the user changed. A restored device starts new ones |
@@ -196,7 +200,8 @@ The present backup is a copy of `lime.db` (on Android without the supplied model
 | Write and read the small file, with format version and password | `lime_package_write` writes the whole database **[exists]** |
 | Refuse a newer format without a change to the file | New |
 | Keep entries that this device does not use | New |
-| Merge the records | `ngram`, `phrase_time`, `pair_decision` **[exists]** from a database; from the new file to build |
+| Merge the records | `ngram`, `phrase_time`, `pair_decision`, `emoji_user`, `dictionary` **[exists]** from a database; from the new file to build |
+| Keep a rejected result rejected (proposed, unverified) | New |
 | The record of table edits, and its use after a download | New |
 | `table_decision` and removal across devices | New |
 | The list of installed input methods with origin | New. The apps must record if a table was downloaded or imported |
@@ -216,7 +221,10 @@ All to build.
 | Sync the same file seven days | No count changes |
 | 3 uses on A, 3 on B, sync both | 3 |
 | Remove a phrase and a pair on A, sync A and B twice | They stay removed |
-| Reject a first result on A, sync | Documented: the old count returns |
+| Reject a first result on A, sync | Today the old count returns. With the proposed rule it stays lowered |
+| Recent emoji, an English score and a row added in a desktop table, then sync and restore | They are there |
+| 還原, then the next day | No sync, and the screen says that it is paused |
+| Set up a new device from the shared file | The sync is on |
 | Two devices write from the same old file | Both have all data after the next runs |
 | Newer format; damaged file; wrong password | No change to device or file; the message for that case |
 | Devices with different base versions | Both sync |
