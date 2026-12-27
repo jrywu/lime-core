@@ -7,10 +7,10 @@ use crate::entry::{Entry, Result, Rows};
 use crate::phrases::ADDED;
 use crate::selection::character;
 use crate::sqlite::{Connection, Statement};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::CStr;
 #[cfg(feature = "continuous")]
-use std::{ffi::CString, sync::OnceLock};
+use std::{collections::HashMap, ffi::CString, sync::OnceLock};
 
 #[cfg(test)]
 mod tests;

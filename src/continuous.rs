@@ -26,6 +26,9 @@ pub const CHARACTERS_FIRST: usize = 5;
 pub const COMPLETED: usize = 5;
 /// The number of phrases from parts for the full keys that have an early place. `more` gives the others.
 pub const FULL_RESULTS: usize = 10;
+/// A phrase from parts has an early place only if it is one of this number of best texts. Otherwise it is much weaker than the characters:
+/// 及𡅅 must not come before 節 for `ru,6a`. `more` gives the others.
+const EARLY_TEXTS: usize = 30;
 /// The number of predictions that have an early place. `more` gives the others.
 pub const PREDICTED_FIRST: usize = 5;
 /// The number of near rows (another number of keys) before the results of 連打. The others come after them.
@@ -604,7 +607,7 @@ impl Search {
     fn find_top(&mut self, db: &impl Dictionary) {
         let end = self.last_complete();
         let mut free = FULL_RESULTS;
-        while end > 0 && free > 0 {
+        while end > 0 && free > 0 && self.top.len() < EARLY_TEXTS {
             let Some(text) = self.text(end, ALL, self.top.len()) else { break };
             let word = text.text();
             let blocked = db.blocked(&word);

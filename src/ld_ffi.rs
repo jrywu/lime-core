@@ -136,6 +136,13 @@ impl Host for Origin {
         }
     }
 
+    fn near(&mut self, keys: &Word, most: usize) -> crate::entry::Result<(Vec<HostRow>, bool)> {
+        match self {
+            Self::Caller(caller) => Ok((caller.read(Column::Near, std::slice::from_ref(keys))?, true)),
+            Self::Table(table) => table.near(keys, most),
+        }
+    }
+
     fn refresh(&mut self, told: i32, longest: usize) -> crate::entry::Result<(i32, usize)> {
         match self {
             Self::Caller(caller) => caller.refresh(told, longest),

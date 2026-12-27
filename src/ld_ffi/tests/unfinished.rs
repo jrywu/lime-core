@@ -331,3 +331,25 @@ fn many_longer_codes_do_not_hide_the_predictions() {
         }
     }
 }
+
+/// Many characters are for `ru,6`, and 及𡅅 is only one more way to read the keys. It stays behind them, also with the next key.
+#[test]
+fn a_weak_text_from_parts_does_not_come_before_the_characters() {
+    let (_folder, database, db) = all_tables();
+    for i in 0..40 {
+        let word = char::from_u32(0x5100 + i).unwrap().to_string();
+        add(&db, "phonetic", "ru,6", &word, 0, 0);
+        known(&db, &word, -3.0 - f64::from(i) / 10.0);
+    }
+    for (code, word) in [("ru6", "及"), ("ru", "及"), (",6", "𡅅"), (",6", "𡅆")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    known(&db, "及", -3.3);
+    let ld = open(&database, "phonetic", SETUP).unwrap();
+    for keys in ["ru,6", "ru,6a"] {
+        let list = ld.search(keys).unwrap();
+        assert_eq!(list[0].text, "\u{5100}", "{keys}");
+        assert!(place(&list, "及𡅅") > place(&list, "\u{5127}"), "{keys}");
+    }
+    ld.close();
+}
