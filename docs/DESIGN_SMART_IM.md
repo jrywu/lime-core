@@ -41,6 +41,7 @@ All words, pairs, readings, and choices are rows of one table, `ngram`. The key 
 | `*`, `+`, `!` and keys | Choices of 二碼模式, [section 7](#7-二碼模式) | |
 | `^^` and `$$` | How often a word starts or ends a sentence, if the model has such rows | |
 | `@#`, a table, `/`, and a code | The uses of a word in the list of this code | `@#cj/a`, 日 |
+| The same, a space, and the prefix of the table again | The correction of one character in 智慧選字, in a table whose prefix is its full name | `@#cj5/ab #cj5/`, 曰 |
 
 The keys of each table start with a prefix, for example `#d/` for 大易. 注音 has none. Without the prefixes, a choice in one input method would change another one with the same keys. The [README](../README.md#phrases-of-the-user) has the list.
 

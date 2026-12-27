@@ -2,7 +2,7 @@
 
 This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-core), one `lime.db` format on all platforms, no second database, no separate model file on a device, no platform schema. LIME has its platform parts in `docs/LIME_MERGE_SYNC.md` of its repository. DIME writes its page from this one.
 
-**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided, and no answer is assumed. **Code**: a fact read in the source (lime-core `876940c`, LIME `lime7`), with file and line. **To build**: does not exist. Nothing here was run or tested.
+**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided, and no answer is assumed. **Code**: a fact read in the source (lime-core `a1271a7`, LIME `lime7`), with file and line. **To build**: does not exist. Nothing here was run or tested. The independent review of the common branch `jrywu/lime-core-common` is still open, and nothing ran on a phone or a Mac.
 
 ## 1. The idea
 
@@ -31,8 +31,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 4. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 5. How a delta of the base model reaches a device.
 6. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
-7. **Phrases under `#g/`.** A phrase row has only the keys and the text, not the table. After a sync, a phrase of an own `Generic.cin` in DIME and one of `custom` in LIME share the same keys (`phrases.rs:65`), although the two tables can differ. Two PCs with different `Generic.cin` files have the same question. Not proved: whether 智慧選字 checks that the table has each character for its key. DIME tests it.
-8. **A one-character correction in 智慧選字 with a table without a short prefix** uses the context `@#table/keys`, the same as the row of a list pick (`reader.rs:148-170`, `uses.rs:52-60`), and `learn` then sets the other words of that context to 0 (`model.rs:507-521`). DIME reported it from the code; not run. DIME plans an own form of context in lime-core before the independent review. **Code:** LIME on phones has no such correction: it does not call `lime_model_learn`. LIME for macOS (`jrywu/lime7-macos`, `2e59fb9a`) has no cj5, ez or pinyin, and 注音, 行列, 倉頡 and 大易 have no prefix or a short one; **行列40 uses `#array40/`** (`Keyboard.swift:149`), so it has the same fault. The Mac records no list picks, so the counts at risk there are those that the sync brought from DIME.
+7. **The exchange state of iOS after a merge.** After each merge of a backup the state of the exchange with the keyboard changes, also if no learned data changed (`learn.rs:260-267`, `merge.rs:1376`). It must not start a new sync each time. Not checked for the apps.
 
 ## 3. The file
 
@@ -139,7 +138,7 @@ Only the parts above exist in the sync file.
   4. `lime_bridge_write` (`lime_files.h:248`, `lime_files.rs:717`) makes the new file from the old one plus the data of the device, with a new random ID, only if a row is new. The program looks at the shared file again before it puts the new one in place.
   5. `lime_bridge_done` (`lime_files.h:254`, `lime_files.rs:801`), only after a complete run, keeps the state of the run in `lime.db`.
 - **Proposed:** a full run also after a new password. There is no password yet.
-- **Code:** the change counter exists. It is `sync_state` in the table `lime_core`, a number with a random text (`sync_state.rs:9-18`). The writers of lime-core raise it in their own transaction. A program that changes learned data with its own SQL calls `lime_data_changed` (`lime_files.h:256-262`, `lime_files.rs:810`); without it the change goes with the next full run. The state of the last run is not in a backup (`sync_state.rs:54-60`).
+- **Code:** the change counter exists. It is `sync_state` in the table `lime_core`, a number with a random text (`sync_state.rs:9-18`). The writers of lime-core raise it in their own transaction. A merge raises it only if a row changed that the sync carries, so a second merge of the same data starts no run (a merge of a backup: `sync_state.rs:22-57`, `merge.rs:1360-1376`, `dbserver.rs:1147-1162`; the merge of the sync file: `merge.rs:495`). A program that changes learned data with its own SQL calls `lime_data_changed` (`lime_files.h:256-262`, `lime_files.rs:810`); without it the change goes with the next full run. The state of the last run is not in a backup (`sync_state.rs:65-68`, `87-93`).
 - **Not tested:** which storage services give date and size without a download.
 - **Proposed:** the safety backup stays on the device. It is the only way to undo a merge completely. Each product limits how many it keeps. **Code:** DIME keeps five (`dbserver.rs:87`). **Proposed** for LIME: three. A copy of the database with the model rows is about 40 MB before ZIP (figure of DIME, not measured here). **Code:** `lime_package_write` leaves the supplied model rows out (`lime_files.rs:564-584`), so such a package is smaller.
 - **Proposed:** 還原 pauses the daily sync on that device until the user turns it on again. **Why:** the shared file still has what the restore removed, and a merge only adds, raises and follows newer decisions. So the next sync would bring it back. The screen must say that sync is paused. A restore removes nothing on other devices.
@@ -186,7 +185,7 @@ Only the parts above exist in the sync file.
 - **Code:** `userscore` takes the larger value, at most 1,000,000 (`merge.rs:160-176`). `@#` places are such rows too.
 - So the same file read every day adds nothing twice.
 - **The limit, plainly:** uses on two devices are not added. 3 picks here and 3 there give 3, not 6.
-- **A lowered count comes back.** A rejection lowers counts in three ways. lime-core halves the count of a rejected first result (`uses.rs:231-233`, rows with an empty context). In the two-key mode it also handles the learned words of the same keys that differ from the selection, in the contexts `@keys`, `*keys` and `+keys`: a row without a mark is deleted, a row with a mark gets count 0 (`model.rs:171-195`, called at `model.rs:493`). The file still has the old values, and the next merge brings them back. The third way is the general one of 智慧選字: a correction sets the count to 0 for each other word with the same context and the same reading (the part of the word up to its last `:`), for contexts or words that start with `@` (`model.rs:507-521`). No row is deleted. So **each correction in 智慧選字, with every input method, has this fault**. A row with count 0 and no mark is also not a learned record, so it does not travel. With "larger wins" alone this cannot work. It is **open**.
+- **A lowered count comes back.** A rejection lowers counts in three ways. lime-core halves the count of a rejected first result (`uses.rs:241-243`, rows with an empty context). In the two-key mode it also handles the learned words of the same keys that differ from the selection, in the contexts `@keys`, `*keys` and `+keys`: a row without a mark is deleted, a row with a mark gets count 0 (`model.rs:171-195`, called at `model.rs:493`). The file still has the old values, and the next merge brings them back. The third way is the general one of 智慧選字: a correction sets the count to 0 for each other word with the same context and the same reading (the part of the word up to its last `:`), for contexts or words that start with `@` (`model.rs:507-521`). No row is deleted. So **each correction in 智慧選字, with every input method, has this fault**. A row with count 0 and no mark is also not a learned record, so it does not travel. With "larger wins" alone this cannot work. It is **open**.
 - **Proposed (LIME and DIME agree, no code exists):** each row keeps the number of its rejections, for its **context and word**. A merge compares the pair (number of rejections, count), and the larger pair wins:
   - The side with more rejections gives its count, also if this count is lower, or if the row is gone.
   - With equal numbers of rejections, the larger count wins, as today.
@@ -195,11 +194,16 @@ Only the parts above exist in the sync file.
   - **Cost:** the uses that another device made before it received the rejection are lost.
   - The number stays also after the row of `ngram` is gone, so it needs a place in `lime.db` and in the file. A program without the rule brings the old count back.
 
+### Corrections and phrases with keys
+
+- **Code:** a correction of one character in 智慧選字, in a table whose prefix is its full name (for example `cj5` or 行列40), has its own context, `@#cj5/ab #cj5/` or `@#array40/ab #array40/` (`uses.rs:61-70`, `selection.rs:1196`). `place()` and `IS_PLACE` refuse this form, so list picks keep their counts. The sync file and a merge carry both rows. An old correction in the row of the place counts until the user corrects this code again (`selection.rs:221-232`).
+- **Code:** a phrase under `#g/` (the own `Generic.cin` of DIME and `custom` of LIME) appears only if each of its characters is a candidate of its key in the table in use (`selection.rs:234-245`, `683`, `717`). So a phrase of another table does not appear. Two tables with the same characters on the same keys share the counts.
+
 ### Decisions
 
 - **Code:** for added and removed phrases the later `phrase_time` wins, and the removal at equal times (`merge.rs:241-311`). Deleted and added pairs merge by their time in `pair_decision` (`pairs.rs:288`, called at `merge.rs:468`).
 - **Code:** a phrase order (`customorder`) that the target has stays; new ones follow it (`merge.rs:177-193`). So two devices can keep different orders.
-- **Code:** a reset or restore removes pair decisions older than it (`learn.rs:1301`).
+- **Code:** a reset or restore removes pair decisions older than it (`learn.rs:1309`).
 - **Known risk:** a device with a clock in the future makes decisions that win until real time passes them. Nothing detects this.
 
 ### Two devices writing at the same time
@@ -212,7 +216,7 @@ Only the parts above exist in the sync file.
 
 ### Limits today
 
-- **Cleared learning comes back.** `lime_learning_forget_table` deletes the learned places of one table (`learn.rs:1534-1546`). No record of this travels. With the sync on, the shared file and the other devices still have the rows, so the next full run brings them back. A merge of a backup can do the same, but there the user starts it (`lime_learn.h:193`). The record of rejections above could cover this. **Open.**
+- **Cleared learning comes back.** `lime_learning_forget_table` deletes the learned places of one table (`learn.rs:1542-1554`). No record of this travels. With the sync on, the shared file and the other devices still have the rows, so the next full run brings them back. A merge of a backup can do the same, but there the user starts it (`lime_learn.h:193`). The record of rejections above could cover this. **Open.**
 - **A picked completion counts only with 2 to 8 characters** (**Code:** `learn_ffi.rs:102-105`, `chinese.rs:6`, `33-35`; `picked` 1 of `lime_learn_phrase`). No reason is written here. It is to be named, or the limit removed.
 - **A later installation does not bring the table.** It wins over a removal, but the sync file has no input table. A device where the table is gone gets the decision only; the table comes from a download, a backup or an import (`lime_files.h:195-197`).
 

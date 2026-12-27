@@ -76,6 +76,25 @@ fn a_new_pair_needs_a_word_on_both_sides() {
     assert_eq!(found, ["OK|3C|1", "OK|店|1", "去|3C店|1", "天|氣|1", "我的|1234|1", "我的|OK|1", "我的|a|1", "我的|ㄅ|1", "我的|密碼|2", "我的|，|1", "我的|😀|1", "😀|3C|1", "😀|店|1"]);
 }
 
+/// The correction of one character in a table with its full name is no place. The SQL of `lime_learn.h` for a deletion leaves it out too.
+#[test]
+fn a_correction_is_no_place() {
+    let folder = Fixture::new();
+    let db = database(&folder);
+    let form = |keys: &str| String::from_utf16(&correction(wide(keys))).unwrap();
+    for (keys, wanted) in [("@#cj5/ab", "@#cj5/ab #cj5/"), ("@#array40/zz", "@#array40/zz #array40/"), ("@#cj5/", "@#cj5/ #cj5/")] {
+        assert_eq!(form(keys), wanted);
+        assert!(place(&wide(keys)).is_some() && place(&wide(wanted)).is_none(), "{keys}");
+        assert_eq!(form(wanted), wanted, "the second call changes nothing");
+        for (context, is) in [(keys, "1"), (wanted, "0")] {
+            assert_eq!(rows(&db, &format!("SELECT {IS_PLACE} FROM (SELECT '{context}' AS context)")), [is], "{context}");
+        }
+    }
+    for keys in ["@#c/ab", "@#g/ab", "@#e/ab", "@su3", "@#cj5/ab #cj5/cd"] {
+        assert_eq!(form(keys), keys);
+    }
+}
+
 /// Normal typing: the list of LIME with the counts of the rows. The user takes the first result many times, then another one by
 /// accident, and then the usual one again. `old` is a count from LIME 6.
 #[test]

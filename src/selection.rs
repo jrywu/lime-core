@@ -218,6 +218,19 @@ fn accepted_bonus(uses: i32) -> f64 {
     f64::from(1 + uses.clamp(0, 4)).log10()
 }
 
+/// The rows of one corrected character, see `uses::correction`. `keys` is `@` and the key of the unit. The other form of a table with its full
+/// name is the place in a list. Earlier versions wrote the corrections there too, so it counts until the user corrects this code again.
+fn corrected_character(db: &mut impl Dictionary, keys: &[u16]) -> Result<Rows> {
+    let context = crate::uses::correction(keys.to_vec());
+    if context != keys {
+        let rows = db.scan(&context, &[])?;
+        if rows.iter().any(|(_, e)| e.uses > 0) {
+            return Ok(rows);
+        }
+    }
+    db.scan(keys, &[])
+}
+
 /// Each character of the word is a choice of its layer.
 fn fits(layers: &[Layer], last: &Layer, word: &[u16]) -> bool {
     let mut rest = word;
@@ -658,7 +671,8 @@ impl Graph {
             }
             query = [&[b'@' as u16], key, query.as_slice()].concat();
             let mut selected = false;
-            for (word, mut e) in db.scan(&query, &[])? {
+            let rows = if n == 1 { corrected_character(db, &query)? } else { db.scan(&query, &[])? };
+            for (word, mut e) in rows {
                 if db.blocked(&word) {
                     continue;
                 }
@@ -1179,7 +1193,8 @@ pub fn context_choices(units: &[Unit], phonetic: bool, graph: Option<&Graph>) ->
         if u.locked && !word.is_empty() && tail(&word, 8) == word {
             // The two-key mode already learned one selection at once (selection_choices).
             if !u.two_key || end - i != u.span {
-                result.push((query.clone(), word.clone()));
+                let context = if end - i == 1 { crate::uses::correction(query.clone()) } else { query.clone() };
+                result.push((context, word.clone()));
             }
             if !previous.is_empty() {
                 if u.two_key && selected {

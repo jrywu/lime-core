@@ -181,7 +181,8 @@ LimeResult lime_learning_reset(LimeUtf8 database);
  * user removes an input method without its learned words, or imports a table with the switch 還原已學習記錄 off. If the user
  * keeps the learned words, do not call it: the rows stay, also while the table is away.
  * - `table` is the full name of a table of LIME, for example "array". The rows of "array10" stay. Another name gives LIME_ARGUMENT.
- * - The phrases that the user added or removed with their keys in this table stay. They have the context `@#cj5/ab #cj5/cd`.
+ * - The phrases that the user added or removed with their keys in this table stay. They have the context `@#cj5/ab #cj5/cd`. The correction
+ *   of one character in 智慧選字 stays too. It has the context `@#cj5/ab #cj5/`.
  * - The counts of the phrases, the pairs, the corrections of 智慧選字, and the rows of all other tables stay. The
  *   function does not change the table itself. If it or its copy `array_user` still has old scores, lime_learning_update counts only a larger score from now
  *   on. So empty both first if the user can import the table with its scores later.

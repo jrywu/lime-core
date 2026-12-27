@@ -1144,17 +1144,22 @@ impl Prepared {
         let lines = loop {
             let mut lines = Vec::new();
             let result = db.write(|db| {
-                if let Some(learned) = learned {
-                    lines = vec![merge::merge_learning(db, learned)?];
-                    step("learning-merged");
-                    lines.extend(merge::merge_tables(db, Target::Dime)?);
-                } else {
-                    lines = merge::join_dime(db)?;
-                }
+                let changed = sync_state::changes(db, |db| {
+                    if let Some(learned) = learned {
+                        lines = vec![merge::merge_learning(db, learned)?];
+                        step("learning-merged");
+                        lines.extend(merge::merge_tables(db, Target::Dime)?);
+                    } else {
+                        lines = merge::join_dime(db)?;
+                    }
+                    Ok(())
+                })?;
                 if model.is_some() {
                     merge::unknown_tables(db, "model", &mut lines)?;
                 }
-                sync_state::changed(db)?;
+                if changed {
+                    sync_state::changed(db)?;
+                }
                 step("tables-merged");
                 Ok(())
             });

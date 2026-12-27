@@ -1,4 +1,4 @@
-//! The daily sync of a computer with DIME and a phone. `crate::bridge` has the other tests.
+﻿//! The daily sync of a computer with DIME and a phone. `crate::bridge` has the other tests.
 use super::common_database::{sql, upgraded};
 use super::merge_backups::{Device, content, learned, view};
 use super::removed_tables::{OWN, computer, count, decide, decisions, install, phone, remove, same};
@@ -182,8 +182,15 @@ fn a_computer_and_a_phone_sync() {
     computer.restore(&backup).0.unwrap();
     assert_eq!(step(), Step::Full);
     sync(&cloud, &live, Some(&cloud.join("2")), "3");
-    // A merge of a backup can bring new words, and the next run gives them to the others.
+    // The computer knows all words of its own backup, so this merge starts no run.
     let (result, _) = computer.merge(&backup);
+    result.unwrap();
+    assert_eq!(step(), Step::Stop);
+    // A merge of another backup brings new words, and the next run gives them to the others.
+    let other = upgraded(&[("別人", 3)]);
+    let news = other.path("backup.limedb");
+    other.backup(&news).0.unwrap();
+    let (result, _) = computer.merge(&news);
     result.unwrap();
     assert_eq!(step(), Step::Read);
     assert_eq!(bridge::check(&live, Some(&cloud.join("2")), "1").unwrap().0, Step::Write);
