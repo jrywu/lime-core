@@ -16,6 +16,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - **Decided:** devices with different base versions still sync.
 - **Decided:** the file has its own format version. An older app that meets a newer format leaves the file untouched, stops syncing and asks for an app update.
 - **Decided:** the daily sync carries the user's records only, never prebuilt rows or `basescore`. It has no base, delta or snapshot.
+- **Proposed:** the owner's "never prebuilt rows or `basescore`" is read as about supplied rows. A row that the user added, and a related pair that the user edited, carries its `basescore` or its place (section 3).
 - **Decided:** backup and sync use the one small file. The backup and restore mechanism is rewritten for it.
 - **Decided:** one shared file, once a day. A new device points at it and is set up like a restore.
 - **Decided:** the ZIP password is optional and off by default.
@@ -30,6 +31,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 4. A table that appears in the list during a daily sync: does the device download it at once, or ask?
 5. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
 6. How a delta of the base model reaches a device.
+7. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
 
 ## 3. The file
 
@@ -47,7 +49,13 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 | Own tables | Whole (open question 1) |
 | Settings | Phone group and desktop group |
 | Base model version | For information only |
+| Keyboard choice of each input method | `keyboard` in `im` |
+| Files of DIME | The user's own `Phrase.cin` (聯想詞彙表), `TCSC.cin`, `TCFreq.cin` and 自建詞庫. No download returns them (reported by DIME, not checked here) |
+| Edited related pairs | `basescore` of pairs that the user edited on Android |
 
+- **Proposed:** a row that the user added carries its `basescore` or its place. **Code:** the desktop lists a table by `basescore`, the largest first, and then by row number (`DESIGN_MACOS_DESKTOP.md`), so without one the row loses its place.
+- **Proposed:** table versions have an order, a larger code is newer, and an older installer never replaces a newer table.
+- **Proposed by DIME, for 自建詞庫:** a deleted line needs a removal record with time, or it comes back each day. The program compares with the lines of the last complete run and records what is gone.
 - **Code:** the places that the user picked in the list of a code are rows of `ngram` with the context `@#table/code` (`converter.rs:4-9`), so they are learned records.
 - **Proposed:** the file is a ZIP with a `manifest.json` and a small SQLite file with these tables, so that the merge code of today can read it. **Code:** the merge takes `emoji_user` and `dictionary` scores from a database today (`merge.rs:1149`). **No entry is named `lime.db`** (section 9).
 - **Decided:** LIME 大易 is shared between LIME devices, as a list entry. DIME ignores the entry and must keep it when it writes the file.
@@ -106,6 +114,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - `lime.db` keeps no record of an edit of an input table. Add, update and delete change the table only (LIME `LimeDB.java:5486-5575`, `LimeDB.swift:627-661`).
 - A row that the user adds has no `basescore` on Android (`LimeDB.java:1440-1480`) and `basescore` 0 on the iPhone (`LimeDB.swift:2022-2037`). Supplied rows can have either, so this marks nothing.
 - `score` does not mark them: supplied rows of most tables have 0, but picks made before the first start of LIME 7, and by LIME 6, also changed `score`.
+- **Scores of input tables (checked):** the conversion writes every positive `score` into `ngram` as a place, `@#table/code`, also for one character and long words (`converter.rs:100-119`, `164-175`). It covers the 24 input tables (`common.rs:20-24`), not the desktop tables or `mapping`. After the first start a pick no longer changes `score` (`LimeDB.java:1461`, `LimeDB.swift` `learnPick`). A score that an import or an edit writes later reaches `ngram` only through `lime_learning_update`, and only if it is larger. **Proposed:** run it before the file is written, and do not put table `score` into the file. Not run or tested.
 - An update changes `code` or `word` in the same row and leaves `basescore`. A delete leaves nothing.
 - `lime_score_base` lists changed rows, but only a merge writes it (`merge/scores.rs:108-118`), not an edit.
 
@@ -150,7 +159,7 @@ This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-cor
 - **Decided:** 大易, 行列, 注音 and 倉頡 stay in DIME.
 - **Proposed:** LIME for macOS keeps its built-in 行列, 注音 and 倉頡, as DIME does. For 大易 see open question 5.
 - **Proposed:** the file has a removal mark with time. A later install wins over an older mark. A missing entry is never a removal.
-- **Code:** there is no dated record of a removal. `removed_tables` in `metadata` is a list of names without a time (`common.rs:601`). A table `table_decision(name, removed, time)` is to build.
+- **Code:** there is no dated record of a removal in lime-core `393f5ce`. `removed_tables` in `metadata` is a list of names without a time (`common.rs:601`). A table `table_decision(name, removed, time)` is to build. DIME reports it on the branch `jrywu/lime-core-common`; it is **not** there on `origin` (head `393f5ce`) or on another branch that was searched, so it can be a commit that is not pushed.
 
 ## 8. What the present backup has and the small file does not
 
@@ -160,11 +169,11 @@ The present backup is a copy of `lime.db` (on Android without the supplied model
 |---|---|---|
 | Supplied rows of input tables | No, downloaded again | The exact version of the table. A table that is no longer published. No restore of tables without a network |
 | User rows in supplied tables | Proposed | Edits from before the record exists; deletions for certain (section 5) |
-| `score` of table rows | No | Nothing after the conversion into `ngram`; an older app loses it |
+| `score` of table rows | As places in `ngram` (section 5) | An older app does not read them. A score that was lowered by hand after the conversion |
 | Own imported tables (`custom`, `imtable2` to `imtable10` and others) | Proposed, whole (open) | Everything, if the answer is no |
 | `<table>_user` copies, kept for 還原已學習記錄 after a delete | No | The learned rows of a removed table |
 | `related`: supplied pairs | No | Nothing, the app has them |
-| `related`: added and deleted pairs, uses | `pair_decision`, `ngram` | A place that the user set on the Android edit page (`basescore`) |
+| `related`: added and deleted pairs, uses | `pair_decision`, `ngram`; `basescore` of edited pairs (proposed) | Nothing, if the edited pairs are known (`lime_related_base`) |
 | `ngram`: `userscore`, `customorder` | Yes | Nothing |
 | `ngram`: `basescore` | No | Nothing, it comes with the base model |
 | `phrase_time`, `pair_decision` | Yes | Nothing, if DIME confirms the list |
@@ -204,6 +213,7 @@ The present backup is a copy of `lime.db` (on Android without the supplied model
 | Keep a rejected result rejected (proposed, unverified) | New |
 | The record of table edits, and its use after a download | New |
 | `table_decision` and removal across devices | New |
+| The user files of DIME in the file, and removal records for 自建詞庫 lines | New |
 | The list of installed input methods with origin | New. The apps must record if a table was downloaded or imported |
 | Settings with change times | New |
 | 還原 from the file, with waiting user rows | New |
@@ -233,5 +243,8 @@ All to build.
 | Add, change and delete a table row, restore on a new device | All three as on the old device |
 | Remove an input method, sync all kinds of device | As section 7 |
 | DIME writes a file with LIME 大易 | The entry is still there |
+| Delete a line of 自建詞庫, sync twice | It stays deleted |
+| A row that the user added, after restore | The same place in the list |
+| An older installer over a newer table | The newer table stays |
 | LIME 6 restores the new file | Refused, data unchanged |
 | LIME 7 restores a large LIME 6 backup | Complete |
