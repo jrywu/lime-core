@@ -6,13 +6,11 @@ Draft. Nothing here is built. **[owner]** = decided by the owner. **[code]** = i
 
 ## 0. Problems found
 
-These points need attention before somebody writes code.
-
 1. **One SQL transaction for a complete table locks DIME for too long.** DIME waits at most 120 ms for a read (`SmartSelection.h:100`). One write of all model rows held the lock for 550 ms on one PC, and 4,000 rows needed about 30 ms (`renew.rs:32-33`). The largest table on `master` has 190,506 rows (`hs.zip`). So lime-core writes the new table beside the old one, and only the exchange of the two is one transaction (section 2).
-2. **`basescore` contradicts the row order in 27 of the 35 tables on `master`** (counted on 2026-12-28 in each file; `lime.zip` has no rows). For example, 3,411 codes in `scj.limedb`, 1,276 in `ez.limedb`, 1,071 in `hs.zip` and 307 in `array10.limedb`. Only `array`, `cj`, `cj5`, `cjbig5`, `cjhk`, `hahacj`, `phonetic` and `tricode` (`.limedb`) agree. LIME lists by `basescore`, and DIME lists an own table by `_id` only (`RustModel.h:31-32` of DIME). So one file gives two orders. Question 1 in section 5.
+2. **`basescore` contradicts the row order in 27 of the 35 tables on `master`** (counted on 2026-12-28 in each file; `lime.zip` has no rows). Examples: 3,411 codes in `scj.limedb`, 1,276 in `ez.limedb`, 1,071 in `hs.zip`. Only `array`, `cj`, `cj5`, `cjbig5`, `cjhk`, `hahacj`, `phonetic` and `tricode` (`.limedb`) agree. LIME lists by `basescore`, and DIME lists an own table by `_id` only (`RustModel.h:31-32` of DIME). So one file gives two orders. Question 1 in section 5.
 3. **An older installer replaces a newer table today.** The renewal compares the version texts only for "equal" (`renew/supplied.rs:50`, `renew/table.rs:24`), so an older text also replaces the rows.
-4. **DIME takes a table of LIME for a table of the user.** A version text that ends with `-lime` means "selected by the user" (`renew/table.rs:12-14`, `renew/supplied.rs:24`). `cj.limedb` and `phonetic.limedb` on `master` end so. The next start of DIME would then rename 注音 to `lime_phonetic` and fill the table again from the installed file. The version code must decide.
-5. **The checksum of the LIME page does not see the order between codes.** It takes the rows code by code. A pattern search lists the rows of several codes in the order of the table (`reader.rs:26-27`). A device with the diff and a device with the full table could then show different lists. Section 3.2 has a checksum over the complete table order.
+4. **DIME takes a table of LIME for a table of the user.** A version text that ends with `-lime` means "selected by the user" (`renew/table.rs:12-14`, `renew/supplied.rs:24`). `cj.limedb` and `phonetic.limedb` on `master` end so. DIME would then rename a downloaded 注音 to `lime_phonetic` and use the installed rows again. The version code must decide.
+5. **The checksum of the LIME page does not see the order between codes.** A pattern search lists the rows of several codes in the order of the table (`reader.rs:26-27`). So the diff and the full table could give different lists. Section 3.2 has a checksum over the complete order.
 6. **A code and a word are not a unique key.** `hs.zip` has 401 pairs more than one time, and `array.zip` has 8. So a diff works with the complete list of a code, as the LIME page says, and never with one pair.
 7. **A full table package cannot have a license file.** LIME 6 on Android refuses a ZIP with a second file (LIME page, "What a LIME 6 import does"). Section 3.3 has another place for the text.
 8. **"No valid code is always upgraded" also hits tables that the user made.** A legacy download often has no version text at all (`ez.limedb` and all `.zip` files), so it looks like an own import. Section 4 and question 4.
@@ -60,24 +58,13 @@ LimeResult lime_table_apply(LimeUtf8 database, LimeUtf8 list, LimeUtf8 entry, Li
 LimeResult lime_table_row_decide(LimeUtf8 database, LimeUtf8 table, LimeUtf8 code, LimeUtf8 word, int32_t removed);
 ```
 
-- **`entry`** is the name of the offer in the list, for example `cjhk`. For example, `cj`, `cjbig5` and `cjhk` all fill the table `cj`, and four files fill `hs`. So the name of the table is not enough. An empty `entry` takes the offer that the table has now.
+- **`entry`** is the name of the offer in the list, for example `cjhk`. The files `cj`, `cjbig5` and `cjhk` all fill the table `cj`, and four files fill `hs`. So the name of the table is not enough. An empty `entry` takes the offer that the table has now.
 - **`options`:** without `LIME_TABLE_INSTALL`, a call never installs a missing table, never replaces a removed one, and never touches an own one.
-- **Result.** `LimeResult` tells if the call worked. `step` is the answer. An error has no `step`:
-
-| `LimeResult` | Meaning here |
-|---|---|
-| `LIME_OK` | Read `step` |
-| `LIME_DAMAGED` | Wrong size or checksum, no correct ZIP, or a damaged database. Download again at the next run. |
-| `LIME_TOO_LARGE`, `LIME_UNSAFE` | A limit is exceeded, or a name is not permitted |
-| `LIME_NEWER` | The list, the diff or `lime.db` has a later format. Tell the user to update the app. |
-| `LIME_DISK_FULL`, `LIME_IO`, `LIME_SQLITE` | The system |
-| `LIME_DATABASE_BUSY` | Another maintenance task or a long write. Try again at the next run. |
-| `LIME_CANCELLED`, `LIME_ARGUMENT` | As today |
-
-- **`LIME_TABLE_FULL` from `lime_table_apply`:** the diff does not fit the present rows. Nothing changed. The app downloads the full table and calls again.
-- **Report:** one line `LIME_PART_ROWS` with the numbers of the added, changed and removed official rows, and the note `own-rows=<number>`.
-- **Threads:** each call works in the calling thread. Do not use the thread of the user interface or of a key. Two calls can run in two threads. The second one waits for the maintenance lock.
-- **Locks:** `lime_table_apply` holds the maintenance lock of the folder (`maintenance.rs`) from the start to the end, and waits at most 1 second for it. So no upgrade of the installer, no restore and no second download runs at the same time. The app must not hold this lock itself. `lime_table_check` needs no lock.
+- **Result.** `LimeResult` tells if the call worked. `step` is the answer. After an error, the old table is in use, and the next run tries again. The numbers have their present meaning: `LIME_DAMAGED` (also a wrong size or checksum), `LIME_TOO_LARGE`, `LIME_UNSAFE`, `LIME_NEWER` (the app needs an update), `LIME_DISK_FULL`, `LIME_IO`, `LIME_DATABASE_BUSY`, `LIME_CANCELLED`, `LIME_ARGUMENT`.
+- **`LIME_TABLE_FULL` from `lime_table_apply`:** the diff does not fit the present rows. Nothing changed. The app downloads the full table and calls again. The SHA-256 shows lime-core which of the two files it got.
+- **`lime_table_row_decide`** writes only the record. The app changes the row itself: it calls the function before a removal and after an addition. An import, a merge or an upgrade makes no record.
+- **Threads:** each call works in the calling thread. Do not use the thread of the user interface or of a key.
+- **Locks:** `lime_table_apply` holds the maintenance lock of the folder (`maintenance.rs`) from the start to the end, and waits at most 1 second for it. So no other upgrade and no restore runs at the same time. The app must not hold this lock itself. `lime_table_check` needs no lock.
 - **The app** calls `lime_table_apply` only when no composition uses this table. A session finds the new rows before its next search (`lime_ld.h:220`). DIME keeps a header of an own table with the generation as its mark (`TableDatabase.cpp`, `Choose`). This call does not change the generation, because the exchange on iOS would start again. So DIME must add the version code to this mark.
 
 ## 2. One run
@@ -99,9 +86,9 @@ LimeResult lime_table_row_decide(LimeUtf8 database, LimeUtf8 table, LimeUtf8 cod
 
 **The names of the indexes [proposed].** SQLite keeps the name of an index when a table is renamed, and a new index over the complete table would be a long write. So the new table has its index under a second name, for example `cj_idx_code_2`, and the common schema accepts both names.
 
-**What the app sees after a stop:** before step 8 the complete old table, after it the complete new table. No key of `unfinished_tables` is necessary, because no reader sees a part.
+**After a stop,** each reader sees the complete old table (before step 8) or the complete new one.
 
-**Costs.** During the work, `lime.db` has the table two times. For the largest table (9.4 MB), it grows by about this size, and SQLite uses the free pages later. The file does not get smaller. With 4,000 rows and pauses of two times the write, 190,506 rows need about 4 seconds on the measured PC (calculated from 30 ms for each part).
+**Costs.** During the work, `lime.db` has the table two times. The file grows by at most the size of the table (largest: 9.4 MB) and does not get smaller, but SQLite uses the free pages later. With 4,000 rows and pauses of two times the write, 190,506 rows need about 4 seconds on the measured PC (calculated from 30 ms for each part).
 
 ## 3. The files [proposed]
 
@@ -136,7 +123,6 @@ An upgrade takes the diff if the present code is at least `base`. Else it takes 
 
 - **Limits:** the list 1 MiB, the download 64 MiB, and an unpacked database 256 MiB, as for other files today (`dbserver.rs:85`). The size in the list is exact, so a longer file fails before it is unpacked.
 - **What the checksum does not give:** the list and the packages come from the same place. The SHA-256 finds a damaged file. It does not find a list that somebody changed on GitHub. A signature is not in this design.
-- The list and a package can be from different moments, because GitHub can deliver an older copy for some minutes. Then the checksum is wrong, nothing changes, and the next run works.
 
 ### 3.2 The diff
 
@@ -167,7 +153,7 @@ The same file as today, with one more row in `im` (`tableversion`), and the tabl
 | **macOS** | One file, as on Android. The input method and the settings can be two processes, and the short locks are enough. |
 
 - **An older installer never replaces a newer table.** The installed `lime.db` gets `tableversion` too. The renewal and a restore take the installed rows only if the code is higher, or if the present table is legacy and a supplied one. A present code decides before the text of `im.version`.
-- **The order.** The rows of the package keep their order. lime-core refuses a diff, or a full table with a version code, if `basescore` rises inside a code (`LIME_REASON_ORDER`). A row of the user stands behind the same official row as before. If that row is gone, it stands behind the next earlier one. Its `basescore` is that of the row before it.
+- **The order.** The rows of the package keep their order. lime-core refuses a diff, or a full table with a version code, if `basescore` rises inside a code (`LIME_REASON_ORDER`). Inside its code, a row of the user stands behind the same official row as before, or behind the next earlier one if that row is gone. It gets the `basescore` of the row before it, so that both orders agree.
 - **What stays:** the rows of the user, `score`, `ngram` with the picks (`@#table/code`), the pairs, and the name, the keyboard and the selection keys in `im` that the user changed.
 - **What a legacy table loses:** rows of `old_rows` that the new table does not have. A row that is in no list stays as a row of the user.
 - **A removed input method** stays away (`table_decision`, checked again in the exchange). `LIME_TABLE_INSTALL` writes the installation in the same transaction, so the app does not call `lime_table_decide` for it.
@@ -185,7 +171,7 @@ The same file as today, with one more row in `im` (`tableversion`), and the tabl
 3. 行列40, 簡碼, 特別碼, 行列詞庫, the 行列 extensions and the punctuation of 注音 exist only in DIME and on the Mac. Do they also come by download? **Recommendation:** no, they come with the installer.
 4. An input method has no version code, and most of its rows are in no published version. It is probably an own table. Shall the automatic upgrade leave it alone? **Recommendation:** yes. A tap on 更新碼表 still upgrades it, and the own rows stay.
 
-The LIME page and DESIGN_MERGE_SYNC.md have the other open questions. This page does not repeat them.
+The other open questions are in the LIME page and in DESIGN_MERGE_SYNC.md.
 
 ## 6. Tests and work packages
 
@@ -193,13 +179,12 @@ The LIME page and DESIGN_MERGE_SYNC.md have the other open questions. This page 
 
 - Each row of the table in section 3.1, and the numbers 0, 1, 4294967294, 4294967295 and a text as a code.
 - From each earlier release to the new one, by the diff and by the full table: the same rows, the same `_id` order, and the same lists for one code, a pattern and a word. Two times: no change.
-- Added, edited and removed rows, picks and learned phrases stay. A changed code with a user row. A pair that is there two times.
+- Added, edited and removed rows, picks and learned phrases stay, also in a changed code and for a pair that is there two times.
 - For each step of section 2: a stop of the process, a full disk, and a lock of another process. The old or the new table is complete, and the next call finishes.
-- Wrong size, wrong checksum, damaged ZIP and database, a trigger or a view, too many files, a name with `..`, a file above each limit, a later list format, a missing license.
+- Each damaged, oversized, unsafe or newer file of section 2, and a missing license.
 - A second process reads all the time during the upgrade of `hs` (190,506 rows): no read waits longer than 120 ms, and the exchange stays below 50 ms. Also on a slow disk.
 - An older installer over a newer table, and a newer one over an older table, for 行列, 注音 and 倉頡. A restore of an older backup.
-- A removal during the upgrade. A second upgrade at the same time. `dayi` in the library for Windows.
-- A merge or a backup between steps 7 and 9 has no `lime_new_` table.
+- A removal and a second upgrade during the work. `dayi` on Windows. A backup between steps 7 and 9 has no `lime_new_` table.
 
 **Tests in the apps:** no network, sandbox (DIME), app and keyboard (iOS), a composition during the upgrade, and LIME 6 with each new file on Android and on the iPhone.
 
