@@ -20,7 +20,7 @@ This document says what counts as a use, where the count is, and what it does in
 | Single corrected character | One use for the character with its keys. In 注音, the two phrases with its neighbors get the use without keys, and the character alone gets none there. The effect in 注音 and 二碼 is small, see sections 5 and 9 |
 | Added phrase | The mark -1 in `customorder`, no count. The phrase gets the score of the model, and at least -2.5. This is a strong place, but not always the first one |
 | Removed phrase or pair | A mark, no count. It learns nothing until the user adds it again |
-| Private fields: passwords, incognito and private windows, fields that forbid learning | No write of any kind, also no waiting entry |
+| Fields that the host identifies as private: hidden passwords, incognito and private windows, fields that forbid learning | No write of any kind, also no waiting entry |
 
 **The lists of the input tables on a phone** keep the order of LIME 6. There each pick that takes all keys and has a row in the table counts one, also the first result, and also if 啟動選取排序 is off. The count is only in the rows `@#table/code`, so it has no effect on the phrases of 連打 and of the other input methods. On Android, the word counts in the lists of all its codes in the table (`lime_learn_word`). On iOS, it counts only in the list of the picked code (`lime_learn_place`). A pick in 連打 that leaves keys, a related word, English and emoji do not count there. On a desktop, no candidate of an input table ever moves. LIME for macOS writes no such count, and DIME writes one only for `cj`, for a phone that gets the backup.
 
@@ -287,13 +287,8 @@ The comment in [many_pairs.rs](../src/ld_ffi/tests/many_pairs.rs) says how to re
 
 ## 13. The state in DIME 2.0
 
-DIME 2.0 contains lime-core at the commit 2139258. It is an earlier state of lime-core with some corrections of version 0.8.7. DIME 2.0 and LIME 7 can read the data of each other. The [common version](COMMON_VERSION_DIME_LIME.md) replaces this state before the release of DIME 2.0. These points are different until then:
+DIME 2.0 is not released. Its present development state uses the [common version](COMMON_VERSION_DIME_LIME.md) of lime-core at the commit [`6ba736e`](https://github.com/jrywu/lime-core/commit/6ba736e239cbfdf344da17a8aa34a5660aa5ebfb). So the rules of this document for DIME apply to it. DIME 2.0 and LIME 7 can read the data of each other. One point is different:
 
 | Point | DIME 2.0 | This version |
 |---|---|---|
-| Added phrase in 智慧選字 | The score -1.5 for its keys | At least -2.5 |
-| One corrected character in 注音 and 二碼 | The full effect | The small effect of section 5 |
-| Spoken tones of 一 and 不 | No rule, so the share of the reading counts | [The rule of section 3.2](DESIGN_ONE_ENGINE.md#32-the-spoken-tones-of-一-and-不) |
-| Selections in the table `cj` | The column `score`. DIME reads the rows in the supplied order, so no candidate moves. | The row `@#cj/code`. An upgrade copies the old numbers. |
-| Deleted and added pairs | The next words obey the decisions in `pair_decision`, and a merge keeps them. No function writes a decision. | `lime_pairs.h` has the functions that write a decision. |
-| Rejected phrase | It keeps its count in the row with the empty context | The same in 智慧選字. In 連打, the count is halved. |
+| Deleted and added pairs | DIME calls no function of `lime_pairs.h`. The next words obey the decisions in `pair_decision`, and a merge keeps them. | `lime_pairs.h` has the functions that write a decision. |

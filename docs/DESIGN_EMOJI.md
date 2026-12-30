@@ -63,14 +63,14 @@ The functions of `lime_emoji.h` open no file and no database. So they work in ea
 - The checksum finds a damaged file. It does not protect against an attack. The file is a part of the installed application, so this is sufficient.
 - A newer format gives `LIME_NEWER`. New emoji in the same format need no new library.
 
-### 3.1 Licenses
+### 3.1 Sources
 
-| Source | Data | License |
-|---|---|---|
-| Unicode `emoji-test.txt` 17.0 | Emoji, order, groups, versions | Unicode License v3 |
-| emojibase-data 17.0.0 | Names and search words, from Unicode CLDR | MIT, and Unicode License v3 |
+| Source | Data |
+|---|---|
+| Unicode `emoji-test.txt` 17.0 | Emoji, order, groups, versions |
+| emojibase-data 17.0.0 | Names and search words, from Unicode CLDR |
 
-**An application that contains the file must show both license texts.** They are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md#emoji-data).
+The [版權說明](../THIRD_PARTY_NOTICES.md#emoji-data) page has the notices for these sources.
 
 ### 3.2 How the host gives the bytes
 

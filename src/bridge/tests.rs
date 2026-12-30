@@ -173,6 +173,75 @@ fn others(path: &str) -> Vec<Vec<String>> {
     found
 }
 
+fn database_state(path: &str) -> Vec<(String, Vec<String>)> {
+    let db = open_text(path);
+    rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'emoji_fts%' ORDER BY 1")
+        .into_iter()
+        .map(|table| (table.clone(), rows(&db, &table)))
+        .collect()
+}
+
+/// The existing learned merge applies eligible rows and leaves supplied-only rows out.
+#[test]
+fn learned_merge_commits_eligible_rows_and_leaves_source_unchanged() {
+    let folder = Fixture::new();
+    let target = folder.database("target.db");
+    make_common(&target);
+    let source = folder.database("source.db");
+    let pack = open_text(&source);
+    run(
+        &pack,
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder)
+        VALUES('fixture','learned',-4,5,NULL),('fixture','supplied-only',-8,0,NULL)",
+    )
+    .unwrap();
+    pack.close().unwrap();
+    let before = fs::read(&source).unwrap();
+
+    let mut db = open_text(&target);
+    let (_, changed) = merge::merge_learned(&mut db, &source, table_decision::Side::File).unwrap();
+    db.close().unwrap();
+
+    assert!(changed);
+    assert_eq!(rows(&open_text(&target), "SELECT userscore FROM ngram WHERE context='fixture' AND word='learned'"), ["5"]);
+    assert_eq!(rows(&open_text(&target), "SELECT count(*) FROM ngram WHERE context='fixture' AND word='supplied-only'"), ["0"]);
+    assert_eq!(fs::read(&source).unwrap(), before);
+}
+
+/// A later write failure rolls back the earlier learned-row insert.
+#[test]
+fn learned_merge_rolls_back_after_a_later_write_fails() {
+    let folder = Fixture::new();
+    let target = folder.database("target.db");
+    make_common(&target);
+    run(
+        &open_text(&target),
+        "CREATE TRIGGER reject_ordered_row BEFORE INSERT ON ngram
+        WHEN NEW.word='later-row' AND NEW.customorder IS NOT NULL
+        BEGIN SELECT RAISE(ABORT,'synthetic fixture failure'); END",
+    )
+    .unwrap();
+    let before_target = database_state(&target);
+
+    let source = folder.database("source.db");
+    let pack = open_text(&source);
+    run(
+        &pack,
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder)
+        VALUES('fixture','first-row',-4,5,NULL),('fixture','later-row',-8,0,1)",
+    )
+    .unwrap();
+    pack.close().unwrap();
+    let before_source = fs::read(&source).unwrap();
+
+    let mut db = open_text(&target);
+    assert!(merge::merge_learned(&mut db, &source, table_decision::Side::File).is_err());
+    db.close().unwrap();
+
+    assert_eq!(database_state(&target), before_target);
+    assert_eq!(fs::read(&source).unwrap(), before_source);
+}
+
 /// The user adds 天狗, or removes it for all devices.
 fn phrase(device: &str, add: bool) {
     let units = [("wu0", "天"), ("ck3", "狗")].map(|(key, word)| Unit { key: Utf8::view(key), character: Utf8::view(word) });

@@ -12,7 +12,7 @@ lime-core is a part of two Chinese input methods: [DIME](https://github.com/jryw
 **Your data**
 
 - Everything that lime-core learns stays in one file on your device. lime-core has no network access and sends nothing.
-- It cannot see if a field has a password. DIME and LIME know this, and they save nothing there.
+- It cannot see if a field has a password. DIME and LIME save nothing in a field that the app marks as a password. If you show the password as text, the app can mark the field as ordinary text. DIME can then learn the Chinese words and emoji that you select there.
 - A backup contains words that you typed, and it is not encrypted. Keep it in a safe place.
 - No word is blocked. If you do not want to see a phrase, you can remove it in LIME. It stays away until you add it again.
 - The build of the language model database leaves out some words and pairs. The [list of these filters](docs/BUILD_FILTERS.md) gives the number and the reason for each one.
@@ -339,7 +339,7 @@ The functions of [lime_phrases.h](include/lime_phrases.h) take the name of the t
 
 ### Safety backups
 
-A restore always writes a safety backup first, also if the computer has no database. This package has the tables of the user and the settings, and no database. Its restore brings them back and keeps the present database. The report then says `Database Absent`. LIME cannot merge such a package, and `lime_merge_files` returns `LIME_NO_DATABASE`.
+A restore writes a safety backup first. If the user has no database yet, the package has a copy of the installed one. If this one is missing too, the package has only the tables of the user and the settings. Its restore brings them back and keeps the present database, and the report says `Database Absent`. If the computer has none of these files, there is nothing to keep: the restore writes no package, and the report says `Safety Absent`. LIME cannot merge such a package, and `lime_merge_files` returns `LIME_NO_DATABASE`.
 
 Each safety backup is a new file with the name `BeforeRestore-<date>-<time>.limedb`. A number follows the time if the name exists. A restore without a failed file keeps the newest five files. It deletes the older ones, but never the input of the restore. Another result deletes no file.
 
@@ -457,12 +457,6 @@ git add .gitmodules <path>
 
 DIME has lime-core in the submodule `src/rust`. It links the static library into `DIME.dll`, and its settings program has a second build with the feature `backup`. To change lime-core from there, publish the change in this repository first. Then update the submodule in DIME, and run the tests of DIME.
 
-## Third-party notices
+## 版權說明
 
-[src/selection.rs](src/selection.rs) is derived from the Manjusri framework of Yahoo! KeyKey. Yahoo! Inc. holds the copyright of that work and released it under a BSD license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the full notice. That file also contains the notice of OpenCC, whose data is in the 繁簡 table of each build, the notice of Unicode and emojibase for the emoji data, and the notices of the crates in a build with the feature `backup`.
-
-A source distribution must keep this notice. A binary distribution that contains this library must also include this notice in its documentation or in other materials.
-
-## License
-
-lime-core uses the BSD 3-Clause License. See [LICENSE](LICENSE).
+[版權說明](THIRD_PARTY_NOTICES.md)

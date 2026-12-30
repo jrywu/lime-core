@@ -71,7 +71,7 @@ def sources(folder=None):
 def rows(text):
     """Each line that is not a comment has a key, a tab, and one or more choices. The first choice counts."""
     lines = (line.split("\t") for line in text.splitlines() if line and not line.startswith("#"))
-    return {key: choices.split(" ")[0] for key, choices in lines}
+    return {key: choices.split(" ")[0] for key, choices in lines}  # FILTER H-02
 
 
 def entries(line):
@@ -123,7 +123,7 @@ def convert(base, words, text, longest=16):
     return "".join(output)
 
 
-def necessary(base, wanted):
+def necessary(base, wanted):  # FILTER H-03
     """Rule 8."""
     kept = {}
     for word in sorted(wanted, key=lambda word: (len(word), word)):
@@ -193,7 +193,7 @@ def directions(texts, text):
                 for end, last in sides[1]:
                     complete.setdefault(start + end, first + last)
         complete = {result: result for result in complete.values()} | complete
-        complete = {key: result for key, result in complete.items() if max(map(ord, key + result)) <= 0xFFFF}
+        complete = {key: result for key, result in complete.items() if max(map(ord, key + result)) <= 0xFFFF}  # FILTER H-01
         kept = necessary(base, complete)
         used.update(key for key in own if key in kept and key not in wanted)
         useless = {">".join(entry) for entry in forms | set(words + inner) if entry not in used and entry[0] not in used}

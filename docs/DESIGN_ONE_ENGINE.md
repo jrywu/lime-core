@@ -135,11 +135,11 @@ The table `phonetic` of DIME has 17 rows with a rare character for a consonant a
 | Word | The codes of a word. A code with a key without a name is left out if the word has another code. |
 
 - Each result has the code, the word, the place, and the number of its table. An empty place of 簡碼 is a result. A row without a word has no effect.
-- The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. For a phone, the uses in the rows `@#table/code` come first. [ARCHITECTURE.md](ARCHITECTURE.md#13-the-order-of-the-candidates) has the rule for each product.
+- The order of a table is `basescore`, the largest first, and then `_id`. A table with `position` uses it. This is the order `Table`. The order `Entered` uses only `_id` for a table without `position` ([model.h](../include/model.h)). For a phone, the uses in the rows `@#table/code` come first. [ARCHITECTURE.md](ARCHITECTURE.md#13-the-order-of-the-candidates) has the rule for each product.
 - 智慧選字 always gets the order of the table.
-- A row of `cj` with a `basescore` below 0 is an added row and comes after the other rows. The [README](../README.md#倉頡-table) has the rule.
+- A row of `cj` with a `basescore` below 0 is an added row. In the order `Table` it comes after the other rows. The order `Entered` does not move it. The [README](../README.md#倉頡-table) has the rule.
 - The result has three states: complete, table missing or not finished, and failed.
-- `array_phrase` has a license for 行列 only. Its rows never go into `ngram`, `related`, the next words, or another input method.
+- Only 行列 uses `array_phrase`. Its rows never go into `ngram`, `related`, the next words, or another input method.
 - A `.cin` file of the user stays outside the database. DIME searches it.
 - An empty word is found in Rust. The same check in SQL made each row slower.
 

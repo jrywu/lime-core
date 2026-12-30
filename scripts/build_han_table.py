@@ -68,7 +68,7 @@ def rows(text):
     for line in text.splitlines():
         if line and not line.startswith("#"):
             key, choices = line.split("\t")
-            choice = choices.split(" ")[0]
+            choice = choices.split(" ")[0]  # FILTER H-02
             if len(key) != 1 or len(choice) != 1 or key in result:
                 raise SystemExit(f"A wrong row: {line}")
             result[key] = choice
@@ -90,7 +90,7 @@ def corrections(text):
 
 
 def finish(table, changes):
-    table = {key: result for key, result in table.items() if ord(key) > 0xFFFF or ord(result) <= 0xFFFF}
+    table = {key: result for key, result in table.items() if ord(key) > 0xFFFF or ord(result) <= 0xFFFF}  # FILTER H-01
     for key, result in changes.items():
         if table.get(key, key) == result:
             raise SystemExit(f"This correction has no effect: {key} {result}")

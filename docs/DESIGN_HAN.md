@@ -37,7 +37,7 @@ The candidate list shows the original text.
 
 ### 3.1 Source of the table
 
-The table comes from [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2 (Apache License 2.0) and from 87 corrections. No row comes from an old table of LIME or DIME.
+The table comes from [OpenCC](https://github.com/BYVoid/OpenCC) 1.4.2 and from 87 corrections. No row comes from an old table of LIME or DIME.
 
 ```mermaid
 flowchart LR
@@ -162,7 +162,7 @@ The test compares real text with a known result. An error is a character that ha
 - The second group of rules, after a comparison of LIME with Apple, changed the errors in TED from 3,356 (0.067%) to 3,147. 241 characters became right, and 19 became different from the text. Most of the 19 have two forms in Taiwan, for example 箇中 and 個中, or 壽司卷 and 壽司捲. The corrected words are rare in normal text, so the effect there is small.
 - The table has the numbers from before the third group of rules (the neighbours of short words). The next table has the effect of that group.
 - A text that already has the wanted form (1,575,249 characters): in 繁, 1,730 characters changed with the single characters and 353 with words. In 簡, 206 and 21. Seven of the 21 are 份 in words such as 成份. China writes 分 there.
-- The texts are not in the repository. Some of them have a license with share-alike.
+- The texts are not in the repository.
 
 The third group of rules is for the neighbours of short words. A **neighbour error** is a character that is right with the single characters and wrong with the words. The count leaves out words with two accepted forms, for example 答復 and 答覆. All texts have only 繁, and the test converts them to 簡 and back.
 

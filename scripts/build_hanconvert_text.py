@@ -73,7 +73,7 @@ def read_model(path):
         return dict(db.execute("SELECT word,basescore FROM ngram WHERE context='' AND basescore IS NOT NULL"))
 
 
-def character_scores(words, tables):
+def character_scores(words, tables):  # FILTER B-01
     """The score of each character with a score above 0: by R1 and R2, and by R3."""
     amounts = lime_values.character_amounts(words)
     highest = amounts[lime_values.MOST_COMMON]
@@ -91,7 +91,7 @@ def character_scores(words, tables):
 def file_rows(words, tables):
     known, rest = character_scores(words, tables)
     return [(name, character, value) for name, values in zip(("TCSC", "SCTC", "SCORE"), (*tables, known | rest), strict=True)
-            for character, value in sorted(values.items()) if ord(character) <= 0xFFFF]
+            for character, value in sorted(values.items()) if ord(character) <= 0xFFFF]  # FILTER H-01
 
 
 def content(rows, model):

@@ -87,7 +87,7 @@ def emoji_list(text):
             codes, rest = line.split(";")
             status, rest = rest.split("#", 1)
             emoji = "".join(chr(int(code, 16)) for code in codes.split())
-            if status.strip() == "fully-qualified" and not any("\U0001f3fb" <= character <= "\U0001f3ff" for character in emoji):
+            if status.strip() == "fully-qualified" and not any("\U0001f3fb" <= character <= "\U0001f3ff" for character in emoji):  # FILTER E-01, E-02
                 shown, version, _ = rest.split(maxsplit=2)
                 if shown != emoji or version[0] != "E":
                     raise SystemExit(f"A wrong row: {line}")

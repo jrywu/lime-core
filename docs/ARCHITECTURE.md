@@ -58,7 +58,7 @@ lime-core does the work that DIME and LIME have in common: the search, the order
 | Text in the application (TSF, `InputConnection`, `UITextDocumentProxy`) | | Yes |
 | "Is this a private field?" | | Yes. The library cannot know it. |
 
-DIME 2.0 contains an earlier state of lime-core. [ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md#13-the-state-in-dime-20) has the differences.
+[ONE_LEARNING_RULE.md](ONE_LEARNING_RULE.md#13-the-state-in-dime-20) has the state in DIME 2.0.
 
 lime-core has no user interface, no network access, and no thread of its own. It never logs a text. The repository has no dictionary and no language model. It has [one small model with invented counts](../txt/artificial_model.sqlite) for tests.
 
@@ -360,7 +360,7 @@ The hosts test the features in their own applications, also on real devices.
 2. Add a field only at the end of a struct. Add a new number only at the end of a list. Never change the meaning of an old number.
 3. Keep the header as the exact rule. A host developer reads only the header.
 4. Make generated files with their script, never by hand: `src/han/table.rs`, `src/han/words.bin`, `src/emoji/emoji.bin`, `src/merge/*.bin`, and `txt/artificial_model*.sqlite`.
-5. Data from another project needs its license text in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+5. Data from another project needs its license text on the [版權說明](../THIRD_PARTY_NOTICES.md) page.
 6. Give a new version the same number in `Cargo.toml` and in [lime_version.h](../include/lime_version.h). A version gets a tag, and the hosts pin the tag or a commit.
 7. If a change can move a candidate, compare the complete lists before and after it. [DESIGN_ONE_ENGINE.md](DESIGN_ONE_ENGINE.md#6-how-to-check-a-change) names the scripts.
 

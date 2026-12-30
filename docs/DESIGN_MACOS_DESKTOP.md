@@ -12,11 +12,11 @@ This document lists what lime-core gives a desktop program on macOS, and what it
 
 ## 2. What exists
 
-The library for macOS with the features `backup` and `continuous` has these C functions. All of them use UTF-8.
+The library for macOS with the features `backup` and `continuous` has these C functions. They use UTF-8. The two functions of `lime_text.h` with the suffix `_utf16` use UTF-16.
 
 | Need | Header |
 |---|---|
-| 連打 and 快拼 with the tables of `lime.db`. `sort` 0 keeps the order of the table. | [lime_ld.h](../include/lime_ld.h), `lime_ld_open_table` |
+| 連打 and 快拼 with the tables of `lime.db`. `sort` 0 keeps the order of the table: for an exact code the row number (`_id`), or `position` in a table with places. | [lime_ld.h](../include/lime_ld.h), `lime_ld_open_table` |
 | Learning: phrases, pairs, and the reset | [lime_learn.h](../include/lime_learn.h) |
 | Next words | [lime_next.h](../include/lime_next.h) |
 | Add and remove a phrase, and list the phrases of the user | [lime_phrases.h](../include/lime_phrases.h) |
