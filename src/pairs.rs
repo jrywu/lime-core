@@ -15,6 +15,8 @@ use crate::uses::TYPED;
 use std::borrow::Cow;
 
 pub const TABLE: &str = "pair_decision";
+/// A supplied pair that the user restored, without adding the pair.
+const RESTORED: i32 = 2;
 /// The normal form of a time in SQL. An unknown time is older than each other time.
 const TIME: &str = "CASE WHEN typeof(time)='integer' THEN max(0,min(time,1073741824)) ELSE 0 END";
 
@@ -24,6 +26,7 @@ pub struct Decision {
     pub first: Vec<u16>,
     pub second: Vec<u16>,
     pub removed: bool,
+    pub restored: bool,
     pub time: i32,
 }
 
@@ -83,7 +86,7 @@ pub fn after(db: &mut Connection, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>
         let mut stmt = db.query(c"SELECT second,removed FROM main.pair_decision WHERE first=? AND removed IN (0,1)", &[first])?;
         let mut found = Vec::new();
         while stmt.next()? {
-            found.push((stmt.text(0)?, stmt.int(1) != 0));
+            found.push((stmt.text(0)?, stmt.int(1) == 1));
         }
         Ok(found)
     };
@@ -94,14 +97,24 @@ pub fn after(db: &mut Connection, first: &[u16]) -> Result<Vec<(Vec<u16>, bool)>
     }
 }
 
-/// The decision about this pair and its time
-pub fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, i32)>> {
+/// The decision about this pair and its time.
+pub fn find_state(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, bool, i32)>> {
     if !exists(db, "main", TABLE)? {
         return Ok(None);
     }
     let sql = std::ffi::CString::new(format!("SELECT removed,{TIME} FROM main.pair_decision WHERE first=? AND second=?")).map_err(|_| 1)?;
     let mut stmt = db.query(&sql, &[first, second])?;
-    Ok(if stmt.next()? { Some((stmt.int(0) == 1, stmt.int(1))) } else { None })
+    Ok(if stmt.next()? {
+        let state = stmt.int(0);
+        Some((state == 1, state == RESTORED, stmt.int(1)))
+    } else {
+        None
+    })
+}
+
+/// The decision about this pair and its time, without its display state.
+pub fn find(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<Option<(bool, i32)>> {
+    Ok(find_state(db, first, second)?.map(|(removed, _, time)| (removed, time)))
 }
 
 /// The user deleted this pair, so nothing counts a use of it.
@@ -109,10 +122,10 @@ pub fn is_removed(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<
     Ok(find(db, first, second)?.is_some_and(|last| last.0))
 }
 
-/// The user added this pair.
+/// The user explicitly added this pair.
 #[cfg(feature = "backup")]
 pub fn is_added(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bool> {
-    Ok(find(db, first, second)?.is_some_and(|last| !last.0))
+    Ok(find_state(db, first, second)?.is_some_and(|(removed, restored, _)| !removed && !restored))
 }
 
 /// Write a decision that the user makes now. `always` false: only change a deleted pair. Return true after a change. The caller
@@ -121,13 +134,23 @@ pub fn is_added(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bo
 /// The last decision can have this second or a time in the future, as in `phrases::keep_time`. This one then gets the next second.
 #[cfg(feature = "backup")]
 pub fn decide(db: &mut Connection, first: &[u16], second: &[u16], removed: bool, always: bool) -> Result<bool> {
-    let last = find(db, first, second)?;
-    if !always && last.is_none_or(|last| last.0 == removed) {
+    let last = find_state(db, first, second)?;
+    if !always && last.is_none_or(|last| last.0 == removed && !last.1) {
         return Ok(false);
     }
-    let (now, last) = (common::clock(), last.map_or(0, |last| last.1).max(crate::learn::cleared_time(db)?));
+    let (now, last) = (common::clock(), last.map_or(0, |last| last.2).max(crate::learn::cleared_time(db)?));
     let time = if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now };
-    set(db, &Decision { first: first.into(), second: second.into(), removed, time })?;
+    set(db, &Decision { first: first.into(), second: second.into(), removed, restored: false, time })?;
+    Ok(true)
+}
+
+/// Restore one deleted pair. State 2 syncs as an allow, without appearing user-added.
+#[cfg(feature = "backup")]
+pub fn restore(db: &mut Connection, first: &[u16], second: &[u16]) -> Result<bool> {
+    let Some((true, _, last)) = find_state(db, first, second)? else { return Ok(false) };
+    let now = common::clock().max(crate::learn::cleared_time(db)?);
+    let time = if last >= now { last.saturating_add(1).min(LAST_TIME) } else { now };
+    set(db, &Decision { first: first.into(), second: second.into(), removed: false, restored: true, time })?;
     Ok(true)
 }
 
@@ -136,7 +159,7 @@ fn set(db: &mut Connection, one: &Decision) -> Result<()> {
     create(db)?;
     db.query(
         c"INSERT OR REPLACE INTO main.pair_decision(first,second,removed,time) VALUES(?,?,CAST(? AS INTEGER),CAST(? AS INTEGER))",
-        &[&one.first, &one.second, &wide(one.removed.into()), &wide(one.time)],
+        &[&one.first, &one.second, &wide(if one.removed { 1 } else if one.restored { RESTORED } else { 0 }), &wide(one.time)],
     )?
     .finish()
 }
@@ -176,12 +199,13 @@ pub fn all(db: &mut Connection) -> Result<Vec<Decision>> {
         return Ok(Vec::new());
     }
     let sql = std::ffi::CString::new(format!(
-        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1) ORDER BY first,second"
+        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1,2) ORDER BY first,second"
     ));
     let mut stmt = db.query(&sql.map_err(|_| 1)?, &[])?;
     let mut found = Vec::new();
     while stmt.next()? {
-        found.push(Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) });
+        let state = stmt.int(2);
+        found.push(Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: state == 1, restored: state == RESTORED, time: stmt.int(3) });
     }
     Ok(found)
 }
@@ -198,13 +222,14 @@ pub fn part(db: &mut Connection, since: i32, after: &[Vec<u16>; 2], limit: usize
         return Ok((Vec::new(), false));
     }
     let sql = std::ffi::CString::new(format!(
-        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1) AND {TIME}>=CAST(? AS INTEGER) AND (first,second)>(?,?)
+        "SELECT first,second,removed,{TIME} FROM main.pair_decision WHERE removed IN (0,1,2) AND {TIME}>=CAST(? AS INTEGER) AND (first,second)>(?,?)
         ORDER BY first,second LIMIT CAST(? AS INTEGER)"
     ));
     let mut stmt = db.query(&sql.map_err(|_| 1)?, &[&wide(since), &after[0], &after[1], &limit.to_string().encode_utf16().collect::<Vec<_>>()])?;
     let (mut found, mut size) = (Vec::new(), 0);
     while size < PART && stmt.next()? {
-        let one = Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: stmt.int(2) != 0, time: stmt.int(3) };
+        let state = stmt.int(2);
+        let one = Decision { first: stmt.text(0)?, second: stmt.text(1)?, removed: state == 1, restored: state == RESTORED, time: stmt.int(3) };
         size += one.first.len() + one.second.len();
         found.push(one);
     }
@@ -218,7 +243,12 @@ pub fn part(db: &mut Connection, since: i32, after: &[Vec<u16>; 2], limit: usize
 pub fn take(db: &mut Connection, list: &[Decision]) -> Result<usize> {
     let mut changes = 0;
     for one in list {
-        if find(db, &one.first, &one.second)?.is_none_or(|(removed, time)| (one.time, one.removed) > (time, removed)) {
+        let current = find_state(db, &one.first, &one.second)?;
+        let incoming_rank = if one.removed { 2 } else if one.restored { 0 } else { 1 };
+        if current.is_none_or(|(removed, restored, time)| {
+            let current_rank = if removed { 2 } else if restored { 0 } else { 1 };
+            (one.time, incoming_rank) > (time, current_rank)
+        }) {
             set(db, one)?;
             changes += 1;
         }
@@ -284,7 +314,7 @@ pub fn clear(db: &mut Connection, until: i32) -> Result<()> {
         run(db, "DELETE FROM main.ngram WHERE context>'@>' AND context<'@?' AND customorder IS NULL")?;
     }
     if exists(db, "main", TABLE)? {
-        run(db, &format!("DELETE FROM main.{TABLE} WHERE removed=0 AND {TIME}<={until}"))?;
+        run(db, &format!("DELETE FROM main.{TABLE} WHERE removed IN (0,2) AND {TIME}<={until}"))?;
     }
     Ok(())
 }
@@ -317,9 +347,9 @@ pub fn merge(db: &Connection, from: &str) -> Result<Option<Merged>> {
     run(
         db,
         &format!(
-            "CREATE TEMP TABLE decisions AS SELECT first,second,rank%2 AS removed,rank/2 AS time FROM (
-                SELECT first,second,max({TIME}*2+removed) AS rank FROM {from}.{TABLE}
-                WHERE typeof(first)='text' AND typeof(second)='text' AND first<>'' AND second<>'' AND typeof(removed)='integer' AND removed IN (0,1)
+            "CREATE TEMP TABLE decisions AS SELECT first,second,CASE rank%3 WHEN 2 THEN 1 WHEN 1 THEN 0 ELSE 2 END AS removed,rank/3 AS time FROM (
+                SELECT first,second,max({TIME}*3+CASE removed WHEN 1 THEN 2 WHEN 0 THEN 1 ELSE 0 END) AS rank FROM {from}.{TABLE}
+                WHERE typeof(first)='text' AND typeof(second)='text' AND first<>'' AND second<>'' AND typeof(removed)='integer' AND removed IN (0,1,2)
                 GROUP BY first,second)"
         ),
     )?;
@@ -332,7 +362,7 @@ pub fn merge(db: &Connection, from: &str) -> Result<Option<Merged>> {
         &format!(
             "INSERT INTO main.{TABLE}(first,second,removed,time) SELECT first,second,removed,time FROM temp.decisions WHERE true
             ON CONFLICT(first,second) DO UPDATE SET removed=excluded.removed,time=excluded.time
-            WHERE excluded.time*2+excluded.removed>CASE WHEN typeof({TABLE}.time)='integer' THEN max(0,{TABLE}.time) ELSE 0 END*2+{TABLE}.removed"
+            WHERE excluded.time*3+CASE excluded.removed WHEN 1 THEN 2 WHEN 0 THEN 1 ELSE 0 END>CASE WHEN typeof({TABLE}.time)='integer' THEN max(0,{TABLE}.time) ELSE 0 END*3+CASE {TABLE}.removed WHEN 1 THEN 2 WHEN 0 THEN 1 ELSE 0 END"
         ),
     )?;
     let all = count("SELECT total_changes()")? - start;
@@ -355,8 +385,13 @@ pub struct Listed {
 /// All pairs that the user used, added, or deleted, in the order of the pairs
 #[cfg(feature = "backup")]
 pub fn list(db: &mut Connection) -> Result<Vec<Listed>> {
-    let mut found: std::collections::BTreeMap<_, _> =
-        all(db)?.into_iter().map(|one| ((one.first, one.second), (0, Some(one.removed)))).collect();
+    let mut found = std::collections::BTreeMap::new();
+    for one in all(db)? {
+        if one.restored {
+            continue;
+        }
+        found.insert((one.first, one.second), (0, Some(one.removed)));
+    }
     // The other rows of `ngram` have a sign at the start of the context. A first text with such a sign has `@>` before it, and so has a typed pair.
     let mut stmt = db.query(
         c"SELECT context,word,userscore FROM main.ngram WHERE context<>'' AND (substr(context,1,1) NOT IN ('@','~','*','+','-') OR substr(context,1,2)='@>')

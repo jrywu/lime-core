@@ -237,7 +237,7 @@ CREATE TABLE pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed IN
 |---|---|
 | `first` | The committed text before the pick: 1 to 8 Chinese characters, or a complete commit without a Chinese character at the end. It is the plain text, without `@>`. |
 | `second` | The complete text of the result, also without `@>` |
-| `removed` | 1: the user deleted the pair. 0: the user allowed it again, or added it. |
+| `removed` | 1: the user deleted the pair. 0: the user allowed it again, or added it. 2: the user restored it from the supplied model. Older lime-core versions ignore this value. |
 | `time` | The time of this decision, in seconds since 1 January 2020 (UTC), as in `phrase_time` |
 
 - A pair has one row with its last decision. The row with 0 is necessary: without it, an old backup would delete the pair again.
