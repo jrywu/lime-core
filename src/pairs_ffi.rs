@@ -2,14 +2,30 @@
 //!
 //! Safety: the host keeps each input alive until the call returns. The callback must not throw.
 use crate::check::text;
+use crate::common::{self, attach_read_only};
 use crate::failure::{Code, fail};
 use crate::ld_ffi::run;
 use crate::learn::{PairChange, Side, clear_pairs};
 use crate::learn_ffi::file;
 use crate::lime_files::{FileResult, Utf8};
 use crate::pairs;
+use crate::renew;
 use crate::sqlite::Connection;
+use std::collections::HashSet;
 use std::ffi::c_void;
+
+fn complete_model(db: &mut Connection, schema: &str) -> crate::sqlite::Result<bool> {
+    if !renew::has_model(db, schema)? || !common::exists(db, schema, "metadata")? {
+        return Ok(false);
+    }
+    let sql = match schema {
+        "main" => c"SELECT 1 FROM main.metadata WHERE key='ngram_data'",
+        "supplied" => c"SELECT 1 FROM supplied.metadata WHERE key='ngram_data'",
+        _ => return Err(1),
+    };
+    let mut stmt = db.query(sql, &[])?;
+    Ok(stmt.next()?)
+}
 
 /// The options. The values are a part of the C interface, and `KEYBOARD` and `APP` are the values of `lime_phrases.h`.
 const ADDED: i32 = 1;
@@ -65,6 +81,63 @@ unsafe extern "C" fn lime_pair_remove(database: Utf8, first: Utf8, second: Utf8,
 #[unsafe(no_mangle)]
 unsafe extern "C" fn lime_pair_allow(database: Utf8, first: Utf8, second: Utf8, options: i32, generation: i32) -> FileResult {
     change(database, first, second, options, generation, false)
+}
+
+/// Restore the deleted supplied pairs in one transaction.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn lime_pair_restore(database: Utf8, supplied: Utf8, options: i32, generation: i32) -> FileResult {
+    run(|| {
+        if options != 0 {
+            return fail(Code::Argument, "options");
+        }
+        let (database, supplied) = (file(database)?, file(supplied)?);
+        if database == supplied {
+            return fail(Code::Argument, "paths");
+        }
+        let mut db = Connection::open(text(&database)?, false)?;
+        db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+        db.execute(c"PRAGMA trusted_schema=OFF", &[])?;
+        attach_read_only(&db, "supplied", text(&supplied)?)?;
+        let (mut wrong_model, mut time_overflow) = (false, false);
+        let result = db.write(|db| {
+            common::current(db, generation)?;
+            if !complete_model(db, "main")? || !complete_model(db, "supplied")? {
+                wrong_model = true;
+                return Err(1);
+            }
+            let mut supplied_rows = HashSet::new();
+            let mut stmt = db.query(c"SELECT context,word FROM supplied.ngram WHERE basescore IS NOT NULL", &[])?;
+            while stmt.next()? {
+                supplied_rows.insert((stmt.text(0)?, stmt.text(1)?));
+            }
+            drop(stmt);
+            let mut changed = false;
+            for decision in pairs::all(db)?.into_iter().filter(|one| one.removed) {
+                let (context, word) = pairs::row(&decision.first, &decision.second);
+                if !supplied_rows.contains(&(context.into_owned(), word.into_owned())) {
+                    continue;
+                }
+                if decision.time >= common::LAST_TIME {
+                    time_overflow = true;
+                    return Err(1);
+                }
+                changed |= pairs::restore(db, &decision.first, &decision.second)?;
+            }
+            if changed {
+                crate::learn::changed(db)?;
+            }
+            Ok(())
+        });
+        if wrong_model {
+            return fail(Code::OtherSchema, "model");
+        }
+        if time_overflow {
+            return fail(Code::TooLarge, "pair time");
+        }
+        result?;
+        db.close()?;
+        Ok(())
+    })
 }
 
 /// The keyboard has no list to empty, so `KEYBOARD` is an error.

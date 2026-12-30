@@ -46,6 +46,14 @@ LimeResult lime_pair_remove(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, 
  * With LIME_PAIR_ADDED, the user adds the pair: lime_next_words gives it also without a use, after the pairs with uses. */
 LimeResult lime_pair_allow(LimeUtf8 database, LimeUtf8 first, LimeUtf8 second, int32_t options, int32_t generation);
 
+/* Restore each deleted pair that has a supplied row in `supplied`. The pair returns to its former place in the next words.
+ * `lime_pair_list` does not show it. The file must have a complete current model. The function reads `supplied` only.
+ * It makes all matching decisions later than their deletions in one transaction. Uses, scores, and rows in `ngram` and
+ * `related` do not change. A second call changes nothing. A pair that is absent from the supplied model stays deleted.
+ * LIME_OTHER_SCHEMA: either file has no complete model. LIME_OUTDATED: a restore changed the generation. The paths must
+ * be different. `options` must be 0. */
+LimeResult lime_pair_restore(LimeUtf8 database, LimeUtf8 supplied, int32_t options, int32_t generation);
+
 /* Empty the list: forget the uses of all pairs, and the pairs that the user added. The rows in which DIME counts the text that the
  * user typed after another text are such uses too, so they also leave the file and the next backup. This is no deletion. LIME can learn each pair
  * again, and the pairs of the model stay in the next words. A pair that the user deleted with lime_pair_remove stays away. This is also so

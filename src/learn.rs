@@ -921,8 +921,8 @@ pub fn transfer(keyboard: &str, app: &str) -> Result<bool> {
     let mut moved = Vec::new();
     for (first, second) in forget::newer_pairs(&theirs, &forget::markers(&keyboard, "main")?) {
         let Some((first, second)) = pairs::of_row(&first, &second) else { continue };
-        let found = pairs::find(&mut app, first, second)?;
-        moved.extend(found.map(|(removed, time)| pairs::Decision { first: first.into(), second: second.into(), removed, time }));
+        let found = pairs::find_state(&mut app, first, second)?;
+        moved.extend(found.map(|(removed, restored, time)| pairs::Decision { first: first.into(), second: second.into(), removed, restored, time }));
     }
     let mut own = theirs.clone();
     let (mut name, mut old, mut waits) = (Vec::new(), NO_APP, false);

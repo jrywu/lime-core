@@ -34,6 +34,16 @@ fn allow(database: &str, first: &str, second: &str, options: i32) -> FileResult 
     unsafe { lime_pair_allow(Utf8::view(database), Utf8::view(first), Utf8::view(second), options, ANY) }
 }
 
+fn restore(database: &str, supplied: &str, generation: i32) -> FileResult {
+    unsafe { lime_pair_restore(Utf8::view(database), Utf8::view(supplied), 0, generation) }
+}
+
+fn supplied_copy(database: &str) -> String {
+    let supplied = format!("{database}.supplied");
+    std::fs::copy(database, &supplied).unwrap();
+    supplied
+}
+
 /// The small model with next words after 你 and 天
 fn model() -> (Fixture, String) {
     let (folder, database) = files();
@@ -41,7 +51,192 @@ fn model() -> (Fixture, String) {
     for (context, word, base) in [("你", "好", -0.5), ("你", "天", -1.0), ("你好", "天", -0.7), ("", "你好天", -5.0)] {
         crate::common::run(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
+    crate::common::run(&db, "INSERT OR REPLACE INTO metadata VALUES('ngram_data','1')").unwrap();
     (folder, database)
+}
+
+#[test]
+fn restore_brings_back_one_deleted_supplied_pair_and_is_idempotent() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert!(next_words(&database, "你").contains(&"好".to_string()));
+    assert!(list(&database).is_empty(), "the restored model pair is not user-added");
+    let before = rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision");
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert_eq!(rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision"), before);
+}
+
+fn next_order_restore_case(learn: bool) {
+    let (_folder, database) = model();
+    let db = open(&database);
+    for (word, score) in [("甲", -2.0), ("乙", -2.0), ("丙", -2.0), ("丁", -2.0), ("戊", -2.0)] {
+        crate::common::run(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('你','{word}',{score},0,NULL)")).unwrap();
+    }
+    drop(db);
+    let all = next_words(&database, "你");
+    let supplied: Vec<_> = all.iter().filter(|word| ["甲", "乙", "丙", "丁", "戊"].contains(&word.as_str())).collect();
+    let pair = supplied[supplied.len() / 2].to_string();
+    let supplied_file = supplied_copy(&database);
+    if learn {
+        let db = open(&database);
+        for word in ["甲", "乙", "丙", "丁", "戊"] {
+            crate::common::run(&db, &format!("UPDATE ngram SET userscore=1 WHERE context='你' AND word='{word}'")).unwrap();
+        }
+    }
+    let before = next_words(&database, "你");
+    let at = before.iter().position(|word| word == &pair).unwrap();
+    assert!(at > 0 && at + 1 < before.len(), "pair must be in the middle: {before:?}");
+    assert_eq!(remove(&database, "你", &pair, 0), OK);
+    assert_eq!(restore(&database, &supplied_file, ANY), OK);
+    assert_eq!(next_words(&database, "你"), before, "learned={learn}, pair={pair}");
+}
+
+#[test]
+fn restore_keeps_the_complete_next_word_order() {
+    next_order_restore_case(false);
+}
+
+#[test]
+fn restore_keeps_the_complete_next_word_order_with_user_uses() {
+    next_order_restore_case(true);
+}
+
+#[test]
+fn restore_changes_all_matching_deletions_and_keeps_user_data() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    assert_eq!(remove(&database, "你", "天", 0), OK);
+    let before = rows(&open(&database), "SELECT context,word,basescore,userscore,customorder FROM ngram ORDER BY context,word");
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert!(list(&database).is_empty());
+    assert_eq!(rows(&open(&database), "SELECT context,word,basescore,userscore,customorder FROM ngram ORDER BY context,word"), before);
+}
+
+#[test]
+fn restore_keeps_a_pair_that_the_new_supplied_file_does_not_have_deleted() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    crate::common::run(&open(&supplied), "DELETE FROM ngram WHERE context='你' AND word='好'").unwrap();
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert_eq!(list(&database), ["你|好|0|2"]);
+}
+
+#[test]
+fn restore_preserves_uses_taught_after_an_earlier_deletion() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    assert_eq!(allow(&database, "你", "好", 0), OK);
+    learn_pair(&database, "你", "好", false);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    let learned = rows(&open(&database), "SELECT userscore FROM ngram WHERE context='你' AND word='好'");
+    assert_eq!(learned, ["1"]);
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert_eq!(rows(&open(&database), "SELECT userscore FROM ngram WHERE context='你' AND word='好'"), learned);
+    assert_eq!(list(&database), ["你|好|1|0"]);
+}
+
+#[test]
+fn restore_keeps_the_replacement_pair_and_restores_the_old_pair() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    learn_pair(&database, "你", "新詞", false);
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    let next = next_words(&database, "你");
+    assert!(next.contains(&"好".to_string()), "{next:?}");
+    assert!(next.contains(&"新詞".to_string()), "{next:?}");
+    assert!(list(&database).contains(&"你|新詞|1|0".to_string()));
+}
+
+#[test]
+fn restore_retries_after_an_interrupted_transaction() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    assert_eq!(remove(&database, "你", "天", 0), OK);
+    crate::common::run(&open(&database), "CREATE TRIGGER stop_restore BEFORE INSERT ON pair_decision WHEN NEW.removed=2 AND NEW.second='天' BEGIN SELECT RAISE(ABORT,'stop'); END").unwrap();
+    assert_ne!(restore(&database, &supplied, ANY).code, 0);
+    assert_eq!(rows(&open(&database), "SELECT removed FROM pair_decision ORDER BY second"), ["1", "1"]);
+    crate::common::run(&open(&database), "DROP TRIGGER stop_restore").unwrap();
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert!(next_words(&database, "你").contains(&"好".to_string()));
+    assert!(next_words(&database, "你").contains(&"天".to_string()));
+}
+
+#[test]
+fn restored_decision_survives_merge_and_reaches_the_second_device() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    let older = format!("{database}.older");
+    std::fs::copy(&database, &older).unwrap();
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    let mut current = open(&database);
+    crate::common::attach_read_only(&current, "older", &older).unwrap();
+    current.write(|db| crate::pairs::merge(db, "older").map(|_| ())).unwrap();
+    let decisions = crate::pairs::all(&mut open(&database)).unwrap();
+    let mut second = open(&older);
+    second.write(|db| crate::pairs::take(db, &decisions).map(|_| ())).unwrap();
+    assert!(list(&database).is_empty());
+    assert!(list(&older).is_empty());
+    assert!(next_words(&database, "你").contains(&"好".to_string()));
+    assert!(next_words(&older, "你").contains(&"好".to_string()));
+}
+
+#[test]
+fn restored_decision_survives_conversion_and_model_renewal() {
+    let (_folder, database) = model();
+    let db = open(&database);
+    crate::common::run(&db, "DELETE FROM metadata WHERE key='ngram_data'").unwrap();
+    drop(db);
+    crate::fixture::make_common(&database);
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    assert_eq!(restore(&database, &supplied, ANY), OK);
+    assert_eq!(unsafe { crate::lime_files::lime_convert_files(Utf8::view(&database), None, None, std::ptr::null_mut()) }, OK);
+    assert!(list(&database).is_empty());
+    let db = open(&supplied);
+    crate::common::run(&db, "UPDATE metadata SET value='3' WHERE key='ngram_data'").unwrap();
+    db.close().unwrap();
+    let renewed = crate::renew::renew_lime(&database, &supplied, false);
+    assert!(renewed.is_ok(), "{renewed:?}");
+    assert!(list(&database).is_empty());
+    assert!(next_words(&database, "你").contains(&"好".to_string()));
+}
+
+#[test]
+fn restore_rejects_missing_wrong_and_null_inputs_without_changes() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    let before = rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision");
+    assert_eq!(restore(&database, &format!("{supplied}.missing"), ANY).code, Code::NoDatabase as i32);
+    let wrong = format!("{supplied}.wrong");
+    std::fs::File::create(&wrong).unwrap();
+    assert_eq!(restore(&database, &wrong, ANY).code, Code::OtherSchema as i32);
+    assert_eq!(unsafe { lime_pair_restore(Utf8::view(&database), Utf8::view(&supplied), 1, ANY) }.code, Code::Argument as i32);
+    let null = Utf8 { data: std::ptr::null(), size: 1 };
+    assert_eq!(unsafe { lime_pair_restore(null, Utf8::view(&supplied), 0, ANY) }.code, Code::Argument as i32);
+    assert_eq!(unsafe { lime_pair_restore(Utf8::view(&database), null, 0, ANY) }.code, Code::Argument as i32);
+    assert_eq!(rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision"), before);
+}
+
+#[test]
+fn restore_leaves_the_database_unchanged_when_it_is_locked() {
+    let (_folder, database) = model();
+    let supplied = supplied_copy(&database);
+    assert_eq!(remove(&database, "你", "好", 0), OK);
+    let before = rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision");
+    let lock = open(&database);
+    lock.execute(c"BEGIN EXCLUSIVE", &[]).unwrap();
+    assert_eq!(restore(&database, &supplied, ANY).code, Code::DatabaseBusy as i32);
+    lock.execute(c"ROLLBACK", &[]).unwrap();
+    assert_eq!(rows(&open(&database), "SELECT first,second,removed,time FROM pair_decision"), before);
 }
 
 #[test]
