@@ -1,13 +1,15 @@
 # Purpose: make the common database of DIME and LIME, which the DIME installer supplies as lime.db.
-#   The file has the language model of DIME and the tables of LIME version 105.
+#   The file has the language model of DIME, the English words, and the tables of LIME version 105.
 # Use: python scripts/build_common_seed.py <output> --model <file> --keyboards <file> --cangjie <folder>
-#      --date <YYYY-MM-DD> --ngram-data <number> [--previous <file>] [--related <file>] [--cj5]
+#      --words <file> --date <YYYY-MM-DD> --ngram-data <number> [--previous <file>] [--related <file>] [--cj5]
 #   --model      A database of the model builder with user_version 3 and without learning
 #   --keyboards  Database/lime.db of LIME. The script reads the rows of keyboard and compares the columns.
 #                It never copies the old related rows.
 #   --cangjie    The output folder of scripts/build_cangjie_tables.py (cj.tsv, cj5.tsv, im.tsv)
 #   --related    The file related.tsv of scripts/build_related_table.py, made from the same model.
 #                Its rows have the license of the model. Without this option, the table is empty.
+#   --words      dictionary.db of LIME (table dictionary_data). The script accepts only the file with the SHA-256 below.
+#                Its words go into dictionary with the score 0.
 #   --cj5        Also fill cj5
 #   --ngram-data The version of the supplied rows of ngram and related. A model with other rows needs a
 #                larger number than the last release. The first number is 1.
@@ -17,6 +19,7 @@
 import argparse
 import csv
 import ctypes
+import hashlib
 import os
 import sqlite3
 import sys
@@ -25,6 +28,10 @@ from pathlib import Path
 SCHEMA = Path(__file__).resolve().parent.parent / 'src' / 'common' / 'schema.sql'
 VERSION = 105
 COLUMNS = ['code', 'code3r', 'word', 'related', 'score', 'basescore']
+# The only accepted list of English words. Another list needs a larger WORDS_DATA, so that a database in use takes it.
+WORDS_SHA256 = 'b7d9c63578fc3f2f0a73abc4f0efeb0f0e39710a2584ac539957f5adaa0a7d15'
+WORD_ROWS = 100_000
+WORDS_DATA = 1
 # LIME shows this keyboard for the table.
 KEYBOARDS = {'cj': ('倉頡輸入法鍵盤', 'cj'), 'cj5': ('倉頡輸入法鍵盤', 'cj')}
 
@@ -111,6 +118,20 @@ def add_related(db, path):
     db.executemany('INSERT INTO related(pword,cword,score,basescore) VALUES(?,?,0,?)', rows)
 
 
+def add_words(db, path):
+    if hashlib.sha256(path.read_bytes()).hexdigest() != WORDS_SHA256:
+        raise ValueError('the list of the English words is another file than expected')
+    source = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro&immutable=1', uri=True)
+    try:
+        rows = source.execute('SELECT word,basescore FROM dictionary_data ORDER BY word').fetchall()
+    finally:
+        source.close()
+    if len(rows) != WORD_ROWS or any(not word or not isinstance(base, int) or base < 0 for word, base in rows):
+        raise ValueError('the list of the English words is not complete')
+    db.executemany('INSERT INTO dictionary(word,basescore,score) VALUES(?,?,0)', rows)
+    db.execute("INSERT INTO metadata VALUES('words_data',?)", (str(WORDS_DATA),))
+
+
 def add_search_table(path, sql):
     """Create the FTS4 table. Many builds of Python have no FTS4, but Windows and most Linux systems have it."""
     db = sqlite3.connect(path)
@@ -148,7 +169,7 @@ def check_number(db, previous, number):
         raise ValueError(f'the number of the last release is {old}, and the rows are {"different" if changed else "equal"}')
 
 
-def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5=False, previous=None):
+def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5=False, previous=None, *, words):
     if ngram_data < 1:
         raise ValueError('the version of the model rows is not above 0')
     new = output.with_name(output.name + '.tmp')
@@ -171,6 +192,7 @@ def build(output, model, keyboards, cangjie, date, ngram_data, related=None, cj5
             add_table(db, table, cangjie, date)
         if related:
             add_related(db, related)
+        add_words(db, words)
         for sql in late:
             db.execute(sql)
         db.execute("INSERT INTO metadata VALUES('ngram_schema','3')")
@@ -201,6 +223,7 @@ def main():
     for name in ('model', 'keyboards', 'cangjie'):
         parser.add_argument(f'--{name}', type=Path, required=True)
     parser.add_argument('--related', type=Path)
+    parser.add_argument('--words', type=Path, required=True)
     parser.add_argument('--cj5', action='store_true')
     parser.add_argument('--date', required=True)
     parser.add_argument('--ngram-data', type=int, required=True)
@@ -208,7 +231,7 @@ def main():
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     report = build(args.output, args.model, args.keyboards, args.cangjie, args.date, args.ngram_data,
-                   args.related, args.cj5, args.previous)
+                   args.related, args.cj5, args.previous, words=args.words)
     print(f'{args.output.name}: {args.output.stat().st_size:,} bytes, SQLite {sqlite3.sqlite_version}')
     print(', '.join(f'{name}: {count:,}' for name, count in report.items()))
 
