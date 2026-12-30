@@ -15,6 +15,7 @@ lime-core is a part of two Chinese input methods: [DIME](https://github.com/jryw
 - It cannot see if a field has a password. DIME and LIME know this, and they save nothing there.
 - A backup contains words that you typed, and it is not encrypted. Keep it in a safe place.
 - No word is blocked. If you do not want to see a phrase, you can remove it in LIME. It stays away until you add it again.
+- The build of the language model database leaves out some words and pairs. The [list of these filters](docs/BUILD_FILTERS.md) gives the number and the reason for each one.
 
 **中文說明：** lime-core 是 DIME（Windows）和 LIME（Android、iPhone）共用的輸入法核心，不必另外安裝。它負責選字、學習您的用詞、轉換繁簡和搜尋表情符號。學習的內容只存在您的裝置上，不會傳到網路。備份檔沒有加密，內含您輸入過的詞，請妥善保存。
 
