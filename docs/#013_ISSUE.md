@@ -19,7 +19,7 @@ In 注音, the keys `5j/c` gave 中華 at place 9. Texts from parts and single c
 The change is in the list of 連打. The rows of a table keep their order. The code is in `src/ld/known.rs`.
 
 - A known phrase that takes all typed keys comes before the texts from parts and before the results that leave keys. A known phrase can have a started last syllable or code. Two parts that the model or the user knows as a pair are a known phrase too.
-- In 注音, except with 許氏 and 倚天26, a phrase that fits only with another reading of a character comes after the phrases with their own reading.
+- In 注音, except with 許氏 and 倚天26, a phrase that fits only with another reading of a character comes after the phrases with their own reading. A last syllable without a tone or Space is open, so it can be the start of the reading in the model. A table can have such a start as a code of its own, for example `b` for 入. Without this rule, `vu0b` put 陷入 behind 24 other phrases.
 - A text that the user picked before does not move back.
 - In a table without tones, if no result takes all keys, the results that take more keys come first. A phone (sorted list) does this only in 大易 and keeps the order of LIME 6 in the other tables. 注音 does not have this rule.
 - A text from parts is offered only if the model or the user knows a pair at each step (owner decision, 1 January). The words of the table, the known phrases and the learned texts always stay. So no result has `LIME_LD_LOOSE`. LIME does not read this flag. The number stays in the C interface.
@@ -50,16 +50,17 @@ Build 1, all tables, sorted list, list limit 100. Before is `6ecf8fd`. The numbe
 | 1 | Loose text before a known phrase for all keys | 67848 | 0 |
 | 2 | Result that leaves keys before a known phrase for all keys | 131418 | 0 |
 | 3 | No result takes all keys, and the first one takes fewer keys than another one | 1444 | 1669 |
-| 4 | Known phrase with complete codes is missing or after place 3 | 671 | 524 |
-| 5 | Phrase with another reading before a phrase with its own reading | 10065 | 18 |
+| 4 | Known phrase with complete codes is missing or after place 3 | 671 | 490 |
+| 5 | Phrase with another reading before a phrase with its own reading | 9951 | 18 |
 | 6 | Target lost, or falls after a correct key | 9685 | 5500 |
 | 9 | Like 1, for a longer known word | 60760 | 0 |
 | 10 | Like 2, for a longer known word | 114355 | 110680 |
-| 11 | Like 5, for a longer known word | 6730 | 3530 |
+| 11 | Like 5, for a longer known word | 6662 | 3491 |
 
+- Rules 5 and 11 count a last syllable without a tone or Space as the start of a reading. The old definition wants the full reading there. With it, rule 5 is 10065 before and 414 after, and rule 11 is 6730 before and 3530 after. The 18 faults that stay in rule 5 are phrases of a table that have no score in the model, for example `深識` for `gp5`. lime-core does not check their reading.
 - Rule 3 rises because phones keep the order of LIME 6 outside 大易, and 注音 has no such rule. `before` counts no loose text in 注音, because `6ecf8fd` marks none.
 - Rule 6 rises in 無蝦米 (2023 to 2347), 速成 `ecj` (4 to 32) and 輕鬆 `ez` (0 to 25).
-- Target places: 97464 better, 3641 worse. Most of the lost first places are two-word texts that have no known pair. 518 worse places are for other targets, 92 of them from the first place. An example is `象徵` for `vu;5`: phrases with complete codes now come before a phrase with a started last syllable.
+- Target places: 97450 better, 3535 worse. Most of the lost first places are two-word texts that have no known pair. 412 worse places are for other targets, 16 of them from the first place. An example is `深入` for `gp b4`: the typed tone closes the syllable, and the model knows 入 only as ㄖㄨˋ.
 - Texts that only an unknown step gave: 151 texts in 2781 inputs, for example `時候這樣`, `然後其實`, `生活希望`. The user now picks them part by part.
 - Known phrases that left a list of 100: 88 texts in 153 inputs. With no limit, each one is still in the list, after place 100. 72 of these inputs use another reading.
 - The phone rule changes 1105 of 86974 inputs (4717 searches) in the tables without tones other than 大易, compared with the rule in all tables.

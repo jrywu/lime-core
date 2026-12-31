@@ -43,7 +43,9 @@ fn tone(code: &[u16]) -> Option<u8> {
     code.iter().rev().find_map(|&key| u8::try_from(key).ok().filter(|key| b"3467".contains(key)))
 }
 
-/// Do the typed keys of each character fit this reading? `started`: the last character with keys can have only the start of its code.
+/// Do the typed keys of each character fit this reading? `started`: the last character
+/// with keys can have only the start of its code. It can also have it if its keys have no tone and no Space: a table can have
+/// such a start as a code of its own, for example `b` for 入.
 fn fits(reading: &Reading, characters: &[Word], cuts: &[usize], keys: &[u16], started: bool) -> bool {
     let mut at = 0;
     reading.len() == characters.len()
@@ -51,7 +53,8 @@ fn fits(reading: &Reading, characters: &[Word], cuts: &[usize], keys: &[u16], st
             let Some(typed) = keys.get(at..at + size) else { return false };
             at += size;
             let (own, bare) = (codes::bare(&reading[place]), codes::bare(typed));
-            let same = own == bare || started && place + 1 == cuts.len() && own.starts_with(&bare);
+            let open = started || tone(typed).is_none() && typed.last() != Some(&u16::from(b' '));
+            let same = own == bare || open && place + 1 == cuts.len() && own.starts_with(&bare);
             // A neutral tone fits each tone, and 一 and 不 have their spoken tones, see spoken.rs.
             let spoken = matches!(characters[place][..], [YI] | [BU]);
             same && (spoken || tone(typed).is_none_or(|typed| typed == b'7' || matches!(tone(&reading[place]), Some(b'7')) || tone(&reading[place]) == Some(typed)))

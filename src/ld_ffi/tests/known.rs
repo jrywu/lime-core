@@ -178,3 +178,47 @@ fn only_dayi_has_more_keys_first_on_a_phone() {
         ld.close();
     }
 }
+
+/// The table has `b` as a code of 入, so `vu0b` has complete codes of 陷入. The model knows 入 as ㄖㄨˋ, so this is a started last
+/// syllable of its own reading. The score decides between it and a phrase with complete codes.
+#[test]
+fn the_score_decides_between_a_started_and_a_complete_last_syllable() {
+    for (started, complete, expected) in [(-4.0, -7.0, "陷入"), (-7.0, -4.0, "現日")] {
+        let (_folder, database) = common_file();
+        let db = open_file(&database);
+        sql(&db, "DELETE FROM phonetic").unwrap();
+        for (code, word) in [("vu04", "陷"), ("vu04", "現"), ("b4", "入"), ("bj4", "入"), ("b4", "日")] {
+            add(&db, "phonetic", code, word, 0, 0);
+        }
+        for (context, word, score) in [("", "陷入", started), ("", "現日", complete), ("@vu04 bj4", "陷入", started), ("@vu04 b4", "現日", complete)] {
+            sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('{context}','{word}',{score})")).unwrap();
+        }
+        let ld = open(&database, "phonetic", 1);
+        let list = ld.search("vu0b").unwrap();
+        assert_eq!(list[0].text, expected, "{list:?}");
+        assert!(place(&list, "陷入") < 2 && place(&list, "現日") < 2, "{list:?}");
+        // With a typed tone, the syllable is closed: only 現日 fits with its own reading.
+        assert_eq!(ld.search("vu0b4").unwrap()[0].text, "現日", "{started}");
+        ld.close();
+    }
+}
+
+/// A typed Space is the first tone, so the syllable is closed too. 入 and 日 have the code `b` with a Space, and the model knows 入
+/// only as ㄖㄨˋ.
+#[test]
+fn a_space_closes_the_last_syllable() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("vu04", "陷"), ("vu04", "現"), ("b ", "入"), ("bj4", "入"), ("b ", "日")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    for (context, word, score) in [("", "陷入", -4.0), ("", "現日", -7.0), ("@vu04 bj4", "陷入", -4.0), ("@vu04 b", "現日", -7.0)] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('{context}','{word}',{score})")).unwrap();
+    }
+    let ld = open(&database, "phonetic", 1);
+    let list = ld.search("vu0b ").unwrap();
+    assert_eq!(list[0].text, "現日", "{list:?}");
+    assert!(place(&list, "陷入") > 0);
+    ld.close();
+}

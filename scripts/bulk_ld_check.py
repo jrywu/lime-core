@@ -11,7 +11,7 @@
 #               the table phonetic from phoneticcomplete.zip. These rows never go into the repository.
 # --phrases, --characters, --combinations: the number of most frequent phrases (2 to 4 characters) and single characters,
 #               and the largest number of code combinations of one phrase. The sample of combinations is fixed (hash of the text).
-# --sample N    use only each Nth input. --jobs: processes. --only: table names with commas.
+# --sample N    use only each Nth input. --jobs: processes. --only: table names with commas. --layouts: keyboards with commas, for example standard.
 # --limit       the length of each list that the script reads (lime_ld_limit). A text after it counts as missing.
 import argparse
 import ctypes as c
@@ -46,7 +46,8 @@ RULES = {1: 'loose text before a known phrase for all keys', 2: 'result that lea
          3: 'no result takes all keys and the first one takes fewer than another one', 4: 'known phrase with complete codes is missing or after place 3',
          5: 'phrase with another reading before a phrase with its own reading', 6: 'target lost or falls after a correct key',
          9: 'like 1, for a known longer word (not all its characters are typed)', 10: 'like 2, for a known longer word',
-         11: 'like 5, for a known longer word with its own reading'}
+         11: 'like 5, for a known longer word with its own reading',
+         '5 old': 'like 5, if a last syllable without a tone must be the full reading', '11 old': 'like 11, with the same old definition'}
 
 
 class Utf8(c.Structure):
@@ -225,7 +226,9 @@ def inputs(args, table, forms, database, scores, phrases, characters, pairs):
     return found
 
 
-def own_fit(readings, word, cuts, typed, started):
+def own_fit(readings, word, cuts, typed, started, old=False):
+    # A last syllable without a tone or Space is open, so it can be the start of the reading (not in the old definition).
+    started = started or not old and not set(typed[sum(cuts[:-1]):sum(cuts)]) & set('3467 ')
     found = readings.get(word)
     if not found:
         return None
@@ -277,6 +280,12 @@ class Judge:
                     for i in known[:15]]
             other = next((n for n, (fit, _) in enumerate(fits) if fit is False), len(fits))
             for rule, is_longer in (5, False), (11, True):
+                if (True, is_longer) in fits[other:]:
+                    faults.append(rule)
+            fits = [(own_fit(self.readings, found[i][0], found[i][2], typed, bool(found[i][4] & UNFINISHED), True), i in longer)
+                    for i in known[:15]]
+            other = next((n for n, (fit, _) in enumerate(fits) if fit is False), len(fits))
+            for rule, is_longer in ('5 old', False), ('11 old', True):
                 if (True, is_longer) in fits[other:]:
                     faults.append(rule)
         return faults, whole, known
@@ -406,6 +415,7 @@ def search(args):
         jobs = []
         for table in present:
             variants = [(layout, forms) for layout in LAYOUTS for forms in ('toned', 'toneless')] if table == 'phonetic' else [('standard', 'codes')]
+            variants = [one for one in variants if not args.layouts or one[0] in args.layouts.split(',')]
             for layout, forms in variants:
                 jobs.append((args, database, table, layout, forms, scores, readings, pairs, phrases, characters))
         results = {}
@@ -445,7 +455,7 @@ def report(args):
             if any(pair):
                 out.append(f'{name} | {rule} | ' + ' | '.join(map(str, pair)))
     out += ['', 'TOTAL | rule | before' + (' | after' if after else '')]
-    out += [f'all | {r} | ' + ' | '.join(map(str, v)) for r, v in sorted(sums.items())]
+    out += [f'all | {r} | ' + ' | '.join(map(str, v)) for r, v in sorted(sums.items(), key=lambda one: str(one[0]))]
     out += ['', 'Search time before'] + summary(before)
     if after:
         out += ['', 'Search time after'] + summary(after)
@@ -514,6 +524,7 @@ def main():
     parser.add_argument('--limit', type=int, default=100)
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 4))
     parser.add_argument('--only')
+    parser.add_argument('--layouts')
     args = parser.parse_args()
     if args.compare:
         report(args)
