@@ -117,6 +117,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - `cuts` of a prediction can have fewer numbers than the text has characters, and `code` can be longer than `keys`.
  * - A list without a limit has more results, see lime_ld_limit.
  * - LimeLdOptions: `near_codes` has the new value 2.
+ * - The order of a list of 連打 changed, see "The known phrases" before LimeLdResult.
+ * - A text from parts with an unknown step is not in a list, so a list can be shorter and no result has LIME_LD_LOOSE.
  * Changes in version 0.8.7: no structure and no function changed.
  * - lime_learning_reset also erases the counts of the rows in the tables.
  * - A rejection in the keyboard of iOS reaches the app, and the later decision about a phrase counts, see lime_learn_transfer.
@@ -288,10 +290,9 @@ enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT 
  * has the places in the list. No other result moves because of them.
  * SHORT_CODE: a phrase of 快拼. `cuts` has one key for each character. A Space or a tone without an effect belongs to the
  * character before it.
- * LOOSE: only for a result with LIME_LD_BUILT in a table without tones. Between two of its words, neither the model nor the user
- * knows the step, for example 七 and 山 in 七山十戶 for 12345. The user has probably typed a number or an English word, so LIME can
- * give the typed keys as the first choice. The place of the result in the list does not change. A sign, such as a comma, has no
- * effect on the flag. */
+ * LOOSE: a step of a text from parts that neither the model nor the user knows. lime-core does not offer such a text now, so no
+ * result has this flag. A text from parts (LIME_LD_BUILT) needs a supplied or learned pair at each step. The number stays in the
+ * interface. */
 enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD_SHORT_CODE = 8, LIME_LD_LOOSE = 16 };
 
 /* One result. A pick takes the first `keys` typed keys, and the others stay. `cuts` has the number of keys of each
@@ -310,7 +311,17 @@ enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD
  *   2. The rows of LIME_LD_CODES_NEAR, in the order of the host.
  *   3. The other results, with the five best predictions at the place of the unfinished phrases. All other predictions are at the end.
  * If no row has exactly the keys, phrases for all keys come first: at most one known phrase if a longer code starts with the
- * keys, and else at most three, the known ones first. */
+ * keys, and else at most three, the known ones first.
+ *
+ * The known phrases. These rules are for each table, but not for a list with 快拼, and not for a list that has a character for all
+ * keys:
+ *   - A phrase that the model or the learning knows and that takes all typed keys comes before the texts from parts and before the
+ *     results that take fewer keys. This includes a phrase whose last syllable or code is only started, and two parts that the model
+ *     or the learning knows as a pair. The rows of a table keep their order.
+ *   - In 注音, except with the keyboards 許氏 and 倚天26, a phrase that fits only with another reading of a character than the reading
+ *     in the model comes after the phrases that fit with their own reading.
+ *   - A text of two or more characters that the user picked before does not move back.
+ * In a table without tones, if no result takes all typed keys, the results that take more keys come first. */
 typedef struct {
     LimeUtf8 text;
     const int32_t *cuts;

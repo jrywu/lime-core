@@ -203,7 +203,8 @@ fn a_result_has_its_source_its_keys_and_its_use() {
     assert_eq!(found[1], one("職務", 4, &[2, 2], 2, 0));
     assert_eq!(find(&found, "植"), &one("植", 2, &[2], 1 | 2, 0));
     let found = ld.search("su3wu0").unwrap();
-    assert_eq!(found[0], one("你天", 6, &[3, 3], 8, 0));
+    // No source knows the step from 你 to 天, so the text has LIME_LD_LOOSE.
+    assert_eq!(found[0], one("你天", 6, &[3, 3], 8, 16));
     assert_eq!(find(&found, "尼"), &one("尼", 3, &[3], 1 | 2, 2));
     assert_eq!(find(&ld.search("wu0").unwrap(), "天"), &one("天", 3, &[3], 1 | 2, 1));
 
@@ -233,7 +234,8 @@ fn an_unfinished_phrase_has_a_flag() {
     let ld = desk.open(&database, true);
     let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.into(), source, flags };
     let found = ld.search("su3c").unwrap();
-    assert_eq!(found[0].text, "你");
+    // The known phrase takes all keys, so it is before 你.
+    assert_eq!(found[0].text, "你好");
     assert_eq!(find(&found, "你好"), &one("你好", 4, &[3, 1], 2, 4));
     // One search asks the host one time.
     let requests = desk.requests.len();
@@ -835,3 +837,4 @@ fn a_keyboard_whose_keys_have_two_meanings() {
     options.keyboard = 4;
     assert_eq!(open_session(&options).err().map(|e| e.code), Some(18));
 }
+mod known;

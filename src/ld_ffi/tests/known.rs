@@ -1,0 +1,162 @@
+﻿//! The order of known phrases, see docs/DESIGN_LD_UNFINISHED.md, section 4, with the inputs of issue 13. The tables have only the rows
+//! that these inputs need.
+use super::table::{add, common_file};
+use super::*;
+use crate::sqlite::Connection;
+
+/// The phonetic rows, and `ngram` with the readings `@...` of the model
+fn phonetic() -> (Fixture, String, Connection) {
+    let (folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [
+        ("5", "之"), ("j/", "翁"), ("5j/", "中"), ("5j/", "種"), ("cj8", "華"), ("cj6", "和"), ("ck6", "和"), ("jp6", "文"),
+        ("5j", "中文"),
+    ] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    for (context, word, score) in [
+        ("", "之", -2.4), ("", "翁", -4.5), ("", "中", -2.2), ("", "種", -2.9), ("", "華", -3.8), ("", "和", -2.1), ("", "文", -3.3),
+        ("", "中華", -4.18), ("", "中和", -5.02), ("", "中文", -4.0), ("@5j/ cj86", "中華", -4.18), ("@5j/ ck6", "中和", -5.02), ("@5j/ jp6", "中文", -4.0),
+    ] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('{context}','{word}',{score})")).unwrap();
+    }
+    (folder, database, db)
+}
+
+fn open(database: &str, table: &str, build: i32) -> Handle {
+    let options = TableOptions { database: Utf8::view(database), table: Utf8::view(table), keyboard: 0, build, quick: 0, sort: 1, near: 1 };
+    let mut ld = std::ptr::dangling_mut();
+    assert_eq!(unsafe { lime_ld_open_table(&options, &mut ld) }, OK);
+    Handle(ld)
+}
+
+fn place(list: &[One], text: &str) -> usize {
+    list.iter().position(|one| one.text == text).unwrap_or_else(|| panic!("{text} in {list:?}"))
+}
+
+/// With and without 開啟中文智慧組詞 (`build`): the known phrase for all keys is first.
+#[test]
+fn a_known_phrase_for_all_keys_is_first() {
+    let (_folder, database, db) = phonetic();
+    // The rows of 植物鞥: no pair has 物 and 鞥.
+    for (code, word) in [("5", "植"), ("j", "物"), ("/", "鞥")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    sql(&db, "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','植物',-3.8)").unwrap();
+    for build in [0, 1] {
+        let ld = open(&database, "phonetic", build);
+        // 之翁 leaves `c`, and the row 中文 with a shorter code leaves `/c`.
+        let list = ld.search("5j/c").unwrap();
+        assert_eq!((list[0].text.as_str(), list[0].keys), ("中華", 4), "{build} {list:?}");
+        assert!(place(&list, "中文") > 0 && place(&list, "中") > 0);
+        // No pair has 之 and 翁, or 物 and 鞥, so these texts are not made.
+        assert!(!list.iter().any(|one| one.text == "之翁" || one.text == "植物鞥"), "{build} {list:?}");
+        // 中和 fits `cj` only with ㄏㄨㄛˊ, but the model knows it with ㄏㄜˊ. It stays in the list.
+        let list = ld.search("5j/cj").unwrap();
+        assert_eq!(list[0].text, "中華", "{build} {list:?}");
+        assert!(place(&list, "中和") > 0);
+        // With its own reading, 中和 keeps its place.
+        let list = ld.search("5j/ck6").unwrap();
+        assert_eq!(list[0].text, "中和", "{build} {list:?}");
+        ld.close();
+    }
+}
+
+/// The model has no readings of single characters. 更 starts 更其 with ㄍㄥˋ, and the typed syllable is another one of 更.
+#[test]
+fn a_phrase_with_another_reading_of_its_first_character_comes_later() {
+    let (_folder, database, db) = phonetic();
+    for (code, word) in [("ru/", "經"), ("ru/", "更"), ("e/4", "更"), ("ru4", "濟"), ("fu6", "其"), ("ru4", "其")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    for (context, word, score) in [("", "經濟", -5.0), ("", "更其", -3.0), ("@ru/ ru4", "經濟", -5.0), ("@e/4 fu6", "更其", -3.0)] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('{context}','{word}',{score})")).unwrap();
+    }
+    let ld = open(&database, "phonetic", 1);
+    let list = ld.search("ru/ru").unwrap();
+    assert_eq!(list[0].text, "經濟", "{list:?}");
+    assert!(place(&list, "更其") > 0);
+    ld.close();
+}
+
+/// A phrase that the user picked does not get a later place.
+#[test]
+fn a_picked_phrase_keeps_its_place() {
+    let (_folder, database, db) = phonetic();
+    sql(&db, "UPDATE ngram SET userscore=3 WHERE context='' AND word='中和'").unwrap();
+    let ld = open(&database, "phonetic", 1);
+    let list = ld.search("5j/cj").unwrap();
+    assert_eq!(list[0].text, "中和", "{list:?}");
+    ld.close();
+}
+
+/// 大易: all codes of 植物 are complete for `is32b/`. For `is32`, 物 is started. No pair has 植 and 牛, or 桿 and 瞬.
+#[test]
+fn a_table_without_tones_has_the_known_phrase_before_an_unknown_text() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("i", "木"), ("is", "桿"), ("is3", "植"), ("2", "牛"), ("2", "瞬"), ("2/", "物"), ("2b/", "物")] {
+        add(&db, "dayi", code, word, 0, 0);
+    }
+    for (word, score) in [("木", -3.4), ("植", -4.2), ("牛", -3.6), ("物", -3.0), ("植物", -3.83)] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{word}',{score})")).unwrap();
+    }
+    let ld = open(&database, "dayi", 1);
+    // `is32/` and `is32b/` have the two codes of 物.
+    for keys in ["is32/", "is32b/"] {
+        let list = ld.search(keys).unwrap();
+        assert_eq!((list[0].text.as_str(), list[0].keys), ("植物", keys.len() as i32), "{list:?}");
+    }
+    let list = ld.search("is32").unwrap();
+    assert_eq!((list[0].text.as_str(), list[0].keys), ("植物", 4), "{list:?}");
+    assert!(!list.iter().any(|one| one.text == "植牛" || one.text == "桿瞬"), "{list:?}");
+    ld.close();
+    // Without 開啟中文智慧組詞, the known phrase is first too.
+    let ld = open(&database, "dayi", 0);
+    for keys in ["is32", "is32/", "is32b/"] {
+        assert_eq!(ld.search(keys).unwrap()[0].text, "植物", "{keys}");
+    }
+    ld.close();
+}
+
+/// A text from parts needs a pair. A pair that the user learned is sufficient.
+#[test]
+fn a_learned_pair_backs_a_text() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("is3", "植"), ("2", "牛")] {
+        add(&db, "dayi", code, word, 0, 0);
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{word}',-4.0)")).unwrap();
+    }
+    let ld = open(&database, "dayi", 1);
+    assert!(!ld.texts("is32").contains(&"植牛".to_string()));
+    // The user still picks part by part: 植 takes its keys, and the other key stays.
+    ld.key("is32").unwrap();
+    ld.choose("植");
+    let (rest, _) = ld.results().unwrap();
+    assert!(rest.iter().any(|one| one.text == "牛" && one.keys == 1), "{rest:?}");
+    ld.close();
+    sql(&db, "INSERT OR REPLACE INTO ngram(context,word,userscore) VALUES('植','牛',1)").unwrap();
+    let ld = open(&database, "dayi", 1);
+    assert!(ld.texts("is32").contains(&"植牛".to_string()));
+    ld.close();
+}
+
+/// No result takes all keys, so the one that takes more keys is first.
+#[test]
+fn without_a_result_for_all_keys_more_keys_are_first() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("i", "木"), ("is", "桿"), ("is3", "植"), ("2", "牛")] {
+        add(&db, "dayi", code, word, 0, 0);
+    }
+    for (word, score) in [("木", -3.4), ("桿", -4.0), ("植", -4.2), ("牛", -3.6)] {
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{word}',{score})")).unwrap();
+    }
+    let ld = open(&database, "dayi", 0);
+    assert_eq!(ld.texts("is32"), ["植", "桿", "木"]);
+    // The keys are one code: the order of the table and of the list stays.
+    assert_eq!(ld.texts("is3")[0], "植");
+    ld.close();
+}

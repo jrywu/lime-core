@@ -449,6 +449,8 @@ pub struct Session {
     table: i32,
     /// The shares of the readings in 注音, and the state of the data that they belong to
     shares: Option<Arc<Shares>>,
+    /// The readings of the model, for the order of the known phrases
+    readings: known::Readings,
     checked: Option<([i32; 2], i32)>,
     read_at: Instant,
     /// The most results of a list
@@ -470,6 +472,7 @@ impl Session {
             cache: Cache { longest, ..Cache::default() },
             options,
             table: 0,
+            readings: Default::default(),
             shares,
             checked: None,
             read_at: Instant::now(),
@@ -637,7 +640,28 @@ impl Session {
             let predicted = self.search.predicted_first(&self.files, known, &seen);
             list = self.search.candidates_with(&predicted, known);
         }
+        // The list of 快拼 does not change. `known`: the number of known phrases that are now at the start.
+        let mut known_count = 0;
+        list = self.backed(list, usize::MAX)?;
+        // A list in which 快拼 has no phrase is the list of 連打, so it has the same order.
+        let short = match (&code, &self.files.index) {
+            (Some(code), Some(index)) => {
+                let phrases = index.phrases(&mut self.files.model.db, code.keys())?;
+                !phrases.is_empty() || !self.files.learned(code.keys())?.is_empty()
+            }
+            _ => false,
+        };
+        if !short {
+            // A list for one code of a character does not change.
+            if predict && !list.iter().any(|one| one.kind == Kind::Character && one.keys == keys.len()) {
+                self.search.typed_predictions(&self.files, &mut list);
+            }
+            (list, known_count) = self.known_first(list, keys)?;
+        }
         if !self.options.phonetic {
+            // The known phrases for all keys that `known_first` put at the start. The rows of the table keep their own places.
+            let front = list[..known_count.min(list.len())].iter().filter(|one| one.keys == keys.len() && one.kind != Kind::Completed && known::typed(one));
+            let front: Vec<Word> = front.map(|one| one.text.clone()).collect();
             let rest = list;
             loop {
                 let (near, complete) = self.cache.near.get(keys).map_or((&[][..], true), |(rows, complete)| (rows, *complete));
@@ -650,6 +674,20 @@ impl Session {
                 }
                 self.cache.load_near(host, keys, usize::MAX)?;
             }
+            // They are before the rows of the table that leave keys. The rows keep their order.
+            if !front.is_empty()
+                && let Some(at) = list.iter().position(|one| one.keys < keys.len())
+            {
+                let rest = list.split_off(at);
+                let (mut found, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|one| front.contains(&one.text));
+                found.sort_by_key(|one| front.iter().position(|text| *text == one.text));
+                list.extend(found);
+                list.extend(rest);
+            }
+            // Without a result for all keys, the one that takes more keys is first. Equal ones keep their order.
+            if code.is_none() && !list.iter().any(|one| one.keys == keys.len()) {
+                list.sort_by_key(|one| std::cmp::Reverse(one.keys));
+            }
         }
         if let Some(code) = code {
             let mut found = self.with_quick(host, list, keys, &code)?;
@@ -658,7 +696,8 @@ impl Session {
                 let start = found.len();
                 let mut list: Vec<_> = found.iter().map(|one| Candidate { text: one.text.clone(), kind: Kind::Quick, keys: 0, cuts: Vec::new() }).collect();
                 self.search.more(&self.files, known, &mut list, self.most);
-                for one in list.drain(start..) {
+                let added = list.split_off(start);
+                for one in self.backed(added, usize::MAX)? {
                     found.push(self.found(host, one, keys)?);
                 }
             }
@@ -668,7 +707,48 @@ impl Session {
             self.search.more(&self.files, known, &mut list, self.most);
         }
         // Each result reads `ngram`, so the limit comes before that.
-        list.into_iter().take(self.most).map(|one| self.found(host, one, keys)).collect()
+        let list = self.backed(list, self.most)?;
+        list.into_iter().map(|one| self.found(host, one, keys)).collect()
+    }
+
+    fn known_first(&mut self, list: Vec<Candidate>, keys: &[u16]) -> Result<(Vec<Candidate>, usize)> {
+        // The readings of the model are codes of 注音 with the standard keys.
+        let standard = self.options.phonetic && !self.options.keyboard.dual();
+        // A text from several words is known too if the model or the user knows each step from one word to the next.
+        let mut paired = HashSet::new();
+        // A complete text from parts for all keys, with only known steps: it is what the user typed.
+        let mut sure = false;
+        for one in &list {
+            if one.keys != keys.len() {
+                continue;
+            }
+            if matches!(one.kind, Kind::Begun) && !self.loose(&one.text)? {
+                paired.insert(one.text.clone());
+            }
+            if !sure && matches!(one.kind, Kind::Joined) {
+                sure = !self.loose(&one.text)?;
+            }
+        }
+        known::first(list, keys, &paired, sure, &mut self.files, standard.then_some(&mut self.readings))
+    }
+
+    /// The first `most` results without the texts that lime-core made up: a text from parts is offered only if the model or the user
+    /// knows the step at each place. Rows of the table, phrases and learned texts always stay.
+    fn backed(&mut self, list: Vec<Candidate>, most: usize) -> Result<Vec<Candidate>> {
+        let mut found = Vec::with_capacity(list.len().min(most));
+        for one in list {
+            if found.len() == most {
+                break;
+            }
+            if matches!(one.kind, Kind::Joined | Kind::Begun) {
+                let row = self.files.row(&one.text)?;
+                if row.base <= -100.0 && row.uses == 0 && row.order == 0 && self.loose(&one.text)? {
+                    continue;
+                }
+            }
+            found.push(one);
+        }
+        Ok(found)
     }
 
     /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
@@ -733,8 +813,9 @@ impl Session {
         let used = |word: &[u16]| table.get(word) == Some(&true);
         let files = &mut self.files;
         let list = quick::compose(list, self.search.results().0 == keys.len(), code, &phrases, learned, used, &mut |word| files.lookup(word))?;
+        let list = self.backed(list, self.most)?;
         let mut found = Vec::with_capacity(list.len().min(self.most));
-        for one in list.into_iter().take(self.most) {
+        for one in list {
             if one.kind != Kind::Quick {
                 found.push(self.found(host, one, keys)?);
                 continue;
@@ -774,7 +855,7 @@ impl Session {
         if matches!(one.kind, Kind::Predicted | Kind::Begun) {
             let source = if model { MODEL } else { 0 } | if learned { LEARNED } else { 0 };
             let source = if source == 0 { BUILT } else { source };
-            let loose = one.kind == Kind::Begun && !self.options.phonetic && self.loose(&one.text)?;
+            let loose = one.kind == Kind::Begun && self.loose(&one.text)?;
             let flags = UNFINISHED | if row.uses > 0 { USED } else { 0 } | if loose { LOOSE } else { 0 };
             let code = self.begun_code(host, &one, keys)?;
             return Ok(Found { text: one.text, keys: one.keys, cuts: one.cuts, source, flags, code });
@@ -800,7 +881,7 @@ impl Session {
         let kind = match one.kind {
             Kind::Contrary => OTHER_TONE,
             Kind::Completed => UNFINISHED,
-            Kind::Joined if !self.options.phonetic && self.loose(&one.text)? => LOOSE,
+            Kind::Joined if self.loose(&one.text)? => LOOSE,
             _ => 0,
         };
         let flags = if used { USED } else { 0 } | kind;
@@ -822,6 +903,7 @@ impl Session {
     }
 }
 
+mod known;
 mod shares;
 pub mod table;
 #[cfg(test)]
