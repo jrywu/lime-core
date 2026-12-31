@@ -1,10 +1,12 @@
 # Purpose: test scripts/build_common_seed.py with generated data.
 # Use: python tests/test_common_seed.py
+import hashlib
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.dont_write_bytecode = True
@@ -35,6 +37,21 @@ class Seed(unittest.TestCase):
         self.write('im.tsv', 'code\ttitle\tdesc', *[f'{table}\t{title}\t{value}' for table, amount in (('cj', 3), ('cj5', 1))
                    for title, value in (('version', f'{table}-1'), ('source', 's'), ('name', 'n'), ('amount', amount))])
         self.write('related.tsv', 'pword\tcword\tscore\tbasescore', '你\t好\t0\t90', '我\t們\t0\t80')
+        self.words(("he", 20), ("hello", 10), ("he's", 0))
+
+    def words(self, *rows, count=None):
+        """A list of English words, and the script accepts exactly this file."""
+        (self.folder / 'words.db').unlink(missing_ok=True)
+        self.run_sql('words.db', 'CREATE TABLE dictionary_data(word TEXT PRIMARY KEY, basescore INTEGER NOT NULL, version TEXT NOT NULL)')
+        db = sqlite3.connect(self.folder / 'words.db')
+        with db:
+            db.executemany("INSERT INTO dictionary_data VALUES(?,?,'1.0')", rows)
+        db.close()
+        digest = hashlib.sha256((self.folder / 'words.db').read_bytes()).hexdigest()
+        for name, value in (('WORDS_SHA256', digest), ('WORD_ROWS', len(rows) if count is None else count)):
+            patch = mock.patch.object(seed, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def run_sql(self, name, *statements):
         with sqlite3.connect(self.folder / name) as db:
@@ -47,7 +64,8 @@ class Seed(unittest.TestCase):
 
     def build(self, name='out.db', number=1, **options):
         path = self.folder / name
-        seed.build(path, self.folder / 'model.db', self.folder / 'lime.db', self.folder, '2026-12-23', number, **options)
+        seed.build(path, self.folder / 'model.db', self.folder / 'lime.db', self.folder, '2026-12-23', number,
+                   words=self.folder / 'words.db', **options)
         return path
 
     def rows(self, path, sql):
@@ -59,7 +77,7 @@ class Seed(unittest.TestCase):
         path = self.build(related=self.folder / 'related.tsv')
         rows = lambda sql: self.rows(path, sql)
         self.assertEqual(rows('PRAGMA user_version'), [(105,)])
-        self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_data', '1'), ('ngram_schema', '3'), ('related_rows', '2')])
+        self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_data', '1'), ('ngram_schema', '3'), ('related_rows', '2'), ('words_data', '1')])
         self.assertEqual(rows('SELECT * FROM ngram'), [('', '天氣', -2.0, 0, None)])
         self.assertEqual(rows('SELECT code,code3r,word,related,score,basescore FROM cj ORDER BY _id'),
                          [('a', None, '日', None, 0, 900), ('ab', None, '明', None, 0, 7), ('ab', None, '𠀀', None, 0, 0)])
@@ -68,8 +86,10 @@ class Seed(unittest.TestCase):
         self.assertEqual(rows("SELECT title,desc,keyboard FROM im WHERE code='cj' ORDER BY title"),
                          [('amount', '3', None), ('import', '2026-12-23', None), ('keyboard', '倉頡輸入法鍵盤', 'cj'),
                           ('name', 'n', None), ('source', 's', None), ('version', 'cj-1', None)])
-        for table in ('dayi', 'cj5', 'dictionary', 'emoji_data', 'emoji_user'):
+        for table in ('dayi', 'cj5', 'emoji_data', 'emoji_user'):
             self.assertEqual(rows(f'SELECT count(*) FROM {table}'), [(0,)])
+        self.assertEqual(rows('SELECT word,basescore,score FROM dictionary ORDER BY word'),
+                         [('he', 20, 0), ("he's", 0, 0), ('hello', 10, 0)])
         self.assertEqual(rows("SELECT count(*) FROM sqlite_master WHERE name IN ('cj5_idx_code','emoji_fts')"), [(2,)])
 
     def test_options_and_same_output(self):
@@ -134,6 +154,17 @@ class Seed(unittest.TestCase):
         self.refuse()
         self.write('cj.tsv', head, *rows, 'b\t\t車\t\t0\t-1')
         self.assertEqual(self.rows(self.build('added.db'), 'SELECT word,basescore FROM cj ORDER BY _id'), [('日', 900), ('月', 0), ('車', -1)])
+
+    def test_refused_words(self):
+        for rows, count in (((('he', 1),), 2), ((('', 1),), None), ((('he', -1),), None)):
+            with self.subTest(rows):
+                self.setUp()
+                self.words(*rows, count=count)
+                self.refuse()
+        self.setUp()
+        with (self.folder / 'words.db').open('ab') as file:
+            file.write(b'\0')
+        self.refuse()
 
     def test_refused_lime_columns(self):
         self.run_sql('lime.db', 'ALTER TABLE keyboard ADD COLUMN extra')

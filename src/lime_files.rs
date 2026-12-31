@@ -537,6 +537,8 @@ fn renew_checked(database: &Path, supplied: &Path, options: u32, report: &Report
     }
     // A file of an earlier version can lack tables of the common schema.
     common::complete_file(text(database)?)?;
+    // The English words. The scores of the user stay.
+    renew::words::renew(text(database)?, text(supplied)?)?;
     let mut db = open_live(database)?;
     converter::Deleted::hide(&mut db)?;
     db.close()?;

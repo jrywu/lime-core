@@ -491,7 +491,7 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
 fn upgrade_data(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
-    let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)?);
+    let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)? || crate::renew::words::needed(path, seed)?);
     if ready == Ok(true) && (!Path::new(seed).is_file() || !new()?) {
         return Ok(false);
     }
@@ -508,6 +508,7 @@ fn upgrade_data(path: &str, seed: &str) -> Result<bool> {
         let rows = crate::renew::table::renew(path, seed)? || model;
         let rows = complete_file(path)? || rows;
         let rows = crate::renew::supplied::renew(path, seed)? || rows;
+        let rows = crate::renew::words::renew(path, seed)? || rows;
         // Such a database cannot give the tables. If its model is in use already, there is nothing to do.
         let ready = tables == Err(14) && !rows && crate::renew::usable(path, seed)?;
         return if rows || ready { Ok(rows) } else { tables };

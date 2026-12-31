@@ -364,6 +364,9 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
  *   "The first start". Only the first model has parts that follow the speed of the disk, from 500 to 20,000 rows.
  * - The index of 快拼 (see lime_ld_quick) goes with the model. During the change from an older model, a search has no 快拼. If `supplied` has the
  *   index and `database` with the same model does not, the function adds it.
+ * - The function also brings the English words of `supplied` into `dictionary`, if `words_data` in `metadata` of
+ *   `supplied` is larger than the one of `database`, or if the table is empty. New words get the score 0, and `score`
+ *   of the user stays. This work sends no line. LIME MUST call the function also if only the words are newer.
  * A second call changes nothing and sends no line. LIME_OTHER_SCHEMA: a database has no current model. This is also the result for a
  * `supplied` without a model or without the number `ngram_data`, for example an empty file. */
 LimeResult lime_model_renew(LimeUtf8 database, LimeUtf8 supplied, LimeProgress, LimeReport, void *context);

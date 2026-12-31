@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 pub mod supplied;
 pub mod table;
+pub mod words;
 
 /// The number of supplied rows in one part. A larger part has a longer lock, and a smaller part has more commits.
 /// With 4000 rows, the longest lock was about 30 ms on one PC. One part for all rows had a lock of 550 ms.

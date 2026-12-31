@@ -1,7 +1,7 @@
 ﻿# Place: lime-core
 file	SHA-256	filters	reason
 scripts/build_artificial_model.py	b2b6de9e7997a2ae5e72adc2d9a59e9c3448a143b40405f3c1c2afb28796ef90		invented data for the tests
-scripts/build_common_seed.py	53d6eae8d34d8e6d4e7eb28b97df3b388b03ecb79f602e620e076c77e2255200		Shared-core version differs from the inventory baseline; validates seed data and applies no filter
+scripts/build_common_seed.py	b1cd29c5291ba3831c4854324fe65d863d8161c201874645c03bfbb31844cdb4		validates seed data and the pinned list of English words, and applies no filter
 scripts/build_emoji_data.py	4df5a0c5b50bba95321bec9181e5f07b3cb173fcac3d134177466caff1eb97ea	E-01, E-02	Comment-only marker names emoji-form exclusions; build behavior unchanged
 scripts/build_han_table.py	2b0f71ea31dba66c9d6cb4d19b65b6073141d36fdf940e24a783f7b7965f8cca	H-01, H-02	Comment-only markers name first-choice and basic-plane exclusions; build behavior unchanged
 scripts/build_han_words.py	a92f01498df30382e386f4c822a586fe455e4d0ae1bd3e56d9e9a8b2e00ce258	H-01, H-02, H-03	Comment-only markers name first-choice, basic-plane, and necessary-rule selections; build behavior unchanged
