@@ -9,6 +9,7 @@ scripts/build_hanconvert_text.py	bcca63ff61a053182f56aefba43f90c944cc89c7d81c839
 scripts/build_quick_index.py	006bd55fec12934cab950206e112d62bf5bac4af23777b12013324c2ae6d13c2	Q-01	Added comment-only filter marker; build constants and behavior are unchanged
 scripts/build_related_base.py	2771abee5e1d1d26b3d1a6d612364bc4947b72537815f0c62010f740aa230d46		it packs the supplied pairs for a comparison. It skips a row that has no first or no second word, because such a row is no pair.
 scripts/build_scj_scores.py	8460fce247f0853e4408fd6ffec907134a0cc7db05de612d21673c2a271a9cd6		it calculates scores from the table and leaves out no row
+scripts/bulk_ld_check.py	-		A test tool: it counts order faults of the 連打 list and writes no supplied data
 scripts/compare_searches.py	-		Comparison tool; no supplied database data
 scripts/compare_selection.py	-		Comparison tool; no supplied database data
 scripts/compare_tables.py	-		Comparison tool; no supplied database data
