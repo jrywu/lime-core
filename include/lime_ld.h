@@ -321,7 +321,8 @@ enum { LIME_LD_USED = 1, LIME_LD_OTHER_TONE = 2, LIME_LD_UNFINISHED = 4, LIME_LD
  *   - In 注音, except with the keyboards 許氏 and 倚天26, a phrase that fits only with another reading of a character than the reading
  *     in the model comes after the phrases that fit with their own reading.
  *   - A text of two or more characters that the user picked before does not move back.
- * In a table without tones, if no result takes all typed keys, the results that take more keys come first. */
+ * In a table without tones, if no result takes all typed keys, the results that take more keys come first. With a sorted list
+ * (`sort` of lime_ld_open_table), only the table dayi has this rule. */
 typedef struct {
     LimeUtf8 text;
     const int32_t *cuts;

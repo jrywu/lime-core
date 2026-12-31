@@ -233,7 +233,7 @@ fn a_damaged_page_has_no_phrases() {
     }
 }
 
-/// The first syllable has one key, and the last one is not complete. The phrase that the user typed stays before a longer one.
+/// The first syllable has one key, and the last one is not complete. 時間表 takes all keys, so it is before 時間.
 #[test]
 fn an_unfinished_phrase_is_not_before_the_typed_one() {
     let (_folder, database) = files();
@@ -244,7 +244,7 @@ fn an_unfinished_phrase_is_not_before_the_typed_one() {
     let mut desk = Desk::new(&[("g6", "時"), ("ru0", "間"), ("1ul3", "表")]);
     let ld = desk.open(&database, true);
     let before = ld.search("gru01").unwrap();
-    assert_eq!(before.iter().map(|one| &one.text[..]).collect::<Vec<_>>(), ["時間", "時", "時間表"]);
+    assert_eq!(before.iter().map(|one| &one.text[..]).collect::<Vec<_>>(), ["時間表", "時間", "時"]);
     ld.close();
     let ld = start(&mut desk, &database);
     assert_eq!(ld.search("gru01").unwrap(), before);

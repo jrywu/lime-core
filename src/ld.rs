@@ -436,6 +436,8 @@ pub struct Options {
     pub build: bool,
     /// 快拼
     pub quick: bool,
+    /// Without a result for all keys, the one that takes more keys is first. The phones keep the order of LIME 6 except in 大易.
+    pub more_keys_first: bool,
 }
 
 pub struct Session {
@@ -685,7 +687,7 @@ impl Session {
                 list.extend(rest);
             }
             // Without a result for all keys, the one that takes more keys is first. Equal ones keep their order.
-            if code.is_none() && !list.iter().any(|one| one.keys == keys.len()) {
+            if self.options.more_keys_first && code.is_none() && !list.iter().any(|one| one.keys == keys.len()) {
                 list.sort_by_key(|one| std::cmp::Reverse(one.keys));
             }
         }

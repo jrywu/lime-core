@@ -58,7 +58,7 @@ A prediction has the score of the word in the model and the deductions for the r
 - In 注音, the first five characters stay before the predictions. The other characters follow them, in their order.
 - If all keys are one complete syllable, the predictions come after all characters.
 - The numbers 5, 10, 30 and 210 only decide the place. No result is lost because of them.
-- With 快拼, all predictions are at the end, so its list does not change.
+- With 快拼, if 快拼 has a phrase for the keys, all predictions are at the end, so its list does not change. If it has none, the list has the order of 連打.
 - With `build` 0, only known words are predictions.
 - A prediction whose characters are all started counts as a phrase for all keys. It comes before the texts from parts. It does not stay in the five early places only.
 - A word with more characters than the started ones stays at its place. Its place is at the end of the list after the five best predictions.

@@ -160,3 +160,21 @@ fn without_a_result_for_all_keys_more_keys_are_first() {
     assert_eq!(ld.texts("is3")[0], "植");
     ld.close();
 }
+
+/// No result takes all keys. A phone keeps the order of LIME 6 in a table other than 大易, and a desktop puts more keys first.
+#[test]
+fn only_dayi_has_more_keys_first_on_a_phone() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word, base) in [("b", "日", 9), ("bb", "木", 1)] {
+        add(&db, "cj", code, word, 0, base);
+    }
+    for (sort, expected) in [(1, ["日", "木"]), (0, ["木", "日"])] {
+        let options = TableOptions { database: Utf8::view(&database), table: Utf8::view("cj"), keyboard: 0, build: 0, quick: 0, sort, near: 1 };
+        let mut ld = std::ptr::dangling_mut();
+        assert_eq!(unsafe { lime_ld_open_table(&options, &mut ld) }, OK);
+        let ld = Handle(ld);
+        assert_eq!(ld.texts("bbz"), expected, "{sort}");
+        ld.close();
+    }
+}

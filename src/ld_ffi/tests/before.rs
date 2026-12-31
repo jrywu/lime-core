@@ -70,6 +70,9 @@ fn the_text_before_the_input_selects_the_word_that_fits() {
     }
     ld.close();
     // The longest word at the end counts too, and 公家器 needs the pair of 公家.
+    for word in ["氣", "器"] {
+        sql(&open_file(&database), &format!("INSERT INTO ngram(context,word,basescore) VALUES('{word}','植物',-4)")).unwrap();
+    }
     let ld = desk.open(&database, true);
     assert_eq!(ld.search("fu456j4").unwrap()[0].text, "氣植物");
     assert_eq!(ld.after("公家", "fu456j4")[0].text, "器植物");

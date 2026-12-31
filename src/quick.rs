@@ -152,6 +152,8 @@ pub fn compose(
 ) -> Result<Vec<Candidate>> {
     let (cuts, size) = (&code.cuts, code.keys.len());
     let keys = cuts.iter().sum();
+    // Without a phrase of 快拼, the results for all keys keep the order of 連打, also the unfinished ones.
+    let none = phrases.is_empty() && learned.is_empty();
     let phrase = |word: &[u16]| Candidate { text: word.to_vec(), kind: Kind::Quick, keys, cuts: cuts.clone() };
     // A row of the table with this short code is a phrase of 快拼. An unfinished phrase of 連打 can also have the same keys.
     let is_row = |one: &Candidate| {
@@ -185,7 +187,7 @@ pub fn compose(
     // places. This is so if the first syllable has two or more keys, or if all keys are complete codes. Otherwise the character
     // for the first key follows the first phrases, as in 連打. docs/DESIGN_LD_QP.md, section 6.2, has the measurement.
     // A row of the table with the short code of the first keys is no result of 連打. Without the exception, an unfinished phrase
-    // follows the phrases. Otherwise `gru01` would give 時間表 before 時間, because 時間 takes fewer keys.
+    // follows the phrases of 快拼.
     let front = |one: &Candidate| one.keys < keys && !one.cuts.is_empty();
     let started = list.iter().any(|one| front(one) && (one.cuts[0] > 1 || complete));
     // A phrase of the user follows the first result for all keys.
@@ -199,7 +201,7 @@ pub fn compose(
         if short {
             // Its place goes to the best phrase.
             result.extend(if early { phrases.next() } else { None });
-        } else if early || one.keys == keys && (started || !one.kind.unfinished()) {
+        } else if early || one.keys == keys && (started || none || !one.kind.unfinished()) {
             result.push(one);
         } else {
             last.push(one);

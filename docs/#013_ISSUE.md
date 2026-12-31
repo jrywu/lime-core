@@ -21,11 +21,11 @@ The change is in the list of 連打. The rows of a table keep their order. The c
 - A known phrase that takes all typed keys comes before the texts from parts and before the results that leave keys. A known phrase can have a started last syllable or code. Two parts that the model or the user knows as a pair are a known phrase too.
 - In 注音, except with 許氏 and 倚天26, a phrase that fits only with another reading of a character comes after the phrases with their own reading.
 - A text that the user picked before does not move back.
-- In a table without tones, if no result takes all keys, the results that take more keys come first.
-- A text from parts is offered only if the model or the user knows a pair at each step (owner decision, 1 January). The words of the table, the known phrases and the learned texts always stay. So no result has `LIME_LD_LOOSE`. The C interface did not change.
+- In a table without tones, if no result takes all keys, the results that take more keys come first. A phone (sorted list) does this only in 大易 and keeps the order of LIME 6 in the other tables. 注音 does not have this rule.
+- A text from parts is offered only if the model or the user knows a pair at each step (owner decision, 1 January). The words of the table, the known phrases and the learned texts always stay. So no result has `LIME_LD_LOOSE`. LIME does not read this flag. The number stays in the C interface.
 - Before the model is loaded, no text from parts has a known pair, so the list has no joined text.
 
-The order of 快拼, the lookup of a complete code and the desktop input tables do not change.
+A list in which 快拼 has a phrase does not change. Without such a phrase, the list is the list of 連打, so `時間表` (all keys of `gru01`) is before `時間`. The lookup of a complete code and the rows of the tables do not change.
 
 ## Long input with an unknown step
 
@@ -37,15 +37,34 @@ The list shows the known phrases, rows and characters that take the most keys. T
 
 ## Tests
 
-- `ld_ffi::tests::known` has the fixed cases, for example `5j/c`, `5j/cj` and `is32`.
+- `ld_ffi::tests::known` has the fixed cases, for example `5j/c`, `5j/cj`, `is32` and the phone order of `bbz`.
+- Older tests that expected a text with an unknown step now have the word pair in their data, or expect no such text.
 - `scripts/bulk_ld_check.py` types the most frequent phrases and characters into each table of a `lime.db`. It counts the faults of the order and compares two versions of the library.
 
-## Open decisions
+## Measurement
 
-- In a table without tones, "more keys first" moves `木` (row `bb`) before `日` (row `b`) for the keys `bbz` in 倉頡. The test `the_phones_keep_the_order_of_lime6` expects the order of LIME 6 and fails.
-- For `gru01`, `時間表` takes all keys and now comes before `時間`. The test `an_unfinished_phrase_is_not_before_the_typed_one` expects the old order and fails.
-- Other tests of 連打 still expect texts with an unknown step. They were not updated yet.
+Build 1, all tables, sorted list, list limit 100. Before is `6ecf8fd`. The numbers are inputs with a fault.
+
+| Rule | Fault | Before | After |
+|---|---|---|---|
+| 1 | Loose text before a known phrase for all keys | 67848 | 0 |
+| 2 | Result that leaves keys before a known phrase for all keys | 131418 | 0 |
+| 3 | No result takes all keys, and the first one takes fewer keys than another one | 1444 | 1669 |
+| 4 | Known phrase with complete codes is missing or after place 3 | 671 | 524 |
+| 5 | Phrase with another reading before a phrase with its own reading | 10065 | 18 |
+| 6 | Target lost, or falls after a correct key | 9685 | 5500 |
+| 9 | Like 1, for a longer known word | 60760 | 0 |
+| 10 | Like 2, for a longer known word | 114355 | 110680 |
+| 11 | Like 5, for a longer known word | 6730 | 3530 |
+
+- Rule 3 rises because phones keep the order of LIME 6 outside 大易, and 注音 has no such rule. `before` counts no loose text in 注音, because `6ecf8fd` marks none.
+- Rule 6 rises in 無蝦米 (2023 to 2347), 速成 `ecj` (4 to 32) and 輕鬆 `ez` (0 to 25).
+- Target places: 97464 better, 3641 worse. Most of the lost first places are two-word texts that have no known pair. 518 worse places are for other targets, 92 of them from the first place. An example is `象徵` for `vu;5`: phrases with complete codes now come before a phrase with a started last syllable.
+- Texts that only an unknown step gave: 151 texts in 2781 inputs, for example `時候這樣`, `然後其實`, `生活希望`. The user now picks them part by part.
+- Known phrases that left a list of 100: 88 texts in 153 inputs. With no limit, each one is still in the list, after place 100. 72 of these inputs use another reading.
+- The phone rule changes 1105 of 86974 inputs (4717 searches) in the tables without tones other than 大易, compared with the rule in all tables.
+- The mean search time does not rise by 1 ms or more in any table.
 
 ## VM check
 
-Type `5j/c` in DIME and in LIME, and check that 中華 is the first candidate. The order was not checked in an app.
+Type `5j/c` in DIME and in LIME, and check that 中華 is the first candidate. Type 大易 `is32`, and check that 植物 is first and that 植牛 is not there. Type a long input with an unknown step, and pick it part by part. The order was not checked in an app.

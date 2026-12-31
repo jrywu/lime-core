@@ -58,7 +58,7 @@ fn a_user_types_phrases() {
     let learning = Connection::open(&path, false).unwrap();
     learning.execute(c"CREATE INDEX IF NOT EXISTS used ON ngram(userscore) WHERE userscore>0", &[]).unwrap();
     learning.execute(c"PRAGMA synchronous=OFF", &[]).unwrap();
-    let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false };
+    let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false, more_keys_first: true };
     let mut session = Session::open(&path, options, longest).unwrap();
     let add = |word: &[u16], count: i32| {
         let text = String::from_utf16_lossy(word);
@@ -155,7 +155,7 @@ fn one_accident_needs_one_correction() {
             let toneless = |code: &str| wide(if phonetic { code.trim_end_matches('3') } else { code });
             let row = |code: &str, words: [&str; 2]| (toneless(code), words.map(|word| (wide(code), wide(word))).to_vec());
             let mut host = Table([row(codes[0], ["甲", "丙"]), row(codes[1], ["乙", "丁"])].into_iter().collect());
-            let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false };
+            let options = Options { phonetic, keyboard: Keyboard::Standard, build: true, quick: false, more_keys_first: true };
             let mut session = Session::open(&path, options, 3).unwrap();
             let keys = String::from_utf16(&codes.map(toneless).concat()).unwrap();
             let mut first = || {
