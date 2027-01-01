@@ -135,13 +135,19 @@ impl Readings {
 /// `ranked` is in the order of its ranks. If there are phrases with complete codes, rank 0, and ones with a started last code,
 /// rank 1, the score after the text before the input alone gives the order of both. The complete code comes first if two scores
 /// are equal. The rows of the table keep their order: a row counts with the best score of itself and of the rows after it.
+/// A text that is known only as a pair has no score as one word. It follows the sorted phrases. Without both groups, nothing
+/// moves, so such a text keeps its place among the predictions.
 fn by_score(ranked: &mut Vec<((u8, u8), usize, Candidate)>, other: u8, files: &mut Files, search: &Search) -> Result<()> {
     let start = ranked.partition_point(|(rank, ..)| *rank < (other, 0));
     let middle = ranked.partition_point(|(rank, ..)| *rank < (other, 1));
     let end = ranked.partition_point(|(rank, ..)| *rank < (other, 2));
-    if start == middle || middle == end {
+    let pair = |one: &Candidate| one.kind == Kind::Begun;
+    if start == middle || ranked[middle..end].iter().all(|(.., one)| pair(one)) {
         return Ok(());
     }
+    let (pairs, phrases): (Vec<_>, Vec<_>) = ranked.drain(start..end).partition(|(.., one)| pair(one));
+    let end = start + phrases.len();
+    ranked.splice(start..start, phrases.into_iter().chain(pairs));
     let mut scored = Vec::with_capacity(end - start);
     let mut rows = f64::MIN;
     // Backwards, so that each row knows the scores of the rows after it. The rows are all in rank 0, in their order.
@@ -181,10 +187,10 @@ pub(super) fn first(
             Kind::Completed => Some(1),
             // A started last code is the same as in `Completed`. A longer word waits if a phrase with complete codes takes all keys.
             Kind::Predicted if typed(&one) => Some(1),
-            Kind::Predicted if !full => Some(3),
+            Kind::Predicted if !full => Some(2),
             // Two parts that the model or the user knows as a pair are a known phrase too.
-            Kind::Begun if typed(&one) && paired.contains(&one.text) => Some(2),
-            Kind::Begun if !full && paired.contains(&one.text) => Some(3),
+            Kind::Begun if typed(&one) && paired.contains(&one.text) => Some(1),
+            Kind::Begun if !full && paired.contains(&one.text) => Some(2),
             _ => None,
         };
         let rank = match (rank, &mut readings) {

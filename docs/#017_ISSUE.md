@@ -16,21 +16,21 @@ In 注音, the keys `5j/cj` gave 中胡 and 忠和 before 中華, with the suppl
 - If the list has both groups, the score alone gives the order of the two groups. The text before the input changes this score, as in the search.
 - The rows of the table keep their order. A row counts with the best score of itself and of the rows after it.
 - A phrase that fits only with another reading still comes later.
-- Two parts that are only a known pair come after both groups.
+- If the list has both groups, two parts that are only a known pair come after them. Otherwise they keep their place among the predictions.
 - The change is also in the tables without tones.
 - The C interface does not change.
 
 ## Result with the supplied lime.db
 
-| Keys | First phrases before | First phrases after |
+| Keys | First ten before | First ten after |
 |---|---|---|
-| `5j/c` | 中華 中和 重獲 | 中華 中和 重獲 |
-| `5j/cj` | 中胡 忠和 中華 | 中華 重獲 中火 |
-| `5j4b` | 注入 駐日 住入 住日 助人 | 注入 助人 植物人 祝融 駐日 |
-| `vu0b` | 陷入 先入 顯然 現任 | 顯然 陷入 現任 先人 |
-| `vu;5` | 象徵 相知 香織 相紙 | 象徵 鄉鎮 鄉長 相助 |
-| `is32` (大易) | 植物 植生 | 植物 植生 |
-| `gru01` (快拼 on) | 時間表 事件簿 | 時間表 事件簿 |
+| `5j/c` | 中華 中和 重獲 中火 種花 中橫 中環 忠厚 重話 重畫 | 中華 中和 重獲 中火 種花 中橫 中環 忠厚 重話 重畫 |
+| `5j/cj` | 中胡 忠和 中華 重獲 中火 種花 中環 重話 重畫 中化 | 中華 重獲 中火 種花 中環 重話 重畫 中化 種活 種回 |
+| `5j4b` | 注入 駐日 住入 住日 助人 植物人 祝融 助燃 著人 著讓 | 注入 助人 植物人 祝融 駐日 助燃 助弱 住人 住入 住日 |
+| `vu0b` | 陷入 先入 顯然 現任 先人 鮮肉 仙人 鮮乳 賢人 先讓 | 顯然 陷入 現任 先人 鮮肉 仙人 鮮乳 賢人 先讓 閒人 |
+| `vu;5` | 象徵 相知 香織 相紙 鄉誌 香紙 鄉鎮 鄉長 相助 想找 | 象徵 鄉鎮 鄉長 相助 相中 相撞 相知 襄助 向著 香調 |
+| `is32` (大易) | 植物 植生 木 植 桿 植物人 植物性 植物園 植物油 植物學家 | 植物 植生 木 植 桿 植物人 植物性 植物園 植物油 植物學家 |
+| `gru01` (快拼 on) | 時間表 事件簿 時間不 事件不 時間被 時間並 事件 實踐 時間 是 | 時間表 事件簿 時間不 事件不 時間被 時間並 事件 實踐 時間 是 |
 
 ## Bulk check
 
@@ -42,7 +42,7 @@ In 注音, the keys `5j/cj` gave 中胡 and 忠和 before 中華, with the suppl
 | 4 known complete phrase missing or after place 3 | 490 | 542 |
 | 5 other reading before own reading | 18 | 10 |
 | 6 target lost or falls after a correct key | 5500 | 5390 |
-| 10 result that leaves keys before a longer word | 110680 | 110681 |
+| 10 result that leaves keys before a longer word | 110680 | 110680 |
 | 11 rule 5 for longer words | 3491 | 3491 |
 | 12 clearly rarer phrase first | 69300 | 29725 |
 
@@ -61,15 +61,15 @@ Target places (before against after):
 
 | Tables | Better | Worse |
 |---|---|---|
-| 注音 | 27938 | 3031 |
-| Without tones | 11002 | 649 |
+| 注音 | 27845 | 3031 |
+| Without tones | 8936 | 644 |
 
 ## What is worse
 
 - Rule 4 rose from 490 to 542. The rise is in 注音. All 79 inputs with codes of all characters that are newly after place 3 were checked. In 77 of them, each lower score before the target belongs to a table row. In 2 (標誌), the keys use a reading that is not the own one of the phrase. A value of 490 or lower needs a move of table rows, or an order that is not by score.
 - Places get worse where a more frequent phrase now comes first. Most changes in the list below are one to three places.
-- In `wb`, 321 targets with complete codes get a later place, and in `scj` 65.
-- Five joined texts of two words fall, in `wb` and `scj`. Two of them leave the first 100 results: 效果報告 (`scj`) and 計畫起來 (`wb`).
+- In `wb`, 318 targets with complete codes get a later place, and in `scj` 63.
+- No joined text of two words falls.
 - Rule 12 stays high in the tables without tones, for example `wb` 6570 and `scj` 3152. The causes there are not classified.
 
 ### The 30 most frequent phrases that get better
@@ -148,7 +148,8 @@ A phrase can be in both tables with different keys.
 
 - `ld_ffi::tests::known::a_known_phrase_for_all_keys_is_first` now has 中胡. It fails without the change and passes with it.
 - `ld_ffi::tests::known::the_text_before_the_input_counts_in_the_order_by_score` is new. It fails if the order uses only the score of the word.
-- By the owner rule, no other test was run.
+- `ld_ffi::tests::unfinished::the_uses_decide_between_predictions` failed with the first version of the change and passes now.
+- By the owner rule, no other test was run on this PC.
 
 ## Check in the apps
 
