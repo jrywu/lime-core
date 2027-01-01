@@ -371,7 +371,7 @@ fn a_run_does_only_the_necessary_work() {
     // An unreadable text of the last run, an update of lime-core, and a missing counter
     for change in [
         "UPDATE lime_core SET value='wrong' WHERE key='sync_last'",
-        "UPDATE lime_core SET value=replace(value,'1 80','1 79') WHERE key='sync_last'",
+        "UPDATE lime_core SET value='1 1 ' || substr(value, 3 + instr(substr(value, 3), ' ')) WHERE key='sync_last'",
         "DELETE FROM lime_core WHERE key='sync_state'",
         "DELETE FROM lime_core WHERE key='sync_last'",
     ] {
