@@ -271,7 +271,8 @@ unsafe extern "C" fn lime_ld_open(options: *const Options, output: *mut *mut Ld)
         let longest = longest(phonetic, options.longest_code, options.longest_code3r)?;
         sqlite::version()?;
         let database = options.database.path()?;
-        let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0 };
+        // A host that reads its own table is a desktop.
+        let settings = Settings { phonetic, keyboard, build: options.build != 0, quick: options.quick != 0, more_keys_first: true };
         let ld = start(text(&database)?, settings, longest, Origin::Caller(Caller { read, context: options.context, near: options.near, error: 0 }))?;
         unsafe { output.write(Arc::into_raw(Arc::new(ld)).cast_mut()) };
         Ok(())
@@ -291,7 +292,9 @@ unsafe extern "C" fn lime_ld_open_table(options: *const TableOptions, output: *m
         let database = options.database.path()?;
         let database = text(&database)?;
         let Some(table) = Tables::open(database, name, options.sort != 0, options.near != 0)? else { return fail(Code::Argument, "table") };
-        let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0 };
+        // The phones have the sorted list.
+        let more_keys_first = options.sort == 0 || name == "dayi";
+        let settings = Settings { phonetic: table.is_phonetic(), keyboard, build: options.build != 0, quick: options.quick != 0, more_keys_first };
         let ld = start(database, settings, table.longest() as u64, Origin::Table(table))?;
         unsafe { output.write(Arc::into_raw(Arc::new(ld)).cast_mut()) };
         Ok(())

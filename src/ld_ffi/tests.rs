@@ -187,6 +187,11 @@ pub(crate) fn files() -> (Fixture, String) {
     (folder, database)
 }
 
+/// The model knows the step from one word to the next, so a text from them is made.
+fn pair(database: &str, word: &str, next: &str) {
+    sql(&open_file(database), &format!("INSERT INTO ngram(context,word,basescore) VALUES('{word}','{next}',-4)")).unwrap();
+}
+
 fn find<'a>(list: &'a [One], text: &str) -> &'a One {
     list.iter().find(|one| one.text == text).unwrap_or_else(|| panic!("{text} in {list:?}"))
 }
@@ -203,7 +208,8 @@ fn a_result_has_its_source_its_keys_and_its_use() {
     assert_eq!(found[1], one("職務", 4, &[2, 2], 2, 0));
     assert_eq!(find(&found, "植"), &one("植", 2, &[2], 1 | 2, 0));
     let found = ld.search("su3wu0").unwrap();
-    assert_eq!(found[0], one("你天", 6, &[3, 3], 8, 0));
+    // No source knows the step from 你 to 天, so lime-core does not make this text.
+    assert!(found.iter().all(|one| one.text != "你天"), "{found:?}");
     assert_eq!(find(&found, "尼"), &one("尼", 3, &[3], 1 | 2, 2));
     assert_eq!(find(&ld.search("wu0").unwrap(), "天"), &one("天", 3, &[3], 1 | 2, 1));
 
@@ -220,7 +226,7 @@ fn a_result_has_its_source_its_keys_and_its_use() {
     // After a reset, the search works as before.
     crate::learn::reset(&database).unwrap();
     let ld = desk.open(&database, true);
-    assert_eq!(ld.search("su3wu0").unwrap()[0].source, 8);
+    assert!(!ld.texts("su3wu0").contains(&"你天".to_string()));
     assert_eq!(ld.search("").unwrap(), []);
     ld.close();
 }
@@ -233,7 +239,8 @@ fn an_unfinished_phrase_has_a_flag() {
     let ld = desk.open(&database, true);
     let one = |text: &str, keys, cuts: &[i32], source, flags| One { text: text.into(), keys, cuts: cuts.into(), source, flags };
     let found = ld.search("su3c").unwrap();
-    assert_eq!(found[0].text, "你");
+    // The known phrase takes all keys, so it is before 你.
+    assert_eq!(found[0].text, "你好");
     assert_eq!(find(&found, "你好"), &one("你好", 4, &[3, 1], 2, 4));
     // One search asks the host one time.
     let requests = desk.requests.len();
@@ -259,6 +266,8 @@ fn an_unfinished_phrase_has_a_flag() {
 #[test]
 fn the_last_tone_of_many_syllables_needs_no_request() {
     let (_folder, database) = files();
+    pair(&database, "好", "天");
+    pair(&database, "天", "你");
     let mut desk = Desk::new(ROWS);
     let ld = desk.open(&database, true);
     let mut keys = String::new();
@@ -478,6 +487,8 @@ fn a_change_during_a_search_makes_the_result_invalid() {
     assert_eq!(ld.texts("su3")[0], "你");
     // The longest code belongs to the change.
     desk.rows.push(("abcde".into(), "abcde".into(), "長".into(), 0));
+    // A text from parts needs a pair.
+    pair(&database, "天", "長");
     assert_eq!(unsafe { lime_ld_table_changed(ld.0, 0, 5) }, OK);
     assert!(ld.texts("wu0abcde").contains(&"天長".to_string()));
     assert_eq!(unsafe { lime_ld_table_changed(ld.0, 5, 0) }.code, 18);
@@ -541,6 +552,8 @@ fn a_removed_phrase_does_not_come_back() {
     let ld = desk.open(&database, true);
     sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','天氣',9,NULL),('@#d/a #d/b','尼號',0,-1)
         ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore").unwrap();
+    pair(&database, "你", "天");
+    pair(&database, "天", "好");
     let phrases = [("su3cl3", "你好"), ("56j4", "植物"), ("sucl", "妳好"), ("wu0fu4", "天氣"), ("su3wu0", "你天"), ("sucl", "尼號")];
     for (keys, phrase) in phrases {
         assert!(ld.texts(keys).contains(&phrase.to_string()), "{phrase}");
@@ -725,9 +738,9 @@ fn a_table_without_tones_has_its_own_order() {
     assert_eq!(find(&list, "天氣").cuts, [1, 1]);
     // No row has these keys. Longer codes are there, so no phrase from parts comes before them.
     assert_eq!(ld.texts("abc")[..3], ["妳", "號", "你好"]);
-    // No code starts with these keys, so the phrases are first.
+    // No code starts with these keys and no pair is known, so the known phrase is first.
     let list = ld.search("abab").unwrap();
-    assert_eq!((list[0].keys, list[0].text.chars().count() > 1), (4, true));
+    assert_eq!((list[0].keys, list[0].text.as_str()), (2, "你好"));
     ld.close();
 }
 
@@ -835,3 +848,4 @@ fn a_keyboard_whose_keys_have_two_meanings() {
     options.keyboard = 4;
     assert_eq!(open_session(&options).err().map(|e| e.code), Some(18));
 }
+mod known;

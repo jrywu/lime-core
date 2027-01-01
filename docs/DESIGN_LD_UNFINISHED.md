@@ -1,4 +1,4 @@
-# 連打: prediction with an unfinished last code
+﻿# 連打: prediction with an unfinished last code
 
 This document describes how 連打 uses a last code that the user has only started. Example: with 大易, `f;o` offers 去哪, because 哪 has the codes `obp` and `obfp`. If the model or the user knows 去哪裡, it is offered too, before the user starts 裡. It is the plan 167 (`LD_FINAL_PREFIX`) of LIME, corrected against the code. [DESIGN_LD_QP.md](DESIGN_LD_QP.md) has all other rules of 連打.
 
@@ -43,6 +43,10 @@ A prediction has the score of the word in the model and the deductions for the r
 
 **The rows of the table, the known phrases and the characters keep their order**, on phones and on desktops. New results come between them. Among the texts from parts, a few change their order, because the old search had lost better ways or better texts. With 600 to 740 inputs for each of four real tables, no first result changed, and the order of texts from parts changed for 7 inputs of 大易, 7 of 注音, 8 of 倉頡 and 26 of 行列.
 
+**Issue 13: a text from parts needs a supplied or learned pair at each step.** Other texts from parts are not in the list. The counts in this section are from before this rule.
+
+**Issue 13 changed the order of the known phrases.** The table below shows where the search puts the results. After that, lime-core moves the known phrases that take all typed keys before the texts from parts, see [#013_ISSUE.md](%23013_ISSUE.md).
+
 | Place | Content |
 |---|---|
 | As before | Rows of the table, known phrases, first characters, at most ten phrases from parts, and in 注音 five known phrases whose last syllable is started |
@@ -54,8 +58,10 @@ A prediction has the score of the word in the model and the deductions for the r
 - In 注音, the first five characters stay before the predictions. The other characters follow them, in their order.
 - If all keys are one complete syllable, the predictions come after all characters.
 - The numbers 5, 10, 30 and 210 only decide the place. No result is lost because of them.
-- With 快拼, all predictions are at the end, so its list does not change.
+- With 快拼, if 快拼 has a phrase for the keys, all predictions are at the end, so its list does not change. If it has none, the list has the order of 連打.
 - With `build` 0, only known words are predictions.
+- A prediction whose characters are all started counts as a phrase for all keys. It comes before the texts from parts. It does not stay in the five early places only.
+- A word with more characters than the started ones stays at its place. Its place is at the end of the list after the five best predictions.
 
 ## 5. The data of a result
 
@@ -85,7 +91,7 @@ A prediction has the score of the word in the model and the deductions for the r
 
 ## 8. Where the desktops show it
 
-DIME and LIME for macOS use a fixed order. A prediction is never before a row of the full keys or before one of the first 210 near rows. In a table without tones, that is often a later page: 去哪 is number 11 for `f;o` in 大易, 23 for `rx;` in 行列 and 29 for `gir` in 倉頡. In 注音, it is number 8 for `fm4s`.
+DIME and LIME for macOS use a fixed order. A prediction is never before a row of the full keys. A known phrase for all typed keys can come before the near rows with a shorter code (issue 13). In a table without tones, a prediction is still often on a later page: 去哪 is number 7 for `f;o` in 大易, 23 for `rx;` in 行列 and 29 for `gir` in 倉頡. In 注音, it is number 2 for `fm4s`.
 
 ## 9. Speed and memory
 

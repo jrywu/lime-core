@@ -45,6 +45,11 @@ fn learn(learning: &str, word: &str, uses: i32) {
         ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore")).unwrap();
 }
 
+/// A text from parts needs a pair.
+fn pair(model: &str, word: &str, next: &str) {
+    sql(&open(model), &format!("INSERT INTO ngram(context,word,basescore) VALUES('{word}','{next}',-5)")).unwrap();
+}
+
 fn mark(learning: &str, word: &str, order: i32) {
     sql(&open(learning), &format!("INSERT INTO ngram(context,word,customorder) VALUES('@table','{word}',{order})")).unwrap();
 }
@@ -233,7 +238,7 @@ fn a_damaged_page_has_no_phrases() {
     }
 }
 
-/// The first syllable has one key, and the last one is not complete. The phrase that the user typed stays before a longer one.
+/// The first syllable has one key, and the last one is not complete. 時間表 takes all keys, so it is before 時間.
 #[test]
 fn an_unfinished_phrase_is_not_before_the_typed_one() {
     let (_folder, database) = files();
@@ -244,7 +249,7 @@ fn an_unfinished_phrase_is_not_before_the_typed_one() {
     let mut desk = Desk::new(&[("g6", "時"), ("ru0", "間"), ("1ul3", "表")]);
     let ld = desk.open(&database, true);
     let before = ld.search("gru01").unwrap();
-    assert_eq!(before.iter().map(|one| &one.text[..]).collect::<Vec<_>>(), ["時間", "時", "時間表"]);
+    assert_eq!(before.iter().map(|one| &one.text[..]).collect::<Vec<_>>(), ["時間表", "時間", "時"]);
     ld.close();
     let ld = start(&mut desk, &database);
     assert_eq!(ld.search("gru01").unwrap(), before);
@@ -374,6 +379,9 @@ fn the_first_results_of_ld_stay() {
     let table: Vec<String> = (0..14).map(|i| char::from_u32(0x6000 + i).unwrap().into()).collect();
     let mut rows: Vec<(&str, &str)> = table.iter().map(|word| ("su3", &word[..])).collect();
     rows.extend([("su", "農業"), ("u", "一"), ("wu0", "天"), ("wu", "梯"), ("wf", "天氣"), ("wf", "提前")]);
+    for (word, next) in [("一", "天"), ("一", "梯"), ("天", "一"), ("梯", "一")] {
+        pair(&database, word, next);
+    }
     let mut desk = Desk::new(&rows);
     let ld = desk.open(&database, true);
     let before = ["suc", "uwu"].map(|keys| ld.finished(keys));
@@ -408,6 +416,9 @@ fn the_condition_for_the_first_places() {
     let table: Vec<String> = (0..14).map(|i| char::from_u32(0x6000 + i).unwrap().into()).collect();
     let mut rows: Vec<(&str, &str)> = table.iter().flat_map(|word| [("su3", &word[..]), ("u", &word[..])]).collect();
     rows.push(("j3", "五"));
+    for word in &table {
+        pair(&database, word, "五");
+    }
     let mut desk = Desk::new(&rows);
     let ld = desk.open(&database, true);
     let before = ["suc", "uj", "uw"].map(|keys| ld.finished(keys));
@@ -440,6 +451,8 @@ fn the_rows_of_two_complete_keys_keep_their_places() {
     let (_folder, database) = files();
     index(&database, &[("uj", "你我 你王 內外 難忘 男王")]);
     let mut desk = Desk::new(&[("u", "一"), ("u4", "義"), ("j3", "五"), ("uj", "男王"), ("uj", "內物"), ("c", "喝")]);
+    pair(&database, "一", "五");
+    pair(&database, "義", "五");
     let ld = start(&mut desk, &database);
     assert_eq!(ld.texts("uj"), ["你我", "你王", "一", "義", "一五", "義五", "內外", "難忘", "男王", "內物"]);
     ld.close();

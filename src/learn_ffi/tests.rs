@@ -140,6 +140,8 @@ fn a_picked_result_counts_also_without_new_phrases() {
         let (_folder, database) = files();
         let mut desk = Desk::new(ROWS);
         // The model has none of these phrases. The first row of each code is only there so that the pick is not the first result.
+        // A built text needs a pair. 妳號 has one, but the model does not have it as a phrase, so it stays a built text.
+        crate::common::run(&open(&database), "INSERT INTO ngram(context,word,basescore) VALUES('妳','號',-4)").unwrap();
         for (code, word) in [("x0", "你氣"), ("x0", "妳氣"), ("x8", "天好"), ("x8", "3C店"), ("x9", "你"), ("x9", longest), ("sucl", "你號"), ("sucl", "尼號")] {
             desk.rows.push((code.into(), code.into(), word.into(), 0));
         }

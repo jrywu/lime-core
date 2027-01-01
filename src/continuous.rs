@@ -1083,6 +1083,21 @@ impl Search {
         found
     }
 
+    /// Add each known prediction whose characters all have a typed key, the best score first. `predicted_first` gives only the first
+    /// ones, and such a phrase takes all keys as they do, see ld/known.rs.
+    pub fn typed_predictions(&mut self, db: &impl Dictionary, list: &mut Vec<Candidate>) {
+        let mut seen: HashSet<Word> = list.iter().map(|one| one.text.clone()).collect();
+        let mut number = 0;
+        while let Some(text) = self.text(FUTURE, KNOWN, number) {
+            number += 1;
+            let word = text.text();
+            if text.cuts().len() == count(&word) && !seen.contains(&word) && !db.blocked(&word) {
+                list.push(self.future_candidate(&text));
+                seen.insert(word);
+            }
+        }
+    }
+
     fn future_candidate(&mut self, text: &Rc<Text>) -> Candidate {
         let word = text.text();
         let known = self.known.contains(&word[..]);
@@ -1247,7 +1262,8 @@ impl Search {
             list.extend(full(Kind::Phrase).take(1));
         } else {
             list.extend(full(Kind::Phrase).take(if begun { 1 } else { PHRASES_FIRST }));
-            if list.is_empty() && !begun {
+            // `rest` starts with a prediction if this one is before the texts from parts, see ld/known.rs.
+            if list.is_empty() && !begun && rest.first().is_none_or(|c| c.kind != Kind::Predicted) {
                 list.extend(full(Kind::Joined).take(PHRASES_FIRST));
             }
         }

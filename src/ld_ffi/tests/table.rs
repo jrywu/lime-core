@@ -148,6 +148,9 @@ fn readings_file() -> (Fixture, String) {
         ("", "跌", -4.84), ("", "到", -2.58), ("", "倒", -3.95), ("", "谷", -5.04), ("", "底", -3.69), ("", "跌到", -5.38),
         ("", "跌倒", -4.65), ("", "谷底", -5.14), ("", "之", -2.72), ("", "後", -2.74), ("", "又", -2.8), ("", "有", -1.99),
         ("", "來", -2.44), ("", "來到", -3.77), ("", "之後", -3.14), ("之後", "又", -2.19), ("之後", "有", -1.97), ("又", "來到", -3.34),
+        // A text from parts needs a pair. Each text that wins here has one.
+        ("跌到", "谷底", -4.0), ("跌倒", "谷底", -4.0),
+        ("有", "來到", -3.34),
     ] {
         sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore) VALUES('{context}','{word}',{score},0)")).unwrap();
     }
@@ -442,6 +445,7 @@ fn the_rows_are_there_before_the_model() {
     assert_eq!((&ld.texts("su3")[0][..], from_model(ld)), ("你", 0), "the first start still works");
     sql(&db, "UPDATE metadata SET value='1' WHERE key='ngram_data'").unwrap();
     assert!(from_model(ld) > 0);
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('你','天',-4)").unwrap();
     assert_eq!(ld.texts("su3cl3")[0], "你好");
     assert!(built("su3wu0") > 0);
     ld.close();
@@ -449,7 +453,7 @@ fn the_rows_are_there_before_the_model() {
 
 /// 12345 must not become 七山十戶 (issue 235 of LIME). LIME gives the typed keys if the phrase from parts is weak.
 #[test]
-fn a_phrase_with_an_unknown_step_is_loose() {
+fn a_phrase_with_an_unknown_step_is_not_made() {
     let (_folder, database) = common_file();
     let db = open_file(&database);
     // A phrase from parts uses only the rows with one character.
@@ -464,20 +468,19 @@ fn a_phrase_with_an_unknown_step_is_loose() {
     let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
     let flag = |keys: &str, text: &str| {
         let list = ld.search(keys).unwrap();
-        let one = find(&list, text);
-        (one.source & 8 != 0, one.flags & 16 != 0)
+        list.iter().find(|one| one.text == text).map(|one| (one.source & 8 != 0, one.flags & 16 != 0))
     };
     for (keys, text, loose) in [
         ("ab", "七山", true), ("cijd", "使用者都", false), ("flek", "天氣很好", false), ("cijda", "使用者都七", false),
         ("cijdab", "使用者都七山", true),
         ("dg", "都，", false), ("abg", "七山，", true), ("ha", "𠀀七", true),
     ] {
-        assert_eq!(flag(keys, text), (true, loose), "{text}");
+        assert_eq!(flag(keys, text), (!loose).then_some((true, false)), "{text}");
     }
     assert!(ld.search("c").unwrap().iter().all(|one| one.flags & 16 == 0));
     // The user knows a step too.
     sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('七','山',1)").unwrap();
-    assert_eq!(flag("ab", "七山"), (true, false));
+    assert_eq!(flag("ab", "七山"), Some((true, false)));
     ld.close();
 }
 

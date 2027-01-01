@@ -40,6 +40,13 @@ fn all_tables() -> (Fixture, String, Connection) {
     (folder, database, db)
 }
 
+/// A text from parts needs a pair.
+fn pairs(db: &Connection, pairs: &[(&str, &str)]) {
+    for (word, next) in pairs {
+        sql(db, &format!("INSERT INTO ngram(context,word,basescore) VALUES('{word}','{next}',-4)")).unwrap();
+    }
+}
+
 fn known(db: &Connection, word: &str, score: f64) {
     sql(db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{word}',{score})")).unwrap();
 }
@@ -109,6 +116,7 @@ fn the_code_shows_the_keys_that_are_missing() {
 #[test]
 fn each_division_stays_and_a_wrong_key_removes_the_prediction() {
     let (_folder, database, db) = all_tables();
+    pairs(&db, &[("土", "士"), ("去", "口"), ("去", "嗎"), ("土", "虫"), ("虫", "口"), ("哪", "人")]);
     known(&db, "去哪裡", -4.5);
     let ld = open(&database, "dayi", SETUP).unwrap();
     let list = ld.search("f;o").unwrap();
@@ -196,6 +204,7 @@ fn the_list_does_not_depend_on_the_way_to_the_keys() {
 #[test]
 fn a_removed_word_is_no_prediction() {
     let (_folder, database, db) = all_tables();
+    pairs(&db, &[("去", "嗎"), ("去", "納")]);
     known(&db, "去哪裡", -4.5);
     known(&db, "去哪", -4.0);
     sql(&db, "INSERT INTO ngram(context,word,customorder) VALUES('@table','去哪裡',-2)").unwrap();
@@ -253,6 +262,7 @@ fn common_count(db: &Connection, text: &str) -> i64 {
 #[test]
 fn the_uses_decide_between_predictions() {
     let (_folder, database, db) = all_tables();
+    pairs(&db, &[("土", "士")]);
     known(&db, "去嗎", -5.0);
     let ld = open(&database, "dayi", SETUP).unwrap();
     let list = ld.search("f;o").unwrap();
@@ -283,8 +293,10 @@ fn the_table_filters_before_the_limit() {
     for (i, word) in more.iter().enumerate() {
         add(&db, "dayi", &format!("p{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char), word, 0, 0);
         known(&db, word, -2.0 - i as f64 / 1000.0);
+        pairs(&db, &[("去", word)]);
     }
     add(&db, "dayi", "pzz", "𠮷", 0, 0);
+    pairs(&db, &[("去", "𠮷")]);
     let ld = open(&database, "dayi", SETUP).unwrap();
     let list = ld.search("f;p").unwrap();
     for word in more.iter().map(|word| &word[..]).chain(["𠮷"]) {
@@ -336,6 +348,7 @@ fn many_longer_codes_do_not_hide_the_predictions() {
 #[test]
 fn a_weak_text_from_parts_does_not_come_before_the_characters() {
     let (_folder, database, db) = all_tables();
+    pairs(&db, &[("及", "𡅅")]);
     for i in 0..40 {
         let word = char::from_u32(0x5100 + i).unwrap().to_string();
         add(&db, "phonetic", "ru,6", &word, 0, 0);
