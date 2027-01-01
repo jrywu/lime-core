@@ -482,6 +482,17 @@ pub struct Found {
     pub code: Word,
 }
 
+fn digits(keys: &[u16]) -> bool {
+    keys.iter().all(|&key| (u16::from(b'0')..=u16::from(b'9')).contains(&key))
+}
+
+/// Is the text joined only because punctuation and spaces need no known step? It has such a sign, and no two other characters
+/// are side by side, so the model and the user confirm nothing in it.
+fn only_signs_join(text: &[u16]) -> bool {
+    let words: Vec<_> = quick::characters(text).map(next::is_word).collect();
+    words.contains(&false) && !words.windows(2).any(|two| two[0] && two[1])
+}
+
 /// The settings of a session
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -943,6 +954,8 @@ impl Session {
             Kind::Contrary => OTHER_TONE,
             Kind::Completed => UNFINISHED,
             Kind::Joined if self.loose(&one.text)? => LOOSE,
+            // The apps write the typed keys for this flag. Signs alone must not replace a number.
+            Kind::Joined if !model && !learned && !self.options.phonetic && digits(&keys[..one.keys]) && only_signs_join(&one.text) => LOOSE,
             _ => 0,
         };
         let flags = if used { USED } else { 0 } | kind;

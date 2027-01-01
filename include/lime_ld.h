@@ -118,7 +118,8 @@ enum { LIME_LD_KEYS_STANDARD = 0, LIME_LD_KEYS_ETEN = 1, LIME_LD_KEYS_SYMBOLS = 
  * - A list without a limit has more results, see lime_ld_limit.
  * - LimeLdOptions: `near_codes` has the new value 2.
  * - The order of a list of 連打 changed, see "The known phrases" before LimeLdResult.
- * - A text from parts with an unknown step is not in a list, so a list can be shorter and no result has LIME_LD_LOOSE.
+ * - A text from parts with an unknown step is not in a list, so a list can be shorter.
+ * - LIME_LD_LOOSE: a text from parts for digit keys that only punctuation or spaces join, for example 乙：風. Do not write it by default.
  * Changes in version 0.8.7: no structure and no function changed.
  * - lime_learning_reset also erases the counts of the rows in the tables.
  * - A rejection in the keyboard of iOS reaches the app, and the later decision about a phrase counts, see lime_learn_transfer.
