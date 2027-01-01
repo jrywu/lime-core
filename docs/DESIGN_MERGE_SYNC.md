@@ -34,11 +34,10 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 ## 2. Open for the owner
 
 1. How long a claim is valid.
-2. Whether computers also sign in for OneDrive, or use its synced folder (section 8). LIME proposes the sign-in.
-3. Whether the imported tables of the user go into `main.db` for a new device.
-4. Whether settings, added table rows, recent emoji and English scores sync too.
-5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
-6. Whether LIME on a Mac keeps 大易 when another device removes it.
+2. Whether the imported tables of the user go into `main.db` for a new device.
+3. Whether settings, added table rows, recent emoji and English scores sync too.
+4. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
+5. Whether LIME on a Mac keeps 大易 when another device removes it.
 
 ## 3. The files
 
@@ -207,7 +206,7 @@ All are **proposed** details.
 
 1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` cannot be downloaded, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 3).
 2. **No live database in the cloud.** A file is built locally, closed, in rollback journal mode and with no side file, and then uploaded. A device downloads a file and checks it before it opens it. A damaged file changes nothing in `lime.db`.
-3. **Two files of one name.** Google Drive identifies a file by an ID, so two devices that create a file at the same time can leave two files of one name. A synced folder can also make a conflict copy. The runner merges each valid `main.db` and then deletes all but one. It deletes extra copies of `outbound.db`. A second bridge that is no older version of the first means that two devices use one ID. Both are merged, and each device then takes a new ID.
+3. **Two files of one name.** Google Drive identifies a file by an ID, so two devices that create a file at the same time can leave two files of one name. The runner merges each valid `main.db` and then deletes all but one. It deletes extra copies of `outbound.db`. A second bridge that is no older version of the first means that two devices use one ID. Both are merged, and each device then takes a new ID.
 4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
 5. **A newer file format** of any file stops the sync of an older program before it writes anything.
 6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped. **Code:** DIME 2 does not meet this today: it drops a picked word after about 10 seconds of a write lock ([DIME issue 280](https://github.com/jrywu/DIME/issues/280)).
@@ -252,10 +251,15 @@ All are **proposed** details.
 | Access | `drive.file`: only files that the app created, or that the user opened with it | `Files.ReadWrite.AppFolder`: only the folder of the app |
 | Folder | The app creates it | The service creates it under `Apps` |
 | Phones | Sign-in | Sign-in |
-| Computers | Sign-in. A file that a computer puts into a synced folder is probably not visible with `drive.file` (**not tested**) | Sign-in (**proposed**), or the synced folder |
+| Computers | Sign-in | Sign-in |
 
+- **Decided:** every device signs in, computers too, for both services. The setup is the same on every device, the user does not need the sync program of the service, and the program knows when the service has a file. A file that a computer puts into a synced folder is probably not visible with `drive.file` (**not tested**).
 - The sign-in page opens in the browser of the system. The program never sees the password. The sign-in is kept in the protected storage of the system, never in `lime.db`, in a sync file or in a backup. The keyboard itself does not sign in.
-- **Decided:** LIME and DIME use one common registration at each service. Whether both then see the same files is **not tested**. The registration steps, IDs and keys stay out of the public repositories.
+- **Decided:** LIME and DIME use one common registration at each service. The registration is new; the one of the old LIME for Android is not used again. Whether LIME and DIME then see the same files is **not tested**.
+- **Decided:** the registration steps, IDs and keys stay out of the public repositories. The official builds add the values at build time. A build from the source or a fork has no sync until its builder adds an own registration, and everything else works. With an own registration it probably does not see the files of the official builds (**not tested**).
+- **Open:** the [Google API terms](https://developers.google.com/terms) say that developer credentials may not be embedded in open source projects. Build-time addition keeps them out of the source, but an official program still holds them. Whether this meets the terms is not established.
+- **Cost:** none for the user. **Doc:** a project on the standard level of the Drive interface [never gets Google Cloud charges](https://developers.google.com/workspace/drive/api/guides/limits). The charges from April 1, 2027 apply to projects on the paid level, after a daily free amount. That the standard level needs no billing account was checked by LIME.
+- **Doc:** the [limits](https://developers.google.com/workspace/drive/api/guides/limits) are 1,000,000 quota units in a minute for all users of the registration together, and 325,000 for one user. A daily sync of one device needs about 1,500 (**estimate**). When a service slows or refuses requests, the program waits and tries again later. **Proposed:** devices start at different minutes.
 - **Decided:** a service can have more than one account. The user chooses the account at the sign-in, and the 同步 page shows its name. All devices must use the same account.
 - OneDrive of a company or school: Microsoft documentation says that `Files.ReadWrite.AppFolder` is for personal accounts. Whether it works for these accounts is **not tested**. A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
 - If the authorization ends, the program says so and asks for a new sign-in. Typing and learning go on, and the next sync carries everything.
@@ -366,4 +370,4 @@ The 大易 of LIME uses the same key prefixes `#d/` and `#e/`. So the prefix alo
 - How long each cloud service needs to show an uploaded file to another device, and what it does when two devices upload one name.
 - The size of the files with real learned data.
 - The two permissions with one common registration, on each platform.
-- The limits and prices of each interface. Google announces new limits and charges for the Drive interface from April 1, 2027.
+- The real number of requests of a daily sync, and the limits of OneDrive.
