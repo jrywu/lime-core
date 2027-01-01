@@ -45,7 +45,7 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 |---|---|---|---|
 | `bridge-<id>.db` | That device only | The merge runner | The latest state of every word, phrase and pair that this device taught or removed, a note for each table that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
-| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records |
+| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged learned records and removals, and a note for each installed table. No table rows and no language model |
 | `tables/<name>.limedb` | The device that imported the table | All devices, read-only | One imported table |
 | claim | The merge runner | All devices | Who is merging |
 
@@ -56,6 +56,20 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 ### A bridge is not cleaned up
 
 A bridge has one row for each word, phrase or pair, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user. So `main.db` and `outbound.db` can be built again from the bridges at any time. A device never removes a row because the others have it: an old `main.db` that arrives months late could then replace the new one when no bridge has the rows.
+
+### What `main.db` holds
+
+**Decided:** `main.db` is not a full `lime.db`. It has the learned records, the removals and, for each installed table, a note with its name, version and source. It has no rows of a table and no language model. The language model comes with the program.
+
+In `lime.db` the learning is in the table `ngram` with the model, so only the rows that the user taught, changed or removed go into the sync files. Each row is complete: the word or pair, its count and its marks. A row of a place in a table also has the code, in its context `@#table/code`. So a row applies on a device with another model version, or with a model that lacks the word.
+
+A new device reads the notes and gets each table from its source. A table of LIME comes from GitHub, in the version that GitHub has then, which can be newer than the note. An imported table comes from the folder `tables`. Then the device applies the learned records. A table that cannot be downloaded yet does not stop the others, and the device tries again in the next run.
+
+**Code: a row is complete without the model, with these limits.**
+
+- `userscore` is the count of the user. It does not depend on `basescore`, which is the score of the model (`src/ld.rs:1-6`, `src/learn.rs:1-3`). lime-core already puts a user row over a supplied model by its context and word, also if the model lacks the word (`src/first_model.rs:148-160`). The sync files carry no `basescore`.
+- **Old counts can still be in a table.** LIME learning from before lime-core is in the `score` column of the table rows, until the converter moves it into `ngram` (`src/converter.rs`). `main.db` has no table rows. **To build:** run `converter::update` before the device writes its bridge, and after a table of the user or an old backup arrives.
+- **`customorder` is not always the user's.** In a row with an empty context, a positive number is the order of an imported `Phrase.cin` (`src/phrases.rs:1-7`). It means something only among the rows of one device, and today's merge numbers these rows again (`src/merge.rs:174-186`). **Open:** whether the words of a `Phrase.cin` import, which the user did not teach, travel as records or as an imported table. **Proposed:** a row with no use and no mark of the user does not travel.
 
 ### Imported tables
 
@@ -303,8 +317,8 @@ All are **proposed** details.
 | The program finds | What it does |
 |---|---|
 | No files | This is the first device. It says that this account has no sync data yet, and seeds the folder |
-| A sync group | It shows the devices with their last sync date and joins: it merges `main.db` and writes its own bridge. It never seeds over a group |
-| Bridges without a usable `main.db`, for example because the first device stopped half way | It joins and builds `main.db` from the bridges |
+| A sync group | It shows the devices with their last sync date and joins: it reads the table notes of `main.db`, gets the tables, merges the records and writes its own bridge. It never seeds over a group |
+| Bridges without a usable `main.db`, for example because the first device stopped half way | It joins, builds `main.db` from the bridges, and gets the tables of the notes |
 | Files of a newer format | It asks for an update and changes nothing |
 | No answer, or an incomplete answer, from the service | It does not decide. It tries again later and never takes this as "no files" |
 
@@ -312,7 +326,7 @@ All are **proposed** details.
 - The user can skip the setup and do it later on the 同步 page. Typing works without it.
 - A device that has learned words keeps them in both cases. They are merged with those of the group.
 - **Proposed:** the group has a random ID inside its files. Two groups are never merged without a question, for example after a change of the account.
-- **Seed:** the program writes `main.db` from the learned records and removals of this device, and its own bridge with all of them. When the service has accepted the files, it tells the user to turn on sync on the other devices with the same service and account.
+- **Seed:** the program uploads the imported tables to `tables`, writes `main.db` from the learned records, removals and table notes of this device, and writes its own bridge with all of them. When the service has accepted the files, it tells the user to turn on sync on the other devices with the same service and account.
 - Which device is first makes no difference. Each later device keeps its data and adds it. If two devices seed at the same time, the next merge adds the rest from the bridges.
 
 ### Files at the service
