@@ -14,7 +14,7 @@ use crate::sqlite;
 use crate::typing::{self, Refusal, Typing};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 
@@ -143,6 +143,70 @@ impl Host for Origin {
         }
     }
 
+    fn phonetic_near(&mut self, keys: &Word, meanings: &[Word], most: usize) -> crate::entry::Result<(Vec<HostRow>, bool)> {
+        match self {
+            Self::Caller(_) => self.near(keys, most),
+            Self::Table(table) => table.phonetic_near(keys, meanings, most),
+        }
+    }
+
+    fn longer_without_tones(&mut self, typed: &Word, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(self.near(typed, usize::MAX)?.0),
+            Self::Table(table) => table.longer_without_tones(typed, codes),
+        }
+    }
+
+    fn rows_of_codes(&mut self, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(caller) => {
+                let mut rows = caller.read(Column::Code, codes)?;
+                rows.sort_by_key(|one| one.asked);
+                Ok(rows)
+            }
+            Self::Table(table) => table.rows_of_codes(codes),
+        }
+    }
+
+    fn has_code(&mut self, code: &[u16]) -> crate::entry::Result<bool> {
+        match self {
+            Self::Caller(_) => Ok(true),
+            Self::Table(table) => table.has_code(code),
+        }
+    }
+
+    fn has_near(&self) -> bool {
+        match self {
+            Self::Caller(caller) => caller.near != 0,
+            Self::Table(table) => table.has_near(),
+        }
+    }
+
+    fn has_sort(&self) -> bool {
+        match self {
+            Self::Caller(_) => false,
+            Self::Table(table) => table.has_sort(),
+        }
+    }
+
+    fn lime_order(&mut self, code: &[u16]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(Vec::new()),
+            Self::Table(table) => table.lime_order(code),
+        }
+    }
+
+    fn phrases(&mut self, keys: &[u16], starts: &[Word], count: usize) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(Vec::new()),
+            Self::Table(table) => table.phrases(keys, starts, count),
+        }
+    }
+
+    fn removes_tones(&self) -> bool {
+        matches!(self, Self::Caller(_))
+    }
+
     fn refresh(&mut self, told: i32, longest: usize) -> crate::entry::Result<(i32, usize)> {
         match self {
             Self::Caller(caller) => caller.refresh(told, longest),
@@ -163,6 +227,8 @@ pub struct Ld {
     quick: i32,
     /// The most results of a list. 0 is no limit.
     most: AtomicI32,
+    /// The list has only rows of the table.
+    rows_only: AtomicBool,
     stop: Stop,
     /// The keys and the picks. Hold this lock only for a moment, and never together with a wait for `inner`.
     pub(crate) typing: Mutex<Typing>,
@@ -331,6 +397,7 @@ fn start(database: &str, settings: Settings, longest: u64, origin: Origin) -> Re
         own: matches!(origin, Origin::Table(_)),
         quick,
         most: AtomicI32::new(0),
+        rows_only: AtomicBool::new(false),
         stop: Stop::default(),
         typing: Mutex::new(Typing::new(settings.phonetic, generation)),
         inner: Mutex::new(Some((session, origin))),
@@ -364,6 +431,15 @@ pub(crate) unsafe extern "C" fn lime_ld_limit(ld: *const Ld, most: i32) -> FileR
             return fail(Code::Argument, "most");
         }
         ld.most.store(most, Ordering::Release);
+        Ok(())
+    })
+}
+
+/// It never waits, and it counts from the next search.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn lime_ld_rows_only(ld: *const Ld, only: i32) -> FileResult {
+    run(|| {
+        unsafe { session(ld) }?.rows_only.store(only != 0, Ordering::Release);
         Ok(())
     })
 }
@@ -407,6 +483,7 @@ fn search(ld: &Ld, stop: Stop, keys: &str, before: Word) -> Result<(u64, i32, Ve
         most => most as usize,
     };
     session.before = before;
+    session.rows_only = ld.rows_only.load(Ordering::Acquire);
     let found = session.search(caller, (table >> 32) as i32, table as u32 as usize, stop, keys).or_else(|error| {
         match error {
             HOST => Err(Failure { code: Code::Host, sqlite: caller.error(), detail: "callback".into() }),

@@ -160,6 +160,11 @@ pub trait Codes {
     /// A phrase row is `Contrary` if the code does not show that the typed tones are correct.
     /// The search then compares its characters with the pieces.
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>>;
+    /// The words that a lookup of the table has and that `direct` does not trust or does not give: the rows whose code has
+    /// the typed tones, for example a phrase, and the rows whose code is a tone only. Only a list of the rows of the table uses them.
+    fn written(&mut self, _keys: &[u16]) -> Result<Vec<Word>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Keep each word one time, at the first place of its best match. A row with another tone can come before the row with the typed
@@ -441,6 +446,17 @@ impl<T: Table> Codes for Phonetic<T> {
         })))
     }
 
+    fn written(&mut self, keys: &[u16]) -> Result<Vec<Word>> {
+        let typed = |code: &[u16]| code.iter().copied().filter(|&key| key != SPACE).collect::<Word>();
+        if bare(keys).is_empty() {
+            let code = typed(keys);
+            let rows = if code.is_empty() { Vec::new() } else { self.0.rows(Column::Code, &code)? };
+            return Ok(rows.into_iter().map(|row| row.word).collect());
+        }
+        let rows = self.0.rows(Column::Code3r, &bare(keys))?.into_iter();
+        Ok(rows.filter(|row| typed(&row.code) == typed(keys)).map(|row| row.word).collect())
+    }
+
     /// The code of a phrase has no tones.
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {
         let bare = bare(keys);
@@ -569,6 +585,20 @@ impl<T: Table> Dual<T> {
         ends.pop().unwrap()
     }
 
+    /// Can these typed keys give this code of the table, with its tones?
+    fn spelled(&self, code: &[u16], keys: &[u16]) -> bool {
+        if keys.is_empty() {
+            return code.iter().all(|&key| key == SPACE);
+        }
+        let code = &code[code.iter().take_while(|&&key| key == SPACE).count()..];
+        (1..=keys.len().min(LONGEST_SYLLABLE + 1)).any(|end| {
+            self.readings(&keys[..end]).into_iter().any(|(mut one, tone)| {
+                one.extend(tone.filter(|&tone| tone != SPACE));
+                code.strip_prefix(&one[..]).is_some_and(|rest| self.spelled(rest, &keys[end..]))
+            })
+        })
+    }
+
     /// The best reading of each character for these keys
     fn known(&mut self, keys: &[u16]) -> Result<std::collections::HashMap<Word, (Match, Word)>> {
         let mut found = std::collections::HashMap::new();
@@ -657,6 +687,21 @@ impl<T: Table> Codes for Dual<T> {
             let share = self.table.share(&row);
             (row.word, grade, share, row.code)
         })))
+    }
+
+    fn written(&mut self, keys: &[u16]) -> Result<Vec<Word>> {
+        let mut found = Vec::new();
+        if let [key] = keys {
+            for key in self.keyboard.meanings(*key).into_iter().filter(|&key| tone(key) && key != SPACE) {
+                found.extend(self.table.rows(Column::Code, &[key])?.into_iter().map(|row| row.word));
+            }
+        }
+        let codes: Vec<Word> = self.sequences(keys).into_iter().map(|one| one.0).collect();
+        if !codes.is_empty() {
+            let rows = self.table.readings(&codes)?.into_iter();
+            found.extend(rows.filter(|row| self.spelled(&row.code, keys)).map(|row| row.word));
+        }
+        Ok(found)
     }
 
     fn direct(&mut self, keys: &[u16]) -> Result<Vec<(Word, Match)>> {

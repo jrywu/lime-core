@@ -275,6 +275,40 @@ LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
  * LIME_ARGUMENT: the number is negative. */
 LimeResult lime_ld_limit(LimeLd *session, int32_t most);
 
+/* `only` 1: the list has only rows of the table, for a host whose user switched 智慧組詞 off. It has no text from parts, no known
+ * phrase, no prediction, no learned or added phrase of the learning, and no 快拼. 0 is the default and gives the list of 連打.
+ * The order:
+ *   1. The rows of the typed code, in the order of the table. A row with another tone than the typed one is not there.
+ *   2. With `near_codes`: in a table without tones, the rows of longer and shorter codes, in the order of the host. In
+ *      "phonetic", the rows of longer codes only. Keys with a tone after the first key are compared with `code`, without Space,
+ *      and other keys with `code3r`, as in LIME 6. These rows have LIME_LD_UNFINISHED.
+ *   3. The rows whose code is a start of the keys, the longest start first. A pick takes `keys` keys, and the others stay.
+ *      For example, 倉頡 `amyoo` gives 是, and `o` stays. The list has these rows also with `near_codes` 0.
+ *   4. "phonetic", as in LIME 6: if a tone comes after the first key, and either it is
+ *      not the last key or there are more than 4 keys, the rows whose `code` is the keys without tones and Space follow. With
+ *      `near_codes`, the rows whose `code` begins with it come next. Then the rows of its starts of at most 5 keys follow, the
+ *      longest first. A pick of these rows takes all keys. For example, `56j4` gives the rows of `5j`. With 許氏 and 倚天26, this
+ *      rule applies to each code that the meanings of the keys give and that the table has, and to each start that the table has.
+ * In "phonetic", two more rules of LIME 6 apply:
+ *   - If only the last key is a tone and there are at most 4 keys, the rows whose `code` is the keys before the tone follow the
+ *     longer codes. A pick of them takes all keys. For example, `5j4` also gives the rows of `5j`.
+ *   - With `near_codes`, except with 許氏 and 倚天26, and with two or more syllables: the characters of the first syllable stay near
+ *     the top. With `sort` 0, they stay in the order of the table. With `sort` 1, the characters that start the first phrases go
+ *     first: with a tone, the leading phrases (up to 3), and without a tone, the phrases in the first 3 rows. With a tone, a session of lime_ld_open_table puts the phrases that have every typed
+ *     tone first: up to 3 of them, then up to 5 characters, then the other phrases and characters, then the other rows.
+ * With `sort` 1, the rows of a code without a tone also have the characters that the user uses first.
+ * Each text is there one time. The source is LIME_LD_TABLE, and LIME_LD_USED comes from `used` of the row. `cuts` is empty for
+ * a phrase. A phrase that the user removed (`customorder` -2) is in no part of the list, and it takes no place of lime_ld_limit.
+ * As in the list of 連打, a single character stays. The text before the input has no effect.
+ * A session of lime_ld_open can get one more request: in "phonetic", a code that is a tone only, for example `3`, comes as
+ * LIME_LD_CODE. With `near_codes` 1 or 2, it also gets LIME_LD_CODES_NEAR in "phonetic": `codes` has the typed keys, and the
+ * answer has the rows of longer codes by the rule above, each with its `code`. If step 4 applies, the answer has the rows whose
+ * `code` begins with the keys without tones, and lime-core asks for the rows of step 4 with LIME_LD_CODE.
+ * The order of the table never changes. With `sort` 1 of lime_ld_open_table, the picks that the host saves move a row, as in
+ * each lookup of the table. With `sort` 0, they move no row. The call writes nothing, and the host decides about learning with
+ * its own calls. It never waits, and it counts from the next search. */
+LimeResult lime_ld_rows_only(LimeLd *session, int32_t only);
+
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.

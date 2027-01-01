@@ -284,6 +284,56 @@ pub trait Host {
         Ok((self.read(Column::Near, std::slice::from_ref(keys))?, true))
     }
 
+    /// The rows of longer codes in 注音, for a list of only the rows of the table. `meanings` has the keys of the table that
+    /// each typed key can be. A host with its own rows gets the typed keys.
+    fn phonetic_near(&mut self, keys: &Word, _meanings: &[Word], most: usize) -> Result<(Vec<HostRow>, bool)> {
+        self.near(keys, most)
+    }
+
+    /// The rows whose `code` is longer than keys that had their tones removed, see `rows_only`. A host with its own rows gets
+    /// the typed keys, and it removes the tones itself.
+    fn longer_without_tones(&mut self, typed: &Word, _codes: &[Word]) -> Result<Vec<HostRow>> {
+        Ok(self.near(typed, usize::MAX)?.0)
+    }
+
+    /// The rows whose `code` is one of these codes.
+    fn rows_of_codes(&mut self, codes: &[Word]) -> Result<Vec<HostRow>> {
+        let mut rows = self.read(Column::Code, codes)?;
+        rows.sort_by_key(|one| one.asked); // Stable, so each code keeps the order of the host.
+        Ok(rows)
+    }
+
+    /// Does the table have this code, or a longer one with this start? A host with its own rows cannot tell.
+    fn has_code(&mut self, _code: &[u16]) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Does the list have the rows of longer codes?
+    fn has_near(&self) -> bool {
+        true
+    }
+
+    /// Is the order of the rows the one with `sort` 1?
+    fn has_sort(&self) -> bool {
+        false
+    }
+
+    /// The rows of this `code3r` in the order of LIME 6, if it is not the order of `read`.
+    fn lime_order(&mut self, _code: &[u16]) -> Result<Vec<HostRow>> {
+        Ok(Vec::new())
+    }
+
+    /// For 注音: the rows that can be a phrase of `count` syllables with these keys without tones, or of a start of them,
+    /// in the order of LIME 6. A host with its own rows has none.
+    fn phrases(&mut self, _keys: &[u16], _starts: &[Word], _count: usize) -> Result<Vec<HostRow>> {
+        Ok(Vec::new())
+    }
+
+    /// `longer_without_tones` uses the request that `phonetic_near` uses too, so only one of the two can ask.
+    fn removes_tones(&self) -> bool {
+        true
+    }
+
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
@@ -334,9 +384,14 @@ impl Cache {
         Ok(())
     }
 
-    fn load_near(&mut self, host: &mut impl Host, keys: &[u16], most: usize) -> Result<()> {
+    /// `meanings`: only for the longer codes of 注音.
+    fn load_near(&mut self, host: &mut impl Host, keys: &[u16], meanings: Option<&[Word]>, most: usize) -> Result<()> {
         if !keys.is_empty() && self.near.get(keys).is_none_or(|(rows, complete)| !complete && rows.len() < most) {
-            let (rows, complete) = host.near(&keys.to_vec(), most)?;
+            let keys_of_host = keys.to_vec();
+            let (rows, complete) = match meanings {
+                Some(meanings) => host.phonetic_near(&keys_of_host, meanings, most)?,
+                None => host.near(&keys_of_host, most)?,
+            };
             let rows = rows.into_iter().filter(|one| !one.row.word.is_empty() && !one.row.code.is_empty());
             self.near.insert(keys.to_vec(), (rows.map(|one| (one.row, one.used)).collect(), complete));
         }
@@ -457,6 +512,10 @@ pub struct Session {
     read_at: Instant,
     /// The most results of a list
     pub most: usize,
+    /// The list has only rows of the table, see `rows_only`.
+    pub rows_only: bool,
+    /// For `rows_only`: the rows of the keys without their tones
+    without_tones: rows_only::WithoutTones,
     /// The Chinese characters directly before the input. Only the search uses them.
     pub before: Word,
 }
@@ -479,6 +538,8 @@ impl Session {
             checked: None,
             read_at: Instant::now(),
             most: usize::MAX,
+            rows_only: false,
+            without_tones: Default::default(),
             before: Word::new(),
         })
     }
@@ -514,7 +575,7 @@ impl Session {
     /// loses uses. It is none without a text, and for more keys than a learned phrase has. So the second search stays small.
     /// Call it after `search` for the same keys.
     pub fn first_without_text(&mut self, host: &mut impl Host, stop: Stop, keys: &str) -> Result<Option<Word>> {
-        if self.before.is_empty() || keys.len() > LONGEST_LEARNED * (self.cache.longest + 1) {
+        if self.rows_only || self.before.is_empty() || keys.len() > LONGEST_LEARNED * (self.cache.longest + 1) {
             return Ok(None);
         }
         self.files.stop = stop;
@@ -570,11 +631,14 @@ impl Session {
         } else {
             self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
         }
-        if !self.options.phonetic {
+        if self.rows_only {
+            self.load_starts(host, column, used)?;
+            self.load_without_tones(host, &keys)?;
+        } else if !self.options.phonetic {
             if used.len() == keys.len() {
                 // The list has the first rows before the results of 連打, see `table_candidates`. `find` reads the others if they have a place.
                 let most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
-                self.cache.load_near(host, used, most)?;
+                self.cache.load_near(host, used, None, most)?;
             }
             for start in used.len().saturating_sub(self.cache.longest).max(1)..used.len() {
                 if !self.search.has_begun(&used[start..]) {
@@ -583,6 +647,9 @@ impl Session {
             }
         }
         let result = self.files.begin().and_then(|()| {
+            if self.rows_only {
+                return self.table_only(host, &keys);
+            }
             self.read_shares();
             self.find(host, column, &keys, predict)
         });
@@ -665,7 +732,7 @@ impl Session {
                 if complete || count >= NEAR_FIRST && list.len() >= self.most {
                     break;
                 }
-                self.cache.load_near(host, keys, usize::MAX)?;
+                self.cache.load_near(host, keys, None, usize::MAX)?;
             }
             // They are before the rows of the table that leave keys. The rows keep their order.
             if !front.is_empty()
@@ -898,6 +965,7 @@ impl Session {
 }
 
 mod known;
+mod rows_only;
 mod shares;
 pub mod table;
 #[cfg(test)]

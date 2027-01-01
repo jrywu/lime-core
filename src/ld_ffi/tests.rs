@@ -9,6 +9,7 @@ mod before;
 mod examples;
 pub(crate) mod session;
 mod many_pairs;
+mod rows_only;
 mod unfinished;
 pub(crate) mod table;
 
