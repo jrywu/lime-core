@@ -30,14 +30,16 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 | Settings | Not decided for this design (section 10) | **Open** |
 | Tables that the user imported (自建 and others) | Yes. Each is a `.limedb` file in the folder `tables`. Only a note about it goes through bridge, merge, `outbound.db` and `main.db` (section 3) | **Decided** |
 | The upgrade of a table to a newer version | No. The user starts it on each device, as today | **Decided** |
-| Rows that the user added to a supplied table, recent emoji, scores of English words | Not part of the design so far | **Open** |
+| Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db`. No file of their own | **Decided** |
+| Recent emoji, scores of English words | Not part of the design so far | **Open** |
 
 ## 2. Open for the owner
 
-1. Whether settings, added table rows, recent emoji and English scores sync too.
+1. Whether settings, recent emoji and English scores sync too.
 2. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
 3. Whether LIME on a Mac keeps 大易 when another device removes it.
-4. Whether the imported `.cin` files and custom phrase files of DIME are imported tables in this sense (section 3).
+4. Whether `.cin` files that DIME imported before this change sync (section 3).
+5. Whether words that the user added under the 大易 of Windows in DIME sync (section 3).
 
 ## 3. The files
 
@@ -46,7 +48,7 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 | `bridge-<id>.db` | That device only | The merge runner | The latest state of every word, phrase and pair that this device taught or removed, a note for each table that it imported, and the version it has applied |
 | `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
 | `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged learned records and removals, and a note for each installed table. No table rows and no language model |
-| `tables/<name>.limedb` | The device that imported the table | All devices, read-only | One imported table |
+| `tables/<name>.limedb` | The sync of the device that imported the table | All devices, read-only | One imported table |
 | claim | The merge runner | All devices | Who is merging |
 
 - **Decided:** the databases are plain SQLite with fixed names. The current files need no version in the name and no day code.
@@ -77,10 +79,13 @@ A new device reads the notes and gets each table from its source. A table of LIM
 
 | Part | Way |
 |---|---|
-| The table | One `.limedb` file in the folder `tables`. The device that imports the table writes it once, and a new file for each new import |
+| The table | One `.limedb` file in the folder `tables`. The sync of the device that imported the table makes it from the table in `lime.db`, once for each import |
 | The note: name, version, check sum, there or removed | Bridge, merge, `outbound.db` and `main.db`, as a word. An import and a removal are decisions of section 6 |
 
 - A device that reads a note of a table that it does not have downloads the file, checks it against the check sum and installs it, as a table from GitHub. If the file is not there yet, it tries again in the next run.
+- **Decided:** in its next run after an import, the device makes the `.limedb`, uploads it, and then writes the note into its bridge. So a note normally has its file already.
+- **Decided:** this is the same on every platform, also in DIME 2. **To build:** one common function of lime-core writes a `.limedb` table file, and one reads it.
+- **Decided:** in DIME 2, an imported `.cin` goes into the table of that input method in `lime.db`, as the built-in tables. DIME types from there, and the `.cin` stays as fallback. DIME reads the file today (`docs/SYNC_WINDOWS.md` of DIME has the work).
 - A removal removes the table on every device.
 - There is no list file in the folder, because it would have many writers. The notes are the list.
 - **Proposed:** each import has its own file name. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays.
@@ -91,11 +96,29 @@ A new device reads the notes and gets each table from its source. A table of LIM
 **Code: what speaks against it today.**
 
 1. **Nothing marks a table as imported by the user.** A downloaded table and a file of the user go through the same import of LIME, which writes `source`, `version`, `name`, `amount` and `import` into `im` (`LimeDB.java` and `LimeDB.swift` of LIME at `70645726a`). **To build:** the import writes the note and the file. A table from before this change has no mark (**open**: whether it syncs).
-2. **lime-core cannot read or write a table file.** LIME makes it itself: a ZIP file with one database, with the rows in a table `custom` (`DBServer.swift` of LIME). The `.limedb` of `src/package.rs` is another format, a whole backup with a manifest. DIME has no such function.
+2. **lime-core cannot read or write a table file.** LIME makes it itself: a ZIP file with one database, with the rows in a table `custom` (`DBServer.swift` of LIME). The `.limedb` of `src/package.rs` is another format, a whole backup with a manifest. DIME has no such function. **To build:** the common write and read function above.
 3. **`table_decision` cannot hold the note.** It has only `name`, `removed` and `time` (`src/table_decision.rs`). **To build:** a version mark, the file name and the check sum.
 4. **A removal does not reach every device.** LIME on a Mac and DIME ignore a removal of `dayi`, `array`, `array40`, `phonetic` and `cj` from another device (`src/table_decision.rs:57-63`). DIME keeps LIME tables under `lime_*` names (`src/common.rs:50-58`). **Open:** what an imported table in one of these places does there.
 5. **The Windows 大易 table** is in `lime.db` as `dayi`, with a `version` that starts with `dime-dayi-`. DIME builds it from the file of Windows, and a backup of the user can carry it. It must never be written to `tables`, get a note, or go into a public repository. Today's merge skips it by this `version` (`src/merge.rs:629-638`). The sync must use the same test, also for the rows that the user added to it.
-6. **DIME keeps its own imported tables as files,** not in `lime.db` (`docs/SYNC_WINDOWS.md` of DIME).
+6. **DIME types from its imported files today.** It must put them into `lime.db`, and mark them as imported by the user. Without a mark, the renewal of lime-core takes their rows for a LIME table (`src/common.rs`).
+
+### Words that the user added by hand
+
+**Decided:** a word that the user adds to a table, with its code, syncs as a learned word. It needs no file of its own. In DIME 2, the 自建詞庫 goes into `lime.db`, and its files stay as fallback.
+
+**Proposed:**
+
+- Each word is a row of `ngram` with the context `@#table/code` and a mark of the user. A row names its table. A device without that table keeps the row and uses it when the table is installed.
+- An addition, a removal and an edit are decisions of section 6. An edit is a removal and an addition. A removal on one device removes the word on all devices.
+- An upgrade or a new import of the table keeps these words.
+
+**To build, and what is hard:**
+
+- **Order.** The words of one code have the order of the lines of the file, and DIME puts all of them before or after the rows of the table, as the user set. Today's merge keeps the `customorder` of the target (`src/merge.rs:175-186`). The sync needs a rule for words that two devices added under one code. **Proposed:** the words of the target stay first, and new ones follow. The order of the table rows never changes.
+- **Removal and edit.** DIME users edit a text file. DIME must compare it with `lime.db` to find a removed or changed line, and record it. A file that is missing or cannot be read is no removal.
+- **Writing back.** A word from another device goes into `lime.db`, into the `*-CUSTOM.txt` file and into the compiled `*-CUSTOM.cin`. DIME keeps a copy of the file before it changes it.
+- **What `lime.db` cannot hold.** A line with a lower-case or wildcard code stays in the files only.
+- **大易.** The key `@#dayi/` is also the place of the Windows 大易, which stays outside the sync (section 1). A word that the user added under 大易 needs a mark that tells it apart, or it does not sync. **Open.**
 
 ### Versions
 
@@ -197,7 +220,7 @@ Example: `main.db` has version 110. A laptop wakes after three months and its wa
 
 ## 5. Rows that the user added, changed or deleted in a downloaded table
 
-These rows are not part of the sync (open, section 2). **They cannot be recorded reliably today**, which also limits a backup that keeps only user data:
+**Decided:** words that the user added by hand sync as learned words (section 3). A row of a supplied table that the user changed or deleted is not covered. **These edits cannot be recorded reliably today**, which also limits a backup that keeps only user data:
 
 - `lime.db` keeps no record of an edit of an input table. Add, update and delete change the table only.
 - The columns `basescore` and `score` do not mark a row of the user.
@@ -250,7 +273,7 @@ All are **proposed** details.
 3. **Two files of one name.** Google Drive identifies a file by an ID, so two devices that create a file at the same time can leave two files of one name. The runner merges each valid `main.db` and then deletes all but one. It deletes extra copies of `outbound.db`. A second bridge that is no older version of the first means that two devices use one ID. Both are merged, and each device then takes a new ID.
 4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
 5. **A newer file format** of any file stops the sync of an older program before it writes anything.
-6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped. **Code:** DIME 2 does not meet this today: it drops a picked word after about 10 seconds of a write lock ([DIME issue 280](https://github.com/jrywu/DIME/issues/280)).
+6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped. **Code:** DIME 2 meets this since [pull request 282](https://github.com/jrywu/DIME/pull/282). A word that cannot be written waits in memory and is tried again until it is written or the data is replaced. A word that still waits when the program closes is lost, and the queue holds at most 1000 waiting jobs.
 
 ### What today's merge cannot do
 
@@ -408,6 +431,7 @@ The 大易 of LIME uses the same key prefixes `#d/` and `#e/`. So the prefix alo
 | Typing during a large first merge | No learned word is dropped |
 | Import, new import and removal of a table on two devices; a file that arrives after its note | The same table on both; a later try installs it |
 | A table upgrade on one device | The other devices keep their version |
+| A word added by hand, then edited and removed, in DIME also in the text file | The same on all devices; the order of the table rows does not change |
 | A device with the Windows 大易 table, also after a restore of its backup | No file and no note of that table |
 
 ## 13. Not checked
