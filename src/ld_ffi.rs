@@ -143,6 +143,13 @@ impl Host for Origin {
         }
     }
 
+    fn phonetic_near(&mut self, keys: &Word, meanings: &[Word], most: usize) -> crate::entry::Result<(Vec<HostRow>, bool)> {
+        match self {
+            Self::Caller(_) => self.near(keys, most),
+            Self::Table(table) => table.phonetic_near(keys, meanings, most),
+        }
+    }
+
     fn refresh(&mut self, told: i32, longest: usize) -> crate::entry::Result<(i32, usize)> {
         match self {
             Self::Caller(caller) => caller.refresh(told, longest),

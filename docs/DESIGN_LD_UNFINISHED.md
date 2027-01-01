@@ -127,11 +127,17 @@ The option applies at run time to the list. It does not check or remove any word
 The order of the list:
 
 1. The rows of the typed code, in the order of the table.
-2. With `near_codes`, in a table without tones: the rows of longer and shorter codes, in the order of the host. Only the first 210 are here.
+2. With `near_codes`: the rows of longer codes, and in a table without tones also of shorter codes, in the order of the host. Only the first 210 are here.
 3. The rows whose code is a start of the keys, the longest start first. The other keys stay typed. `near_codes` has no effect on these rows.
 4. The other rows of step 2.
 
 Each text is in the list one time.
+A phrase that the user removed (`customorder` -2) is in no step. It does not count for the 210 rows or for `lime_ld_limit`.
+As in the 連打 list, a single character stays.
+
+For step 2 in 注音, keys with a tone after the first key are compared with the start of `code`, without Space.
+Other keys are compared with the start of `code3r`. LIME 6 has the same rule.
+For 許氏 and 倚天26, each meaning of each key counts.
 In 注音, a row is a row of the typed code under these conditions:
 
 - The keys have no tone, and `code3r` of the row is the keys.

@@ -284,6 +284,12 @@ pub trait Host {
         Ok((self.read(Column::Near, std::slice::from_ref(keys))?, true))
     }
 
+    /// The rows of longer codes in 注音, for a list of only the rows of the table. `meanings` has the keys of the table that
+    /// each typed key can be. A host with its own rows gets the typed keys.
+    fn phonetic_near(&mut self, keys: &Word, _meanings: &[Word], most: usize) -> Result<(Vec<HostRow>, bool)> {
+        self.near(keys, most)
+    }
+
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
@@ -334,9 +340,14 @@ impl Cache {
         Ok(())
     }
 
-    fn load_near(&mut self, host: &mut impl Host, keys: &[u16], most: usize) -> Result<()> {
+    /// `meanings`: only for the longer codes of 注音.
+    fn load_near(&mut self, host: &mut impl Host, keys: &[u16], meanings: Option<&[Word]>, most: usize) -> Result<()> {
         if !keys.is_empty() && self.near.get(keys).is_none_or(|(rows, complete)| !complete && rows.len() < most) {
-            let (rows, complete) = host.near(&keys.to_vec(), most)?;
+            let keys_of_host = keys.to_vec();
+            let (rows, complete) = match meanings {
+                Some(meanings) => host.phonetic_near(&keys_of_host, meanings, most)?,
+                None => host.near(&keys_of_host, most)?,
+            };
             let rows = rows.into_iter().filter(|one| !one.row.word.is_empty() && !one.row.code.is_empty());
             self.near.insert(keys.to_vec(), (rows.map(|one| (one.row, one.used)).collect(), complete));
         }
@@ -579,7 +590,7 @@ impl Session {
             if used.len() == keys.len() {
                 // The list has the first rows before the results of 連打, see `table_candidates`. `find` reads the others if they have a place.
                 let most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
-                self.cache.load_near(host, used, most)?;
+                self.cache.load_near(host, used, None, most)?;
             }
             for start in used.len().saturating_sub(self.cache.longest).max(1)..used.len() {
                 if !self.search.has_begun(&used[start..]) {
@@ -673,7 +684,7 @@ impl Session {
                 if complete || count >= NEAR_FIRST && list.len() >= self.most {
                     break;
                 }
-                self.cache.load_near(host, keys, usize::MAX)?;
+                self.cache.load_near(host, keys, None, usize::MAX)?;
             }
             // They are before the rows of the table that leave keys. The rows keep their order.
             if !front.is_empty()

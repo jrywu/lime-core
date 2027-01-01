@@ -279,13 +279,17 @@ LimeResult lime_ld_limit(LimeLd *session, int32_t most);
  * phrase, no prediction, no learned or added phrase of the learning, and no 快拼. 0 is the default and gives the list of 連打.
  * The order:
  *   1. The rows of the typed code, in the order of the table. A row with another tone than the typed one is not there.
- *   2. With `near_codes`, in a table without tones: the rows of longer and shorter codes, in the order of the host.
+ *   2. With `near_codes`: in a table without tones, the rows of longer and shorter codes, in the order of the host. In
+ *      "phonetic", the rows of longer codes only. Keys with a tone after the first key are compared with `code`, without Space,
+ *      and other keys with `code3r`, as in LIME 6. These rows have LIME_LD_UNFINISHED.
  *   3. The rows whose code is a start of the keys, the longest start first. A pick takes `keys` keys, and the others stay.
  *      For example, 倉頡 `amyoo` gives 是, and `o` stays. The list has these rows also with `near_codes` 0.
  * Each text is there one time. The source is LIME_LD_TABLE, and LIME_LD_USED comes from `used` of the row. `cuts` is empty for
- * a phrase. The marks of the user that hide a text do not apply. The text before the input has no effect.
+ * a phrase. A phrase that the user removed (`customorder` -2) is in no part of the list, and it takes no place of lime_ld_limit.
+ * As in the list of 連打, a single character stays. The text before the input has no effect.
  * A session of lime_ld_open can get one more request: in "phonetic", a code that is a tone only, for example `3`, comes as
- * LIME_LD_CODE.
+ * LIME_LD_CODE. With `near_codes` 1 or 2, it also gets LIME_LD_CODES_NEAR in "phonetic": `codes` has the typed keys, and the
+ * answer has the rows of longer codes by the rule above, each with its `code`.
  * The order of the table never changes. With `sort` 1 of lime_ld_open_table, the picks that the host saves move a row, as in
  * each lookup of the table. With `sort` 0, they move no row. The call writes nothing, and the host decides about learning with
  * its own calls. It never waits, and it counts from the next search. */

@@ -1,6 +1,6 @@
 ﻿//! An input table of `lime.db` as the host of a session. lime-core reads the rows itself, so LIME gives only the name.
 use super::{Host, HostRow};
-use crate::codes::{Column, Row, Word};
+use crate::codes::{self, Column, Row, Word};
 use crate::entry::Result;
 use crate::reader::{self, Order, Search, Source, State};
 use crate::sqlite::Connection;
@@ -145,7 +145,74 @@ fn row(row: &reader::Row) -> HostRow {
     HostRow { asked: row.text, row: Row { code: row.code.to_vec(), word: row.word.to_vec() }, used: row.score > 0 }
 }
 
+impl Tables {
+    /// Does a code start with these keys, or is it these keys?
+    fn starts(&mut self, code: &[u16], toned: bool) -> Result<bool> {
+        let searches = if toned { [Search::Exact, Search::Beginning] } else { [Search::Toneless, Search::BeginningToneless] };
+        let mut found = false;
+        for search in searches {
+            self.visit(search, &[code], |_| {
+                found = true;
+                false
+            })?;
+            if found {
+                break;
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// The column and the start of a longer code in 注音, as LIME 6 has it: keys with a tone after the first key are compared with
+/// `code`, without Space, and other keys with `code3r`.
+fn phonetic_start(keys: &[u16]) -> (Word, bool) {
+    let toned = keys.iter().skip(1).any(|&key| codes::tone(key));
+    let code = keys.iter().copied().filter(|&key| !toned || key != codes::SPACE).collect();
+    (code, toned)
+}
+
 impl Host for Tables {
+    fn phonetic_near(&mut self, _: &Word, meanings: &[Word], most: usize) -> Result<(Vec<HostRow>, bool)> {
+        if !self.near {
+            return Ok((Vec::new(), true));
+        }
+        let mut typed = vec![Word::new()];
+        for meaning in meanings {
+            let mut next = Vec::new();
+            for front in &typed {
+                for &key in meaning {
+                    let one = [&front[..], &[key]].concat();
+                    let (code, toned) = phonetic_start(&one);
+                    // Keys with one meaning need no look at the table.
+                    if meaning.len() == 1 || self.starts(&code, toned)? {
+                        next.push(one);
+                    }
+                }
+            }
+            typed = next;
+        }
+        let (mut rows, mut words, sort) = (Vec::new(), HashSet::new(), self.sort);
+        // One code has its rows in the order of the list, so the read can stop.
+        let one = typed.len() == 1;
+        for keys in &typed {
+            let (code, toned) = phonetic_start(keys);
+            let search = if toned { Search::Beginning } else { Search::BeginningToneless };
+            self.visit(search, &[&code], |found| {
+                if !one || words.insert(found.word.to_vec()) {
+                    let scores = if sort { (found.score, found.base) } else { (0, 0) };
+                    rows.push((Reverse(scores), found.id, row(found)));
+                }
+                !one || rows.len() < most
+            })?;
+        }
+        let complete = !one || rows.len() < most;
+        if !one {
+            rows.sort_by_key(|(place, id, _)| (*place, *id));
+            rows.retain(|(_, _, one)| words.insert(one.row.word.clone()));
+        }
+        Ok((rows.into_iter().map(|(_, _, row)| row).collect(), complete))
+    }
+
     fn near(&mut self, keys: &Word, most: usize) -> Result<(Vec<HostRow>, bool)> {
         if !self.near {
             return Ok((Vec::new(), true));

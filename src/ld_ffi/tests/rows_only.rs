@@ -1,7 +1,7 @@
 ﻿//! `lime_ld_rows_only`: the list has only rows of the table.
 use super::table::{SETUP, Setup, add, common_file, open, select};
 use super::*;
-use crate::ld_ffi::lime_ld_rows_only;
+use crate::ld_ffi::{lime_ld_limit, lime_ld_rows_only};
 
 fn only(ld: Handle, value: i32) -> Handle {
     assert_eq!(unsafe { lime_ld_rows_only(ld.0, value) }, OK);
@@ -92,7 +92,7 @@ fn a_phonetic_row_with_another_tone_is_not_there() {
     for (code, word) in [("su3cl3", "擬郝"), ("sucl", "你好")] {
         add(&db, "phonetic", code, word, 0, 0);
     }
-    let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, near: 0, ..SETUP }).unwrap(), 1);
     assert_eq!(pairs(ld, "su3"), list(&[("你", 3), ("妳", 3)]));
     assert_eq!(pairs(ld, "su"), list(&[("你", 2), ("妳", 2), ("尼", 2)]));
     assert_eq!(pairs(ld, "wu0 "), list(&[("天", 4)]));
@@ -103,9 +103,64 @@ fn a_phonetic_row_with_another_tone_is_not_there() {
     assert_eq!(pairs(ld, "su3cl4"), list(&[("你", 3), ("妳", 3)]));
     ld.close();
     // The same with the keyboard 許氏
-    let ld = only(open(&database, "phonetic", Setup { sort: 0, keyboard: 4, ..SETUP }).unwrap(), 1);
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, near: 0, keyboard: 4, ..SETUP }).unwrap(), 1);
     assert_eq!(pairs(ld, "nefhwf")[0], ("擬郝".to_string(), 6));
     assert_eq!(pairs(ld, "nehw")[..2], list(&[("擬郝", 4), ("你好", 4)]));
+    ld.close();
+}
+
+fn hide(database: &str, context: &str, word: &str) {
+    sql(&open_file(database), &format!("INSERT INTO ngram(context,word,userscore,customorder) VALUES('{context}','{word}',0,-2)")).unwrap();
+}
+
+/// A phrase that the user removed is in no step of the list, and it takes no place of `most`. As in the other modes, a single
+/// character stays.
+#[test]
+fn a_removed_phrase_is_not_there() {
+    let (_folder, database) = cj_file();
+    let db = open_file(&database);
+    for (code, word) in [("amyo", "是的"), ("am", "元旦")] {
+        add(&db, "cj", code, word, 0, 0);
+    }
+    drop(db);
+    let open_it = || only(open(&database, "cj", Setup { sort: 0, keyboard: 3, ..SETUP }).unwrap(), 1);
+    let ld = open_it();
+    assert_eq!(pairs(ld, "amyo"), list(&[("是", 4), ("是的", 4), ("長", 4), ("更長", 4), ("旦", 2), ("元旦", 2), ("日", 1), ("曰", 1)]));
+    for word in ["是的", "更長", "元旦", "旦"] {
+        hide(&database, &format!("@#cj/{word}"), word);
+    }
+    // The rows of the typed code, of longer codes, and of shorter codes
+    assert_eq!(pairs(ld, "amyo"), list(&[("是", 4), ("長", 4), ("旦", 2), ("日", 1), ("曰", 1)]));
+    // The rows for a start of the keys
+    assert_eq!(pairs(ld, "amyoo"), list(&[("是", 4), ("旦", 2), ("日", 1), ("曰", 1)]));
+    assert_eq!(unsafe { lime_ld_limit(ld.0, 3) }, OK);
+    assert_eq!(pairs(ld, "amyo"), list(&[("是", 4), ("長", 4), ("旦", 2)]));
+    ld.close();
+}
+
+/// With `near_codes`, 注音 has the longer codes after the rows of the typed code.
+#[test]
+fn phonetic_longer_codes_follow_the_rows_of_the_typed_code() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("su3cl3", "擬郝"), ("sucl", "你好")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
+    // Keys without a tone are compared with `code3r`.
+    assert_eq!(pairs(ld, "su"), list(&[("你", 2), ("妳", 2), ("尼", 2), ("擬郝", 2), ("你好", 2)]));
+    assert_eq!(pairs(ld, "s"), list(&[("你", 1), ("妳", 1), ("尼", 1), ("擬郝", 1), ("你好", 1)]));
+    assert_eq!(ld.search("s").unwrap()[0].flags, crate::ld::UNFINISHED);
+    // Keys with a tone are compared with `code`.
+    assert_eq!(pairs(ld, "su3"), list(&[("你", 3), ("妳", 3), ("擬郝", 3)]));
+    assert_eq!(pairs(ld, "su3c"), list(&[("擬郝", 4), ("你", 3), ("妳", 3)]));
+    hide(&database, "@#phonetic/su3cl3", "擬郝");
+    assert_eq!(pairs(ld, "su"), list(&[("你", 2), ("妳", 2), ("尼", 2), ("你好", 2)]));
+    ld.close();
+    // The keyboard 許氏
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, keyboard: 4, ..SETUP }).unwrap(), 1);
+    assert!(pairs(ld, "ne").contains(&("你好".to_string(), 2)), "{:?}", pairs(ld, "ne"));
     ld.close();
 }
 
@@ -209,6 +264,28 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
                 assert_eq!(found, *words, "{name} {code}");
                 toned += 1;
             }
+        }
+        // 注音 with `near_codes`: the longer codes follow the rows of all keys.
+        if phonetic {
+            let ld = only(open(&database, name, Setup { near: 1, ..setup() }).unwrap(), 1);
+            let toneless = codes.iter().map(|&code| (code, false));
+            let toned = rows.iter().map(|(code, ..)| code.as_str()).filter(|code| code.len() > 1 && code.ends_with(['3', '4', '6']) && typable(code));
+            let toned: std::collections::BTreeSet<&str> = toned.collect();
+            let mut checked = 0;
+            for (keys, tone) in toneless.filter(|one| !one.0.contains(['3', '4', '6', '7'])).chain(toned.iter().map(|&code| (code, true))) {
+                let found = ld.search(keys).unwrap();
+                let longer: Vec<&str> = found.iter().filter(|one| one.flags & crate::ld::UNFINISHED != 0).map(|one| one.text.as_str()).collect();
+                let exact: std::collections::HashSet<&str> = found.iter().take_while(|one| one.flags & crate::ld::UNFINISHED == 0).map(|one| one.text.as_str()).collect();
+                let mut seen = exact.clone();
+                let column = |row: &(String, String, String)| if tone { row.0.clone() } else { row.1.clone() };
+                let wanted: Vec<&str> = rows.iter().filter(|row| column(row).len() > keys.len() && column(row).starts_with(keys)).map(|row| row.2.as_str()).filter(|word| seen.insert(word)).collect();
+                // The list has the first 210 here, and the others at its end.
+                let first = wanted.len().min(210);
+                assert!(longer.len() >= first && longer[..first] == wanted[..first], "{name} near {keys}");
+                checked += 1;
+            }
+            println!("{name}: {checked} codes with longer codes");
+            ld.close();
         }
         // Many picks, and a new session
         let mut picked = 0;

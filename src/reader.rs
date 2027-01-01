@@ -29,6 +29,8 @@ pub enum Search {
     Word,
     /// The longer codes with this start, in the order of the table. `*` and `?` are plain characters.
     Beginning,
+    /// The longer codes without tones with this start, in the column `code3r`. It is not a part of the C interface.
+    BeginningToneless,
 }
 
 impl Search {
@@ -354,7 +356,7 @@ pub fn rows(db: &mut Connection, sources: &[Source], search: Search, texts: &[&[
         return Ok(State::Missing);
     }
     for (table, source) in sources.iter().enumerate() {
-        if search == Search::Toneless && source.placed {
+        if matches!(search, Search::Toneless | Search::BeginningToneless) && source.placed {
             continue;
         }
         for (text, wanted) in texts.iter().enumerate() {
@@ -382,7 +384,7 @@ fn every(db: &mut Connection, source: &Source, search: Search, text: &[u16], vis
     let after = [text, &[0xdbff, 0xdfff]].concat();
     let values: &[&[u16]] = match search {
         Search::Exact | Search::Toneless | Search::Word => &[text],
-        Search::Beginning => &[text, &after],
+        Search::Beginning | Search::BeginningToneless => &[text, &after],
         _ if prefix.is_empty() => &[&glob],
         _ => &[prefix, &end, &glob],
     };
@@ -443,6 +445,7 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
         Search::Toneless => "code3r=?1",
         Search::Word => "word=?1 AND code<>''",
         Search::Beginning => "code>?1 AND code<?2",
+        Search::BeginningToneless => "code3r>?1 AND code3r<?2",
         // The unary plus prevents a search on the code index. A pattern without a prefix reads the complete table.
         _ if scan => "+code GLOB ?1",
         _ => "code>=?1 AND code<?2 AND code GLOB ?3",

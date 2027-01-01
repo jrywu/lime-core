@@ -17,12 +17,13 @@ impl Session {
     }
 
     /// The order: the rows of all keys, then the rows of longer and shorter codes if the host wants them, and then the rows that
-    /// take only the first keys, the longest start first. The other keys stay typed.
+    /// take only the first keys, the longest start first. The other keys stay typed. 注音 has only longer codes in the second
+    /// part. A text that the user removed is in no part.
     pub(super) fn table_only(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<Vec<Found>> {
         let used = &keys[..keys.len().min(LONGEST_INPUT)];
         let keyboard = self.options.keyboard;
         let source = Source { cache: &mut self.cache, host: &mut *host, shares: None };
-        let starts = if self.options.phonetic && keyboard.dual() {
+        let (counted, starts) = if self.options.phonetic && keyboard.dual() {
             starts(&mut Dual { table: source, keyboard }, used)?
         } else if self.options.phonetic {
             starts(&mut Phonetic(source), used)?
@@ -34,7 +35,15 @@ impl Session {
         while let Some((end, words)) = starts.next_if(|(end, _)| *end == used.len()) {
             self.add_rows(host, &mut list, keys, end, words)?;
         }
-        let later = if self.options.phonetic || used.len() < keys.len() { Vec::new() } else { self.near_rows(host, &mut list, keys)? };
+        let later = if used.len() < keys.len() {
+            Vec::new()
+        } else if self.options.phonetic {
+            let meanings = |&key: &u16| if keyboard.dual() { keyboard.meanings(key).to_vec() } else { vec![key] };
+            let meanings: Vec<Word> = counted.iter().map(meanings).collect();
+            self.near_rows(host, &mut list, keys, &counted, Some(&meanings))?
+        } else {
+            self.near_rows(host, &mut list, keys, keys, None)?
+        };
         for (end, words) in starts {
             self.add_rows(host, &mut list, keys, end, words)?;
         }
@@ -49,7 +58,7 @@ impl Session {
             if list.full() {
                 break;
             }
-            if list.seen.contains(&word) {
+            if list.seen.contains(&word) || self.files.model.blocked(&word) {
                 continue;
             }
             // The number of keys of each character of a phrase is not known without the search.
@@ -68,17 +77,26 @@ impl Session {
     }
 
     /// The rows of longer and shorter codes, in the order of the host. The result has the ones after the first `NEAR_FIRST`.
-    fn near_rows(&mut self, host: &mut impl Host, list: &mut List, keys: &[u16]) -> Result<Vec<Found>> {
+    /// `asked` has the keys for the host. With `meanings`, all rows have a longer code of 注音.
+    fn near_rows(&mut self, host: &mut impl Host, list: &mut List, keys: &[u16], asked: &[u16], meanings: Option<&[Word]>) -> Result<Vec<Found>> {
         let mut most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
         loop {
-            self.cache.load_near(host, keys, most)?;
-            let (rows, complete) = self.cache.near.get(keys).map_or((&[][..], true), |(rows, complete)| (rows, *complete));
-            if !complete && rows.len() < list.most {
-                most = usize::MAX;
-                continue;
+            self.cache.load_near(host, asked, meanings, most)?;
+            let (rows, complete) = self.cache.near.get(asked).map_or((&[][..], true), |(rows, complete)| (rows, *complete));
+            let model = &self.files.model;
+            // A host can also give the shorter codes. 注音 has them only as rows for a start of the keys.
+            let wanted = |code: &[u16]| meanings.is_none() || code.len() > keys.len();
+            let kept = || rows.iter().filter(|(row, _)| wanted(&row.code) && !model.blocked(&row.word));
+            if !complete {
+                let count = kept().count();
+                if count < NEAR_FIRST || count < list.most {
+                    most = usize::MAX;
+                    continue;
+                }
             }
-            let mut found = rows.iter().map(|(row, used)| {
-                let (end, begun) = (row.code.len().min(keys.len()), row.code.len() > keys.len());
+            let mut found = kept().map(|(row, used)| {
+                let begun = meanings.is_some() || row.code.len() > keys.len();
+                let end = if begun { keys.len() } else { row.code.len() };
                 let cuts = if codes::one_character(&row.word) { vec![end] } else { Vec::new() };
                 let flags = if begun { UNFINISHED } else { 0 } | if *used { USED } else { 0 };
                 let code = if begun { row.code.clone() } else { keys[..end].to_vec() };
@@ -92,9 +110,13 @@ impl Session {
     }
 }
 
+/// A number of typed keys, and the words that take them
+type Start = (usize, Vec<Word>);
+
 /// The words of each start of the keys that has a row of the typed code, the longest start first. A word with another tone is
 /// not a row of the typed code. The number is the number of typed keys that the words take.
-fn starts(codes: &mut impl Codes, keys: &[u16]) -> Result<Vec<(usize, Vec<Word>)>> {
+/// The first value has the keys that count.
+fn starts(codes: &mut impl Codes, keys: &[u16]) -> Result<(Word, Vec<Start>)> {
     // A tone that a later tone replaces does not count, as in the search.
     let counting = codes.counting(keys)?;
     let counted: Word = counting.iter().map(|&key| keys[key]).collect();
@@ -119,7 +141,7 @@ fn starts(codes: &mut impl Codes, keys: &[u16]) -> Result<Vec<(usize, Vec<Word>)
         words.extend(written); // The list has each word one time.
         found.push((counting[end - 1] + 1, words));
     }
-    Ok(found)
+    Ok((counted, found))
 }
 
 struct List {
