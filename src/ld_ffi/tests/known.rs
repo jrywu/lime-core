@@ -237,3 +237,25 @@ fn the_text_before_the_input_counts_in_the_order_by_score() {
     assert_eq!(list[0].text, "中胡", "{list:?}");
     ld.close();
 }
+
+/// Issue 19: a phrase of 快拼 for the keys does not turn the order of the known phrases off.
+#[test]
+fn the_known_phrase_stays_first_if_quick_has_a_phrase_for_the_keys() {
+    let (_folder, database, db) = phonetic();
+    for step in [
+        "CREATE TABLE quick(code TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE quick_keys(word TEXT PRIMARY KEY, keys TEXT NOT NULL) WITHOUT ROWID",
+        "INSERT OR REPLACE INTO metadata(key,value) VALUES('quick','1')",
+        "INSERT INTO quick VALUES('5j/c','之翁文胡')",
+    ] {
+        sql(&db, step).unwrap();
+    }
+    let options = TableOptions { database: Utf8::view(&database), table: Utf8::view("phonetic"), keyboard: 0, build: 1, quick: 1, sort: 1, near: 1 };
+    let mut ld = std::ptr::dangling_mut();
+    assert_eq!(unsafe { lime_ld_open_table(&options, &mut ld) }, OK);
+    let ld = Handle(ld);
+    let list = ld.search("5j/c").unwrap();
+    assert_eq!((list[0].text.as_str(), list[0].keys), ("中華", 4), "{list:?}");
+    assert!(place(&list, "之翁文胡") > 0);
+    ld.close();
+}

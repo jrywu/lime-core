@@ -642,24 +642,15 @@ impl Session {
             let predicted = self.search.predicted_first(&self.files, known, &seen);
             list = self.search.candidates_with(&predicted, known);
         }
-        // The list of 快拼 does not change. `known`: the number of known phrases that are now at the start.
-        let mut known_count = 0;
+        // `known`: the number of known phrases that are now at the start.
+        let known_count;
         list = self.backed(list, usize::MAX)?;
-        // A list in which 快拼 has no phrase is the list of 連打, so it has the same order.
-        let short = match (&code, &self.files.index) {
-            (Some(code), Some(index)) => {
-                let phrases = index.phrases(&mut self.files.model.db, code.keys())?;
-                !phrases.is_empty() || !self.files.learned(code.keys())?.is_empty()
-            }
-            _ => false,
-        };
-        if !short {
-            // A list for one code of a character does not change.
-            if predict && !list.iter().any(|one| one.kind == Kind::Character && one.keys == keys.len()) {
-                self.search.typed_predictions(&self.files, &mut list);
-            }
-            (list, known_count) = self.known_first(list, keys)?;
+        // A list for one code of a character does not change.
+        if predict && !list.iter().any(|one| one.kind == Kind::Character && one.keys == keys.len()) {
+            self.search.typed_predictions(&self.files, &mut list);
         }
+        // With 快拼 too: its phrases take the places of the short codes in this order, see `with_quick`.
+        (list, known_count) = self.known_first(list, keys)?;
         if !self.options.phonetic {
             // The known phrases for all keys that `known_first` put at the start. The rows of the table keep their own places.
             let front = list[..known_count.min(list.len())].iter().filter(|one| one.keys == keys.len() && one.kind != Kind::Completed && known::typed(one));
