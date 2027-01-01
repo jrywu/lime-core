@@ -137,6 +137,7 @@ The code without tones and Space is compared with the column `code`.
 The order is: the rows of this code, then with `near_codes` the rows whose code begins with it, and then the rows of its starts of at most 5 keys, the longest first.
 A pick of these rows takes all keys.
 With 許氏 and 倚天26, the rule applies to each code that the meanings of the keys give and that the table has, up to 256 codes.
+A start of such a code counts if the table has the start, also if the table has no code for all of the keys.
 
 If only the last key is a tone and there are at most 4 keys, the rows of the keys before the tone come after step 2.
 `5j4` gives the rows of `5j` there, and a pick of them takes all keys.
@@ -146,7 +147,9 @@ With a tone, the phrases that have every typed tone come first: up to 3 of them,
 then the other phrases and characters, then the other rows. A neutral tone after the first syllable fits each tone.
 This needs a session of `lime_ld_open_table`, because only lime-core can search the start of `code3r`.
 Without such phrases, up to 5 characters of the first syllable come after the third row if they are lower.
-The characters stay in the order of the table.
+With `sort` 0, the characters stay in the order of the table.
+With `sort` 1, the characters that start the first phrases go first, as `likelyFirst` of LIME 6 does.
+With a tone, these are the leading phrases, up to 3. Without a tone, these are the phrases in the first 3 rows.
 
 With `sort` 1, the rows of a code without a tone also have the characters that the user uses first.
 

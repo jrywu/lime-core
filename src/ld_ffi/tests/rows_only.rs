@@ -237,6 +237,54 @@ fn a_tone_in_the_middle_with_two_meanings() {
     }
 }
 
+/// As LIME 6, with 許氏 the starts of a code without tones count, also if the table has no code for all of it. `nefhn` is
+/// `su3c` and one more key. The code `suc` is only in the middle-tone step.
+#[test]
+fn the_starts_of_a_code_that_the_table_does_not_have_are_there() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("su3", "你"), ("suc", "速")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    for near in [0, 1] {
+        let ld = only(open(&database, "phonetic", Setup { sort: 0, near, keyboard: 4, ..SETUP }).unwrap(), 1);
+        let found = pairs(ld, "nefhn");
+        assert_eq!(found.last(), Some(&("速".to_string(), 5)), "near {near}: {found:?}");
+        ld.close();
+    }
+}
+
+/// As LIME 6 (`likelyFirst`), only with sort: the characters that start the first phrases are first among the characters of
+/// the first syllable.
+#[test]
+fn a_sorted_list_has_the_starts_of_the_first_phrases_first() {
+    let (_folder, database) = phrase_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic WHERE word='職務'").unwrap();
+    drop(db);
+    for (sort, wanted) in [(0, ["植物", "諸", "植", "職"]), (1, ["植物", "植", "諸", "職"])] {
+        let ld = only(open(&database, "phonetic", Setup { sort, ..SETUP }).unwrap(), 1);
+        assert_eq!(ld.texts("56j4")[..4], wanted.map(String::from), "sort {sort}");
+        ld.close();
+    }
+    // Without a tone, the phrases among the first three rows count.
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("ru4", "記"), ("ru3", "幾"), ("rujo", "幾一"), ("rujo", "二二"), ("rujo", "三三")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    for (sort, wanted) in [(0, ["記", "幾"]), (1, ["幾", "記"])] {
+        let ld = only(open(&database, "phonetic", Setup { sort, ..SETUP }).unwrap(), 1);
+        let found = ld.texts("rujo");
+        let characters: Vec<&String> = found.iter().filter(|one| one.chars().count() == 1).collect();
+        assert_eq!(characters, wanted, "sort {sort}: {found:?}");
+        ld.close();
+    }
+}
+
 /// A phrase table of 注音, whose phrases have codes without tones
 fn phrase_file() -> (Fixture, String) {
     let (folder, database) = common_file();

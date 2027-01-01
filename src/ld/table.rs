@@ -211,6 +211,10 @@ impl Host for Tables {
         self.near
     }
 
+    fn has_sort(&self) -> bool {
+        self.sort
+    }
+
     fn lime_order(&mut self, code: &[u16]) -> Result<Vec<HostRow>> {
         if !self.sort {
             return Ok(Vec::new());

@@ -182,6 +182,13 @@ impl Host for Origin {
         }
     }
 
+    fn has_sort(&self) -> bool {
+        match self {
+            Self::Caller(_) => false,
+            Self::Table(table) => table.has_sort(),
+        }
+    }
+
     fn lime_order(&mut self, code: &[u16]) -> crate::entry::Result<Vec<HostRow>> {
         match self {
             Self::Caller(_) => Ok(Vec::new()),

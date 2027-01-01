@@ -18,20 +18,21 @@ With `build`, `quick`, `sort`, and `near_codes` at 0, the list still has known p
 - In 注音, a tone in the middle of the keys adds the rows of the keys without tones after all other rows, as LIME 6 does. In `56j4`, these are the rows of `5j` and of longer codes such as 住.
 - With a last tone and at most 4 keys, 注音 also has the rows of the keys before the tone, for example of `5j` in `5j4`.
 - With `near_codes`, 注音 phrases that have every typed tone are near the top, and the characters of the first syllable stay near the top.
+- With `near_codes` and `sort` 1, the characters that start the first phrases go first, as in LIME 6. With `sort` 0, they stay in table order.
 - `src/reader.rs` has a new search for the start of `code3r`. It is not a part of the C interface.
 - `cuts` is empty for a phrase.
 - `src/codes.rs` has a new method `written`. The search does not use it.
 
 ## Tested revision
 
-Branch `jrywu/issue-14`, commit `1ebe074`, with the three changes of the LIME review of it not yet committed.
+Branch `jrywu/issue-14`, commit `7cce4cc`, with the two changes of the LIME review of it not yet committed.
 
 ## Test evidence
 
 Windows, x64.
 
-- `cargo test --features backup,continuous rows_only`: 13 passed, 1 ignored. The ignored test is the next one.
-- `cargo test --release --features backup,continuous rows_only::the_supplied -- --ignored`: passed.
+- `cargo test --features backup,continuous rows_only`: 15 passed, 1 ignored. The ignored test is the next one.
+- `cargo test --release --features backup,continuous rows_only::the_supplied -- --ignored`: passed before the two latest changes, and did not run again.
   `LIME_ROWS_ONLY_TABLES` named the tables `array`, `array10`, `cj`, `cj5`, `cjbig5`, `cjhk`, `ez`, `cj4` (hahacj), `phonetic`, `scj`, and `tricode`
   of the LIME `.limedb` files, and `cj` of `DIME/installer/lime.db`.
   Each table was in a database with older learned data. The test compared each code that a keyboard can type with the `_id` order of the table.
@@ -68,6 +69,5 @@ The LIME app handles these:
 
 These remain:
 
-- `likelyFirst`: LIME 6 moves the characters that start the first phrases before the other characters of the first syllable.
-  This mode does not, so that the characters stay in the order of the table.
+- A session of `lime_ld_open` has no `sort` option, so it does not move the characters that start the first phrases.
 - A tone that replaces an earlier tone counts alone in some steps and not in others. This is not a fault.

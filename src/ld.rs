@@ -313,6 +313,11 @@ pub trait Host {
         true
     }
 
+    /// Is the order of the rows the one with `sort` 1?
+    fn has_sort(&self) -> bool {
+        false
+    }
+
     /// The rows of this `code3r` in the order of LIME 6, if it is not the order of `read`.
     fn lime_order(&mut self, _code: &[u16]) -> Result<Vec<HostRow>> {
         Ok(Vec::new())

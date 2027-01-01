@@ -41,20 +41,30 @@ fn before_last_tone(keys: &[u16]) -> Option<Word> {
 }
 
 impl Session {
-    /// The keys of the table that the typed keys can be. With 許氏 and 倚天26, only those whose code the table has.
-    fn meant(&self, host: &mut impl Host, keys: &[u16]) -> Result<Vec<Word>> {
+    /// The keys of the table that the typed keys can be, each with the longest start of its code without tones that the table
+    /// has. The two differ only with 許氏 and 倚天26. There, a meaning stays after the table has no code for all of it, because
+    /// LIME 6 also has the rows of its starts.
+    fn meant(&self, host: &mut impl Host, keys: &[u16]) -> Result<Vec<(Word, Word)>> {
         if !self.options.keyboard.dual() {
-            return Ok(vec![keys.to_vec()]);
+            return Ok(vec![(keys.to_vec(), codes::bare(keys))]);
         }
-        let mut found = vec![Word::new()];
+        let mut found = vec![(Word::new(), Word::new())];
         for &key in keys {
-            let mut next = Vec::new();
-            for front in &found {
+            let mut next: Vec<(Word, Word)> = Vec::new();
+            let (mut whole, mut ended) = (0, HashSet::new());
+            for (front, known) in &found {
+                let complete = *known == codes::bare(front);
                 for meaning in self.options.keyboard.meanings(key) {
                     let one = [&front[..], &[meaning]].concat();
                     let code = codes::bare(&one);
-                    if next.len() < MOST_MEANINGS && (code.is_empty() || host.has_code(&code)?) {
-                        next.push(one);
+                    if complete && (code.is_empty() || host.has_code(&code)?) {
+                        if whole < MOST_MEANINGS {
+                            whole += 1;
+                            next.push((one, code));
+                        }
+                    } else if ended.insert((known.clone(), first_tone(&one))) {
+                        // The later keys of such meanings give the same starts.
+                        next.push((one, known.clone()));
                     }
                 }
             }
@@ -70,20 +80,26 @@ impl Session {
         }
         let meant = self.meant(host, keys)?;
         let (mut codes, mut fronts) = (Vec::new(), Vec::new());
-        for keys in &meant {
-            let (found, code) = match without_tones(keys) {
-                Some(code) => (&mut codes, code),
+        let mut starts: [Vec<Word>; LONGEST_START] = Default::default();
+        for (keys, known) in &meant {
+            if let Some(code) = without_tones(keys) {
+                for (size, list) in (1..code.len()).zip(&mut starts) {
+                    list.extend(known.get(..size).map(<[u16]>::to_vec));
+                }
+                if *known == code && !codes.contains(&code) {
+                    codes.push(code);
+                }
+            } else if keys.last().is_some_and(|&key| codes::tone(key)) {
                 // A replaced tone can leave only one tone, so the condition on the counted keys comes later.
-                None if keys.last().is_some_and(|&key| codes::tone(key)) => (&mut fronts, codes::bare(keys)),
-                None => continue,
-            };
-            if !code.is_empty() && !found.contains(&code) {
-                found.push(code);
+                let code = codes::bare(keys);
+                if !code.is_empty() && !fronts.contains(&code) {
+                    fronts.push(code);
+                }
             }
         }
         // 許氏 and 倚天26 have no replaced tones, so the condition can come here.
         if self.options.keyboard.dual() {
-            fronts = meant.iter().filter_map(|keys| before_last_tone(keys)).collect();
+            fronts = meant.iter().filter_map(|(keys, _)| before_last_tone(keys)).collect();
             fronts.dedup();
         }
         let before_tone = if fronts.is_empty() { Vec::new() } else { host.rows_of_codes(&fronts)? };
@@ -92,13 +108,12 @@ impl Session {
             rows = host.rows_of_codes(&codes)?;
             let longer = host.longer_without_tones(&keys.to_vec(), &codes)?;
             rows.extend(longer.into_iter().filter(|one| codes.iter().any(|code| one.row.code.len() > code.len() && one.row.code.starts_with(code))));
-            for size in (1..=LONGEST_START).rev() {
-                let mut starts: Vec<Word> = codes.iter().filter(|code| code.len() > size).map(|code| code[..size].to_vec()).collect();
-                starts.sort_unstable();
-                starts.dedup();
-                if !starts.is_empty() {
-                    rows.extend(host.rows_of_codes(&starts)?);
-                }
+        }
+        for mut list in starts.into_iter().rev() {
+            list.sort_unstable();
+            list.dedup();
+            if !list.is_empty() {
+                rows.extend(host.rows_of_codes(&list)?);
             }
         }
         self.without_tones = WithoutTones { codes, rows, before_tone };
@@ -263,6 +278,12 @@ fn characters(word: &[u16]) -> Vec<Word> {
     char::decode_utf16(word.iter().copied()).filter_map(|one| one.ok()).map(|one| one.encode_utf16(&mut [0; 2]).to_vec()).collect()
 }
 
+/// Put the characters that start these phrases first, in the order of the phrases. The others keep their order.
+fn likely_first<'a>(fronts: &mut [Found], phrases: impl IntoIterator<Item = &'a Found>) {
+    let starts: Vec<Word> = phrases.into_iter().filter_map(|one| characters(&one.text).into_iter().next()).collect();
+    fronts.sort_by_key(|one| starts.iter().position(|start| *start == one.text).unwrap_or(starts.len()));
+}
+
 /// A syllable of the typed keys
 struct Syllable {
     /// The place after its last key
@@ -307,7 +328,8 @@ fn starts(codes: &mut impl Codes, keys: &[u16]) -> Result<(Word, Vec<Start>)> {
 
 impl Session {
     /// The two rules of LIME 6 (`withFrontCharacters`) that keep the characters of the first syllable near the top. They only
-    /// move rows. The characters stay in the order of the table, so `likelyFirst` of LIME 6 is not here.
+    /// move rows. Only with sort, the characters that start the first phrases go first (`likelyFirst`). Without sort, the
+    /// characters stay in the order of the table.
     fn first_syllable_near_top(&mut self, host: &mut impl Host, keys: &[u16], counted: &[u16], mut rows: Vec<Found>) -> Result<Vec<Found>> {
         let mut typed = counted;
         // A Space after a tone says nothing.
@@ -336,7 +358,7 @@ impl Session {
             let flags = if one.used { USED } else { 0 };
             Found { text: one.row.word, keys: taken, cuts: vec![taken], source: TABLE, flags, code: one.row.code }
         });
-        let fronts: Vec<Found> = fronts.collect();
+        let mut fronts: Vec<Found> = fronts.collect();
         let (phrases, count) = self.toned_phrases(host, typed)?;
         if fronts.is_empty() && count == 0 {
             return Ok(rows);
@@ -344,6 +366,9 @@ impl Session {
         let mut result = Vec::new();
         if count > 0 {
             let leading = phrases.iter().take(3).take_while(|one| characters(&one.text).len() <= count).count();
+            if host.has_sort() {
+                likely_first(&mut fronts, &phrases[..leading]);
+            }
             let mut phrases = phrases.into_iter();
             result.extend(phrases.by_ref().take(leading));
             let visible = fronts.len().min(5);
@@ -354,6 +379,9 @@ impl Session {
             let known: HashSet<Word> = result.iter().map(|one| one.text.clone()).collect();
             result.extend(rows.into_iter().filter(|one| !known.contains(&one.text)));
         } else {
+            if host.has_sort() {
+                likely_first(&mut fronts, rows.iter().take(3).filter(|one| characters(&one.text).len() > 1));
+            }
             let length = self.without_tones.codes.first().map_or(typed.len(), Vec::len);
             let single = |one: &Found| characters(&one.text).len() == 1;
             let known: HashSet<Word> = fronts.iter().map(|one| one.text.clone()).collect();
