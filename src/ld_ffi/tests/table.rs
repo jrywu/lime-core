@@ -484,6 +484,36 @@ fn a_phrase_with_an_unknown_step_is_not_made() {
     ld.close();
 }
 
+/// 行列10 must not join 乙○風: ○ is a sign and no punctuation, so each step to and from it must be known (issue 21).
+#[test]
+fn only_punctuation_needs_no_known_step() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in ["a乙", "b○", "c風", "d，", "eA"].map(|row| row.split_at(1)) {
+        add(&db, "custom", code, word, 0, 0);
+    }
+    for word in ["乙", "○", "風", "，", "A"] {
+        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
+    }
+    let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
+    // The flags "built" and "loose" of a text, or none if the list does not have it
+    let flag = |keys: &str, text: &str| {
+        let list = ld.search(keys).unwrap();
+        list.iter().find(|one| one.text == text).map(|one| (one.source & 8 != 0, one.flags & 16 != 0))
+    };
+    for (keys, text) in [("abc", "乙○風"), ("ab", "乙○"), ("bc", "○風"), ("ae", "乙A"), ("ec", "A風")] {
+        assert_eq!(flag(keys, text), None, "{text}");
+    }
+    assert_eq!(flag("adc", "乙，風"), Some((true, false)));
+    // One known step is not enough.
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('乙','○',-2)").unwrap();
+    assert_eq!((flag("ab", "乙○"), flag("abc", "乙○風")), (Some((true, false)), None));
+    // A learned text stays. It is a phrase then, and no text from parts.
+    sql(&db, "INSERT INTO ngram(context,word,userscore) VALUES('','乙○風',1)").unwrap();
+    assert_eq!(flag("abc", "乙○風"), Some((false, false)));
+    ld.close();
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();
