@@ -35,6 +35,8 @@ TABLES = ['phonetic', 'dayi', 'cj', 'cj4', 'cj5', 'array', 'array10', 'ez', 'ecj
 UNFINISHED, OTHER_TONE, LOOSE = 4, 2, 16
 BUILT = 8
 TONES = '3467 '
+# Rule 12: a phrase is clearly rarer if its score, a base 10 logarithm, is this much lower.
+CLEARLY = 1.0
 # LIME_LD_KEYS_...
 LAYOUTS = {'standard': 0, 'eten': 1, 'hsu': 4, 'eten26': 5}
 ETEN = ("abcdefghijklmnopqrstuvwxyz12347890-=;',./!@#$&*()<>?_+:\"", '81v2uzrc9bdxasiqoknwme,j.l7634f0p;/-yh5tg7634f0p;5tg/yh-')
@@ -47,6 +49,7 @@ RULES = {1: 'loose text before a known phrase for all keys', 2: 'result that lea
          5: 'phrase with another reading before a phrase with its own reading', 6: 'target lost or falls after a correct key',
          9: 'like 1, for a known longer word (not all its characters are typed)', 10: 'like 2, for a known longer word',
          11: 'like 5, for a known longer word with its own reading',
+         12: 'clearly rarer known phrase before a more frequent one, both with a typed key for each character and all keys',
          '5 old': 'like 5, if a last syllable without a tone must be the full reading', '11 old': 'like 11, with the same old definition'}
 
 
@@ -251,8 +254,9 @@ def own_fit(readings, word, cuts, typed, started, old=False):
 
 
 class Judge:
-    def __init__(self, scores, readings, standard_phonetic):
-        self.scores, self.readings, self.standard = scores, readings, standard_phonetic
+    def __init__(self, scores, readings, standard_phonetic, own=False):
+        # own: the keys tell which reading of a phrase fits, so rule 12 compares only phrases with the same status.
+        self.scores, self.readings, self.standard, self.own = scores, readings, standard_phonetic, own
 
     def known(self, one, size):
         text, keys, _, source, flags = one
@@ -288,6 +292,18 @@ class Judge:
             for rule, is_longer in ('5 old', False), ('11 old', True):
                 if (True, is_longer) in fits[other:]:
                     faults.append(rule)
+        if not whole:
+            # The highest score that comes later, for each status
+            best = {}
+            for i in reversed(known):
+                text, _, cuts, _, flags = found[i]
+                if len(cuts) != len(text) or text not in self.scores:
+                    continue
+                status = own_fit(self.readings, text, cuts, typed, bool(flags & UNFINISHED)) if self.own else None
+                if best.get(status, -99) - self.scores[text] >= CLEARLY:
+                    faults.append(12)
+                    break
+                best[status] = max(best.get(status, -99), self.scores[text])
         return faults, whole, known
 
 
@@ -305,7 +321,7 @@ def run(job):
     keyboard = LAYOUTS[layout]
     # Only build 1 (智慧組詞 on): a list with the option off has no joined text and keeps its result.
     session = Session(args.dll, str(database), table, keyboard=keyboard, build=1, limit=args.limit)
-    judge = Judge(scores, readings, table == 'phonetic' and layout == 'standard')
+    judge = Judge(scores, readings, table == 'phonetic' and layout == 'standard', table == 'phonetic' and layout in ('standard', 'eten'))
     name = f'{table}/{layout}/{forms}' if table == 'phonetic' else table
     totals = {r: 0 for r in RULES}
     searches, times, examples, places, no_reading = 0, [], {}, {}, set()
@@ -365,8 +381,9 @@ def run(job):
                     lost.add(4)
                     example(4, typed, word, found)
                 places[f'final {kind} {word} {typed}'] = [place, fit(word, codes, standard), variant_place(found, word)]
-            elif end == started and kind == 'phrase':
-                places[f'started {kind} {word} {typed}'] = [place, fit(word, codes, standard), variant_place(found, word)]
+            elif end >= started and kind == 'phrase':
+                stage = 'started' if end == started else 'last'
+                places[f'{stage} {kind} {word} {typed}'] = [place, fit(word, codes, standard), variant_place(found, word)]
             if judge.standard:
                 no_reading.update(found[i][0] for i in known[:5] if found[i][0] not in readings)
         for rule in lost:
@@ -425,7 +442,7 @@ def search(args):
                 name, result = job.result()
                 results[name] = result
                 print(name, result['inputs'], 'inputs', result['searches'], 'searches', flush=True)
-        Path(args.out).write_text(json.dumps({'tables': present, 'results': results}, ensure_ascii=False), encoding='utf-8')
+        Path(args.out).write_text(json.dumps({'tables': present, 'scores': {w: scores[w] for w in phrases}, 'results': results}, ensure_ascii=False), encoding='utf-8')
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -484,6 +501,22 @@ def report(args):
         out += [f'{name} {key}: {place} -> {now}' for _, _, name, key, place, now in sorted(other, reverse=True)[:10]]
         out += ['', '50 worst places that got worse (first places first):']
         out += [f'{name} {key}: {place} -> {now}' for _, _, name, key, place, now in sorted(worse, reverse=True)[:50]]
+        # Each phrase one time, with its largest change. A phrase can be in both lists.
+        moved = ({}, {})
+        for name in sorted(before['results']):
+            new = after['results'][name]['places']
+            for key, (place, _, _) in before['results'][name]['places'].items():
+                stage, kind, word = key.split()[:3]
+                now = new.get(key, [None])[0]
+                a, b = (999 if place is None else place), (999 if now is None else now)
+                if kind == 'phrase' and a != b:
+                    side = moved[b > a]
+                    if word not in side or abs(b - a) > side[word][0]:
+                        side[word] = (abs(b - a), name, key, place, now)
+        for title, side in zip(('better', 'worse'), moved):
+            order = sorted(side, key=lambda w: (-before['scores'].get(w, -99), w))
+            out += ['', f'Phrases that got {title}: {len(side)}. The 30 most frequent, each with its largest change:']
+            out += [f'{w} {before["scores"].get(w, -99):.2f} {side[w][1]} {side[w][2]}: {side[w][3]} -> {side[w][4]}' for w in order[:30]]
         out += ['', 'Joined texts of two words that fell (at most 30):'] + [f'{n} {k}: {a} -> {b}' for n, k, a, b in fallen[:30]]
     chosen = after or before
     gains, losses = [], []

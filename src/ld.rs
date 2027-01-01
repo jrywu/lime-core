@@ -731,7 +731,7 @@ impl Session {
                 sure = !self.loose(&one.text)?;
             }
         }
-        known::first(list, keys, &paired, sure, &mut self.files, standard.then_some(&mut self.readings))
+        known::first(list, keys, &paired, sure, &mut self.files, standard.then_some(&mut self.readings), &self.search)
     }
 
     /// The first `most` results without the texts that lime-core made up: a text from parts is offered only if the model or the user
