@@ -12,6 +12,7 @@
 # --phrases, --characters, --combinations: the number of most frequent phrases (2 to 4 characters) and single characters,
 #               and the largest number of code combinations of one phrase. The sample of combinations is fixed (hash of the text).
 # --sample N    use only each Nth input. --jobs: processes. --only: table names with commas. --layouts: keyboards with commas, for example standard.
+# --quick       search with 快拼 on. LIME_DB needs the index of scripts/build_quick_index.py.
 # --limit       the length of each list that the script reads (lime_ld_limit). A text after it counts as missing.
 import argparse
 import ctypes as c
@@ -320,7 +321,7 @@ def run(job):
     cases = inputs(args, table, forms, database, scores, phrases, characters, pairs)
     keyboard = LAYOUTS[layout]
     # Only build 1 (智慧組詞 on): a list with the option off has no joined text and keeps its result.
-    session = Session(args.dll, str(database), table, keyboard=keyboard, build=1, limit=args.limit)
+    session = Session(args.dll, str(database), table, keyboard=keyboard, build=1, quick=int(args.quick), limit=args.limit)
     judge = Judge(scores, readings, table == 'phonetic' and layout == 'standard', table == 'phonetic' and layout in ('standard', 'eten'))
     name = f'{table}/{layout}/{forms}' if table == 'phonetic' else table
     totals = {r: 0 for r in RULES}
@@ -558,6 +559,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 4))
     parser.add_argument('--only')
     parser.add_argument('--layouts')
+    parser.add_argument('--quick', action='store_true')
     args = parser.parse_args()
     if args.compare:
         report(args)
