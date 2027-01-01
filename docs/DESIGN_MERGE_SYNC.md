@@ -11,7 +11,7 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 ## 1. Goals
 
 - **Decided:** what the user taught LIME or DIME reaches all devices of the user, about once a day.
-- **Decided:** there is no server. The cloud storage of the user only carries whole files. Each device works on a local copy.
+- **Decided:** there is no server of ours. The cloud storage of the user only carries whole files. Each device talks to the service itself and works on a local copy.
 - **Decided:** the sync only carries rows of `lime.db`. No device gets a second live database.
 - **Decided:** only what the user taught the program is synced. No input table and no supplied model row is synced.
 - **Decided:** a clash of files must not lose learned words. It may delay them by a run.
@@ -34,7 +34,7 @@ This page has the shared design for DIME 2, LIME 7 and lime-core. It has one eng
 ## 2. Open for the owner
 
 1. How long a claim is valid.
-2. Which cloud service comes first, after a trial on phones (section 8).
+2. Whether computers also sign in for OneDrive, or use its synced folder (section 8). LIME proposes the sign-in.
 3. Whether the imported tables of the user go into `main.db` for a new device.
 4. Whether settings, added table rows, recent emoji and English scores sync too.
 5. Whether the sync files need protection. They are plain SQLite and also hold words that the user removed.
@@ -205,9 +205,9 @@ For the same word this order decides. The first difference wins:
 
 All are **proposed** details.
 
-1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` is not downloaded yet, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 3).
-2. **No live database in the cloud folder.** A file is built locally, closed, in rollback journal mode and with no side file, and then put in place. A device copies a file and checks it before it opens it. A damaged file changes nothing in `lime.db`.
-3. **Conflict copies.** The runner merges a valid copy of `main.db` in the same way, and then deletes it. It deletes copies of `outbound.db`. A conflict copy of a bridge that is no older version of it means that two devices use one ID. Both are merged, and each device then takes a new ID.
+1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` cannot be downloaded, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 3).
+2. **No live database in the cloud.** A file is built locally, closed, in rollback journal mode and with no side file, and then uploaded. A device downloads a file and checks it before it opens it. A damaged file changes nothing in `lime.db`.
+3. **Two files of one name.** Google Drive identifies a file by an ID, so two devices that create a file at the same time can leave two files of one name. A synced folder can also make a conflict copy. The runner merges each valid `main.db` and then deletes all but one. It deletes extra copies of `outbound.db`. A second bridge that is no older version of the first means that two devices use one ID. Both are merged, and each device then takes a new ID.
 4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
 5. **A newer file format** of any file stops the sync of an older program before it writes anything.
 6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped. **Code:** DIME 2 does not meet this today: it drops a picked word after about 10 seconds of a write lock ([DIME issue 280](https://github.com/jrywu/DIME/issues/280)).
@@ -239,43 +239,56 @@ All are **proposed** details.
 - **Code:** the LIME apps for Android and iPhone call `lime_table_decide` after an installation or removal by the user, in a second step. If the app stops between the two steps, the other devices do not learn of it. **To build:** save both together.
 - **Proposed:** the removal travels in the sync files with a version, in the order of section 6.
 
-## 8. Setup: choose a service, seed or join
+## 8. Setup and access: sign in, seed or join
 
-**Decided:** the user chooses a cloud service, not a folder. LIME finds the services that are present and creates its folder. The first device seeds it. Every other device chooses the service, and LIME checks if the seeded database is there. How DIME finds the folders on Windows is in `docs/SYNC_WINDOWS.md` of DIME.
+**Decided:** the user chooses a cloud service, not a folder. The first device seeds the folder of LIME. Every other device chooses the same service and account. The Windows parts are in `docs/SYNC_WINDOWS.md` of DIME.
 
-### Choose the service
+### The service
 
-- **Decided:** on computers LIME looks for the synced folder of iCloud Drive, OneDrive, Google Drive and Dropbox, not for the program, which can be installed without an account.
-- **Decided:** no sign-in inside LIME. A phone uses the cloud apps that are already set up. On iPhone, iCloud needs no further step. For the others the user picks the sync folder once in the file picker of the system.
-- **Not tested:** whether each cloud app lets another app pick a folder. With single files only, a phone syncs but cannot be a merge runner. A group needs at least one device that sees the whole folder.
-- **Proposed:** computers also offer 其他資料夾.
-- **Proposed** order: iCloud and OneDrive first. Google Drive waits until it is known that a phone can read the files that a computer put there.
-- A synced folder does not prove that an account is signed in. LIME shows when the last file of another device arrived.
-- **Decided:** a service can have more than one account. The user chooses the account, and the list has one line for each. All devices must use the same account.
-- **Proposed:** the personal account comes first. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
-- LIME and DIME must use the same folder name and place in each service. The name is **open**.
+**Decided:** LIME 7 and DIME 2 offer Google Drive and OneDrive. iCloud and Dropbox are not offered. The user signs in and authorizes the app. The app reads and writes the files through the interface of the service.
+
+| | Google Drive | OneDrive |
+|---|---|---|
+| Access | `drive.file`: only files that the app created, or that the user opened with it | `Files.ReadWrite.AppFolder`: only the folder of the app |
+| Folder | The app creates it | The service creates it under `Apps` |
+| Phones | Sign-in | Sign-in |
+| Computers | Sign-in. A file that a computer puts into a synced folder is probably not visible with `drive.file` (**not tested**) | Sign-in (**proposed**), or the synced folder |
+
+- The sign-in page opens in the browser of the system. The program never sees the password. The sign-in is kept in the protected storage of the system, never in `lime.db`, in a sync file or in a backup. The keyboard itself does not sign in.
+- **Decided:** LIME and DIME use one common registration at each service. Whether both then see the same files is **not tested**. The registration steps, IDs and keys stay out of the public repositories.
+- **Decided:** a service can have more than one account. The user chooses the account at the sign-in, and the 同步 page shows its name. All devices must use the same account.
+- OneDrive of a company or school: Microsoft documentation says that `Files.ReadWrite.AppFolder` is for personal accounts. Whether it works for these accounts is **not tested**. A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
+- If the authorization ends, the program says so and asks for a new sign-in. Typing and learning go on, and the next sync carries everything.
+- The user can sign out on the 同步 page. The files in the cloud stay.
 
 ### First device or join
 
-**Decided:** the setup is the same on a phone and on a computer, also right after a fresh installation. The user chooses if this is the first device, or if it joins a sync group. A sync group is all devices that use the same sync folder.
+**Decided:** the setup is the same on a phone and on a computer, also right after a fresh installation. The program finds out by itself if this is the first device. The user is not asked. A sync group is all devices that use the same account and service.
 
-1. The user chooses the service and the account.
-2. The user chooses 這是第一部裝置 or 加入現有的同步 (labels **proposed**).
-3. LIME checks the folder against the choice.
+1. The user chooses the service and signs in.
+2. The program asks the service for the list of its files, and reads the whole list.
+3. It shows the account and what it found, with one button to start.
 
-| LIME finds | The user chose "first device" | The user chose "join" |
-|---|---|---|
-| Nothing | Seeds the folder | Names the account that it looked in. The user checks again later, or chooses another account |
-| A sync group | Says so, with its devices, and offers to join. It never seeds over it | Shows the devices with their last sync date, as far as their bridges have arrived. Merges `main.db`, writes its own bridge and turns sync on |
-| A bridge without a usable `main.db`, or files that are not downloaded yet | Waits and says so | Waits and says so. If `main.db` does not come, for example because the first device stopped half way, the user can continue, and LIME builds `main.db` from the bridges |
-| Files of a newer format | Asks for an update and changes nothing | The same |
+| The program finds | What it does |
+|---|---|
+| No files | This is the first device. It says that this account has no sync data yet, and seeds the folder |
+| A sync group | It shows the devices with their last sync date and joins: it merges `main.db` and writes its own bridge. It never seeds over a group |
+| Bridges without a usable `main.db`, for example because the first device stopped half way | It joins and builds `main.db` from the bridges |
+| Files of a newer format | It asks for an update and changes nothing |
+| No answer, or an incomplete answer, from the service | It does not decide. It tries again later and never takes this as "no files" |
 
+- The name of the account is shown before the start, because a wrong account looks like a first device.
 - The user can skip the setup and do it later on the 同步 page. Typing works without it.
 - A device that has learned words keeps them in both cases. They are merged with those of the group.
 - **Proposed:** the group has a random ID inside its files. Two groups are never merged without a question, for example after a change of the account.
-- **Seed:** LIME creates the folder, writes `main.db` from the learned records and removals of this device, and writes its own bridge with all of them. When the upload is complete, where the service can report that, it tells the user to turn on sync on the other devices with the same service and account.
-- Which device is first makes no difference. Each later device keeps its data and adds it.
-- If two devices seed at the same time, the next merge adds the rest from the bridges.
+- **Seed:** the program writes `main.db` from the learned records and removals of this device, and its own bridge with all of them. When the service has accepted the files, it tells the user to turn on sync on the other devices with the same service and account.
+- Which device is first makes no difference. Each later device keeps its data and adds it. If two devices seed at the same time, the next merge adds the rest from the bridges.
+
+### Files at the service
+
+- To replace a file, the program uploads new content to the same file. The old copies of section 3 are files of their own. The version history of a service is not used for recovery, because the service can delete old versions.
+- A download gets the whole file. The program asks for the file data first and downloads only a changed file.
+- The list of files can come in pages. The program reads all pages.
 
 ## 9. Backup, restore and 合併
 
@@ -319,8 +332,9 @@ These are separate from the daily sync and use a file that the user keeps.
 | A device ID that a restore does not copy | New |
 | The versions, codes and change numbers of section 3 | New |
 | `bridge-<id>.db`, `outbound.db`, `main.db`, the claim, the old copies and the recovery | New |
+| Sign-in, storage of the sign-in, and the list, download and upload at each service | New, in the apps or in lime-core |
 | The list of devices and the removal of a device | New |
-| Replacement of a file under a fixed name | New. `publish` never replaces a file (`lime_files.rs:206-207`) |
+| Replacement of a file under a fixed name | New. `publish` never replaces a file (`lime_files.rs:206-207`). At the service, the upload replaces the content |
 | A format number that an older program refuses | Exists for the common ZIP file (`bridge.rs:286-290`) |
 | A change counter that tells if there is something to send | Exists (`sync_state.rs`, `lime_data_changed`) |
 | `table_decision` | Exists and the LIME phone apps call it. Save it together with the installation or removal |
@@ -337,17 +351,19 @@ The 大易 of LIME uses the same key prefixes `#d/` and `#e/`. So the prefix alo
 | An old `main.db`, an old `outbound.db` or both come back after months, with each device as the next runner and no typing | Nothing is lost, and a removed phrase stays removed |
 | A lower count after a rejection, with a device that holds an older higher count | The lower count |
 | A local clearing of the learning, one use, then `main.db` is built again from the bridges | The higher count from before |
-| `main.db` not downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two runs | No wrong publication and no change in `lime.db` |
+| `main.db` cannot be downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two runs | No wrong publication and no change in `lime.db` |
 | A damaged `main.db`, a damaged bridge and a bridge with missing rows | The next runner recovers each one without a question |
 | A runner stops after each step; a program that starts only once a day | The claim ends |
 | Wrong clocks on one device | No change in any result |
 | A restore of an old backup | A new device ID, then `main.db`; newer changes stay |
 | Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` | All records are in the result; no seed over a group |
+| No answer or half a file list from the service; the authorization ends | No seed; a request for a new sign-in; typing goes on |
 | Remove a device; it comes back; a dead device | The bridge stays; the removed device stops its sync |
 | Typing during a large first merge | No learned word is dropped |
 
 ## 13. Not checked
 
-- How long each cloud service needs to deliver a file, and what it does when two devices upload one name.
+- How long each cloud service needs to show an uploaded file to another device, and what it does when two devices upload one name.
 - The size of the files with real learned data.
-- The access of a phone to each service, and the limited permission that each service offers.
+- The two permissions with one common registration, on each platform.
+- The limits and prices of each interface. Google announces new limits and charges for the Drive interface from April 1, 2027.
