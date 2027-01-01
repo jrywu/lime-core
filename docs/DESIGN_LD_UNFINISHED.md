@@ -130,12 +130,25 @@ The order of the list:
 2. With `near_codes`: the rows of longer codes, and in a table without tones also of shorter codes, in the order of the host. Only the first 210 are here.
 3. The rows whose code is a start of the keys, the longest start first. The other keys stay typed. `near_codes` has no effect on these rows.
 4. The other rows of step 2.
-5. In 注音, except with 許氏 and 倚天26, the rows of the keys without tones, as in LIME 6. `56j4` gives the rows of `5j` here.
+5. In 注音, the rows of the keys without tones, as in LIME 6. `56j4` gives the rows of `5j` here.
 
 Step 5 applies if a tone comes after the first key, and either it is not the last key or there are more than 4 keys.
 The code without tones and Space is compared with the column `code`.
 The order is: the rows of this code, then with `near_codes` the rows whose code begins with it, and then the rows of its starts of at most 5 keys, the longest first.
 A pick of these rows takes all keys.
+With 許氏 and 倚天26, the rule applies to each code that the meanings of the keys give and that the table has, up to 256 codes.
+
+If only the last key is a tone and there are at most 4 keys, the rows of the keys before the tone come after step 2.
+`5j4` gives the rows of `5j` there, and a pick of them takes all keys.
+
+With `near_codes`, except with 許氏 and 倚天26, and with two or more syllables, the finished list changes its order as LIME 6 does.
+With a tone, the phrases that have every typed tone come first: up to 3 of them, then up to 5 characters of the first syllable,
+then the other phrases and characters, then the other rows. A neutral tone after the first syllable fits each tone.
+This needs a session of `lime_ld_open_table`, because only lime-core can search the start of `code3r`.
+Without such phrases, up to 5 characters of the first syllable come after the third row if they are lower.
+The characters stay in the order of the table.
+
+With `sort` 1, the rows of a code without a tone also have the characters that the user uses first.
 
 Each text is in the list one time.
 A phrase that the user removed (`customorder` -2) is in no step. It does not count for the 210 rows or for `lime_ld_limit`.

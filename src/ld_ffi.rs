@@ -150,10 +150,49 @@ impl Host for Origin {
         }
     }
 
-    fn longer_without_tones(&mut self, typed: &Word, stripped: &Word) -> crate::entry::Result<Vec<HostRow>> {
+    fn longer_without_tones(&mut self, typed: &Word, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
         match self {
             Self::Caller(_) => Ok(self.near(typed, usize::MAX)?.0),
-            Self::Table(table) => table.longer_without_tones(typed, stripped),
+            Self::Table(table) => table.longer_without_tones(typed, codes),
+        }
+    }
+
+    fn rows_of_codes(&mut self, codes: &[Word]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(caller) => {
+                let mut rows = caller.read(Column::Code, codes)?;
+                rows.sort_by_key(|one| one.asked);
+                Ok(rows)
+            }
+            Self::Table(table) => table.rows_of_codes(codes),
+        }
+    }
+
+    fn has_code(&mut self, code: &[u16]) -> crate::entry::Result<bool> {
+        match self {
+            Self::Caller(_) => Ok(true),
+            Self::Table(table) => table.has_code(code),
+        }
+    }
+
+    fn has_near(&self) -> bool {
+        match self {
+            Self::Caller(caller) => caller.near != 0,
+            Self::Table(table) => table.has_near(),
+        }
+    }
+
+    fn lime_order(&mut self, code: &[u16]) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(Vec::new()),
+            Self::Table(table) => table.lime_order(code),
+        }
+    }
+
+    fn phrases(&mut self, keys: &[u16], starts: &[Word], count: usize) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(Vec::new()),
+            Self::Table(table) => table.phrases(keys, starts, count),
         }
     }
 

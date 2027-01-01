@@ -155,7 +155,8 @@ fn phonetic_longer_codes_follow_the_rows_of_the_typed_code() {
     // Keys with a tone are compared with `code`.
     assert_eq!(pairs(ld, "su3"), list(&[("你", 3), ("妳", 3), ("擬郝", 3)]));
     // A tone is in the middle, so the codes that begin with `suc` follow.
-    assert_eq!(pairs(ld, "su3c"), list(&[("擬郝", 4), ("你", 3), ("妳", 3), ("你好", 4)]));
+    // The phrase with the typed tone is first. 擬 has no reading `su3`.
+    assert_eq!(pairs(ld, "su3c"), list(&[("你好", 4), ("你", 3), ("妳", 3), ("擬郝", 4)]));
     hide(&database, "@#phonetic/su3cl3", "擬郝");
     assert_eq!(pairs(ld, "su"), list(&[("你", 2), ("妳", 2), ("尼", 2), ("你好", 2)]));
     ld.close();
@@ -171,15 +172,141 @@ fn a_tone_in_the_middle_adds_the_rows_without_tones() {
     let (_folder, database) = common_file();
     for (near, added) in [(0, &[("豬", 4), ("植物", 4)][..]), (1, &[("豬", 4), ("植物", 4), ("住", 4)][..])] {
         let ld = only(open(&database, "phonetic", Setup { sort: 0, near, ..SETUP }).unwrap(), 1);
-        assert_eq!(pairs(ld, "56j4"), list(&[&[("植", 2), ("職", 2)][..], added].concat()), "near {near}");
+        // With `near_codes`, the phrase with both typed tones is first.
+        let mut wanted = list(&[&[("植", 2), ("職", 2)][..], added].concat());
+        if near == 1 {
+            let phrase = wanted.remove(wanted.iter().position(|one| one.0 == "植物").unwrap());
+            wanted.insert(0, phrase);
+        }
+        assert_eq!(pairs(ld, "56j4"), wanted, "near {near}");
         ld.close();
     }
     let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
-    // A last tone with at most four keys is no tone in the middle.
+    // A last tone with at most four keys is no tone in the middle. It adds only the start before it.
     assert_eq!(pairs(ld, "5j4")[0], ("住".to_string(), 3));
-    assert!(!pairs(ld, "5j4").iter().any(|one| one.0 == "豬" && one.1 == 3));
+    assert!(pairs(ld, "5j4").contains(&("豬".to_string(), 3)));
     hide(&database, "@#phonetic/5j", "植物");
     assert_eq!(pairs(ld, "56j4"), list(&[("植", 2), ("職", 2), ("豬", 4), ("住", 4)]));
+    ld.close();
+}
+
+/// As LIME 6, a last tone with at most four keys adds the rows of the start before it, after the longer codes.
+#[test]
+fn a_last_tone_adds_the_rows_of_the_start_before_it() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("5", "ㄓ"), ("5j4x", "長住"), ("su", "蘇"), ("su3cl", "你郝")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    for (near, longer) in [(0, false), (1, true)] {
+        let ld = only(open(&database, "phonetic", Setup { sort: 0, near, ..SETUP }).unwrap(), 1);
+        let texts = |keys: &str| ld.texts(keys);
+        let mut wanted = vec!["住"];
+        wanted.extend(longer.then_some("長住"));
+        // The start `5` has each tone.
+        wanted.extend(["豬", "植物", "植", "職", "ㄓ"]);
+        assert_eq!(texts("5j4"), wanted, "near {near}");
+        assert!(ld.search("5j4").unwrap().iter().all(|one| one.keys == 3 || ["植", "職", "ㄓ"].contains(&one.text.as_str())), "{:?}", ld.search("5j4"));
+        let mut wanted = vec!["你", "妳"];
+        wanted.extend(longer.then_some("你郝"));
+        wanted.push("蘇");
+        assert_eq!(texts("su3"), wanted, "near {near}");
+        ld.close();
+    }
+}
+
+/// 許氏 and 倚天26 have the rule for a tone in the middle too. `jdxj` is `56j4`.
+#[test]
+fn a_tone_in_the_middle_with_two_meanings() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in [("5j", "諸"), ("5j", "珠")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    for near in [0, 1] {
+        let ld = only(open(&database, "phonetic", Setup { sort: 0, near, keyboard: 4, ..SETUP }).unwrap(), 1);
+        let found = ld.texts("jdxj");
+        // The rows of `5j`, and with `near_codes` also longer codes.
+        for word in ["豬", "植物", "諸", "珠"] {
+            assert!(found.iter().any(|one| one == word), "near {near}: {word} {found:?}");
+        }
+        assert_eq!(found.iter().any(|one| one == "住"), near == 1, "{found:?}");
+        ld.close();
+    }
+}
+
+/// A phrase table of 注音, whose phrases have codes without tones
+fn phrase_file() -> (Fixture, String) {
+    let (folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [
+        ("56", "諸"), ("56", "植"), ("56", "職"), ("j4", "物"), ("j4", "務"), ("j6", "無"), ("j6", "霧"), ("5j4", "住"), ("5j", "豬"),
+        ("5j", "主物"), ("5j", "植物"), ("5j", "職務"), ("5j", "直屋"), ("5j", "植霧"), ("5ju", "植物一"), ("5jp", "豬印"),
+        ("ru", "機"), ("jo", "圍"), ("ruj", "極惡"),
+    ] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    drop(db);
+    (folder, database)
+}
+
+/// As LIME 6 (`tonedPhrases`), the phrases that match each typed tone are near the top. The characters stay in the order of the
+/// table.
+#[test]
+fn the_phrases_with_the_typed_tones_are_first() {
+    let (_folder, database) = phrase_file();
+    let open_it = |sort, near| only(open(&database, "phonetic", Setup { sort, near, ..SETUP }).unwrap(), 1);
+    let ld = open_it(0, 1);
+    // Up to three phrases, the characters of the first syllable, and the other phrases. 直屋 and 植霧 have no reading `j4`.
+    let found = ld.texts("56j4");
+    assert_eq!(found[..6], ["植物", "職務", "諸", "植", "職", "植物一"].map(String::from), "{found:?}");
+    for word in ["直屋", "植霧", "主物"] {
+        assert!(found.iter().position(|one| one == word).is_none_or(|place| place > 3), "{word} {found:?}");
+    }
+    // A neutral tone after the first syllable fits each tone.
+    assert_eq!(ld.texts("56j7")[..3], ["植物", "職務", "植霧"].map(String::from));
+    hide(&database, "@#phonetic/5j", "植物");
+    assert_eq!(ld.texts("56j4")[0], "職務");
+    ld.close();
+    // Without `near_codes`, the order does not change.
+    let ld = open_it(0, 0);
+    assert_eq!(ld.texts("56j4")[..3], ["諸", "植", "職"].map(String::from));
+    ld.close();
+}
+
+/// With sort, the characters that the user uses come first among the rows of the typed code, also without a tone.
+#[test]
+fn a_sorted_list_has_the_characters_first_without_a_tone() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    add(&db, "phonetic", "wu0", "他們", 5, 0);
+    add(&db, "phonetic", "wu0", "他", 3, 0);
+    drop(db);
+    for (sort, wanted) in [(0, ["天", "他們", "他"]), (1, ["他", "他們", "天"])] {
+        let ld = only(open(&database, "phonetic", Setup { sort, near: 0, ..SETUP }).unwrap(), 1);
+        assert_eq!(ld.texts("wu0"), wanted, "sort {sort}");
+        ld.close();
+    }
+}
+
+/// Without a tone, the characters of the first syllable stay near the top.
+#[test]
+fn the_first_syllable_stays_near_the_top_without_a_tone() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("ru4", "記"), ("ru3", "幾")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    for word in ["一一", "二二", "三三", "四四", "五五"] {
+        add(&db, "phonetic", "rujo", word, 0, 0);
+    }
+    drop(db);
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
+    assert_eq!(ld.texts("rujo"), ["一一", "二二", "三三", "記", "幾", "四四", "五五"]);
     ld.close();
 }
 

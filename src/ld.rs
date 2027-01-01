@@ -292,8 +292,36 @@ pub trait Host {
 
     /// The rows whose `code` is longer than keys that had their tones removed, see `rows_only`. A host with its own rows gets
     /// the typed keys, and it removes the tones itself.
-    fn longer_without_tones(&mut self, typed: &Word, _stripped: &Word) -> Result<Vec<HostRow>> {
+    fn longer_without_tones(&mut self, typed: &Word, _codes: &[Word]) -> Result<Vec<HostRow>> {
         Ok(self.near(typed, usize::MAX)?.0)
+    }
+
+    /// The rows whose `code` is one of these codes.
+    fn rows_of_codes(&mut self, codes: &[Word]) -> Result<Vec<HostRow>> {
+        let mut rows = self.read(Column::Code, codes)?;
+        rows.sort_by_key(|one| one.asked); // Stable, so each code keeps the order of the host.
+        Ok(rows)
+    }
+
+    /// Does the table have this code, or a longer one with this start? A host with its own rows cannot tell.
+    fn has_code(&mut self, _code: &[u16]) -> Result<bool> {
+        Ok(true)
+    }
+
+    /// Does the list have the rows of longer codes?
+    fn has_near(&self) -> bool {
+        true
+    }
+
+    /// The rows of this `code3r` in the order of LIME 6, if it is not the order of `read`.
+    fn lime_order(&mut self, _code: &[u16]) -> Result<Vec<HostRow>> {
+        Ok(Vec::new())
+    }
+
+    /// For 注音: the rows that can be a phrase of `count` syllables with these keys without tones, or of a start of them,
+    /// in the order of LIME 6. A host with its own rows has none.
+    fn phrases(&mut self, _keys: &[u16], _starts: &[Word], _count: usize) -> Result<Vec<HostRow>> {
+        Ok(Vec::new())
     }
 
     /// `longer_without_tones` uses the request that `phonetic_near` uses too, so only one of the two can ask.

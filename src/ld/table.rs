@@ -172,8 +172,77 @@ fn phonetic_start(keys: &[u16]) -> (Word, bool) {
 }
 
 impl Host for Tables {
-    fn longer_without_tones(&mut self, _: &Word, stripped: &Word) -> Result<Vec<HostRow>> {
-        if self.near { self.longer(stripped, usize::MAX) } else { Ok(Vec::new()) }
+    fn longer_without_tones(&mut self, _: &Word, codes: &[Word]) -> Result<Vec<HostRow>> {
+        if !self.near {
+            return Ok(Vec::new());
+        }
+        if let [code] = codes {
+            return self.longer(code, usize::MAX);
+        }
+        let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        let mut words = HashSet::new();
+        let mut rows = self.merged(Search::Beginning, &codes, |_| 0)?;
+        rows.retain(|one| words.insert(one.row.word.clone()));
+        Ok(rows)
+    }
+
+    fn rows_of_codes(&mut self, codes: &[Word]) -> Result<Vec<HostRow>> {
+        if codes.len() == 1 {
+            return self.read(Column::Code, codes);
+        }
+        // The rows of several codes are one list, as in LIME 6.
+        let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        let (mut rows, sort) = (Vec::new(), self.sort);
+        self.visit(Search::Exact, &codes, |one| {
+            let usual = sort && codes::one_character(one.word) && (one.score > 0 || one.base > 0);
+            let scores = if sort { (one.score, one.base) } else { (0, 0) };
+            rows.push((Reverse((usual, one.code.len(), scores)), one.id, row(one)));
+            true
+        })?;
+        rows.sort_by_key(|(place, id, _)| (*place, *id));
+        Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+    }
+
+    fn has_code(&mut self, code: &[u16]) -> Result<bool> {
+        self.starts(code, true)
+    }
+
+    fn has_near(&self) -> bool {
+        self.near
+    }
+
+    fn lime_order(&mut self, code: &[u16]) -> Result<Vec<HostRow>> {
+        if !self.sort {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        self.db.execute(c"BEGIN", &[])?;
+        let result = reader::rows(&mut self.db, &[self.exact], Search::Toneless, &[code], |one| {
+            rows.push(row(one));
+            true
+        });
+        let _ = self.db.execute(c"ROLLBACK", &[]);
+        result.map(|_| rows)
+    }
+
+    fn phrases(&mut self, keys: &[u16], starts: &[Word], count: usize) -> Result<Vec<HostRow>> {
+        let (mut rows, sort) = (Vec::new(), self.sort);
+        let mut take = |one: &reader::Row| {
+            let length = char::decode_utf16(one.word.iter().copied()).count();
+            if length > 1 {
+                let code = codes::bare(one.code);
+                let place = (length > count, Reverse(code.len().min(keys.len())), code != keys);
+                let scores = if sort { (one.score, one.base) } else { (0, 0) };
+                rows.push((place, Reverse(scores), one.id, row(one)));
+            }
+            true
+        };
+        let mut whole = vec![keys];
+        whole.extend(starts.iter().map(|code| &code[..]));
+        self.visit(Search::Toneless, &whole, &mut take)?;
+        self.visit(Search::BeginningToneless, &[keys], &mut take)?;
+        rows.sort_by_key(|(place, scores, id, _)| (*place, *scores, *id));
+        Ok(rows.into_iter().map(|(.., row)| row).collect())
     }
 
     fn removes_tones(&self) -> bool {
