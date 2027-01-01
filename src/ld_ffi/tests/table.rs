@@ -514,6 +514,32 @@ fn only_punctuation_needs_no_known_step() {
     ld.close();
 }
 
+/// The apps write the typed keys for a built text with the flag "loose". A text of single characters that only signs join must have
+/// it if the keys are digits, so that it does not replace a number (issue 21).
+#[test]
+fn signs_alone_do_not_replace_typed_digits() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word) in ["2乙", "0，", "6風", "7景", "a乙", "b，", "c風"].map(|row| row.split_at(1)) {
+        add(&db, "custom", code, word, 0, 0);
+    }
+    for word in ["乙", "，", "風", "景"] {
+        sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
+    }
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('風','景',-2)").unwrap();
+    let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
+    let flag = |keys: &str, text: &str| {
+        let list = ld.search(keys).unwrap();
+        list.iter().find(|one| one.text == text).map(|one| (one.source & 8 != 0, one.flags & 16 != 0))
+    };
+    for (keys, text, loose) in
+        [("206", "乙，風", true), ("20", "乙，", true), ("06", "，風", true), ("2067", "乙，風景", false), ("abc", "乙，風", false)]
+    {
+        assert_eq!(flag(keys, text), Some((true, loose)), "{keys} {text}");
+    }
+    ld.close();
+}
+
 #[test]
 fn a_wrong_name_is_an_error_and_a_table_without_rows_is_none() {
     let (_folder, database) = common_file();

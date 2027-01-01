@@ -67,3 +67,42 @@ Target places: 94 better, 0 worse. No joined text of two words fell. The mean se
 - The bulk check ran only for `array10`.
 - No check in an app.
 - A learned pair whose first text does not end with a Chinese character was not tested.
+
+## Follow-up: signs alone replaced the number
+
+### Problem
+
+With the first fix, the keys `2026` in 行列10 wrote 乙：風 ([LIME issue 451](https://github.com/lime-ime/limeime/issues/451)).
+
+### Cause
+
+The steps 乙→： and ：→風 need no knowledge, so the model and the user confirm nothing in 乙：風.
+The apps write the typed keys if the first result has the source "built" and the flag `LIME_LD_LOOSE`.
+This text did not have the flag.
+
+### Fix
+
+`found` in `src/ld.rs` sets `LIME_LD_LOOSE` for a joined text if all of these conditions are true:
+
+- All keys of the result are digits.
+- The text has punctuation or a space.
+- No two other characters are side by side.
+- The model and the user do not know the whole text.
+- The input method is not 注音, because there a digit key is a 注音 sign.
+
+The list and its order do not change. The user can still pick the text.
+A text with known text between the signs, for example 乙，風景, does not get the flag.
+A text from letter keys does not change.
+The C interface does not change. The rule is not a word list.
+
+### Test evidence
+
+- New test `ld_ffi::tests::table::signs_alone_do_not_replace_typed_digits`: failed without the fix (`206 乙，風` had no flag), passed with it.
+- `only_punctuation_needs_no_known_step` and `a_phrase_with_an_unknown_step_is_not_made`: passed.
+- No other test ran.
+
+### Limits
+
+- No check in an app and no check with the real `lime.db`. The effect in the apps comes from a reading of the code of the LIME branch `lime7`.
+- A digit text such as 乙，風 that the user wants is not written by default. The user picks it.
+- A text with two characters side by side can still be the default, for example 乙，風景 for digits that the user meant as a number.
