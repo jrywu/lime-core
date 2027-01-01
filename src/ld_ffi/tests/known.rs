@@ -10,14 +10,14 @@ fn phonetic() -> (Fixture, String, Connection) {
     let db = open_file(&database);
     sql(&db, "DELETE FROM phonetic").unwrap();
     for (code, word) in [
-        ("5", "之"), ("j/", "翁"), ("5j/", "中"), ("5j/", "種"), ("cj8", "華"), ("cj6", "和"), ("ck6", "和"), ("jp6", "文"),
+        ("5", "之"), ("j/", "翁"), ("5j/", "中"), ("5j/", "種"), ("cj8", "華"), ("cj6", "胡"), ("cj6", "和"), ("ck6", "和"), ("jp6", "文"),
         ("5j", "中文"),
     ] {
         add(&db, "phonetic", code, word, 0, 0);
     }
     for (context, word, score) in [
-        ("", "之", -2.4), ("", "翁", -4.5), ("", "中", -2.2), ("", "種", -2.9), ("", "華", -3.8), ("", "和", -2.1), ("", "文", -3.3),
-        ("", "中華", -4.18), ("", "中和", -5.02), ("", "中文", -4.0), ("@5j/ cj86", "中華", -4.18), ("@5j/ ck6", "中和", -5.02), ("@5j/ jp6", "中文", -4.0),
+        ("", "之", -2.4), ("", "翁", -4.5), ("", "中", -2.2), ("", "種", -2.9), ("", "華", -3.8), ("", "和", -2.1), ("", "文", -3.3), ("", "胡", -3.9),
+        ("", "中華", -4.18), ("", "中和", -5.02), ("", "中文", -4.0), ("@5j/ cj86", "中華", -4.18), ("", "中胡", -7.21), ("@5j/ cj6", "中胡", -7.21), ("@5j/ ck6", "中和", -5.02), ("@5j/ jp6", "中文", -4.0),
     ] {
         sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('{context}','{word}',{score})")).unwrap();
     }
@@ -56,6 +56,8 @@ fn a_known_phrase_for_all_keys_is_first() {
         let list = ld.search("5j/cj").unwrap();
         assert_eq!(list[0].text, "中華", "{build} {list:?}");
         assert!(place(&list, "中和") > 0);
+        // 中胡 is complete with `cj`, and 中華 is only started. The open syllable can be both, so the score decides.
+        assert!(place(&list, "中胡") > 0, "{list:?}");
         // With its own reading, 中和 keeps its place.
         let list = ld.search("5j/ck6").unwrap();
         assert_eq!(list[0].text, "中和", "{build} {list:?}");
@@ -220,5 +222,18 @@ fn a_space_closes_the_last_syllable() {
     let list = ld.search("vu0b ").unwrap();
     assert_eq!(list[0].text, "現日", "{list:?}");
     assert!(place(&list, "陷入") > 0);
+    ld.close();
+}
+
+/// The order by score also counts the text before the input: after 公, the pair puts 中胡 before 中華.
+#[test]
+fn the_text_before_the_input_counts_in_the_order_by_score() {
+    let (_folder, database, db) = phonetic();
+    sql(&db, "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','公',-3.4),('公','中胡',-0.2)").unwrap();
+    let ld = open(&database, "phonetic", 1);
+    assert_eq!(ld.search("5j/cj").unwrap()[0].text, "中華");
+    ld.before("公").unwrap();
+    let list = ld.search("5j/cj").unwrap();
+    assert_eq!(list[0].text, "中胡", "{list:?}");
     ld.close();
 }

@@ -2,8 +2,9 @@
 
 use crate::codes::{self, Word};
 use super::Files;
-use crate::continuous::{Candidate, Kind};
+use crate::continuous::{Candidate, Kind, Search};
 use crate::entry::Result;
+use crate::rank::base;
 use crate::sqlite::Connection;
 use std::collections::{HashMap, HashSet};
 
@@ -131,14 +132,41 @@ impl Readings {
     }
 }
 
-/// A known phrase for all typed keys comes before each other result: first the phrases with all codes complete, then the ones with
-/// a started last code, then the known predictions if no phrase with complete codes takes all keys and `sure` is false. A phrase that fits only through
+/// `ranked` is in the order of its ranks. If there are phrases with complete codes, rank 0, and ones with a started last code,
+/// rank 1, the score after the text before the input alone gives the order of both. The complete code comes first if two scores
+/// are equal. The rows of the table keep their order: a row counts with the best score of itself and of the rows after it.
+fn by_score(ranked: &mut Vec<((u8, u8), usize, Candidate)>, other: u8, files: &mut Files, search: &Search) -> Result<()> {
+    let start = ranked.partition_point(|(rank, ..)| *rank < (other, 0));
+    let middle = ranked.partition_point(|(rank, ..)| *rank < (other, 1));
+    let end = ranked.partition_point(|(rank, ..)| *rank < (other, 2));
+    if start == middle || middle == end {
+        return Ok(());
+    }
+    let mut scored = Vec::with_capacity(end - start);
+    let mut rows = f64::MIN;
+    // Backwards, so that each row knows the scores of the rows after it. The rows are all in rank 0, in their order.
+    for one in ranked.drain(start..end).rev() {
+        let mut score = search.after_before(&one.2.text, base(files.row(&one.2.text)?));
+        if one.2.kind == Kind::Row {
+            rows = rows.max(score);
+            score = rows;
+        }
+        scored.push((score, one));
+    }
+    scored.reverse();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    ranked.splice(start..start, scored.into_iter().map(|(_, one)| one));
+    Ok(())
+}
+
+/// A known phrase for all typed keys comes before each other result. The score decides between a phrase with all codes complete and
+/// one with a started last code, because an open last syllable can be each syllable that starts with its keys. Then come the other pairs, then the known predictions if no phrase with complete codes takes all keys and `sure` is false. A phrase that fits only through
 /// another reading follows all of these. A phrase that the user picked does not get a later place. All other results keep their
 /// order, and a list for one code of a character does not change.
 /// `readings`: the keys are 注音 with the standard keys.
 pub(super) fn first(
     list: Vec<Candidate>, keys: &[u16], paired: &HashSet<Word>, sure: bool, files: &mut Files,
-    mut readings: Option<&mut Readings>,
+    mut readings: Option<&mut Readings>, search: &Search,
 ) -> Result<(Vec<Candidate>, usize)> {
     let all = keys.len();
     if list.iter().any(|one| one.kind == Kind::Character && one.keys == all) {
@@ -153,10 +181,10 @@ pub(super) fn first(
             Kind::Completed => Some(1),
             // A started last code is the same as in `Completed`. A longer word waits if a phrase with complete codes takes all keys.
             Kind::Predicted if typed(&one) => Some(1),
-            Kind::Predicted if !full => Some(2),
+            Kind::Predicted if !full => Some(3),
             // Two parts that the model or the user knows as a pair are a known phrase too.
-            Kind::Begun if typed(&one) && paired.contains(&one.text) => Some(1),
-            Kind::Begun if !full && paired.contains(&one.text) => Some(2),
+            Kind::Begun if typed(&one) && paired.contains(&one.text) => Some(2),
+            Kind::Begun if !full && paired.contains(&one.text) => Some(3),
             _ => None,
         };
         let rank = match (rank, &mut readings) {
@@ -169,6 +197,9 @@ pub(super) fn first(
         ranked.push((rank, place, one));
     }
     ranked.sort_by_key(|(rank, ..)| *rank);
+    for other in 0..2 {
+        by_score(&mut ranked, other, files, search)?;
+    }
     // The rows of single characters keep their order among themselves: only phrases and texts change places around them.
     let row = |one: &Candidate| one.kind == Kind::Row && characters(&one.text).len() == 1;
     let slots: Vec<usize> = (0..ranked.len()).filter(|&at| row(&ranked[at].2)).collect();

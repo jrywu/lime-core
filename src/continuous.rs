@@ -1067,6 +1067,14 @@ impl Search {
         }
     }
 
+    /// The score of a word as the first one of the input. `base` is its score alone. The text before the input changes it, as in
+    /// the search.
+    pub fn after_before(&self, word: &[u16], base: f64) -> f64 {
+        let word = Edge { start: 0, word: word.into(), cuts: Cuts::default(), base, reading: 0.0, first: Tones::default(), spoken: None }.entry(false);
+        let scores = self.positions[0].paths.iter().filter_map(|path| Some(path.score + ways::step(path, &self.following[&path.word], &word)?));
+        scores.reduce(f64::max).unwrap_or(base)
+    }
+
     /// The best predictions for the early places of the list. `known` leaves out the texts from parts.
     pub fn predicted_first(&mut self, db: &impl Dictionary, known: bool, seen: &HashSet<Word>) -> Vec<Candidate> {
         let mut found = Vec::new();
