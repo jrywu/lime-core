@@ -116,3 +116,28 @@ The Mac was not fully quiet: remote desktop and the window server ran, with a lo
 - The highest memory is 1 to 12 MB more. It grows by 0.5 to 3.6 MB over 400 phrases (before: -1.2 to 5.5 MB).
 
 To repeat it, use `scripts/measure_ld_unfinished.py`. The top of the script has the command. Build both versions with `CARGO_PROFILE_RELEASE_STRIP=none`, because macOS 27 does not load the stripped library of either version. The time of each single key is in `measurements/ld_unfinished_393f5ce_db1ec03.json.gz`.
+
+## 10. Rows only
+
+`lime_ld_rows_only` with 1 is for a user who switched phrase building (智慧組詞) off.
+The session then does no 連打 search, and `src/ld/rows_only.rs` makes the list from table lookups only.
+The list takes nothing from the model, the learning, or 快拼.
+The option applies at run time to the list. It does not check or remove any word.
+
+The order of the list:
+
+1. The rows of the typed code, in the order of the table.
+2. With `near_codes`, in a table without tones: the rows of longer and shorter codes, in the order of the host. Only the first 210 are here.
+3. The rows whose code is a start of the keys, the longest start first. The other keys stay typed. `near_codes` has no effect on these rows.
+4. The other rows of step 2.
+
+Each text is in the list one time.
+In 注音, a row is a row of the typed code under these conditions:
+
+- The keys have no tone, and `code3r` of the row is the keys.
+- The keys end with one tone, and the search reads the character with exactly this tone.
+- `code` of the row is the typed keys without Space. This rule gives a phrase that has tones in its code, and a symbol whose code is a tone only.
+
+The tone that a later tone replaces does not count, as in the search.
+With `sort` 0, a pick moves no row. With `sort` 1, the picks that the host saves move a row, as in each lookup of the table.
+The session writes nothing.

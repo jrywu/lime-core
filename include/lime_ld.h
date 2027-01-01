@@ -275,6 +275,22 @@ LimeResult lime_ld_quick(LimeLd *session, int32_t *state);
  * LIME_ARGUMENT: the number is negative. */
 LimeResult lime_ld_limit(LimeLd *session, int32_t most);
 
+/* `only` 1: the list has only rows of the table, for a host whose user switched 智慧組詞 off. It has no text from parts, no known
+ * phrase, no prediction, no learned or added phrase of the learning, and no 快拼. 0 is the default and gives the list of 連打.
+ * The order:
+ *   1. The rows of the typed code, in the order of the table. A row with another tone than the typed one is not there.
+ *   2. With `near_codes`, in a table without tones: the rows of longer and shorter codes, in the order of the host.
+ *   3. The rows whose code is a start of the keys, the longest start first. A pick takes `keys` keys, and the others stay.
+ *      For example, 倉頡 `amyoo` gives 是, and `o` stays. The list has these rows also with `near_codes` 0.
+ * Each text is there one time. The source is LIME_LD_TABLE, and LIME_LD_USED comes from `used` of the row. `cuts` is empty for
+ * a phrase. The marks of the user that hide a text do not apply. The text before the input has no effect.
+ * A session of lime_ld_open can get one more request: in "phonetic", a code that is a tone only, for example `3`, comes as
+ * LIME_LD_CODE.
+ * The order of the table never changes. With `sort` 1 of lime_ld_open_table, the picks that the host saves move a row, as in
+ * each lookup of the table. With `sort` 0, they move no row. The call writes nothing, and the host decides about learning with
+ * its own calls. It never waits, and it counts from the next search. */
+LimeResult lime_ld_rows_only(LimeLd *session, int32_t only);
+
 /* The sources of a result, as a sum. LIME_LD_BUILT: lime-core joined words, and no source has the text as one phrase. */
 enum { LIME_LD_TABLE = 1, LIME_LD_MODEL = 2, LIME_LD_LEARNED = 4, LIME_LD_BUILT = 8 };
 /* The flags of a result, as a sum. USED: the learning has a use of the text, or a row of the table has `used`.

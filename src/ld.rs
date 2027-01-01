@@ -457,6 +457,8 @@ pub struct Session {
     read_at: Instant,
     /// The most results of a list
     pub most: usize,
+    /// The list has only rows of the table, see `rows_only`.
+    pub rows_only: bool,
     /// The Chinese characters directly before the input. Only the search uses them.
     pub before: Word,
 }
@@ -479,6 +481,7 @@ impl Session {
             checked: None,
             read_at: Instant::now(),
             most: usize::MAX,
+            rows_only: false,
             before: Word::new(),
         })
     }
@@ -514,7 +517,7 @@ impl Session {
     /// loses uses. It is none without a text, and for more keys than a learned phrase has. So the second search stays small.
     /// Call it after `search` for the same keys.
     pub fn first_without_text(&mut self, host: &mut impl Host, stop: Stop, keys: &str) -> Result<Option<Word>> {
-        if self.before.is_empty() || keys.len() > LONGEST_LEARNED * (self.cache.longest + 1) {
+        if self.rows_only || self.before.is_empty() || keys.len() > LONGEST_LEARNED * (self.cache.longest + 1) {
             return Ok(None);
         }
         self.files.stop = stop;
@@ -570,7 +573,9 @@ impl Session {
         } else {
             self.cache.load(host, column, codes::wanted(self.options.phonetic, longest, used))?;
         }
-        if !self.options.phonetic {
+        if self.rows_only {
+            self.load_starts(host, column, used)?;
+        } else if !self.options.phonetic {
             if used.len() == keys.len() {
                 // The list has the first rows before the results of 連打, see `table_candidates`. `find` reads the others if they have a place.
                 let most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
@@ -583,6 +588,9 @@ impl Session {
             }
         }
         let result = self.files.begin().and_then(|()| {
+            if self.rows_only {
+                return self.table_only(host, &keys);
+            }
             self.read_shares();
             self.find(host, column, &keys, predict)
         });
@@ -898,6 +906,7 @@ impl Session {
 }
 
 mod known;
+mod rows_only;
 mod shares;
 pub mod table;
 #[cfg(test)]
