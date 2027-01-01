@@ -172,6 +172,14 @@ fn phonetic_start(keys: &[u16]) -> (Word, bool) {
 }
 
 impl Host for Tables {
+    fn longer_without_tones(&mut self, _: &Word, stripped: &Word) -> Result<Vec<HostRow>> {
+        if self.near { self.longer(stripped, usize::MAX) } else { Ok(Vec::new()) }
+    }
+
+    fn removes_tones(&self) -> bool {
+        false
+    }
+
     fn phonetic_near(&mut self, _: &Word, meanings: &[Word], most: usize) -> Result<(Vec<HostRow>, bool)> {
         if !self.near {
             return Ok((Vec::new(), true));

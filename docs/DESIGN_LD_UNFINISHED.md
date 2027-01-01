@@ -130,6 +130,12 @@ The order of the list:
 2. With `near_codes`: the rows of longer codes, and in a table without tones also of shorter codes, in the order of the host. Only the first 210 are here.
 3. The rows whose code is a start of the keys, the longest start first. The other keys stay typed. `near_codes` has no effect on these rows.
 4. The other rows of step 2.
+5. In 注音, except with 許氏 and 倚天26, the rows of the keys without tones, as in LIME 6. `56j4` gives the rows of `5j` here.
+
+Step 5 applies if a tone comes after the first key, and either it is not the last key or there are more than 4 keys.
+The code without tones and Space is compared with the column `code`.
+The order is: the rows of this code, then with `near_codes` the rows whose code begins with it, and then the rows of its starts of at most 5 keys, the longest first.
+A pick of these rows takes all keys.
 
 Each text is in the list one time.
 A phrase that the user removed (`customorder` -2) is in no step. It does not count for the 210 rows or for `lime_ld_limit`.

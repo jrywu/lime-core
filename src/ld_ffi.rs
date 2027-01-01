@@ -150,6 +150,17 @@ impl Host for Origin {
         }
     }
 
+    fn longer_without_tones(&mut self, typed: &Word, stripped: &Word) -> crate::entry::Result<Vec<HostRow>> {
+        match self {
+            Self::Caller(_) => Ok(self.near(typed, usize::MAX)?.0),
+            Self::Table(table) => table.longer_without_tones(typed, stripped),
+        }
+    }
+
+    fn removes_tones(&self) -> bool {
+        matches!(self, Self::Caller(_))
+    }
+
     fn refresh(&mut self, told: i32, longest: usize) -> crate::entry::Result<(i32, usize)> {
         match self {
             Self::Caller(caller) => caller.refresh(told, longest),

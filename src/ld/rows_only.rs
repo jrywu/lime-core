@@ -1,12 +1,66 @@
 ﻿//! The list of a session with `rows_only`: only rows of the table, in the order of the table. It does no 連打 search, and it
 //! takes nothing from the model, the learning, or 快拼.
-use super::{Found, Host, MORE_NEAR, Result, Session, Source, TABLE, UNFINISHED, USED, Word};
+use super::{Found, Host, HostRow, MORE_NEAR, Result, Session, Source, TABLE, UNFINISHED, USED, Word};
 use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain};
 use crate::continuous::{Candidate, Kind, LONGEST_INPUT, NEAR_FIRST};
 use crate::search::Match;
 use std::collections::HashSet;
 
+/// LIME 6 looks in the column `code` for a shorter form of the keys if a tone is in their middle, or if they end with a tone and
+/// are more than four. The rows of these codes follow all other rows.
+#[derive(Default)]
+pub(super) struct WithoutTones {
+    /// The keys without tones and Space. It is empty if this does not apply.
+    code: Word,
+    /// The rows of this code, then of longer codes, and then of its starts, the longest one first
+    rows: Vec<HostRow>,
+}
+
+/// The longest start that LIME 6 looks for
+const LONGEST_START: usize = 5;
+
+fn without_tones(keys: &[u16]) -> Option<Word> {
+    // A tone as the first key does not count, as in LIME 6.
+    let mut tones = keys.iter().enumerate().skip(1).filter(|(_, key)| codes::tone(**key)).map(|(place, _)| place);
+    let first = tones.next()?;
+    let applies = keys.len() > 4 || first + 1 < keys.len();
+    let code = codes::bare(keys);
+    (applies && !code.is_empty()).then_some(code)
+}
+
 impl Session {
+    /// The keyboards 許氏 and 倚天26 do not have this rule, because a key there can be a tone or a sound.
+    pub(super) fn load_without_tones(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<()> {
+        self.without_tones = WithoutTones::default();
+        if !self.options.phonetic || self.options.keyboard.dual() || keys.len() > LONGEST_INPUT {
+            return Ok(());
+        }
+        let Some(code) = without_tones(keys) else { return Ok(()) };
+        let mut asked = vec![code.clone()];
+        asked.extend((1..code.len().min(LONGEST_START + 1)).rev().map(|end| code[..end].to_vec()));
+        let mut rows = host.read(Column::Code, &asked)?;
+        rows.retain(|one| !one.row.word.is_empty());
+        rows.sort_by_key(|one| one.asked); // Stable, so each code keeps the order of the table.
+        let starts = rows.split_off(rows.partition_point(|one| one.asked == 0));
+        let longer = host.longer_without_tones(&keys.to_vec(), &code)?;
+        rows.extend(longer.into_iter().filter(|one| one.row.code.len() > code.len() && one.row.code.starts_with(&code)));
+        rows.extend(starts);
+        self.without_tones = WithoutTones { code, rows };
+        Ok(())
+    }
+
+    fn add_without_tones(&mut self, list: &mut List, keys: usize) {
+        for HostRow { row, used, .. } in std::mem::take(&mut self.without_tones.rows) {
+            if self.files.model.blocked(&row.word) {
+                continue;
+            }
+            let longer = row.code.len() > self.without_tones.code.len();
+            let cuts = if codes::one_character(&row.word) { vec![keys] } else { Vec::new() };
+            let flags = if longer { UNFINISHED } else { 0 } | if used { USED } else { 0 };
+            list.add(Found { text: row.word, keys, cuts, source: TABLE, flags, code: row.code });
+        }
+    }
+
     /// The codes that the rows of all starts of the keys need. One request gets them before the read of the database starts.
     pub(super) fn load_starts(&mut self, host: &mut impl Host, column: Column, keys: &[u16]) -> Result<()> {
         let phonetic = self.options.phonetic;
@@ -37,6 +91,9 @@ impl Session {
         }
         let later = if used.len() < keys.len() {
             Vec::new()
+        } else if self.options.phonetic && !self.without_tones.code.is_empty() && host.removes_tones() {
+            // The one request for longer codes is the one without tones.
+            Vec::new()
         } else if self.options.phonetic {
             let meanings = |&key: &u16| if keyboard.dual() { keyboard.meanings(key).to_vec() } else { vec![key] };
             let meanings: Vec<Word> = counted.iter().map(meanings).collect();
@@ -50,6 +107,7 @@ impl Session {
         for one in later {
             list.add(one);
         }
+        self.add_without_tones(&mut list, keys.len());
         Ok(list.found)
     }
 

@@ -99,8 +99,8 @@ fn a_phonetic_row_with_another_tone_is_not_there() {
     assert_eq!(pairs(ld, "su3c"), list(&[("你", 3), ("妳", 3)]));
     assert_eq!(pairs(ld, "sucl")[..2], list(&[("擬郝", 4), ("你好", 4)]));
     // A phrase with the tones of its code is a row of the typed code.
-    assert_eq!(pairs(ld, "su3cl3"), list(&[("擬郝", 6), ("你", 3), ("妳", 3)]));
-    assert_eq!(pairs(ld, "su3cl4"), list(&[("你", 3), ("妳", 3)]));
+    assert_eq!(pairs(ld, "su3cl3"), list(&[("擬郝", 6), ("你", 3), ("妳", 3), ("你好", 6)]));
+    assert_eq!(pairs(ld, "su3cl4"), list(&[("你", 3), ("妳", 3), ("你好", 6)]));
     ld.close();
     // The same with the keyboard 許氏
     let ld = only(open(&database, "phonetic", Setup { sort: 0, near: 0, keyboard: 4, ..SETUP }).unwrap(), 1);
@@ -154,13 +154,32 @@ fn phonetic_longer_codes_follow_the_rows_of_the_typed_code() {
     assert_eq!(ld.search("s").unwrap()[0].flags, crate::ld::UNFINISHED);
     // Keys with a tone are compared with `code`.
     assert_eq!(pairs(ld, "su3"), list(&[("你", 3), ("妳", 3), ("擬郝", 3)]));
-    assert_eq!(pairs(ld, "su3c"), list(&[("擬郝", 4), ("你", 3), ("妳", 3)]));
+    // A tone is in the middle, so the codes that begin with `suc` follow.
+    assert_eq!(pairs(ld, "su3c"), list(&[("擬郝", 4), ("你", 3), ("妳", 3), ("你好", 4)]));
     hide(&database, "@#phonetic/su3cl3", "擬郝");
     assert_eq!(pairs(ld, "su"), list(&[("你", 2), ("妳", 2), ("尼", 2), ("你好", 2)]));
     ld.close();
     // The keyboard 許氏
     let ld = only(open(&database, "phonetic", Setup { sort: 0, keyboard: 4, ..SETUP }).unwrap(), 1);
     assert!(pairs(ld, "ne").contains(&("你好".to_string(), 2)), "{:?}", pairs(ld, "ne"));
+    ld.close();
+}
+
+/// As LIME 6, a tone in the middle of the keys adds the rows of the keys without tones, after all other rows.
+#[test]
+fn a_tone_in_the_middle_adds_the_rows_without_tones() {
+    let (_folder, database) = common_file();
+    for (near, added) in [(0, &[("豬", 4), ("植物", 4)][..]), (1, &[("豬", 4), ("植物", 4), ("住", 4)][..])] {
+        let ld = only(open(&database, "phonetic", Setup { sort: 0, near, ..SETUP }).unwrap(), 1);
+        assert_eq!(pairs(ld, "56j4"), list(&[&[("植", 2), ("職", 2)][..], added].concat()), "near {near}");
+        ld.close();
+    }
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
+    // A last tone with at most four keys is no tone in the middle.
+    assert_eq!(pairs(ld, "5j4")[0], ("住".to_string(), 3));
+    assert!(!pairs(ld, "5j4").iter().any(|one| one.0 == "豬" && one.1 == 3));
+    hide(&database, "@#phonetic/5j", "植物");
+    assert_eq!(pairs(ld, "56j4"), list(&[("植", 2), ("職", 2), ("豬", 4), ("住", 4)]));
     ld.close();
 }
 
@@ -171,7 +190,8 @@ fn a_session_with_the_rows_of_the_host_has_the_same_switch() {
     let mut desk = Desk::new(ROWS);
     let ld = only(desk.open(&database, true), 1);
     assert_eq!(pairs(ld, "su3cl3"), list(&[("你", 3), ("妳", 3)]));
-    assert_eq!(pairs(ld, "56j4"), list(&[("植", 2), ("職", 2)]));
+    // A tone is in the middle, so the rows of `5j` follow.
+    assert_eq!(pairs(ld, "56j4"), list(&[("植", 2), ("職", 2), ("豬", 4), ("植物", 4)]));
     ld.close();
 }
 
@@ -216,6 +236,10 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
         // Keys that a keyboard passes on without a change
         let typable = |code: &&str| !code.is_empty() && code.len() <= 20 && code.bytes().all(|key| key.is_ascii_graphic() && !key.is_ascii_uppercase());
         let mut codes: Vec<&str> = by_code.keys().copied().filter(typable).collect();
+        // A `code3r` with a tone digit also gets the rows without tones, so it is not here.
+        if phonetic {
+            codes.retain(|code| !code.contains(['3', '4', '6', '7']));
+        }
         codes.sort_unstable();
         assert!(!codes.is_empty(), "{name}");
         let expected = |keys: &str| {
@@ -261,7 +285,8 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
                     continue;
                 }
                 let found: Vec<String> = pairs(ld, code).into_iter().filter(|one| one.1 as usize == code.len()).map(|one| one.0).collect();
-                assert_eq!(found, *words, "{name} {code}");
+                // With a tone in the middle, the rows without tones follow.
+                assert_eq!(found[..words.len().min(found.len())], words[..], "{name} {code}");
                 toned += 1;
             }
         }
@@ -285,6 +310,10 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
                 checked += 1;
             }
             println!("{name}: {checked} codes with longer codes");
+            let found = pairs(ld, "56j4");
+            for word in ["諸", "珠", "朱", "住"] {
+                assert!(found.contains(&(word.to_string(), 4)), "{name} 56j4 {word}");
+            }
             ld.close();
         }
         // Many picks, and a new session

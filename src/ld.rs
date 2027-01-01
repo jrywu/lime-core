@@ -290,6 +290,17 @@ pub trait Host {
         self.near(keys, most)
     }
 
+    /// The rows whose `code` is longer than keys that had their tones removed, see `rows_only`. A host with its own rows gets
+    /// the typed keys, and it removes the tones itself.
+    fn longer_without_tones(&mut self, typed: &Word, _stripped: &Word) -> Result<Vec<HostRow>> {
+        Ok(self.near(typed, usize::MAX)?.0)
+    }
+
+    /// `longer_without_tones` uses the request that `phonetic_near` uses too, so only one of the two can ask.
+    fn removes_tones(&self) -> bool {
+        true
+    }
+
     /// Look for a change of the table before a search. The host told these two values: a number that is another one after
     /// each change, and the longest code of one character. The result has the values that apply.
     fn refresh(&mut self, told: i32, longest: usize) -> Result<(i32, usize)> {
@@ -470,6 +481,8 @@ pub struct Session {
     pub most: usize,
     /// The list has only rows of the table, see `rows_only`.
     pub rows_only: bool,
+    /// For `rows_only`: the rows of the keys without their tones
+    without_tones: rows_only::WithoutTones,
     /// The Chinese characters directly before the input. Only the search uses them.
     pub before: Word,
 }
@@ -493,6 +506,7 @@ impl Session {
             read_at: Instant::now(),
             most: usize::MAX,
             rows_only: false,
+            without_tones: Default::default(),
             before: Word::new(),
         })
     }
@@ -586,6 +600,7 @@ impl Session {
         }
         if self.rows_only {
             self.load_starts(host, column, used)?;
+            self.load_without_tones(host, &keys)?;
         } else if !self.options.phonetic {
             if used.len() == keys.len() {
                 // The list has the first rows before the results of 連打, see `table_candidates`. `find` reads the others if they have a place.
