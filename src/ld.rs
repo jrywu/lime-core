@@ -2,7 +2,6 @@
 //!
 //! A row of `ngram` has the score of the model in `basescore`, and the data of the user in `userscore` and `customorder`.
 //! The session only reads. All connections of the process to this file must be from the same copy of SQLite.
-use crate::chinese;
 use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain, Row, Table, Word};
 use crate::common;
 use crate::continuous::{Candidate, Kind, NEAR_FIRST, Search};
@@ -10,6 +9,7 @@ use crate::entry::{Entry, Result, Rows};
 use crate::first_model::{self, SuppliedFile};
 use crate::keys::{Keyboard, remap};
 use crate::model::{Model, Phrases};
+use crate::next;
 use crate::ngram;
 use crate::phrases::ADDED;
 use crate::quick;
@@ -745,13 +745,14 @@ impl Session {
     }
 
     /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
-    /// words can be a pair, or the two characters at this place can be a pair or a word. A sign, such as a comma, can follow each word.
+    /// words can be a pair, or the two characters at this place can be a pair or a word. Punctuation and spaces can follow each word, and each
+    /// word can follow them, so such a step needs no knowledge. Another sign, a letter, or a digit needs it as a Chinese character does.
     fn loose(&mut self, text: &[u16]) -> Result<bool> {
         let known = |entry: Entry| entry.base > -100.0 || entry.uses > 0 || entry.order != 0;
         for two in self.search.parts(text).windows(2) {
             let start = two[0].len() - if matches!(two[0].last(), Some(0xdc00..=0xdfff)) { 2 } else { 1 };
             let (last, first) = (&two[0][start..], character(&two[1]));
-            if !chinese::all(last) || !chinese::all(first) {
+            if !next::is_word(last) || !next::is_word(first) {
                 continue;
             }
             let texts = [&b"~".map(u16::from)[..], last].concat();
