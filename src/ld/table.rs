@@ -203,6 +203,17 @@ impl Host for Tables {
         Ok(rows.into_iter().map(|(_, _, row)| row).collect())
     }
 
+    fn ranks(&mut self, codes: &[&[u16]]) -> Result<Option<Vec<(i32, i32)>>> {
+        let (mut ranks, sort) = (vec![(0, 0); codes.len()], self.sort);
+        self.visit(Search::Exact, codes, |one| {
+            // Without sort, a pick moves no row, so only the supplied order counts.
+            let scores = (if sort { one.score } else { 0 }, one.base);
+            ranks[one.text] = ranks[one.text].max(scores);
+            true
+        })?;
+        Ok(Some(ranks))
+    }
+
     fn has_code(&mut self, code: &[u16]) -> Result<bool> {
         self.starts(code, true)
     }

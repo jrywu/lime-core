@@ -285,6 +285,9 @@ LimeResult lime_ld_limit(LimeLd *session, int32_t most);
  *      and other keys with `code3r`, as in LIME 6. These rows have LIME_LD_UNFINISHED.
  *   3. The rows whose code is a start of the keys, the longest start first. A pick takes `keys` keys, and the others stay.
  *      For example, 倉頡 `amyoo` gives 是, and `o` stays. The list has these rows also with `near_codes` 0.
+ *      A session of lime_ld_open_table orders these starts of a table without tones as LIME 6 with sort: the start with the
+ *      highest `basescore` first (with `sort` 1, `score` and then `basescore`), and the longest first between equal ones, up
+ *      to 5 keys. The rows of one code keep their order. With `near_codes`, the shorter codes are here and not in step 2.
  *   4. "phonetic", as in LIME 6: if a tone comes after the first key, and either it is
  *      not the last key or there are more than 4 keys, the rows whose `code` is the keys without tones and Space follow. With
  *      `near_codes`, the rows whose `code` begins with it come next. Then the rows of its starts of at most 5 keys follow, the

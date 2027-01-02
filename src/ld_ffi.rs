@@ -168,6 +168,13 @@ impl Host for Origin {
         }
     }
 
+    fn ranks(&mut self, codes: &[&[u16]]) -> crate::entry::Result<Option<Vec<(i32, i32)>>> {
+        match self {
+            Self::Caller(_) => Ok(None),
+            Self::Table(table) => table.ranks(codes),
+        }
+    }
+
     fn has_code(&mut self, code: &[u16]) -> crate::entry::Result<bool> {
         match self {
             Self::Caller(_) => Ok(true),

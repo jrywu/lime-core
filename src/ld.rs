@@ -303,6 +303,12 @@ pub trait Host {
         Ok(rows)
     }
 
+    /// For a list of only the rows of the table without tones: the place of each code among the shorter codes, as LIME 6 has
+    /// it. It is that of the best row of the code, and a higher value comes first. A host with its own rows has none.
+    fn ranks(&mut self, _codes: &[&[u16]]) -> Result<Option<Vec<(i32, i32)>>> {
+        Ok(None)
+    }
+
     /// Does the table have this code, or a longer one with this start? A host with its own rows cannot tell.
     fn has_code(&mut self, _code: &[u16]) -> Result<bool> {
         Ok(true)
