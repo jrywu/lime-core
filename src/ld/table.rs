@@ -214,6 +214,17 @@ impl Host for Tables {
         Ok(Some(ranks))
     }
 
+    fn lime_shorter(&mut self, codes: &[Word], toned: bool) -> Result<Option<Vec<Word>>> {
+        if !self.sort {
+            return Ok(None);
+        }
+        let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        let search = if toned { Search::Exact } else { Search::Toneless };
+        // LIME 6 has the score, the basescore, the length of the code, and `_id`.
+        let rows = self.merged(search, &codes, |one| codes[one.text].len())?;
+        Ok(Some(rows.into_iter().map(|one| one.row.word).collect()))
+    }
+
     fn has_code(&mut self, code: &[u16]) -> Result<bool> {
         self.starts(code, true)
     }

@@ -559,3 +559,36 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
         println!("{name} ({file}): {} rows, {} codes, {toned} toned codes, {picked} picks, {:?}", rows.len(), codes.len(), started.elapsed());
     }
 }
+
+/// Keys, the rows of `phonetic` as code, word and basescore, and the list as word and number of keys
+type Case<'a> = (&'a str, &'a [(&'a str, &'a str, i32)], &'a [(&'a str, i32)]);
+
+/// The rows of `phonetic` for the next test. The lists are those of LIME 6.1.39 with sort for the same rows.
+#[test]
+fn the_shorter_codes_of_a_sorted_phonetic_list_are_one_list() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    let cases: [Case; 3] = [
+        ("suclw", &[("sucl", "你好", 0), ("su3", "你", 900), ("su6", "呢", 500), ("s", "ㄋ", 0)], &[("你", 2), ("呢", 2), ("你好", 4), ("ㄋ", 1)]),
+        (
+            "sm3c96",
+            &[("sm3", "女", 900), ("s", "ㄋ", 0), ("smc", "能說", 0), ("smc9", "钕", 0), ("smc9y", "女孩子", 0), ("s", "能", 100)],
+            &[("女", 3), ("钕", 6), ("女孩子", 6), ("能", 1), ("能說", 6), ("ㄋ", 1)],
+        ),
+        // 至 has another tone. LIME 6 does not have it, so it stays after the rows that LIME 6 has.
+        (
+            "5j4",
+            &[("5j", "列", 200), ("5", "之", 900), ("5j4", "住", 300), ("54", "至", 800), ("5j4u", "住一", 0)],
+            &[("住", 3), ("住一", 3), ("之", 1), ("列", 3), ("至", 1)],
+        ),
+    ];
+    for (keys, rows, expected) in cases {
+        sql(&db, "DELETE FROM phonetic").unwrap();
+        for &(code, word, base) in rows {
+            add(&db, "phonetic", code, word, 0, base);
+        }
+        let ld = only(open(&database, "phonetic", SETUP).unwrap(), 1);
+        assert_eq!(pairs(ld, keys), list(expected), "{keys}");
+        ld.close();
+    }
+}

@@ -5,7 +5,7 @@ use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain};
 use crate::continuous::{Candidate, Kind, LONGEST_INPUT, NEAR_FIRST};
 use crate::search::Match;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// LIME 6 looks in the column `code` for a shorter form of the keys if a tone is in their middle, or if they end with a tone and
 /// are more than four. If they end with a tone and are at most four, it looks for the start before the tone.
@@ -188,23 +188,71 @@ impl Session {
             // The ranked starts have the shorter codes, so only the longer ones come from here.
             self.near_rows(host, &mut list, keys, keys, None, ranked)?
         };
+        let order = match self.options.phonetic && !keyboard.dual() {
+            true => self.shorter_order(host, &counted)?,
+            false => None,
+        };
         let rows = std::mem::take(&mut self.without_tones.before_tone);
-        if before_tone {
+        if let Some(order) = order {
+            let mut shorter: Vec<Shorter> = Vec::new();
+            if before_tone {
+                shorter.extend(rows.into_iter().map(Shorter::Whole));
+            }
+            shorter.extend(starts.flat_map(|(end, words)| words.into_iter().map(move |word| Shorter::Start(end, word))));
+            // As in LIME 6, the rows of the keys without tones and of longer codes come before all shorter codes.
+            let size = self.without_tones.codes.first().map_or(0, Vec::len);
+            let (whole, short): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.without_tones.rows).into_iter().partition(|one| one.row.code.len() >= size);
+            self.add_whole(&mut list, whole, keys.len());
+            shorter.extend(short.into_iter().map(Shorter::Whole));
+            let mut places = HashMap::new();
+            for (place, word) in order.into_iter().enumerate() {
+                places.entry(word).or_insert(place);
+            }
+            // Stable: a row that LIME 6 does not have stays after the others, in its old order.
+            shorter.sort_by_cached_key(|one| places.get(one.word()).copied().unwrap_or(usize::MAX));
+            for one in shorter {
+                match one {
+                    Shorter::Start(end, word) => self.add_rows(host, &mut list, keys, end, vec![word])?,
+                    Shorter::Whole(row) => self.add_whole(&mut list, vec![row], keys.len()),
+                }
+            }
+            for one in later {
+                list.add(one);
+            }
+        } else {
+            if before_tone {
+                self.add_whole(&mut list, rows, keys.len());
+            }
+            for (end, words) in starts {
+                self.add_rows(host, &mut list, keys, end, words)?;
+            }
+            for one in later {
+                list.add(one);
+            }
+            let rows = std::mem::take(&mut self.without_tones.rows);
             self.add_whole(&mut list, rows, keys.len());
         }
-        for (end, words) in starts {
-            self.add_rows(host, &mut list, keys, end, words)?;
-        }
-        for one in later {
-            list.add(one);
-        }
-        let rows = std::mem::take(&mut self.without_tones.rows);
-        self.add_whole(&mut list, rows, keys.len());
         let mut found = list.found;
         if self.options.phonetic && !keyboard.dual() && used.len() == keys.len() && host.has_near() {
             found = self.first_syllable_near_top(host, keys, &counted, found)?;
         }
         Ok(found)
+    }
+
+    /// The words of the shorter codes in the order of LIME 6, which has them as one list. With a tone, LIME 6 compares them with
+    /// `code`, and the code is the one without tones if the first rule of `WithoutTones` applies.
+    fn shorter_order(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<Option<Vec<Word>>> {
+        let toned = first_tone(keys).is_some();
+        let mut code = without_tones(keys).unwrap_or_else(|| keys.to_vec());
+        while code.last() == Some(&codes::SPACE) {
+            code.pop();
+        }
+        let codes: Vec<Word> = (1..code.len().min(LONGEST_START + 1)).map(|size| code[..size].to_vec()).collect();
+        if codes.is_empty() {
+            return Ok(None);
+        }
+        host.lime_shorter(&codes, toned)
     }
 
     /// LIME 6 with sort does not put the longest shorter code first. It orders the shorter codes by the scores of their rows,
@@ -313,6 +361,23 @@ struct Syllable {
 
 /// A number of typed keys, and the words that take them
 type Start = (usize, Vec<Word>);
+
+/// A row of a shorter code
+enum Shorter {
+    /// It takes this number of keys
+    Start(usize, Word),
+    /// It takes all keys
+    Whole(HostRow),
+}
+
+impl Shorter {
+    fn word(&self) -> &Word {
+        match self {
+            Self::Start(_, word) => word,
+            Self::Whole(one) => &one.row.word,
+        }
+    }
+}
 
 /// The words of each start of the keys that has a row of the typed code, the longest start first. A word with another tone is
 /// not a row of the typed code. The number is the number of typed keys that the words take.

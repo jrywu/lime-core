@@ -309,6 +309,12 @@ pub trait Host {
         Ok(None)
     }
 
+    /// For a list of only the rows of the table in 注音 with sort: the words of these shorter codes as one list in the order of
+    /// LIME 6. `toned`: the codes are compared with `code`, otherwise with `code3r`. A host with its own rows has none.
+    fn lime_shorter(&mut self, _codes: &[Word], _toned: bool) -> Result<Option<Vec<Word>>> {
+        Ok(None)
+    }
+
     /// Does the table have this code, or a longer one with this start? A host with its own rows cannot tell.
     fn has_code(&mut self, _code: &[u16]) -> Result<bool> {
         Ok(true)

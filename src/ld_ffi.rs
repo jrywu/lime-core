@@ -175,6 +175,13 @@ impl Host for Origin {
         }
     }
 
+    fn lime_shorter(&mut self, codes: &[Word], toned: bool) -> crate::entry::Result<Option<Vec<Word>>> {
+        match self {
+            Self::Caller(_) => Ok(None),
+            Self::Table(table) => table.lime_shorter(codes, toned),
+        }
+    }
+
     fn has_code(&mut self, code: &[u16]) -> crate::entry::Result<bool> {
         match self {
             Self::Caller(_) => Ok(true),
