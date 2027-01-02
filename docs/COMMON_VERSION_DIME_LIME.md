@@ -45,7 +45,7 @@ The C signature of each function that DIME calls is the same in both versions. D
 
 ## 3. The build of DIME
 
-`DIME.dll` compiles `src/lib.rs` with rustc and without Cargo. The library reads its version number from `include/lime_version.h`, so this build needs no value of Cargo. Add `include\lime_version.h` to `RustStoreInputs` in `RustStore.props`. Then a new version number starts a new build.
+`DIME.dll` compiles `src/lib.rs` with rustc and without Cargo. The library reads its version number from `include/lime_build.h`. Write this file before rustc runs, and add it to `RustStoreInputs` in `RustStore.props`. [BUILD_NUMBER.md](BUILD_NUMBER.md) gives the steps.
 
 `LIME_OK` of `lime_core.h` has the name `LIME_TEXT_OK` now. DIME does not use it.
 

@@ -194,7 +194,7 @@ A struct can get a new field at its end in another version. If the host compiles
 
 - **The host compiles with the header of the same commit as the library.** Use a Git submodule or a pinned commit, and take the headers and the library from it together.
 - **A check at the start.** `LIME_CORE_VERSION` in [lime_version.h](../include/lime_version.h) is the number of the headers, and `lime_core_version()` gives the number of the library. The host compares them before each other call. It does not use the library if they are different.
-- Each change of a struct or of a callback gets a new version, also before a release. A test fails if a struct of `lime_ld.h` gets another size.
+- Each commit gets a new version ([BUILD_NUMBER.md](BUILD_NUMBER.md)). A test fails if a struct of `lime_ld.h` gets another size.
 - **New requests of a callback.** The library sends a new number to a callback only if the host selected it in the options, for example with `near_codes`. So an error of a callback is always a real error.
 
 ### 5.2 Texts and memory
@@ -361,7 +361,7 @@ The hosts test the features in their own applications, also on real devices.
 3. Keep the header as the exact rule. A host developer reads only the header.
 4. Make generated files with their script, never by hand: `src/han/table.rs`, `src/han/words.bin`, `src/emoji/emoji.bin`, `src/merge/*.bin`, and `txt/artificial_model*.sqlite`.
 5. Data from another project needs its license text on the [版權說明](../THIRD_PARTY_NOTICES.md) page.
-6. Give a new version the same number in `Cargo.toml` and in [lime_version.h](../include/lime_version.h). A version gets a tag, and the hosts pin the tag or a commit.
+6. Set the major and minor version of a release in `Cargo.toml` only. The build writes the third number ([BUILD_NUMBER.md](BUILD_NUMBER.md)). A release gets a tag, and the hosts pin the tag or a commit.
 7. If a change can move a candidate, compare the complete lists before and after it. [DESIGN_ONE_ENGINE.md](DESIGN_ONE_ENGINE.md#6-how-to-check-a-change) names the scripts.
 
 ## 11. All documents

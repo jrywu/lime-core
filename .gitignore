@@ -1,1 +1,4 @@
 ﻿/target/
+# Written by scripts/build_number.rs
+/include/lime_build.h
+/include/lime_build.*.tmp

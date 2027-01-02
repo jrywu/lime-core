@@ -19,6 +19,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The build number counts all commits.
+          fetch-depth: 0
       - name: Build the desktop library
         run: |
           rustup toolchain install 1.100.1 --profile minimal

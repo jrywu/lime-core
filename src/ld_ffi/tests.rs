@@ -779,13 +779,13 @@ fn a_callback_gets_no_request_that_the_host_did_not_choose() {
     ld.close();
 }
 
-/// If this test fails, a structure of `lime_ld.h` has another form. Then a host with an older header reads wrong addresses. Give
-/// lime-core a new version in Cargo.toml and in lime_version.h, and only then change the numbers here and in tests/binding.cpp.
+/// If this test fails, a structure of `lime_ld.h` has another form. Then a host with an older header reads wrong addresses. Each
+/// commit gives another version, so change the numbers here and in tests/binding.cpp in the commit that changes the structure.
 #[cfg(target_pointer_width = "64")]
 #[test]
-fn another_form_of_a_structure_needs_a_new_version() {
+fn the_structures_keep_their_sizes() {
     let sizes = [size_of::<Options>(), size_of::<TableOptions>(), size_of::<View>(), size_of::<HostRowView>()];
-    assert_eq!((crate::version::lime_core_version(), sizes), (900, [64, 56, 64, 48]));
+    assert_eq!(sizes, [64, 56, 64, 48]);
 }
 
 /// A key that another table has only with Shift

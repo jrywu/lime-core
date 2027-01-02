@@ -6,8 +6,12 @@
 extern "C" {
 #endif
 
-/* The version of these headers: major * 10000 + minor * 100 + patch. 900 is version 0.9.0. */
-#define LIME_CORE_VERSION 900
+/* The build writes lime_build.h (docs/BUILD_NUMBER.md). Build the library before you compile with this header. It has:
+ *     LIME_CORE_VERSION       major * 10000000 + minor * 100000 + number. 900559 is version 0.9.559.
+ *     LIME_CORE_VERSION_TEXT  "major.minor.number"
+ *     LIME_CORE_COMMIT        the Git commit, or "unknown"
+ * The number is the count of Git commits, so each commit gives another version. */
+#include "lime_build.h"
 
 /* The version of the library, in the same form. Each build has this function, and it cannot fail.
  *
@@ -18,8 +22,7 @@ extern "C" {
  * The versions up to 0.7.0 do not have this function. A host that loads the library with GetProcAddress or dlsym must
  * treat a missing function as another version.
  *
- * For a change of lime-core: a new field, another size of a structure, or another meaning of a number needs a new version,
- * also before a release. */
+ * Two builds of the same commit have the same number, also if one has changes without a commit. */
 int32_t lime_core_version(void);
 
 #ifdef __cplusplus
