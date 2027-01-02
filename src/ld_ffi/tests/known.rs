@@ -259,3 +259,36 @@ fn the_known_phrase_stays_first_if_quick_has_a_phrase_for_the_keys() {
     assert!(place(&list, "之翁文胡") > 0);
     ld.close();
 }
+
+/// Issue 34: each known phrase with a started last syllable comes before the characters of the first syllable, and their number
+/// has no limit. The characters still start at place 21 at the latest, in the order of the table, and no phrase is lost.
+#[test]
+fn many_started_phrases_do_not_push_the_characters_of_the_first_syllable_away() {
+    let word = |number: u32| char::from_u32(0x7532 + number).unwrap().to_string();
+    for (phrases, first) in [(10, 10), (40, 20)] {
+        let (_folder, database, db) = phonetic();
+        sql(&db, "DELETE FROM phonetic").unwrap();
+        let characters: Vec<String> = (0..18).map(word).collect();
+        for one in &characters {
+            add(&db, "phonetic", "5", one, 0, 0);
+            sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{one}',-3.0)")).unwrap();
+        }
+        let known: Vec<String> = (0..phrases).map(|number| format!("{}{}", characters[0], word(100 + number))).collect();
+        for (number, one) in (0..).zip(&known) {
+            add(&db, "phonetic", "cj8", &word(100 + number), 0, 0);
+            sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','{one}',-4.0)")).unwrap();
+        }
+        for build in [0, 1] {
+            let ld = open(&database, "phonetic", build);
+            let list = ld.search("5c").unwrap();
+            let at = place(&list, &characters[0]);
+            assert_eq!(at, first, "{build} {list:?}");
+            let front: Vec<&str> = list[at..at + 15].iter().map(|one| one.text.as_str()).collect();
+            assert_eq!(front, characters[..15], "{build} {list:?}");
+            for one in &known {
+                assert!(place(&list, one) < list.len());
+            }
+            ld.close();
+        }
+    }
+}

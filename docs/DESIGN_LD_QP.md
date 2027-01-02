@@ -77,7 +77,7 @@ flowchart LR
 | A wrong tone | The characters of the syllable are at the end of the list, with the flag `LIME_LD_OTHER_TONE` |
 | Several tones after a syllable | The last one counts, if a character has it. `cl63` is `cl3`. If no character has it, the keys stay as typed: `su37` gives the list of `su3`. |
 | Space after the first syllable, or after a syllable whose earlier syllables all have a typed tone | The first tone |
-| Space if an earlier syllable has no typed tone, or if no character has the first tone | An idle key. The list stays the same. It only divides two syllables that would otherwise join. |
+| Space if an earlier syllable has no typed tone, or if no character has the first tone | An idle key. It gives the same words. A pick takes it with the character before it. It also closes the last syllable: a known phrase that needs these keys as the start of its reading comes after the phrases with their own reading. For example, `5g` with a Space puts 直射 (ㄓˊㄕㄜˋ) later than `5g` does. |
 | The neutral tone (`7`) inside a phrase | It matches a character of a known phrase with another tone. `a8a87` gives 媽媽. |
 
 - The user can mix the forms: `su3cl` and `sucl3` both find 你好.
@@ -116,6 +116,7 @@ Rules inside the phrases:
 - With equal keys: rows of the table, then known phrases, then joined words. So a joined phrase such as 工開賽 is never before 公開賽.
 - An **unfinished** phrase (`LIME_LD_UNFINISHED`) is a known phrase whose last syllable is not complete, for example 體育會 for `wu3m4cj`. The list has at most five. One of them can be the first result only if no complete phrase is there, the user typed a tone, and the user or the table has the phrase.
 - Each text is in the list one time. A phrase never removes a character of the first syllable from the list.
+- Many known phrases with a started last syllable can take all typed keys. The first 15 characters of the first syllable then start at place 21 at the latest. The phrases after them move down by up to 15 places ([#034_ISSUE.md](%23034_ISSUE.md)).
 
 [lime_ld.h](../include/lime_ld.h) has the order for a table without tones, and all flags.
 

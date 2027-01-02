@@ -729,6 +729,9 @@ impl Session {
         }
         // With 快拼 too: its phrases take the places of the short codes in this order, see `with_quick`.
         (list, known_count) = self.known_first(list, keys)?;
+        if self.options.phonetic {
+            characters_by(&mut list, keys.len());
+        }
         if !self.options.phonetic {
             // The known phrases for all keys that `known_first` put at the start. The rows of the table keep their own places.
             let front = list[..known_count.min(list.len())].iter().filter(|one| one.keys == keys.len() && one.kind != Kind::Completed && known::typed(one));
@@ -974,6 +977,19 @@ impl Session {
         self.plain = Search::new(if self.options.phonetic { PHONETIC_BONUS } else { 0.0 });
         self.files.end();
         self.cache.limit();
+    }
+}
+
+/// The known phrases with a started last code have no limit of their own. The first 15 characters of the front start at
+/// place 21 at the latest (#034). They move together and keep their order.
+fn characters_by(list: &mut Vec<Candidate>, keys: usize) {
+    const BEFORE: usize = 20;
+    let front: Vec<_> = (0..list.len()).filter(|&at| list[at].kind == Kind::Character && list[at].keys < keys).take(15).collect();
+    if front.first().is_some_and(|&at| at > BEFORE) {
+        let moved: Vec<_> = front.iter().rev().map(|&at| list.remove(at)).collect();
+        for one in moved {
+            list.insert(BEFORE, one);
+        }
     }
 }
 
