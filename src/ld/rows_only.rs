@@ -4,6 +4,7 @@ use super::{Found, Host, HostRow, MORE_NEAR, Result, Session, Source, TABLE, UNF
 use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain};
 use crate::continuous::{Candidate, Kind, LONGEST_INPUT, NEAR_FIRST};
 use crate::search::Match;
+use std::cmp::Reverse;
 use std::collections::HashSet;
 
 /// LIME 6 looks in the column `code` for a shorter form of the keys if a tone is in their middle, or if they end with a tone and
@@ -157,6 +158,8 @@ impl Session {
         } else {
             starts(&mut Plain(source), used)?
         };
+        let mut starts = starts;
+        let ranked = !self.options.phonetic && self.order_as_lime(host, used, &mut starts)?;
         let mut list = List { found: Vec::new(), seen: HashSet::new(), most: self.most };
         // 許氏 and 倚天26 have no replaced tones, so `counted` is the typed keys.
         let before_tone = self.options.keyboard.dual() || before_last_tone(&counted).is_some();
@@ -180,9 +183,10 @@ impl Session {
         } else if self.options.phonetic {
             let meanings = |&key: &u16| if keyboard.dual() { keyboard.meanings(key).to_vec() } else { vec![key] };
             let meanings: Vec<Word> = counted.iter().map(meanings).collect();
-            self.near_rows(host, &mut list, keys, &counted, Some(&meanings))?
+            self.near_rows(host, &mut list, keys, &counted, Some(&meanings), false)?
         } else {
-            self.near_rows(host, &mut list, keys, keys, None)?
+            // The ranked starts have the shorter codes, so only the longer ones come from here.
+            self.near_rows(host, &mut list, keys, keys, None, ranked)?
         };
         let rows = std::mem::take(&mut self.without_tones.before_tone);
         if before_tone {
@@ -201,6 +205,21 @@ impl Session {
             found = self.first_syllable_near_top(host, keys, &counted, found)?;
         }
         Ok(found)
+    }
+
+    /// LIME 6 with sort does not put the longest shorter code first. It orders the shorter codes by the scores of their rows,
+    /// and then by their length, up to `LONGEST_START`. The rows of all keys stay first, and the rows of one code keep their
+    /// order. The result is false for a host that has no scores.
+    fn order_as_lime(&mut self, host: &mut impl Host, keys: &[u16], starts: &mut [Start]) -> Result<bool> {
+        let first = starts.iter().position(|(end, _)| *end < keys.len()).unwrap_or(starts.len());
+        let shorter = &mut starts[first..];
+        let codes: Vec<&[u16]> = shorter.iter().map(|(end, _)| &keys[..*end]).collect();
+        let Some(ranks) = host.ranks(&codes)? else {
+            return Ok(false);
+        };
+        let place = |end: usize| ranks[codes.iter().position(|code| code.len() == end).unwrap_or(0)];
+        shorter.sort_by_key(|(end, _)| Reverse((place(*end), if *end <= LONGEST_START { *end } else { 0 })));
+        Ok(true)
     }
 
     fn add_rows(&mut self, host: &mut impl Host, list: &mut List, keys: &[u16], end: usize, words: Vec<Word>) -> Result<()> {
@@ -228,14 +247,14 @@ impl Session {
 
     /// The rows of longer and shorter codes, in the order of the host. The result has the ones after the first `NEAR_FIRST`.
     /// `asked` has the keys for the host. With `meanings`, all rows have a longer code of 注音.
-    fn near_rows(&mut self, host: &mut impl Host, list: &mut List, keys: &[u16], asked: &[u16], meanings: Option<&[Word]>) -> Result<Vec<Found>> {
+    fn near_rows(&mut self, host: &mut impl Host, list: &mut List, keys: &[u16], asked: &[u16], meanings: Option<&[Word]>, longer: bool) -> Result<Vec<Found>> {
         let mut most = self.most.max(NEAR_FIRST).saturating_add(MORE_NEAR);
         loop {
             self.cache.load_near(host, asked, meanings, most)?;
             let (rows, complete) = self.cache.near.get(asked).map_or((&[][..], true), |(rows, complete)| (rows, *complete));
             let model = &self.files.model;
             // A host can also give the shorter codes. 注音 has them only as rows for a start of the keys.
-            let wanted = |code: &[u16]| meanings.is_none() || code.len() > keys.len();
+            let wanted = |code: &[u16]| meanings.is_none() && !longer || code.len() > keys.len();
             let kept = || rows.iter().filter(|(row, _)| wanted(&row.code) && !model.blocked(&row.word));
             if !complete {
                 let count = kept().count();

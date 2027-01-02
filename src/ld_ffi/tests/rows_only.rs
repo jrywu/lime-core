@@ -358,6 +358,31 @@ fn the_first_syllable_stays_near_the_top_without_a_tone() {
     ld.close();
 }
 
+/// As LIME 6 with sort, the shorter codes come in the order of `basescore`, also without sort. The rows of one code keep
+/// their order. So the app writes `12345` as typed, and 乙 for `2026`.
+#[test]
+fn the_shorter_codes_of_a_table_without_tones_come_as_in_lime_6() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    for (code, word, base) in [("1", "一", 120245), ("12", "兀", 22), ("12", "七", 2921), ("123", "㔿", 0), ("2", "乙", 531), ("2", "几", 121), ("20", "㕣", 0)] {
+        add(&db, "array10", code, word, 0, base);
+    }
+    // A pick counts only with sort.
+    select(&db, "array10", "20", "㕣", 3);
+    drop(db);
+    for near in [0, 1] {
+        let ld = only(open(&database, "array10", Setup { sort: 0, near, keyboard: 3, ..SETUP }).unwrap(), 1);
+        assert_eq!(pairs(ld, "12345"), list(&[("一", 1), ("兀", 2), ("七", 2), ("㔿", 3)]), "near {near}");
+        assert_eq!(pairs(ld, "2026"), list(&[("乙", 1), ("几", 1), ("㕣", 2)]), "near {near}");
+        // The rows of all keys stay first.
+        assert_eq!(pairs(ld, "123")[..2], list(&[("㔿", 3), ("一", 1)]), "near {near}");
+        ld.close();
+    }
+    let ld = only(open(&database, "array10", Setup { sort: 1, near: 1, keyboard: 3, ..SETUP }).unwrap(), 1);
+    assert_eq!(pairs(ld, "2026")[0], ("㕣".to_string(), 2));
+    ld.close();
+}
+
 /// A session of `lime_ld_open` works too.
 #[test]
 fn a_session_with_the_rows_of_the_host_has_the_same_switch() {
@@ -417,10 +442,24 @@ fn the_supplied_tables_give_their_rows_in_their_order() {
         }
         codes.sort_unstable();
         assert!(!codes.is_empty(), "{name}");
+        // The best `basescore` of each code. In a table without tones, it orders the shorter codes.
+        let mut best: std::collections::HashMap<String, i32> = Default::default();
+        let mut db = open_file(&database);
+        let statement = std::ffi::CString::new(format!("SELECT code,max(coalesce(basescore,0)) FROM main.[{name}] WHERE code IS NOT NULL AND trim(word)<>'' GROUP BY code")).unwrap();
+        let mut stmt = db.query(&statement, &[]).unwrap();
+        while stmt.next().unwrap() {
+            best.insert(String::from_utf16_lossy(&stmt.text(0).unwrap()), stmt.int(1));
+        }
+        drop(stmt);
+        drop(db);
         let expected = |keys: &str| {
             let mut seen = std::collections::HashSet::new();
             let mut list = Vec::new();
-            for end in (1..=keys.len()).rev() {
+            let mut ends: Vec<usize> = (1..=keys.len()).rev().collect();
+            if !phonetic {
+                ends[1..].sort_by_key(|&end| std::cmp::Reverse((best.get(&keys[..end]).copied().unwrap_or(0).max(0), if end <= 5 { end } else { 0 })));
+            }
+            for end in ends {
                 for word in by_code.get(&keys[..end]).into_iter().flatten() {
                     if seen.insert(*word) {
                         list.push((word.to_string(), end as i32));
