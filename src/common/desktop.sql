@@ -3,7 +3,7 @@
 -- array40 has the columns of a LIME table. In the other tables, position counts the rows of one code from 1. It never
 -- changes: in array_shortcode it is the place of the selection key, and the word U+2394 is an empty place.
 -- A semicolon ends each statement. Do not use a semicolon in a text or in a comment.
-CREATE TABLE IF NOT EXISTS [array40](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
+CREATE TABLE IF NOT EXISTS [array40](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
 CREATE TABLE IF NOT EXISTS [array_ext_b](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text);
 CREATE TABLE IF NOT EXISTS [array_ext_cd](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text);
 CREATE TABLE IF NOT EXISTS [array_ext_ej](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, position integer, word text);

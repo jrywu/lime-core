@@ -12,7 +12,7 @@ pub use crate::common::WINDOWS_DAYI as VERSION_PREFIX;
 const SHORTCUT_PREFIX: &str = "dime-shortcut-";
 
 // These statements match Database/lime.db in LIME v105.
-const TABLE: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer)";
+const TABLE: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer, userversion INTEGER)";
 const INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code] ON [dayi] ([code])";
 // LIME v105 has no index on this column in `dayi`. The name follows `phonetic_idx_code3r`.
 const SHORT_INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code3r] ON [dayi] ([code3r])";
@@ -154,6 +154,8 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
             kept.push((stmt.text(0)?, stmt.text(1)?, stmt.text(2)?, stmt.int(3) != 0));
         }
     }
+    // Changed and removed rows of the user survive the new table.
+    crate::common::save_marks(db, ("main", "dayi"), "temp.marks", ["code", "word"])?;
     db.execute(c"DELETE FROM dayi", &[])?;
     // One sort for the complete index is faster than one insertion for each row.
     db.execute(c"DROP INDEX IF EXISTS dayi_idx_code", &[])?;
@@ -183,6 +185,7 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
             .finish()?;
         }
     }
+    crate::common::apply_marks(db, "temp.marks", "dayi", ["code", "word"])?;
     db.execute(SHORT_INDEX, &[])?;
     let (native, amount) = (import.native.to_string(), import.rows.len().to_string());
     let (native, amount) = (wide(&native), wide(&amount));

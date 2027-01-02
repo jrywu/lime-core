@@ -196,7 +196,7 @@ fn phrases_from_separate_inputs() {
     let database = folder.database("lime.db");
     for (word, _) in words {
         let score = if "成一詩斯名巧鐘".contains(word) { -2.0 } else { -4.0 };
-        crate::common::run(&open(&database), &format!("INSERT INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
+        crate::common::run(&open(&database), &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','{word}',{score},0,NULL)")).unwrap();
     }
     let mut desk = Desk::new(&words.map(|(word, code)| (code, word)));
     let ld = desk.open(&database, true);

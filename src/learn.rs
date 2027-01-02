@@ -1633,7 +1633,8 @@ fn has_source(db: &mut Connection, word: &[u16]) -> Result<bool> {
     }
     for table in common::TABLES.into_iter().chain([common::ARRAY40]).chain(common::PLACED) {
         if exists(db, "main", table)? {
-            let sql = CString::new(format!("SELECT 1 FROM main.[{table}] WHERE word=? LIMIT 1")).map_err(|_| 1)?;
+            let live = common::live(db, "main", table)?;
+            let sql = CString::new(format!("SELECT 1 FROM main.[{table}] WHERE word=?{live} LIMIT 1")).map_err(|_| 1)?;
             if db.query(&sql, &[word])?.next()? {
                 return Ok(true);
             }

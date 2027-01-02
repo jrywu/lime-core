@@ -17,7 +17,7 @@ fn a_mark_of_a_later_version_hides_the_row() {
     for (mark, wanted) in [("NULL", (4, 0)), ("-1", (4, -1)), ("-3", (4, 0)), ("-2", (0, 0)), ("-9", (0, 0))] {
         let db = open(&database);
         run(&db, "DELETE FROM ngram").unwrap();
-        run(&db, &format!("INSERT INTO ngram VALUES('','天氣',-2.75,4,{mark}),('','天器',NULL,4,{mark}),('天','器',NULL,4,{mark})")).unwrap();
+        run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.75,4,{mark}),('','天器',NULL,4,{mark}),('天','器',NULL,4,{mark})")).unwrap();
         drop(db);
         let mut files = Files::open(&database, false).unwrap();
         files.begin().unwrap();

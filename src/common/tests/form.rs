@@ -32,7 +32,7 @@ pub(crate) fn make(path: &str, name: &str) {
         ROWS.split(";\n").for_each(|sql| run(&db, sql.trim_end_matches('\r')).unwrap());
         let _ = run(&db, "INSERT INTO emoji_fts(emoji_fts) VALUES('rebuild')");
         if exists(&db, "main", "ngram") == Ok(true) {
-            run(&db, "INSERT INTO ngram VALUES('','天氣',-2.75,4,NULL),('你','好',NULL,2,NULL)").unwrap();
+            run(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.75,4,NULL),('你','好',NULL,2,NULL)").unwrap();
         }
         run(&db, "PRAGMA user_version=105").unwrap();
     });
@@ -46,7 +46,7 @@ pub(crate) fn schema(path: &str) -> Vec<String> {
         for sign in ['(', ')', ',', '='] {
             text = text.replace(&format!(" {sign}"), &sign.to_string()).replace(&format!("{sign} "), &sign.to_string());
         }
-        text.replace("basescore type integer)", "basescore integer)").replace("basescore type)", "basescore integer)")
+        text.replace("basescore type integer", "basescore integer").replace("basescore type)", "basescore integer)").replace("basescore type,", "basescore integer,")
     };
     let mut found: Vec<_> = rows(&open(path), "SELECT type||' '||name||' '||tbl_name||' ',coalesce(sql,'') FROM sqlite_master").iter().map(|row| normal(row)).collect();
     found.sort();
@@ -57,7 +57,9 @@ pub(crate) fn schema(path: &str) -> Vec<String> {
 pub(crate) fn content(path: &str) -> Vec<String> {
     let db = open(path);
     let names = rows(&db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'emoji_fts*' AND name<>'metadata' ORDER BY name");
-    let mut found: Vec<_> = names.iter().flat_map(|name| rows(&db, &format!("SELECT '{name}',* FROM [{name}]"))).collect();
+    // The upgrade adds `userversion` to each file, so it is not a part of the content that must stay.
+    let columns = |name: &str| rows(&db, &format!("SELECT '[' || name || ']' FROM pragma_table_info('{name}') WHERE name<>'userversion'")).join(",");
+    let mut found: Vec<_> = names.iter().flat_map(|name| rows(&db, &format!("SELECT '{name}',{} FROM [{name}]", columns(name)))).collect();
     // The searches of LIME, each with a fixed code or text. LIME 6 has no other order for equal scores.
     for sql in [
         "SELECT cword FROM related WHERE pword='你' ORDER BY score DESC,basescore DESC",
@@ -98,7 +100,6 @@ fn each_file_gets_one_form() {
         let lost: Vec<_> = before.iter().filter(|row| !after.contains(row)).collect();
         assert!(lost.is_empty(), "{name}: {lost:?}");
         assert_eq!(rows(&open(&path), "PRAGMA integrity_check"), ["ok"]);
-        assert_eq!(rows(&open(&path), "SELECT value FROM metadata WHERE key='common_schema'"), ["3"], "{name}");
         // Nothing to do: no byte changes.
         let bytes = fs::read(&path).unwrap();
         assert_eq!(complete_file(&path), Ok(false), "{name}");
@@ -166,13 +167,15 @@ fn a_file_below_version_105_gets_no_table_of_lime() {
         "CREATE TABLE cj(_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER)", "PRAGMA user_version=101"] {
         run(&db, sql).unwrap();
     }
-    crate::converter::convert(&mut db).unwrap();
+    // The conversion waits below 105.
+    assert_eq!(crate::converter::convert(&mut db), Ok(None));
+    db.write(|db| complete(db)).unwrap();
     let state = |db: &Connection| {
         let there = ["emoji_data", "emoji_fts", "dictionary", "wb", "pair_decision", "array40"].map(|table| exists(db, "main", table).unwrap());
-        (there, rows(db, "SELECT value FROM metadata WHERE key='common_schema'"), rows(db, "SELECT name FROM sqlite_master WHERE tbl_name='related' AND type='index' ORDER BY name"))
+        (there, rows(db, "SELECT name FROM sqlite_master WHERE tbl_name='related' AND type='index' ORDER BY name"))
     };
     let indexes = || ["related_idx_cword", "related_idx_pword"].map(String::from).to_vec();
-    assert_eq!(state(&db), ([false, false, false, false, true, true], vec!["1".into()], indexes()));
+    assert_eq!(state(&db), ([false, false, false, false, true, true], indexes()));
     assert_eq!(is_complete(&db), Ok(true));
     // LIME 6 made its tables. Its old `cj` has no column `code3r`, and `phonetic` has none either, so one index is not possible.
     run(&db, "CREATE TABLE phonetic(_id INTEGER PRIMARY KEY, code TEXT, word TEXT, score INTEGER)").unwrap();
@@ -181,7 +184,7 @@ fn a_file_below_version_105_gets_no_table_of_lime() {
     run(&db, "PRAGMA user_version=105").unwrap();
     assert_eq!(is_complete(&db), Ok(false));
     crate::converter::convert(&mut db).unwrap();
-    assert_eq!(state(&db), ([true; 6], vec!["3".into()], indexes()));
+    assert_eq!(state(&db), ([true; 6], indexes()));
     assert_eq!(is_complete(&db), Ok(true));
     assert_eq!(rows(&db, "SELECT code FROM keyboard"), ["cj", "cj"]);
 }

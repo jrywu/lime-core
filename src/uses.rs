@@ -146,7 +146,8 @@ pub fn count_word(db: &mut Connection, context: &[u16], word: &[u16], switches: 
         return Ok(Vec::new());
     }
     // The name is in the list of the tables, so it is safe here.
-    let sql = std::ffi::CString::new(format!("SELECT DISTINCT code FROM main.[{table}] WHERE word=? AND code<>''")).map_err(|_| 1)?;
+    let live = crate::common::live(db, "main", &table)?;
+    let sql = std::ffi::CString::new(format!("SELECT DISTINCT code FROM main.[{table}] WHERE word=? AND code<>''{live}")).map_err(|_| 1)?;
     let mut contexts = Vec::new();
     let mut stmt = db.query(&sql, &[word])?;
     while stmt.next()? {

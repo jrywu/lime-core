@@ -219,7 +219,9 @@ fn keep_learned(db: &mut Connection, name: &str, table: &str) -> Result<()> {
     } else {
         String::new()
     };
-    let learned = format!("t.word<>'' AND t.code<>'' AND (t.score>0 {places})");
+    // A changed or removed row also stays.
+    let marked = if common::columns(db, "main", table, &["userversion"])?.is_empty() { "" } else { "OR t.userversion IS NOT NULL" };
+    let learned = format!("t.word<>'' AND t.code<>'' AND (t.score>0 {places} {marked})");
     if count(db, &format!("SELECT EXISTS(SELECT 1 FROM main.[{table}] AS t WHERE {learned})"))? == 0 {
         return Ok(());
     }
@@ -228,7 +230,10 @@ fn keep_learned(db: &mut Connection, name: &str, table: &str) -> Result<()> {
         run(db, &format!("DROP TABLE IF EXISTS main.[{copy}]"))?;
         return run(db, &format!("CREATE TABLE main.[{copy}] AS SELECT * FROM main.[{table}] AS t WHERE {learned} ORDER BY score DESC"));
     }
-    let own = common::columns(db, "main", table, &["_id", "code", "code3r", "word", "related", "score", "basescore"])?;
+    let own = common::columns(db, "main", table, &["_id", "code", "code3r", "word", "related", "score", "basescore", "userversion"])?;
+    if own.contains(&"userversion") && common::columns(db, "main", &copy, &["userversion"])?.is_empty() {
+        run(db, &format!("ALTER TABLE main.[{copy}] ADD COLUMN userversion INTEGER"))?;
+    }
     let columns = common::columns(db, "main", &copy, &own)?;
     if !wanted.iter().all(|name| columns.contains(name)) {
         return Ok(());

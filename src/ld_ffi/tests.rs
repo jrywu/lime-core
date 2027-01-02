@@ -182,7 +182,7 @@ pub(crate) fn files() -> (Fixture, String) {
         ("你", -2.2), ("妳", -3.1), ("尼", -4.0), ("好", -2.5), ("號", -3.5), ("天", -3.0), ("氣", -3.2), ("器", -3.6),
         ("你好", -5.7), ("植物", -3.8), ("職務", -4.5), ("植", -4.8), ("職", -4.6), ("物", -3.5), ("務", -3.9),
     ] {
-        sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('','{word}',{base},0,NULL)")).unwrap();
     }
     sql(&db, "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL").unwrap();
     (folder, database)
@@ -344,7 +344,7 @@ fn a_front_character_with_other_keys_does_not_move() {
     let db = open_file(&database);
     // The best phrase starts with a character of one key, and the second one with a character of three keys.
     for (word, base) in [("資", -3.0), ("仔", -5.0), ("細", -3.5), ("愛", -3.0), ("資愛細", -2.0), ("仔細", -6.0)] {
-        sql(&db, &format!("INSERT INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
+        sql(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','{word}',{base},0,NULL)")).unwrap();
     }
     let mut table = vec![("y", "資"), ("y93", "仔"), ("93", "愛"), ("vu4", "細")];
     table.extend(["茲", "滋", "姿", "諮", "孜", "茲", "咨", "孳", "吱", "仔"].map(|word| ("y", word)));

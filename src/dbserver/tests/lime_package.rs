@@ -158,12 +158,12 @@ fn package_with(folder: &Folder, converted: bool, files: usize, change: &str) ->
     if files == 2 {
         split(&source, &model);
     }
-    let (data, rows) = (fs::read(source).unwrap(), fs::read(model).unwrap_or_default());
+    let (data, rows) = (fs::read(&source).unwrap(), fs::read(model).unwrap_or_default());
     let second = [("databases/learning.sqlite", package::LEARNING, &rows[..])];
     let mut content = manifest(&data, &second[..files - 1]);
     content.product = package::LIME.into();
     content.schema = SCHEMA.into();
-    content.schema_version = common::VERSION;
+    content.schema_version = common::count(&open(&source), "PRAGMA user_version").unwrap();
     content.model = false;
     content.database = "databases/lime.db".into();
     content.files[0].path = content.database.clone();
@@ -248,7 +248,7 @@ fn lime_seven_with(folder: &Folder, place: Place, changes: &[&str], other: &[&st
 /// The learning of the user in LIME 7: uses, a pair, an added phrase, and a removed phrase. The database can have the supplied
 /// rows of another model.
 pub const LEARNING_ROWS: [&str; 3] = [
-    "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('你','們',NULL,6,NULL),('@su3 cl3','自造',NULL,0,-1),('@a b','刪除',NULL,0,-2),
+    "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','新詞',NULL,7,NULL),('你','們',NULL,6,NULL),('@su3 cl3','自造',NULL,0,-1),('@a b','刪除',NULL,0,-2),
         ('','天氣',-9,41,NULL),('','別的模型',-3,0,NULL),('~天','氣',-8,0,NULL)",
     "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
     "INSERT INTO phrase_time VALUES('自造',5),('刪除',6)",
@@ -338,14 +338,14 @@ fn a_package_from_the_writer_of_lime_seven() {
 #[test]
 fn different_learning_in_two_places() {
     let database = [
-        "INSERT INTO ngram VALUES('','新詞',NULL,7,NULL),('','庫中',NULL,2,NULL),('你','們',NULL,1,NULL),
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','新詞',NULL,7,NULL),('','庫中',NULL,2,NULL),('你','們',NULL,1,NULL),
             ('@a b','先加',NULL,0,-1),('@a c','先刪',NULL,0,-2)",
         "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)",
         "INSERT INTO phrase_time VALUES('先加',5),('先刪',6)",
     ];
     let file = [
         "UPDATE ngram SET userscore=9 WHERE word='新詞'", "DELETE FROM ngram WHERE word='庫中'",
-        "INSERT INTO ngram VALUES('','檔中',NULL,3,NULL)", "UPDATE ngram SET userscore=4 WHERE word='們'",
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','檔中',NULL,3,NULL)", "UPDATE ngram SET userscore=4 WHERE word='們'",
         "UPDATE ngram SET customorder=-2 WHERE word='先加'", "UPDATE ngram SET customorder=-1 WHERE word='先刪'",
         "UPDATE phrase_time SET time=8",
     ];
@@ -371,13 +371,15 @@ fn different_learning_in_two_places() {
 #[test]
 fn a_score_in_a_table_does_not_bring_a_removed_phrase_back() {
     let changes = [
-        "INSERT INTO ngram VALUES('@su3 cl3','你好',NULL,0,-2)",
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@su3 cl3','你好',NULL,0,-2)",
         "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('你好',6)",
     ];
     for missing in ["metadata", "lime_core"] {
         let folder = Folder::new();
         lime_seven(&folder, Place::Database, &changes);
         let source = folder.join("source.db");
+        // A file of a test version without the two equal values: no conversion ran.
+        sql(&source, "PRAGMA user_version=105");
         sql(&source, &format!("DELETE FROM {missing} WHERE key='lime_learning'"));
         let file = folder.join("backup.zip");
         build(&file, &[("databases/lime.db", &fs::read(&source).unwrap())]);
@@ -398,9 +400,11 @@ fn a_score_in_a_table_does_not_bring_a_removed_phrase_back() {
 fn a_use_in_two_places_counts_one_time() {
     for (removed, wanted) in [("metadata", 5), ("lime_core", 5)] {
         let folder = Folder::new();
-        let changes = ["INSERT INTO ngram VALUES('','你好',NULL,3,NULL)"];
+        let changes = ["INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','你好',NULL,3,NULL)"];
         lime_seven(&folder, Place::Database, &changes);
         let source = folder.join("source.db");
+        // A file of a test version without the two equal values: no conversion ran.
+        sql(&source, "PRAGMA user_version=105");
         sql(&source, &format!("DELETE FROM {removed} WHERE key='lime_learning'"));
         let file = folder.join("backup.zip");
         build(&file, &[("databases/lime.db", &fs::read(&source).unwrap())]);
@@ -505,14 +509,14 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
     for place in [Place::File, Place::Database, Place::Both] {
         let folder = Folder::new();
         let file = lime_seven(&folder, place, &[
-            "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0 fu4','天氣',NULL,0,-2),('@a b','明日',NULL,0,-2)",
             "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',50),('明日',50)",
         ]);
         let computer = upgraded(&[("天氣", 40)]);
         let live = computer.path("data/lime.db");
         // The user added both phrases in DIME: one before the removal in LIME, and one after it.
         for text in [
-            "INSERT INTO ngram VALUES('@#d/a #d/b','天氣',NULL,0,-1),('@#d/a #d/c','明日',NULL,0,-1)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#d/a #d/b','天氣',NULL,0,-1),('@#d/a #d/c','明日',NULL,0,-1)",
             "CREATE TABLE IF NOT EXISTS phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)", "INSERT INTO phrase_time VALUES('天氣',49),('明日',51)",
         ] {
             sql(&live, text);
@@ -544,7 +548,7 @@ fn a_removed_phrase_stays_removed_in_each_backup() {
     common::add_ngram(&open(&phone)).unwrap();
     let computer = upgraded(&[("天氣", 40)]);
     let live = computer.path("data/lime.db");
-    sql(&live, "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2)");
+    sql(&live, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0 fu4','天氣',NULL,0,-2)");
     crate::merge::merge_into_lime(&mut open(&phone), live.to_str().unwrap()).unwrap();
     assert_eq!(rows(&open(&phone), "SELECT word FROM ngram WHERE customorder=-2"), ["天氣"]);
 }
@@ -556,12 +560,12 @@ fn pairs_go_from_lime_to_dime_and_back() {
     let decisions = [
         "CREATE TABLE IF NOT EXISTS pair_decision(first TEXT NOT NULL, second TEXT NOT NULL, removed INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(first,second)) WITHOUT ROWID",
         "INSERT INTO pair_decision VALUES('台','獨',1,50),('台','積電',0,60)",
-        "INSERT INTO ngram VALUES('台','灣',NULL,4,NULL),('@>台','灣',NULL,3,NULL)",
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('台','灣',NULL,4,NULL),('@>台','灣',NULL,3,NULL)",
     ];
     let file = lime_seven(&folder, Place::Database, &decisions);
     let computer = upgraded(&[("天氣", 40)]);
     let live = computer.path("data/lime.db");
-    sql(&live, "INSERT INTO ngram VALUES('@>台','灣',NULL,2,NULL),('@>台','北',NULL,9,NULL)");
+    sql(&live, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@>台','灣',NULL,2,NULL),('@>台','北',NULL,9,NULL)");
     let pairs = "SELECT context,word,userscore FROM ngram WHERE context IN ('台','@>台') AND userscore>0 ORDER BY context,word";
     let decided = "SELECT first,second,removed,time FROM pair_decision ORDER BY second";
     // The larger count stays, and a second restore changes nothing.
@@ -622,7 +626,7 @@ fn refused_lime_packages_change_nothing() {
     let before = computer.state();
     let file = computer.path("bad.zip");
     for (change, wanted) in [
-        ("PRAGMA user_version=106", Code::Newer),
+        ("PRAGMA user_version=107", Code::Newer),
         ("CREATE VIEW v AS SELECT 1", Code::OtherSchema),
         ("CREATE TRIGGER t AFTER INSERT ON cj BEGIN DELETE FROM cj; END", Code::OtherSchema),
         ("CREATE VIRTUAL TABLE other USING fts4(a)", Code::OtherSchema),
@@ -923,7 +927,7 @@ fn a_safety_backup_of_the_trial_version_from_a_common_database() {
     let file = folder.join("safety.limedb");
     let data = fs::read(&source).unwrap();
     let mut content = manifest(&data, &[]);
-    content.schema_version = common::VERSION;
+    content.schema_version = common::TABLES_VERSION;
     let mut value: serde_json::Value = serde_json::from_slice(&content.write()).unwrap();
     value["format"] = 1.into();
     value["database"].as_object_mut().unwrap().remove("ngram_schema");
@@ -1055,7 +1059,7 @@ fn the_number_of_the_pairs_follows_the_table() {
 /// A corrected character teaches the phrases with its neighbors. These are the rows that DIME 2.0 and LIME know.
 #[test]
 fn the_corrections_survive_a_backup_in_both_directions() {
-    let change = "INSERT INTO ngram VALUES('','林育',NULL,1,NULL),('@xup6 m4','林育',NULL,1,NULL),('林','@m4:育',NULL,2,NULL)";
+    let change = "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','林育',NULL,1,NULL),('@xup6 m4','林育',NULL,1,NULL),('林','@m4:育',NULL,2,NULL)";
     let query = "SELECT context,word,userscore FROM ngram WHERE word IN('林育','@m4:育') ORDER BY context,word";
     let wanted = ["|林育|1", "@xup6 m4|林育|1", "林|@m4:育|2"];
     let folder = Folder::new();

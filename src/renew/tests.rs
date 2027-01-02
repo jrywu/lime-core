@@ -46,11 +46,11 @@ impl Files {
         }
         for sql in [
             // Unchanged, changed, changed and used, and with an import order
-            "INSERT INTO ngram VALUES('','甲',-1,0,NULL),('','乙',-2,0,NULL),('','丙',-3,4,NULL),('','丁',-3.5,0,6)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲',-1,0,NULL),('','乙',-2,0,NULL),('','丙',-3,4,NULL),('','丁',-3.5,0,6)",
             // The new model does not have these rows: without use, used, imported, added, and with a later mark.
-            "INSERT INTO ngram VALUES('','戊',-4,0,NULL),('','己',-4,5,NULL),('','庚',-4,0,2),('@#d/ab','辛',-4,0,-1),('~甲','乙',-4,0,-3)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','戊',-4,0,NULL),('','己',-4,5,NULL),('','庚',-4,0,2),('@#d/ab','辛',-4,0,-1),('~甲','乙',-4,0,-3)",
             // Rows of the user only. The new model has the last one.
-            "INSERT INTO ngram VALUES('','自己',NULL,3,NULL),('','匯入',NULL,0,1),('@wu0','添',NULL,0,-1),('@wu0','停',NULL,0,-2),('','新詞',NULL,2,NULL)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','自己',NULL,3,NULL),('','匯入',NULL,0,1),('@wu0','添',NULL,0,-1),('@wu0','停',NULL,0,-2),('','新詞',NULL,2,NULL)",
             "INSERT INTO metadata VALUES('generation','4')",
             // Learned, only learned, and changed by the user
             "UPDATE related SET score=3 WHERE cword='好'",
@@ -60,8 +60,8 @@ impl Files {
             run(&open(&old), sql).unwrap();
         }
         for sql in [
-            "INSERT INTO ngram VALUES('','甲',-1,0,NULL),('','乙',-2.5,0,NULL),('','丙',-1.5,0,NULL),('','丁',-0.5,0,NULL)",
-            "INSERT INTO ngram VALUES('','新詞',-5,0,NULL),('','更新',-6,0,NULL),('~甲','新詞',-7,0,NULL),('龘','末',-8,0,NULL)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲',-1,0,NULL),('','乙',-2.5,0,NULL),('','丙',-1.5,0,NULL),('','丁',-0.5,0,NULL)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','新詞',-5,0,NULL),('','更新',-6,0,NULL),('~甲','新詞',-7,0,NULL),('龘','末',-8,0,NULL)",
             "DELETE FROM related",
             "INSERT INTO related(_id,pword,cword,basescore) VALUES(1,'他','們',900),(2,'你','好',800),(3,'大','家',700)",
             "UPDATE metadata SET value='3' WHERE key='related_rows'",
@@ -110,7 +110,7 @@ impl Files {
             rows(&db, "SELECT _id,pword,cword,score,basescore FROM related ORDER BY _id"),
             ["1|他|們|0|900", "2|你|好|3|800", "3|大|家|0|700", "4|自|己|2|0"]
         );
-        assert_eq!(rows(&db, "SELECT value FROM metadata ORDER BY key"), ["3", "4", "3", "2", "3", "3"]);
+        assert_eq!(rows(&db, "SELECT value FROM metadata ORDER BY key"), ["4", "3", "2", "3", "3"]);
     }
 }
 

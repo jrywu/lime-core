@@ -90,10 +90,10 @@ fn database(path: &Path, version: i32, words: &[(&str, i32)]) {
     db.execute(c"INSERT INTO metadata VALUES('model',?)", &[&wide(&version)]).unwrap();
     let sql = std::ffi::CString::new(format!("PRAGMA user_version={version}")).unwrap();
     db.execute(&sql, &[]).unwrap();
-    db.execute(c"INSERT INTO ngram VALUES('@seed','詞',-1,0,NULL)", &[]).unwrap();
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@seed','詞',-1,0,NULL)", &[]).unwrap();
     for (word, uses) in words {
         db.query(
-            c"INSERT INTO ngram VALUES('',?,-2,CAST(? AS INTEGER),NULL)",
+            c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('',?,-2,CAST(? AS INTEGER),NULL)",
             &[&wide(word), &wide(&uses.to_string())],
         )
         .unwrap()
@@ -1343,7 +1343,7 @@ fn the_time_is_in_utc() {
 #[test]
 fn a_backup_and_a_restore_keep_unknown_prefixes() {
     let (first, second) = (Computer::new(&[("天氣", 4)]), Computer::new(&[]));
-    let rows = "INSERT INTO ngram VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1)";
+    let rows = "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1)";
     crate::common::run(&open(&first.path("data/lime.db")), rows).unwrap();
     let file = first.path("copy.limedb");
     first.backup(&file).0.unwrap();

@@ -56,7 +56,7 @@ fn check_large(files: &Files) {
         "SELECT * FROM keyboard ORDER BY _id",
         "SELECT code,title,desc,keyboard FROM im ORDER BY code,title",
         "SELECT name,seq FROM sqlite_sequence ORDER BY name",
-        "SELECT type||name||coalesce(sql,'') FROM sqlite_master WHERE name NOT IN ('ngram','metadata') ORDER BY 1",
+        "SELECT type||name||coalesce(sql,'') FROM sqlite_master WHERE name NOT IN ('ngram','metadata','imported') ORDER BY 1",
     ] {
         assert!(rows(&live, sql) == rows(&seed, sql), "{sql}");
     }

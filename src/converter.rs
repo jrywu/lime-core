@@ -179,7 +179,8 @@ impl Learning {
         if let Some([score, _]) = common::pair_scores(db, "main")? {
             let sql = format!(
                 "SELECT pword,cword,min({score},1000000) FROM main.related
-                WHERE typeof({score})='integer' AND {score}>0 AND typeof(pword)='text' AND typeof(cword)='text'"
+                WHERE typeof({score})='integer' AND {score}>0 AND typeof(pword)='text' AND typeof(cword)='text'{}",
+                common::live(db, "main", "related")?
             );
             let sql = CString::new(sql).map_err(|_| 1)?;
             let mut stmt = db.once(&sql)?;
@@ -207,7 +208,8 @@ impl Learning {
         // The limit is above LIMIT, so the subtraction of a supplied score stays correct.
         let sql = format!(
             "SELECT coalesce(code,''),word,min(score,2000000) FROM {schema}.[{table}]
-            WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'"
+            WHERE typeof(score)='integer' AND score>0 AND typeof(word)='text'{}",
+            common::live(db, schema, table)?
         );
         let sql = CString::new(sql).map_err(|_| 1)?;
         let mut stmt = db.once(&sql)?;
@@ -295,13 +297,17 @@ fn read_identity(db: &Connection, table: &str) -> Result<Option<Vec<u16>>> {
     Ok(if stmt.next()? { Some(stmt.text(0)?) } else { None })
 }
 
-/// The learning of the tables is in `ngram`. A restore of another file of tables changes only one of the two values.
+/// The learning of the tables is in `ngram`: the file has version 106, or a test version converted it. A restore of another
+/// file of tables then changes only one of the two values.
 pub fn converted(db: &Connection) -> Result<bool> {
     converted_into(db, db)
 }
 
 /// The same for a package of a test version, which has the learning in a second file
 pub fn converted_into(lime: &Connection, learning: &Connection) -> Result<bool> {
+    if lime.number(c"PRAGMA main.user_version")? >= common::VERSION {
+        return Ok(true);
+    }
     let found = read_identity(lime, LIME_TABLE)?;
     Ok(found.is_some() && found == read_identity(learning, "metadata")?)
 }
@@ -320,12 +326,24 @@ const LIME_TABLE: &str = "lime_core";
 
 /// Convert the learning of a LIME installation one time, in one transaction. Another connection can use the database. The
 /// read comes before the lock. A score that LIME writes after it is new for the next `update`.
-/// Return None if the conversion is complete already. DIME does not use this function.
+/// Return None if there is nothing to convert. DIME does not use this function.
+///
+/// This is the upgrade of a LIME file to version 106, which the transaction writes last. A file below 105 waits, because LIME
+/// raises it to 105 first. A file that a test version converted takes only the scores that grew. A file of 106 only gets a
+/// missing column or table again.
 pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
     crate::first_model::forget_missing(db)?;
-    if converted(db)? {
+    let version = db.number(c"PRAGMA main.user_version")?;
+    if version < common::TABLES_VERSION {
+        return Ok(None);
+    }
+    if version >= common::VERSION {
         common::complete_open(db)?;
         return Ok(None);
+    }
+    if converted(db)? {
+        let found = grown(db, true)?;
+        return Ok(Some((Counts::default(), found.added, found.changed)));
     }
     let rows = Learning::read(db)?;
     let mut state = State::default();
@@ -340,13 +358,24 @@ pub fn convert(db: &mut Connection) -> Result<Option<(Counts, i32, i32)>> {
         pairs::hide(db, hidden.iter())?;
         state.write(db)?;
         deleted.0.write_key(db, DELETED)?;
-        write_identity(db)?;
         crate::learn::changed(db)?;
+        stamp(db)?;
         #[cfg(test)]
         tests::step("converted");
         Ok(())
     })?;
     Ok(Some((Counts { deleted: deleted.0.0.len(), ..rows.counts() }, written.0, written.1)))
+}
+
+/// The last write of the upgrade
+fn stamp(db: &mut Connection) -> Result<()> {
+    db.execute(c"PRAGMA main.user_version=106", &[])
+}
+
+/// A file of DIME gets version 106: the present scores of its tables are the base, so that a later `update` takes only new
+/// scores. It writes no row of `ngram`, see `forget`. The caller owns the transaction.
+pub fn keep_dime_base(db: &mut Connection) -> Result<()> {
+    keep_all_as_base(db, false)
 }
 
 /// The supplied pairs that the user deleted in LIME 6. The model can have them, and a deleted pair stays away.
@@ -468,7 +497,12 @@ fn write_identity(db: &mut Connection) -> Result<()> {
 /// there. Keep the present scores as a base, also for the places in the lists, so that only a later use counts, and mark the file as
 /// converted. The base never gets smaller. The caller owns the transaction.
 pub fn forget(db: &mut Connection) -> Result<()> {
-    if common::filled(db, "main", "related")? {
+    keep_all_as_base(db, true)
+}
+
+fn keep_all_as_base(db: &mut Connection, reset: bool) -> Result<()> {
+    // A reset removed the decisions about the pairs. An upgrade keeps a present list.
+    if common::filled(db, "main", "related")? && (reset || State::read_key(db, DELETED)?.is_none()) {
         // The reset removed the decisions about the pairs too.
         State::default().write_key(db, DELETED)?;
     }
@@ -491,7 +525,8 @@ pub fn forget(db: &mut Connection) -> Result<()> {
         base.add(scores.into_iter());
         base.write_key(db, &places_key(&table))?;
     }
-    if rows.rows.is_empty() && rows.own.is_empty() {
+    // An upgrade writes the state also without a score. Without a state, `update` takes no new word.
+    if reset && rows.rows.is_empty() && rows.own.is_empty() {
         return Ok(());
     }
     let mut base = State::read_key(db, BASE)?.unwrap_or_default();
@@ -503,7 +538,7 @@ pub fn forget(db: &mut Connection) -> Result<()> {
     // The score 0 shows that the row was there, so a pair of the user without a use does not come back.
     let keys = rows.rows.keys().chain(&rows.own);
     State(keys.map(|key| (hash(key), 0)).collect()).write(db)?;
-    if converted(db)? { Ok(()) } else { write_identity(db) }
+    if !reset || converted(db)? { Ok(()) } else { write_identity(db) }
 }
 
 /// The user emptied the list of the pairs. The rows of `related` stay, so their present scores become the base, as in `forget`. A
@@ -620,7 +655,8 @@ pub fn write_scores(db: &mut Connection, places: impl Iterator<Item = Key>) -> R
             }
             let sql = format!(
                 "SELECT rowid,word,CASE WHEN typeof(score)='integer' THEN max(0,min(score,2000000)) ELSE 0 END,
-                coalesce((SELECT userscore FROM main.ngram WHERE context=?2 AND word=t.word),0) FROM main.[{source}] AS t WHERE code=?1 AND typeof(word)='text'"
+                coalesce((SELECT userscore FROM main.ngram WHERE context=?2 AND word=t.word),0) FROM main.[{source}] AS t WHERE code=?1 AND typeof(word)='text'{}",
+                common::live(db, "main", &source)?
             );
             let mut stmt = db.query(&CString::new(sql).map_err(|_| 1)?, &[code, &context])?;
             let mut rows = Vec::new();
@@ -835,6 +871,11 @@ pub struct Update {
 ///
 /// Without a state, no missing word is certain, so all of them stay out.
 pub fn update(db: &mut Connection) -> Result<Update> {
+    grown(db, false)
+}
+
+/// `update`. With `upgrade`, the same transaction also raises the file to version 106.
+fn grown(db: &mut Connection, upgrade: bool) -> Result<Update> {
     let (rows, state) = (Learning::read(db)?, State::read(db)?);
     let mut next = state.clone().unwrap_or_default();
     next.raise(&rows);
@@ -868,11 +909,16 @@ pub fn update(db: &mut Connection) -> Result<Update> {
         }
     }
     let mut written = (0, 0);
-    if !new.rows.is_empty() || !new.places.is_empty() || state.as_ref() != Some(&next) {
+    if upgrade || !new.rows.is_empty() || !new.places.is_empty() || state.as_ref() != Some(&next) {
         db.write(|db| {
+            if upgrade {
+                common::add_ngram(db)?;
+                common::complete(db)?;
+            }
             written = new.write(db)?;
             next.write(db)?;
-            crate::learn::changed(db)
+            crate::learn::changed(db)?;
+            if upgrade { stamp(db) } else { Ok(()) }
         })?;
     }
     Ok(Update { added: written.0, changed: written.1, left: rows.behind(db)? })

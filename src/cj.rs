@@ -39,11 +39,16 @@ impl Search {
 const BEHIND: &str = "FROM main.cj AS t WHERE typeof(score)='integer' AND score>0 AND code<>'' AND typeof(word)='text' AND word<>''
     AND min(score,1000000)>coalesce((SELECT userscore FROM main.ngram WHERE context='@#cj/'||t.code AND word=t.word),0)";
 
+/// `BEHIND` without the removed rows
+fn behind_rows(db: &Connection) -> Result<String> {
+    Ok(format!("{BEHIND}{}", common::live(db, "main", "cj")?))
+}
+
 /// Copy the selections of DIME 2.0 into `ngram`. The larger number counts, so a second call changes nothing. A user can go back
 /// to DIME 2.0 and come again, so each upgrade makes this check. Return false if there was nothing to do.
 pub(crate) fn take_places(path: &str) -> Result<bool> {
     let behind = |db: &Connection| -> Result<bool> {
-        Ok(common::is_common(db)? && common::exists(db, "main", "cj")? && common::count(db, &format!("SELECT EXISTS(SELECT 1 {BEHIND})"))? != 0)
+        Ok(common::is_common(db)? && common::exists(db, "main", "cj")? && common::count(db, &format!("SELECT EXISTS(SELECT 1 {})", behind_rows(db)?))? != 0)
     };
     if !behind(&Connection::open(path, true)?)? {
         return Ok(false);
@@ -59,10 +64,11 @@ pub(crate) fn take_places(path: &str) -> Result<bool> {
 
 /// The same in a transaction of the caller. The database has the table `cj`.
 pub(crate) fn copy_places(db: &Connection) -> Result<()> {
+    let behind = behind_rows(db)?;
     common::run(
         db,
         &format!(
-            "INSERT INTO main.ngram(context,word,userscore) SELECT '@#cj/'||code,word,max(min(score,1000000)) {BEHIND} GROUP BY code,word
+            "INSERT INTO main.ngram(context,word,userscore) SELECT '@#cj/'||code,word,max(min(score,1000000)) {behind} GROUP BY code,word
             ON CONFLICT(context,word) DO UPDATE SET userscore=excluded.userscore WHERE excluded.userscore>userscore"
         ),
     )

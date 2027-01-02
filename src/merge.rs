@@ -131,7 +131,7 @@ fn add(list: &mut Vec<(i32, &'static str)>, rows: i32, reason: &'static str) {
     }
 }
 
-const COLUMNS: [&str; 6] = ["code", "code3r", "word", "related", "score", "basescore"];
+const COLUMNS: [&str; 7] = ["code", "code3r", "word", "related", "score", "basescore", "userversion"];
 const INFO: [&str; 8] = ["code", "title", "desc", "keyboard", "disable", "selkey", "endkey", "spacestyle"];
 
 /// The columns that both tables have, as a list for SQL.
@@ -534,9 +534,9 @@ fn unknown_columns(db: &Connection, schema: &str, table: &str, known: &[&str]) -
 
 /// Add the rows with data in an unknown column to the lines of their tables.
 fn leave_columns(db: &Connection, target: Target, lines: &mut Lines) -> Result<()> {
-    let rows = ["_id", "code", "code3r", "word", "related", "score", "basescore"];
+    let rows = ["_id", "code", "code3r", "word", "related", "score", "basescore", "userversion"];
     // Early versions of LIME had the codes of both words in `related`.
-    let pairs = ["_id", "pword", "cword", "score", "basescore", "user_score", "base_score", "pcode", "ccode"];
+    let pairs = ["_id", "pword", "cword", "score", "basescore", "user_score", "base_score", "pcode", "ccode", "userversion"];
     let other: [(&str, &[&str]); 3] =
         [("related", &pairs), ("dictionary", &["word", "basescore", "score"]), ("emoji_user", &["value", "last_used", "use_count"])];
     for (table, known) in TABLES.into_iter().map(|table| (table, &rows[..])).chain(other) {
@@ -631,6 +631,16 @@ fn windows(db: &Connection, from: &str) -> Result<bool> {
     Ok(info(db, "pack", from, "version")?.starts_with(common::WINDOWS_DAYI))
 }
 
+/// Take the marks of changed and removed rows from the table `from` of the package, see `common::apply_marks`.
+fn take_marks(db: &Connection, from: &str, to: &str) -> Result<()> {
+    if !exists(db, "pack", from)? || !exists(db, "main", to)? {
+        return Ok(());
+    }
+    run(db, "DROP TABLE IF EXISTS temp.marks")?;
+    common::save_marks(db, ("pack", from), "temp.marks", ["code", "word"])?;
+    common::apply_marks(db, "temp.marks", to, ["code", "word"])
+}
+
 /// Merge a table. `keep` means that the target only keeps it for the other product, so it can take a new
 /// table. Return None if the package has no rows for this table.
 fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<Option<Line>> {
@@ -694,6 +704,7 @@ fn merge_table(db: &mut Connection, from: &str, to: &str, keep: bool) -> Result<
     if every && keep {
         add_info(db, from, to)?;
     }
+    take_marks(db, from, to)?;
     line.leave(missing(db, from, to)?, "other-table");
     if known && old == Known::Listed {
         scores::write(db, to, Some("base_t"))?;
@@ -725,6 +736,11 @@ fn replace(db: &mut Connection, from: &str, to: &str, new: Known, old: Known) ->
         ),
     )?;
     let rows = format!("SELECT count(*) FROM (SELECT code,word FROM temp.old EXCEPT SELECT code,word FROM main.[{to}])");
+    // A removed or changed row of the old table stays so.
+    run(db, "DROP TABLE IF EXISTS temp.marks")?;
+    common::save_marks(db, ("temp", "old"), "temp.marks", ["code", "word"])?;
+    common::apply_marks(db, "temp.marks", to, ["code", "word"])?;
+    take_marks(db, from, to)?;
     line.leave(count(db, &rows)?, "old-table");
     scores::write(db, to, (new == Known::Listed).then_some("base_p"))?;
     Ok(line)
@@ -756,6 +772,7 @@ fn merge_copy(db: &mut Connection, from: &str, to: &str) -> Result<Option<Line>>
     line.changed = raise(db, &to, None)?;
     line.note(larger(db, &to)?, LARGER);
     line.added = add_rows(db, &from, &to, true, true, Place::Own)?;
+    take_marks(db, &from, &to)?;
     number_rows(db, &to)?;
     Ok(Some(line))
 }
@@ -781,6 +798,7 @@ fn take_scores(db: &mut Connection, table: &str) -> Result<Option<Line>> {
     if table != "dayi" {
         line.added = add_rows(db, from, table, false, true, Place::Last)?;
     }
+    take_marks(db, from, table)?;
     line.note(missing(db, from, table)?, if windows(db, from)? { "windows-table" } else { "only-in-lime-table" });
     Ok(Some(line))
 }
@@ -809,6 +827,9 @@ fn from_dime(db: &mut Connection, table: &str, other: bool) -> Result<Option<Lin
         }
         line.outcome = Outcome::Missing;
     }
+    if own {
+        take_marks(db, table, table)?;
+    }
     let left = if own { missing(db, table, table)? } else { rows };
     if table == "dayi" && own {
         // The supplied rows of Windows are not a loss. A learned row without a place in the LIME table is one.
@@ -827,7 +848,7 @@ fn add_table(db: &Connection, from: &str, to: &str) -> Result<i32> {
         db,
         &format!(
             "CREATE TABLE IF NOT EXISTS main.[{to}](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text,
-            word text, related text, score integer, basescore integer)"
+            word text, related text, score integer, basescore integer, userversion INTEGER)"
         ),
     )?;
     let columns = shared(db, from, to, &COLUMNS)?;
@@ -1113,6 +1134,9 @@ fn merge_related(db: &Connection, pack: &Base, own: &Base, places: &[(String, St
         db,
         "INSERT INTO main.related(pword,cword,score,basescore) SELECT pword,cword,score,base FROM temp.pairs WHERE score>0 OR kind>0 ORDER BY row",
     )?;
+    run(db, "DROP TABLE IF EXISTS temp.marks")?;
+    common::save_marks(db, ("pack", "related"), "temp.marks", ["pword", "cword"])?;
+    common::apply_marks(db, "temp.marks", "related", ["pword", "cword"])?;
     line.note(count(db, "SELECT count(*) FROM temp.pairs")? - line.added, "supplied-pairs");
     for name in ["pairs", "pack_kinds", "own_kinds"] {
         run(db, &format!("DROP TABLE temp.{name}"))?;
@@ -1271,8 +1295,13 @@ fn replace_pairs(path: &str, supplied: &str, lime: bool, locked: bool) -> Result
             return own.write(db, "live");
         }
         let rows = |schema: &str| format!("SELECT _id,pword,cword,score,basescore FROM {schema}.related");
+        common::save_marks(db, ("live", "related"), "temp.marks", ["pword", "cword"])?;
         run(db, "DELETE FROM live.related")?;
         run(db, &format!("INSERT INTO live.related(_id,pword,cword,score,basescore) {} ORDER BY _id", rows("main")))?;
+        // `main` of this connection is in memory, so the rows go into a table there first.
+        if common::exists(db, "temp", "marks")? {
+            common::apply_marks_in(db, "temp.marks", "live", "related", ["pword", "cword"])?;
+        }
         own.write(db, "live")
     })?;
     tell(Phase::Tables, 1, 1)?;

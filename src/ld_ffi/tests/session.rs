@@ -269,7 +269,7 @@ fn area_session() {
             let bare = if phonetic { code.replace(['3', '4', '6', '7', ' '], "") } else { code.clone() };
             desk.rows.push((code, bare, word.clone(), 0));
             let score = (base.max(1) as f64 / 10_000_000.0).log10();
-            sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('','{word}',{score},0,NULL)")).unwrap();
+            sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('','{word}',{score},0,NULL)")).unwrap();
         }
         let mut options = desk.options(&database, phonetic);
         options.keyboard = if keyboard == Keyboard::Eten { 1 } else { 0 };

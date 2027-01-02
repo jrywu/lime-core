@@ -49,7 +49,7 @@ fn the_functions_of_the_c_interface() {
 
         // An earlier version stored these phrases. The functions accept the units of the list, but not for an add.
         for (key, character) in [("", "，"), ("#d/", "一"), ("a", "〇")] {
-            crate::common::run(&live, &format!("INSERT INTO ngram VALUES('@{key}','{character}',NULL,0,1)")).unwrap();
+            crate::common::run(&live, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@{key}','{character}',NULL,0,1)")).unwrap();
             let one = [Unit { key: Utf8::view(key), character: Utf8::view(character) }];
             let table = Utf8::view(if key == "#d/" { "dayi" } else { "phonetic" });
             assert_eq!(lime_phrase_add(file, table, one.as_ptr(), 1, 0, -1, &mut state).code, 18);
@@ -164,7 +164,7 @@ fn a_phrase_with_an_unknown_prefix_stays_in_the_list() {
     let folder = Fixture::new();
     let path = folder.database("learning.db");
     let file = Utf8::view(&path);
-    crate::common::run(&open_file(&path), "INSERT INTO ngram VALUES('@#new9/ab #new9/a','明日',NULL,0,-1)").unwrap();
+    crate::common::run(&open_file(&path), "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#new9/ab #new9/a','明日',NULL,0,-1)").unwrap();
     let mut seen = Seen::default();
     let same = units(&[("#new9/ab", "明"), ("#new9/a", "日")]);
     let mut state = 9;

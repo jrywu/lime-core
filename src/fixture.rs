@@ -43,7 +43,7 @@ impl Fixture {
         db.execute(c"INSERT INTO metadata VALUES('model','3')", &[])
             .unwrap();
         db.execute(c"PRAGMA user_version=3", &[]).unwrap();
-        db.execute(c"INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)", &[]).unwrap();
+        db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)", &[]).unwrap();
         path
     }
 }

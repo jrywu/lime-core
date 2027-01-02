@@ -29,7 +29,7 @@ fn live(folder: &Fixture, name: &str) -> String {
     let path = lime(folder, name);
     let db = open(&path);
     common::add_ngram(&db).unwrap();
-    run(&db, "INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
+    run(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
     path
 }
 
@@ -723,8 +723,8 @@ fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {
     let folder = Fixture::new();
     let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
     let new = live(&folder, "new.db");
-    sql(&computer, "INSERT INTO ngram VALUES('','甲丙',NULL,5,NULL),('!#e/k1 #e/k2','甲丙',NULL,5,NULL),('@#e/k1 #e/k2','甲丙',NULL,0,-3),('@#e/k1 #e/k2','乙丙',NULL,1,NULL)");
-    sql(&second, "INSERT INTO ngram VALUES('','甲丙',NULL,2,NULL),('!#e/k1 #e/k2','甲丙',NULL,1,NULL)");
+    sql(&computer, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲丙',NULL,5,NULL),('!#e/k1 #e/k2','甲丙',NULL,5,NULL),('@#e/k1 #e/k2','甲丙',NULL,0,-3),('@#e/k1 #e/k2','乙丙',NULL,1,NULL)");
+    sql(&second, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲丙',NULL,2,NULL),('!#e/k1 #e/k2','甲丙',NULL,1,NULL)");
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '%#e/%' OR word='甲丙' ORDER BY context,word";
     let wanted = ["|甲丙|5|~", "!#e/k1 #e/k2|甲丙|5|~", "@#e/k1 #e/k2|乙丙|1|~", "@#e/k1 #e/k2|甲丙|0|-3"];
     for _ in 0..2 {
@@ -744,8 +744,8 @@ fn a_replaced_phrase_of_the_two_key_mode_goes_with_the_learning() {
 fn learned_rows_and_phrases_of_the_model() {
     let folder = Fixture::new();
     let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
-    sql(&computer, "INSERT INTO ngram VALUES('','甲',-1,5,NULL),('@wu0','添',NULL,2,NULL),('','句一',NULL,0,1),('','句二',NULL,3,2),('','同',NULL,0,3),('','供應',-1,0,NULL)");
-    sql(&new, "INSERT INTO ngram VALUES('','甲',-9,2,NULL),('','乙',-9,7,NULL),('','舊句',NULL,0,4),('','同',NULL,0,2)");
+    sql(&computer, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲',-1,5,NULL),('@wu0','添',NULL,2,NULL),('','句一',NULL,0,1),('','句二',NULL,3,2),('','同',NULL,0,3),('','供應',-1,0,NULL)");
+    sql(&new, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲',-9,2,NULL),('','乙',-9,7,NULL),('','舊句',NULL,0,4),('','同',NULL,0,2)");
     for _ in 0..2 {
         into_lime(&new, &computer);
         let query = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE userscore>0 OR customorder>0 ORDER BY context,customorder,word";
@@ -761,11 +761,11 @@ fn learned_rows_and_phrases_of_the_model() {
 fn a_phrase_added_on_one_side_is_an_added_phrase_in_the_result() {
     let folder = Fixture::new();
     let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
-    sql(&computer, "INSERT INTO ngram VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
+    sql(&computer, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@a b','新的',NULL,0,-1),('@c d','試用',NULL,3,1),('@e f','兩邊',NULL,0,-1),
         ('@g h','有分',-3,0,-1),('@i j','封鎖',NULL,0,-2),('@o p','以後',NULL,0,-9),('','匯入',NULL,0,7),
         ('@m n','更正',NULL,0,-3)");
-    sql(&new, "INSERT INTO ngram VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
-    let query = "SELECT * FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
+    sql(&new, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@e f','兩邊',NULL,2,1),('@g h','有分',-2,4,NULL),('@k l','目標',NULL,0,-1),('','先有',NULL,0,3)");
+    let query = "SELECT context,word,basescore,userscore,customorder FROM ngram WHERE customorder IS NOT NULL ORDER BY context,word";
     for _ in 0..2 {
         let lines = into_lime(&new, &computer);
         // The import order has its own numbers. A state of a later version stays out.
@@ -811,9 +811,9 @@ fn the_newer_decision_of_the_user_wins() {
         let folder = Fixture::new();
         let (here, there) = (folder.database("here.db"), folder.database("there.db"));
         for (path, context, uses, decision) in [(&here, "@a", 3, target), (&there, "@b", 0, pack)] {
-            sql(path, &format!("INSERT INTO ngram VALUES('{context}','他',-1,0,NULL),('','別的',NULL,1,NULL)"));
+            sql(path, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','他',-1,0,NULL),('','別的',NULL,1,NULL)"));
             let Some((mark, time)) = decision else { continue };
-            sql(path, &format!("INSERT INTO ngram VALUES('{context}','天氣',NULL,{uses},{mark})"));
+            sql(path, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','天氣',NULL,{uses},{mark})"));
             if time != 0 {
                 sql(path, "CREATE TABLE phrase_time(word TEXT PRIMARY KEY, time INTEGER NOT NULL)");
                 sql(path, &format!("INSERT INTO phrase_time VALUES('天氣',{time})"));
@@ -850,7 +850,7 @@ fn the_newer_decision_of_the_user_wins() {
 fn a_stop_between_the_two_files_of_lime() {
     let folder = Fixture::new();
     let (computer, new) = (dime(&folder, "computer.db"), live(&folder, "new.db"));
-    sql(&computer, "INSERT INTO ngram VALUES('','甲',-1,5,NULL)");
+    sql(&computer, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','甲',-1,5,NULL)");
     sql(&computer, "UPDATE cj SET score=2 WHERE word='日'");
     let before = state(&new);
     STOP.set(true);
@@ -1326,8 +1326,8 @@ fn rows_with_unknown_prefixes_go_with_the_learning() {
     let folder = Fixture::new();
     let (computer, second) = (dime(&folder, "computer.db"), dime(&folder, "second.db"));
     let new = live(&folder, "new.db");
-    sql(&computer, "INSERT INTO ngram VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1),('@#scj/a','名',NULL,4,NULL)");
-    sql(&new, "INSERT INTO ngram VALUES('@#cj5/a','鳴',NULL,6,NULL),('@#other/a','鳴',NULL,7,-1)");
+    sql(&computer, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj5/a','明',NULL,2,NULL),('@#later9/a #later9/b','明日',NULL,3,-1),('@#scj/a','名',NULL,4,NULL)");
+    sql(&new, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj5/a','鳴',NULL,6,NULL),('@#other/a','鳴',NULL,7,-1)");
     let query = "SELECT context,word,userscore,customorder FROM ngram WHERE context LIKE '@#%' ORDER BY context,word";
     let wanted = ["@#cj5/a|明|2|~", "@#cj5/a|鳴|6|~", "@#later9/a #later9/b|明日|3|-1", "@#other/a|鳴|7|-1", "@#scj/a|名|4|~"];
     for _ in 0..2 {

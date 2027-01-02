@@ -436,8 +436,8 @@ fn the_next_words_of_one_database() {
         found.iter().map(|one| format!("{}{}{}", String::from_utf16_lossy(&one.text), one.before, one.kind)).collect()
     };
     for sql in [
-        c"INSERT INTO ngram VALUES('','天',-3,0,NULL),('','天空',-4,0,NULL),('','天使',NULL,0,NULL),('天','的',-0.5,0,NULL)",
-        c"INSERT INTO ngram VALUES('','今天',-3,0,NULL),('今天','天氣',-1,0,NULL),('今天','的',-0.5,0,NULL)",
+        c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天',-3,0,NULL),('','天空',-4,0,NULL),('','天使',NULL,0,NULL),('天','的',-0.5,0,NULL)",
+        c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','今天',-3,0,NULL),('今天','天氣',-1,0,NULL),('今天','的',-0.5,0,NULL)",
     ] {
         model.db.execute(sql, &[]).unwrap();
     }
@@ -448,7 +448,7 @@ fn the_next_words_of_one_database() {
     model.learn(&[(&wide("天"), &wide("的"))], 0, -1).unwrap();
     assert_eq!(next(&mut model, "天", 1, 10), ["氣14", "的19", "馬行空16", "空16"]);
     // LIME removed a phrase. The mark is in the row with the keys.
-    model.db.execute(c"INSERT INTO ngram VALUES('@wu0fu4','天氣',NULL,0,-2),('@','天空',NULL,0,-2)", &[]).unwrap();
+    model.db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0fu4','天氣',NULL,0,-2),('@','天空',NULL,0,-2)", &[]).unwrap();
     model.cache.clear();
     assert_eq!(next(&mut model, "天", 1, 10), ["的19", "馬行空16"]);
     // The host can have a transaction open. Then the function does not end it.
@@ -483,7 +483,7 @@ fn next_file(folder: &Fixture) -> String {
     let path = folder.database("lime.db");
     let db = Connection::open(&path, false).unwrap();
     db.execute(
-        c"INSERT INTO ngram VALUES('','天',-2,0,NULL),('','天空',-3,0,NULL),('','天下',-3.5,0,NULL),('天','的',-0.5,0,NULL),('天','使',-1,0,NULL),
+        c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天',-2,0,NULL),('','天空',-3,0,NULL),('','天下',-3.5,0,NULL),('天','的',-0.5,0,NULL),('天','使',-1,0,NULL),
         ('@ab','天空',NULL,0,-2)",
         &[],
     )

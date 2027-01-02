@@ -57,7 +57,9 @@ fn character(word: &[u16]) -> Option<char> {
 
 /// Give each character of the table with its code to `visit`, in the order of the table.
 fn visit(db: &mut Connection, mut visit: impl FnMut(char, Code)) -> Result<()> {
-    let mut stmt = db.query(c"SELECT word,code FROM main.phonetic WHERE length(word)=1 ORDER BY _id", &[])?;
+    let live = crate::common::live(db, "main", "phonetic")?;
+    let sql = std::ffi::CString::new(format!("SELECT word,code FROM main.phonetic WHERE length(word)=1{live} ORDER BY _id")).map_err(|_| 1)?;
+    let mut stmt = db.query(&sql, &[])?;
     while stmt.next()? {
         if let Some(word) = character(stmt.view(0))
             && let Some(code) = code(stmt.view(1))

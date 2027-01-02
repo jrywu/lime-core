@@ -23,7 +23,7 @@ fn files(folder: &Fixture) -> Connection {
     common::create_tables(&db).unwrap();
     run(&db, "PRAGMA user_version=105").unwrap();
     common::add_ngram(&db).unwrap();
-    run(&db, "INSERT INTO ngram VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
+    run(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.75,0,NULL),('@wu0','天',-1.0,0,NULL),('~天','氣',-4.0,0,NULL)").unwrap();
     db
 }
 
@@ -58,7 +58,7 @@ fn fixed_cases() {
     run(&lime, "INSERT INTO cj(code,word,score) VALUES('x','文字','many'),('x',NULL,3),(NULL,'無碼',3),('x','a'||char(0)||'b',3)").unwrap();
     run(&lime, "INSERT INTO related(pword,cword,score) VALUES('你','好',3),('你','好',8),('我','們',0),('*','號',4),
         ('說','@',4),('','空',4),('舊',NULL,30),('今天','的天氣很好',2),('3C店','家',4),('買3C','家',5)").unwrap();
-    run(&lime, "INSERT INTO ngram VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
+    run(&lime, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','你好',-2.5,2,1),('','明天',-3,50,NULL)").unwrap();
     let before = rows(&lime, "cj");
 
     let (counts, added, changed) = convert(&mut lime).unwrap().unwrap();
@@ -117,18 +117,16 @@ fn a_restore_in_released_lime_starts_the_converter_again() {
     let mut lime = files(&folder);
     add(&lime, "cj", &[("abc", "明天", 4)]);
     convert(&mut lime).unwrap().unwrap();
-    let first = identity(&lime).unwrap();
-    assert!(first.starts_with("2-") && first.len() == 34, "{first}");
+    assert_eq!(lime.number(c"PRAGMA user_version"), Ok(106));
     // Released LIME puts an old file in the place of lime.db. It has no learning.
     let other = Fixture::new();
     let mut old = files(&other);
     add(&old, "cj", &[("abc", "明天", 9), ("abd", "後天", 2)]);
     assert!(convert(&mut old).unwrap().is_some());
     assert_eq!(rows(&old, LEARNED), ["|後天|2", "|明天|9"]);
-    assert_ne!(identity(&old).unwrap(), first);
     assert_eq!(convert(&mut old), Ok(None));
-    // Only one of the two values is there, for example after a merge of tables by another version.
-    run(&lime, "DELETE FROM lime_core WHERE key='lime_learning'").unwrap();
+    // A file of 105 without the two values is converted again.
+    run(&lime, "PRAGMA user_version=105").unwrap();
     assert!(convert(&mut lime).unwrap().is_some());
     assert_eq!(rows(&lime, LEARNED), ["|明天|4"]);
 }
@@ -143,6 +141,7 @@ fn tables_of_ios_and_old_versions() {
     run(&db, "CREATE TABLE custom(_id INTEGER PRIMARY KEY, word TEXT, score 'type integer', code TEXT)").unwrap();
     run(&db, "CREATE TABLE phonetic(_id INTEGER PRIMARY KEY, word TEXT)").unwrap();
     run(&db, "INSERT INTO custom(code,word,score) VALUES('a','我的詞',3)").unwrap();
+    run(&db, "PRAGMA user_version=105").unwrap();
     assert_eq!(convert(&mut db).unwrap().unwrap().0.phrases, 1);
     assert_eq!(rows(&db, LEARNED), ["|我的詞|3"]);
 }
@@ -246,9 +245,9 @@ fn words_that_come_into_the_tables_later() {
         "UPDATE ngram SET userscore=9 WHERE word='新引擎'",
         "UPDATE ngram SET userscore=0 WHERE word='歸零'",
         // Blocked, replaced, and added phrases, with and without a use
-        "INSERT INTO ngram VALUES('@a b','封鎖',NULL,0,-2),('@a b','取代',NULL,0,-3),('@a b','自加',NULL,0,-1),('','封鎖',NULL,2,NULL)",
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@a b','封鎖',NULL,0,-2),('@a b','取代',NULL,0,-3),('@a b','自加',NULL,0,-1),('','封鎖',NULL,2,NULL)",
         // The order of an imported phrase, and a word without a use
-        "INSERT INTO ngram VALUES('','匯入',NULL,0,7),('','無用',NULL,0,NULL)",
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','匯入',NULL,0,7),('','無用',NULL,0,NULL)",
     ] {
         run(&lime, sql).unwrap();
     }
@@ -520,7 +519,10 @@ fn a_reset_stays_with_each_later_function() {
         for _ in 0..2 {
             crate::learn::reset(&path).unwrap();
             lime = open(&path);
-            assert!(convert(&mut lime).unwrap().is_none(), "{converted_before}");
+            // A reset of a file of 105 leaves the two equal values. The upgrade then takes only larger scores.
+            if let Some((_, added, changed)) = convert(&mut lime).unwrap() {
+                assert_eq!((added, changed), (0, 0), "{converted_before}");
+            }
             let found = update(&mut lime).unwrap();
             assert_eq!((found.added, found.changed, found.left), (0, 0, 0), "{converted_before}");
             assert_eq!(rows(&lime, LEARNED), Vec::<String>::new());
@@ -625,7 +627,7 @@ fn file_of_lime_6(folder: &Fixture, rows: &[(String, String, i64)], start: usize
     for (i, (first, second, _)) in supplied(0).iter().chain(&supplied(1)).enumerate() {
         // A pair of the model, or a word that contains it
         let (context, word) = if i % 2 == 0 { (first.clone(), second.clone()) } else { (String::new(), format!("{first}{second}")) };
-        run(&db, &format!("INSERT OR IGNORE INTO ngram VALUES('{context}','{word}',-3,0,NULL)")).unwrap();
+        run(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',-3,0,NULL)")).unwrap();
     }
     run(&db, "COMMIT").unwrap();
     db

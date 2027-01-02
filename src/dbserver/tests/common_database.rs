@@ -38,7 +38,7 @@ fn a_package_of_the_common_database() {
     let file = first.path("one.limedb");
     first.backup(&file).0.unwrap();
     let (manifest, text) = read(&file);
-    assert_eq!((manifest.schema.as_str(), manifest.schema_version, manifest.ngram_schema), ("common", 105, 3));
+    assert_eq!((manifest.schema.as_str(), manifest.schema_version, manifest.ngram_schema), ("common", 106, 3));
     assert_eq!(manifest.ngram_data, 7);
     assert_eq!(manifest.database, "databases/dime.sqlite");
     let names: Vec<_> = manifest.tables.iter().map(|t| (t.name.as_str(), t.rows, t.version.as_str())).collect();
@@ -129,13 +129,13 @@ fn without_model(folder: &Folder, version: i32, said: bool, more: &str) -> PathB
     }
     sql(&source, "UPDATE ngram SET basescore=NULL");
     sql(&source, "DELETE FROM ngram WHERE userscore=0");
-    sql(&source, "INSERT INTO ngram VALUES('@a b','自造',NULL,0,-1),('','匯入',NULL,0,1)");
+    sql(&source, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@a b','自造',NULL,0,-1),('','匯入',NULL,0,1)");
     sql(&source, more);
     let data = fs::read(&source).unwrap();
     let mut content = manifest(&data, &[]);
     if version == common::NGRAM_SCHEMA {
         content.schema = SCHEMA.into();
-        content.schema_version = common::VERSION;
+        content.schema_version = common::TABLES_VERSION;
     } else {
         content.schema_version = version;
     }
@@ -151,7 +151,7 @@ fn a_package_without_a_model_gets_the_supplied_rows() {
     let computer = || {
         let computer = upgraded(&[("天氣", 1)]);
         let seed = computer.path("installed/lime.db");
-        sql(&seed, "INSERT INTO ngram VALUES('','天氣',-2.5,0,NULL),('','晴天',-3,0,NULL),('~天','氣',-1,0,NULL)");
+        sql(&seed, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-2.5,0,NULL),('','晴天',-3,0,NULL),('~天','氣',-1,0,NULL)");
         sql(&seed, "UPDATE metadata SET value='9' WHERE key='ngram_data'");
         computer
     };
@@ -182,9 +182,9 @@ fn a_package_without_a_model_gets_the_supplied_rows() {
             assert_eq!(rows(&open(&folder.join("source.db")), index), Vec::<String>::new());
             assert_eq!(rows(&live, index), ["imported"]);
         }
-        // The model of the live database is ready, so the usual upgrade has nothing to do.
+        // The model of the live database is ready, so the usual upgrade only raises the number from 105.
         let [live, seed] = ["data/lime.db", "installed/lime.db"].map(|p| computer.path(p).to_str().unwrap().to_string());
-        assert_eq!(common::upgrade(&live, &seed), Ok(false));
+        assert_eq!((common::upgrade(&live, &seed), common::upgrade(&live, &seed)), (Ok(true), Ok(false)));
 
         // Without a usable supplied model, the restore stops before a change.
         for change in ["DELETE FROM ngram", "DROP TABLE ngram", ""] {
@@ -232,7 +232,7 @@ fn an_unknown_common_database_is_refused() {
     for (change, version, wanted) in [
         ("DELETE FROM metadata WHERE key='ngram_schema'", 105, Code::OtherSchema),
         ("UPDATE metadata SET value='4' WHERE key='ngram_schema'", 105, Code::Newer),
-        ("PRAGMA user_version=106", 105, Code::Newer),
+        ("PRAGMA user_version=107", 105, Code::Newer),
         ("PRAGMA user_version=104", 104, Code::Newer),
         ("CREATE VIRTUAL TABLE other USING fts4(a)", 105, Code::OtherSchema),
         ("CREATE TRIGGER t AFTER INSERT ON cj BEGIN DELETE FROM cj; END", 105, Code::OtherSchema),

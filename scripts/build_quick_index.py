@@ -113,7 +113,7 @@ def build(model, table, output, without_related=False):
     try:
         tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         number, = db.execute('PRAGMA user_version').fetchone()
-        if not {'ngram', 'metadata'} <= tables or (number != 105 or 'quick' in tables) and tables != {'ngram', 'metadata'}:
+        if not {'ngram', 'metadata'} <= tables or (number not in (105, 106) or 'quick' in tables) and tables != {'ngram', 'metadata'}:
             raise ValueError('the model has other tables')
         if db.execute('SELECT 1 FROM ngram WHERE userscore<>0 OR customorder IS NOT NULL LIMIT 1').fetchone():
             raise ValueError('the file has learning of a user')

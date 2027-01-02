@@ -14,7 +14,7 @@
 //! A build without the feature `backup` cannot identify the pairs of the user in `related`, because the list of the
 //! supplied pairs needs a hash. Only a merge makes such a list. If a database has it, this build leaves `related` for a
 //! build with the feature, and `related_data` in `metadata` keeps the old number of these rows.
-use crate::common::{self, NGRAM_SCHEMA, VERSION, attach_read_only, changed, count, run};
+use crate::common::{self, NGRAM_SCHEMA, attach_read_only, changed, count, run};
 #[cfg(feature = "backup")]
 use crate::merge::{self, Line, Outcome};
 use crate::sqlite::{Connection, Result};
@@ -145,7 +145,7 @@ pub(crate) fn has_model(db: &Connection, schema: &str) -> Result<bool> {
     let known = match count(db, &format!("PRAGMA {schema}.user_version"))? {
         NGRAM_SCHEMA => true,
         // A LIME database without a model has the same number.
-        VERSION => number(db, schema, "ngram_schema")? == NGRAM_SCHEMA,
+        version if common::is_tables(version) => number(db, schema, "ngram_schema")? == NGRAM_SCHEMA,
         _ => false,
     };
     let wanted = common::NGRAM;
@@ -155,7 +155,7 @@ pub(crate) fn has_model(db: &Connection, schema: &str) -> Result<bool> {
 /// A database of LIME without a model, for example from LIME 6, or from a stopped call
 pub(crate) fn accepts_model(db: &Connection) -> Result<bool> {
     let ready = !common::exists(db, "main", "ngram")? || number(db, "main", "ngram_schema")? == NGRAM_SCHEMA;
-    Ok(ready && count(db, "PRAGMA main.user_version")? == VERSION && common::exists(db, "main", "related")?)
+    Ok(ready && common::is_tables(count(db, "PRAGMA main.user_version")?) && common::exists(db, "main", "related")?)
 }
 
 /// The version of the form of the index of 快拼, or 0 without an index
@@ -433,8 +433,10 @@ fn renew_pairs(db: &mut Connection, _path: &str, _seed: &str, part: usize, lime:
     if different {
         db.write(|db| {
             // Only a merge adds other rows, and it needs the lock of the caller.
+            common::save_marks(db, ("main", "related"), "temp.marks", ["pword", "cword"])?;
             run(db, "DELETE FROM main.related")?;
             run(db, "INSERT INTO main.related(_id,pword,cword,score,basescore) SELECT _id,pword,cword,0,basescore FROM seed.related ORDER BY _id")?;
+            common::apply_marks(db, "temp.marks", "related", ["pword", "cword"])?;
             step("replace");
             run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('related_rows','{new}')"))
         })?;

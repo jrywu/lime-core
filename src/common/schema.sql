@@ -1,4 +1,4 @@
-﻿-- Purpose: the LIME tables of the common database, version 105, and the tables of lime-core for the user.
+﻿-- Purpose: the LIME tables of the common database, version 106, and the tables of lime-core for the user.
 -- Use: src/common.rs runs these statements in an upgrade. scripts/build_common_seed.py runs them in the seed.
 -- The columns are the columns of Database/lime.db in LIME v105. Differences from that file:
 --   cj5, ecj and wb have an index on code. LIME 7 makes these three itself in an older file.
@@ -7,32 +7,32 @@
 -- A semicolon ends each statement. Do not use a semicolon in a text or in a comment.
 CREATE TABLE IF NOT EXISTS android_metadata(locale TEXT);
 INSERT INTO android_metadata(locale) SELECT 'en_US' WHERE NOT EXISTS(SELECT 1 FROM android_metadata);
-CREATE TABLE IF NOT EXISTS [array](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [array10](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [cj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [cj4](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [cj5](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [custom](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [dayi](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [ecj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [ez](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [hs](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [phonetic](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [pinyin](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [scj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [tricode](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [wb](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable2](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable3](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable4](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable5](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable6](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable7](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable8](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable9](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
-CREATE TABLE IF NOT EXISTS [imtable10](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer);
+CREATE TABLE IF NOT EXISTS [array](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [array10](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [cj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [cj4](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [cj5](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [custom](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [dayi](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [ecj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [ez](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [hs](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [phonetic](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [pinyin](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [scj](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [tricode](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [wb](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable2](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable3](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable4](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable5](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable6](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable7](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable8](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable9](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
+CREATE TABLE IF NOT EXISTS [imtable10](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer, basescore integer, userversion INTEGER);
 CREATE TABLE IF NOT EXISTS [mapping](_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, code3r text, word text, related text, score integer);
-CREATE TABLE IF NOT EXISTS related(_id INTEGER PRIMARY KEY AUTOINCREMENT, pword, cword, score integer DEFAULT 0 NOT NULL, basescore integer DEFAULT 0);
+CREATE TABLE IF NOT EXISTS related(_id INTEGER PRIMARY KEY AUTOINCREMENT, pword, cword, score integer DEFAULT 0 NOT NULL, basescore integer DEFAULT 0, userversion INTEGER);
 CREATE TABLE IF NOT EXISTS im(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, title text, desc text, keyboard TEXT,
     disable boolean, selkey TEXT, endkey TEXT, spacestyle TEXT);
 CREATE TABLE IF NOT EXISTS keyboard(_id INTEGER PRIMARY KEY AUTOINCREMENT, code text, name text, desc text, type text,

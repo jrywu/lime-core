@@ -1,14 +1,16 @@
 ﻿//! The common database of DIME and LIME: the LIME tables of version 105 and the DIME model.
 //!
-//! `user_version` 105 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
+//! `user_version` 105 or 106 gives the version of the LIME tables. `ngram_schema` in `metadata` gives the
 //! version of the model tables. The number alone does not show that a database has a model.
 use crate::{maintenance, model, renew};
 use crate::sqlite::{Connection, Result};
 use std::ffi::{CStr, CString};
 use std::{path::Path, time::{Duration, Instant}};
 
-/// The number in `user_version` of a common database and of a LIME database.
-pub const VERSION: i32 = 105;
+/// The newest number in `user_version` of a common database and of a LIME database. Only the upgrade writes it.
+pub const VERSION: i32 = 106;
+/// The number of the LIME tables before the upgrade to `VERSION`. A file with this number still works.
+pub const TABLES_VERSION: i32 = 105;
 /// The version of `ngram` and `metadata`. It is also the last `user_version` of a database with a
 /// model only.
 pub const NGRAM_SCHEMA: i32 = 3;
@@ -61,12 +63,6 @@ pub const KEPT_INPUT: [(&str, &str); 4] = [
 #[cfg(feature = "backup")]
 pub const EXTRA: [&str; 2] = ["array_shortcode", "array_special"];
 
-/// The number of the common schema and its content in `metadata`. `user_version` stays 105, so that LIME 6 can open the file. Each
-/// new table, column, or rule for the content raises this number. A file without it is from lime-core 0.7 or earlier.
-/// 1: the tables of `desktop.sql`.
-/// 2: one form for each file, see `complete`.
-/// 3: the table `table_decision` has the time of each removal and installation of an input method.
-const COMMON_SCHEMA: (&str, i32) = ("common_schema", 3);
 /// The decisions of the user about pairs and about input methods. They are in each file, also in one of LIME 6.
 const DECISIONS: [&str; 2] = [crate::pairs::TABLE, "table_decision"];
 
@@ -252,7 +248,12 @@ pub fn ngram_data(db: &Connection) -> Result<i32> {
 }
 
 pub fn is_common(db: &Connection) -> Result<bool> {
-    Ok(db.number(c"PRAGMA main.user_version")? == VERSION && ngram_schema(db)? == NGRAM_SCHEMA)
+    Ok(is_tables(db.number(c"PRAGMA main.user_version")?) && ngram_schema(db)? == NGRAM_SCHEMA)
+}
+
+/// The `user_version` of a file with the LIME tables
+pub(crate) fn is_tables(version: i32) -> bool {
+    version == TABLES_VERSION || version == VERSION
 }
 
 /// The supplied database has the common tables.
@@ -264,7 +265,7 @@ pub(crate) fn is_common_file(path: &str) -> bool {
 /// The attached database `seed` is a common database.
 fn common_seed(db: &Connection) -> Result<bool> {
     let schema = c"SELECT CAST(value AS INTEGER) FROM seed.metadata WHERE key='ngram_schema'";
-    Ok(db.number(c"PRAGMA seed.user_version")? == VERSION && number(db, schema)? == NGRAM_SCHEMA)
+    Ok(is_tables(db.number(c"PRAGMA seed.user_version")?) && number(db, schema)? == NGRAM_SCHEMA)
 }
 
 /// The attached database `seed` has the current model tables.
@@ -288,7 +289,7 @@ pub(crate) fn create(db: &Connection, fill: impl FnOnce(&Connection) -> Result<(
             result => result?,
         }
     }
-    give_form(db, COMMON_SCHEMA.1)
+    give_form(db)
 }
 
 const DESKTOP: &str = include_str!("common/desktop.sql");
@@ -302,22 +303,124 @@ pub(crate) fn create_desktop(db: &Connection) -> Result<()> {
     })
 }
 
-/// The number of the common schema that this version gives the file. LIME 6 still upgrades its tables below version 105, and it
-/// takes a table that is there already as a complete one. So such a file gets only the tables that LIME 6 does not know.
-fn common_number(db: &Connection) -> Result<i32> {
-    Ok(if db.number(c"PRAGMA main.user_version")? < VERSION { 1 } else { COMMON_SCHEMA.1 })
-}
-
-/// The file has the form of the common schema. The number alone does not show it: LIME 6 can restore a file and make its own indexes
-/// again. A file with a later number has a form that this version does not know.
+/// The file has the form of the common schema: the tables, the indexes, and the column `userversion`. LIME 6 can restore a file and
+/// make its own indexes again. LIME 6 still upgrades its tables below version 105, and it takes a table that is there already as a
+/// complete one. So such a file needs only the tables that LIME 6 does not know.
 fn is_complete(db: &Connection) -> Result<bool> {
-    let (key, last) = COMMON_SCHEMA;
-    let number = number(db, &CString::new(format!("SELECT CAST(value AS INTEGER) FROM main.metadata WHERE key='{key}'")).map_err(|_| 1)?)?;
-    Ok(number > last || number >= common_number(db)? && exists(db, "main", DECISIONS[0])? && exists(db, "main", DECISIONS[1])? && related_indexes(db)?.is_empty())
+    for table in DECISIONS.into_iter().chain(PLACED).chain([ARRAY40]) {
+        if !exists(db, "main", table)? {
+            return Ok(false);
+        }
+    }
+    if !related_indexes(db)?.is_empty() {
+        return Ok(false);
+    }
+    if db.number(c"PRAGMA main.user_version")? < TABLES_VERSION {
+        return Ok(true);
+    }
+    for sql in SCHEMA.split(';').chain(DESKTOP.split(';')) {
+        if let Some((_, rest)) = sql.split_once("CREATE TABLE IF NOT EXISTS ") {
+            let name = rest.split('(').next().unwrap_or("").trim().trim_matches(['[', ']']);
+            if !exists(db, "main", name)? {
+                return Ok(false);
+            }
+        } else if let Some((_, rest)) = sql.split_once("CREATE INDEX IF NOT EXISTS ") {
+            // An index of an old table with another form cannot come. A unique index can fail for two equal rows.
+            let Some((name, on)) = rest.split_once(" ON ") else { continue };
+            let Some((table, list)) = on.split_once('(') else { continue };
+            let [name, table] = [name, table].map(|text| text.trim().trim_matches(['[', ']']));
+            let wanted: Vec<_> = list.split(',').filter_map(|column| column.trim().trim_end_matches(')').split_whitespace().next()).collect();
+            if table != "related"
+                // A table with places in an old form gets no index, see `create_desktop`.
+                && (!PLACED.contains(&table) || has_columns(db, table)?)
+                && columns(db, "main", table, &wanted)?.len() == wanted.len()
+                && count(db, &format!("SELECT count(*) FROM main.sqlite_master WHERE type='index' AND name='{name}'"))? == 0
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(lacking_userversion(db)?.is_empty())
 }
 
-/// Give the file the one form of the common schema: each table, one index with a fixed name for each searched column, and the number of
-/// the schema. A new table has no rows. No row and no present table changes. A later number stays. The caller owns the transaction.
+/// The tables with the column `userversion`
+fn versioned() -> impl Iterator<Item = &'static str> {
+    TABLES.into_iter().chain([ARRAY40, "related", "ngram"]).chain(KEPT.into_iter().map(|kept| kept.1))
+}
+
+fn lacking_userversion(db: &Connection) -> Result<Vec<&'static str>> {
+    let mut found = Vec::new();
+    for table in versioned() {
+        if exists(db, "main", table)? && columns(db, "main", table, &["userversion"])?.is_empty() {
+            found.push(table);
+        }
+    }
+    Ok(found)
+}
+
+/// `userversion` is NULL for an unchanged row, N for a row that changed at the user version N, and -N for a removed row.
+fn add_userversion(db: &Connection) -> Result<()> {
+    lacking_userversion(db)?.iter().try_for_each(|table| run(db, &format!("ALTER TABLE main.[{table}] ADD COLUMN userversion INTEGER")))
+}
+
+/// The condition that leaves out removed rows. An old table can lack the column.
+pub(crate) fn live(db: &Connection, schema: &str, table: &str) -> Result<&'static str> {
+    Ok(if columns(db, schema, table, &["userversion"])?.is_empty() { "" } else { " AND coalesce(userversion,0)>=0" })
+}
+
+/// Keep the marked rows of `from` in the new table `marks`, before `from` changes. `columns` has the names of the columns,
+/// and `keys` are the two columns that identify a row. A second call adds the rows that `marks` does not have.
+pub(crate) fn save_marks(db: &Connection, from: (&str, &str), marks: &str, keys: [&str; 2]) -> Result<()> {
+    let (schema, table) = from;
+    if self::columns(db, schema, table, &["userversion"])?.is_empty() {
+        return Ok(());
+    }
+    let wanted = ["code", "code3r", "word", "related", "pword", "cword", "score", "basescore", "userversion"];
+    let list = self::columns(db, schema, table, &wanted)?.join(",");
+    let [a, b] = keys;
+    run(db, &format!("CREATE TABLE IF NOT EXISTS {marks} AS SELECT {list} FROM {schema}.[{table}] WHERE 0"))?;
+    let (name_schema, name) = marks.split_once('.').unwrap_or(("main", marks));
+    run(db, &format!("CREATE INDEX IF NOT EXISTS {name_schema}.{name}_keys ON {name}({a},{b})"))?;
+    run(db, &format!(
+        "INSERT INTO {marks}({list}) SELECT {list} FROM {schema}.[{table}] AS t WHERE userversion IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM {marks} AS m WHERE m.{a} IS t.{a} AND m.{b} IS t.{b})"
+    ))
+}
+
+/// Give the rows of `to` the marks, and add the marked rows that `to` does not have. A mark of `to` stays. So a removed row
+/// never comes back as a live one. No other row changes. Then drop `marks`.
+pub(crate) fn apply_marks(db: &Connection, marks: &str, to: &str, keys: [&str; 2]) -> Result<()> {
+    apply_marks_in(db, marks, "main", to, keys)
+}
+
+/// The same with a target in another schema
+pub(crate) fn apply_marks_in(db: &Connection, marks: &str, target: &str, to: &str, keys: [&str; 2]) -> Result<()> {
+    let (schema, name) = marks.split_once('.').unwrap_or(("main", marks));
+    if !exists(db, schema, name)? {
+        return Ok(());
+    }
+    if columns(db, target, to, &["userversion"])?.is_empty() {
+        run(db, &format!("ALTER TABLE {target}.[{to}] ADD COLUMN userversion INTEGER"))?;
+    }
+    let [a, b] = keys;
+    let same = format!("m.{a} IS t.{a} AND m.{b} IS t.{b}");
+    run(db, &format!(
+        "UPDATE {target}.[{to}] AS t SET userversion=(SELECT m.userversion FROM {marks} AS m WHERE {same} LIMIT 1)
+        WHERE userversion IS NULL AND EXISTS(SELECT 1 FROM {marks} AS m WHERE {same})"
+    ))?;
+    let wanted = ["code", "code3r", "word", "related", "pword", "cword", "score", "basescore", "userversion"];
+    let list = self::columns(db, target, to, &wanted)?;
+    let list: Vec<_> = self::columns(db, schema, name, &wanted)?.into_iter().filter(|column| list.contains(column)).collect();
+    let list = list.join(",");
+    run(db, &format!(
+        "INSERT INTO {target}.[{to}]({list}) SELECT {list} FROM {marks} AS m
+        WHERE NOT EXISTS(SELECT 1 FROM {target}.[{to}] AS t WHERE {same})"
+    ))?;
+    run(db, &format!("DROP TABLE {marks}"))
+}
+
+/// Give the file the one form of the common schema: each table, one index with a fixed name for each searched column, and the
+/// column `userversion`. A new table has no rows. No row changes. The caller owns the transaction.
 ///
 /// Two differences between the files stay, because only a new copy of all rows could remove them. They have no effect:
 /// - The size of a page
@@ -326,11 +429,11 @@ pub(crate) fn complete(db: &Connection) -> Result<()> {
     if is_complete(db)? {
         return Ok(());
     }
-    let last = common_number(db)?;
-    if last == COMMON_SCHEMA.1 {
+    if db.number(c"PRAGMA main.user_version")? >= TABLES_VERSION {
         create_missing(db)?;
+        add_userversion(db)?;
     }
-    give_form(db, last)
+    give_form(db)
 }
 
 /// Run the statements of the schema in a file with its own tables.
@@ -357,12 +460,11 @@ fn create_missing(db: &Connection) -> Result<()> {
     (1..=4).filter(|&i| exists(db, "main", &format!("sqlite_stat{i}")) == Ok(true)).try_for_each(|i| run(db, &format!("DROP TABLE main.sqlite_stat{i}")))
 }
 
-fn give_form(db: &Connection, number: i32) -> Result<()> {
+fn give_form(db: &Connection) -> Result<()> {
     create_desktop(db)?;
     DECISIONS.iter().try_for_each(|table| create_for(db, table, false))?;
     related_indexes(db)?.iter().try_for_each(|sql| run(db, sql))?;
-    run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")?;
-    run(db, &format!("INSERT OR REPLACE INTO main.metadata(key,value) VALUES('{}','{number}')", COMMON_SCHEMA.0))
+    run(db, "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)")
 }
 
 /// The statements that give each searched column of `related` one index with the name that DIME and LIME 6 use. Only an index with
@@ -447,7 +549,7 @@ const IMPORTED: &str = "CREATE INDEX IF NOT EXISTS main.imported ON ngram(custom
 pub(crate) fn add_ngram(db: &Connection) -> Result<()> {
     for sql in [
         "CREATE TABLE IF NOT EXISTS main.ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL,
-        userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
+        userscore INTEGER NOT NULL DEFAULT 0, customorder INTEGER, userversion INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
         IMPORTED,
         "CREATE TABLE IF NOT EXISTS main.metadata(key TEXT PRIMARY KEY, value TEXT)",
         "INSERT OR IGNORE INTO main.metadata(key,value) VALUES('model','3'),('ngram_schema','3')",
@@ -479,6 +581,9 @@ pub(crate) fn create_tables(db: &Connection) -> Result<()> {
 /// call this function from the thread that handles keys.
 ///
 /// The last part gives the lists of 倉頡 the selections of DIME 2.0. It needs no seed.
+///
+/// A file with the LIME tables of version 105 first gets version 106, see `raise`. This step needs no seed. This function is
+/// the one of DIME: LIME upgrades its file with `converter::convert`.
 pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     let data = upgrade_data(path, seed);
     match crate::cj::take_places(path) {
@@ -488,7 +593,54 @@ pub fn upgrade(path: &str, seed: &str) -> Result<bool> {
     }
 }
 
+/// The step from 105 to 106 for a file of DIME: one transaction with the form, the selections of 倉頡, the present scores as
+/// the base of later incoming scores, and last the number. It writes no learned row for a score of a table, because that would
+/// bring deleted learning back. The caller owns the transaction.
+fn raise(db: &mut Connection) -> Result<()> {
+    complete(db)?;
+    if exists(db, "main", "cj")? {
+        crate::cj::copy_places(db)?;
+    }
+    #[cfg(feature = "backup")]
+    crate::converter::keep_dime_base(db)?;
+    db.execute(c"PRAGMA main.user_version=106", &[])?;
+    step("version");
+    Ok(())
+}
+
+/// The file has the common tables of version 105.
+fn is_older(db: &Connection) -> Result<bool> {
+    Ok(db.number(c"PRAGMA main.user_version")? == TABLES_VERSION && ngram_schema(db)? == NGRAM_SCHEMA)
+}
+
+fn raise_file(path: &str) -> Result<bool> {
+    if Connection::open(path, true).and_then(|db| is_older(&db)) != Ok(true) {
+        return Ok(false);
+    }
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    let Ok(Some(_lock)) = maintenance::lock(folder, Duration::ZERO) else {
+        return Err(5);
+    };
+    let mut db = Connection::open(path, false)?;
+    db.execute(c"PRAGMA busy_timeout=1000", &[])?;
+    let mut changed = false;
+    db.write(|db| {
+        if is_older(db)? {
+            raise(db)?;
+            changed = true;
+        }
+        Ok(())
+    })?;
+    Ok(changed)
+}
+
 fn upgrade_data(path: &str, seed: &str) -> Result<bool> {
+    // The test of the number comes before each early return.
+    let raised = raise_file(path)?;
+    upgrade_content(path, seed).map(|changed| changed || raised)
+}
+
+fn upgrade_content(path: &str, seed: &str) -> Result<bool> {
     // Many processes call this function. If there is nothing to do, they must not stop each other.
     let ready = Connection::open(path, true).and_then(|db| is_common(&db));
     let new = || Result::Ok(!complete_or_other(path)? || crate::renew::needed(path, seed)? || crate::renew::table::needed(path, seed)? || crate::renew::supplied::needed(path, seed)? || crate::renew::words::needed(path, seed)?);
@@ -530,7 +682,17 @@ fn upgrade_tables(path: &str, seed: &str, part: usize, pause: Duration) -> Resul
     // Other processes can read until the commit, because no page goes to the file before it.
     db.query(c"PRAGMA cache_spill=OFF", &[])?.finish()?;
     if is_common(&db)? {
-        return Ok(false);
+        let mut changed = false;
+        if is_older(&db)? {
+            db.write(|db| {
+                if is_older(db)? {
+                    raise(db)?;
+                    changed = true;
+                }
+                Ok(())
+            })?;
+        }
+        return Ok(changed);
     }
     // ATTACH would create a missing file.
     if !Path::new(seed).is_file() {
@@ -618,7 +780,16 @@ pub(crate) fn remove_supplied(db: &mut Connection, shared: bool) -> Result<()> {
             if shared && SHARED.contains(&table) || !exists(db, "main", table)? || !is_supplied(db, "main", table)? {
                 continue;
             }
-            run(db, &if TABLES.contains(&table) { format!("DELETE FROM main.[{table}]") } else { format!("DROP TABLE main.[{table}]") })?;
+            // Rows that the user changed or removed stay.
+            let marked = !columns(db, "main", table, &["userversion"])?.is_empty()
+                && count(db, &format!("SELECT EXISTS(SELECT 1 FROM main.[{table}] WHERE userversion IS NOT NULL)"))? != 0;
+            run(db, &if marked {
+                format!("DELETE FROM main.[{table}] WHERE userversion IS NULL")
+            } else if TABLES.contains(&table) {
+                format!("DELETE FROM main.[{table}]")
+            } else {
+                format!("DROP TABLE main.[{table}]")
+            })?;
             run(db, &format!("DELETE FROM main.im WHERE code='{table}'"))?;
         }
         // The user cannot change the emoji, and each program reads them from its own file.
@@ -849,9 +1020,7 @@ fn finish(db: &mut Connection) -> Result<()> {
     if ngram_schema(db)? != NGRAM_SCHEMA {
         return Err(1);
     }
-    db.execute(c"PRAGMA main.user_version=105", &[])?;
-    step("version");
-    Ok(())
+    raise(db)
 }
 
 #[cfg(test)]

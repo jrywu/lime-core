@@ -76,7 +76,7 @@ class Seed(unittest.TestCase):
     def test_content(self):
         path = self.build(related=self.folder / 'related.tsv')
         rows = lambda sql: self.rows(path, sql)
-        self.assertEqual(rows('PRAGMA user_version'), [(105,)])
+        self.assertEqual(rows('PRAGMA user_version'), [(106,)])
         self.assertEqual(rows('SELECT key,value FROM metadata ORDER BY key'), [('model', '3'), ('ngram_data', '1'), ('ngram_schema', '3'), ('related_rows', '2'), ('words_data', '1')])
         self.assertEqual(rows('SELECT * FROM ngram'), [('', '天氣', -2.0, 0, None)])
         self.assertEqual(rows('SELECT code,code3r,word,related,score,basescore FROM cj ORDER BY _id'),

@@ -15,10 +15,14 @@ pub const MODEL_SCHEMA: &str = "dime";
 /// Check the version numbers of a package before the work starts.
 pub fn check_version(manifest: &Manifest) -> Result<()> {
     let lime = manifest.product == package::LIME;
+    // The safety backup of an older DIME 2 nightly has these numbers for a file of version 106.
+    if !lime && manifest.schema == MODEL_SCHEMA && manifest.schema_version == common::VERSION && manifest.ngram_schema == common::VERSION {
+        return Ok(());
+    }
     let last = match manifest.schema.as_str() {
         SCHEMA => common::VERSION,
         // The trial version writes this name for each database, also for a common database.
-        MODEL_SCHEMA if !lime && manifest.schema_version == common::VERSION => common::VERSION,
+        MODEL_SCHEMA if !lime && common::is_tables(manifest.schema_version) => common::VERSION,
         MODEL_SCHEMA if !lime => common::NGRAM_SCHEMA,
         package::LIME_SCHEMA if lime => common::VERSION,
         _ => return fail(Code::OtherSchema, "schema"),
@@ -160,7 +164,7 @@ pub fn inspect(db: &mut Connection) -> Result<i32> {
         c"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('ngram','metadata')",
     )?;
     let version = db.number(c"PRAGMA user_version")?;
-    let common = version == common::VERSION;
+    let common = common::is_tables(version);
     if version > common::NGRAM_SCHEMA && !common || common && common::ngram_schema(db)? > common::NGRAM_SCHEMA {
         return fail(Code::Newer, "database");
     }
@@ -184,7 +188,7 @@ pub fn describe_tables(path: &Path) -> Result<Vec<package::Table>> {
     let mut result = Vec::new();
     let kept = common::KEPT.into_iter().map(|(_, kept)| kept).chain(common::EXTRA);
     for name in common::TABLES.into_iter().chain(kept).chain(["related"]) {
-        let rows = if common::exists(&db, "main", name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}]"))? } else { 0 };
+        let rows = if common::exists(&db, "main", name)? { common::count(&db, &format!("SELECT count(*) FROM [{name}] WHERE 1{}", common::live(&db, "main", name)?))? } else { 0 };
         if rows == 0 {
             continue;
         }
