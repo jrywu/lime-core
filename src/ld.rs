@@ -843,28 +843,21 @@ impl Session {
         Ok(found)
     }
 
-    /// Does a phrase from parts have a place where neither the model nor the user knows the step from one word to the next? The two
-    /// words can be a pair, or the two characters at this place can be a pair or a word. Punctuation and spaces can follow each word, and each
+    /// Did lime-core join words that neither the model nor the user knows to follow each other? Only the pair of the two words counts.
+    /// A pair of their characters at this place is not enough. For two words of one character, that pair is their word pair.
+    /// A text of two characters that is a word as a whole is not made up. Punctuation and spaces can follow each word, and each
     /// word can follow them, so such a step needs no knowledge. Another sign, a letter, or a digit needs it as a Chinese character does.
     fn loose(&mut self, text: &[u16]) -> Result<bool> {
         let known = |entry: Entry| entry.base > -100.0 || entry.uses > 0 || entry.order != 0;
         for two in self.search.parts(text).windows(2) {
             let start = two[0].len() - if matches!(two[0].last(), Some(0xdc00..=0xdfff)) { 2 } else { 1 };
-            let (last, first) = (&two[0][start..], character(&two[1]));
-            if !next::is_word(last) || !next::is_word(first) {
+            if !next::is_word(&two[0][start..]) || !next::is_word(character(&two[1])) {
                 continue;
             }
-            let texts = [&b"~".map(u16::from)[..], last].concat();
-            let mut found = false;
-            for (context, word) in [(&two[0][..], &two[1][..]), (last, first), (&texts, first), (&[], &[last, first].concat())] {
-                self.files.stop.check()?;
-                found = known(self.files.model.lookup(context, word)?);
-                if found {
-                    break;
-                }
-            }
-            if !found {
-                return Ok(true);
+            self.files.stop.check()?;
+            if !known(self.files.model.lookup(&two[0], &two[1])?) {
+                // The loop ends here in each case: a text of two characters has no other step of words.
+                return Ok(quick::characters(text).count() != 2 || !known(self.files.model.lookup(&[], text)?));
             }
         }
         Ok(false)
