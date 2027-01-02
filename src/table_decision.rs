@@ -246,6 +246,19 @@ fn keep_learned(db: &mut Connection, name: &str, table: &str) -> Result<()> {
             WHERE EXISTS(SELECT 1 FROM main.[{table}] AS t WHERE {same} AND t.score>coalesce(u.score,0))"
         ),
     )?;
+    // A change or a removal by the user also goes to a row that the copy has.
+    if columns.contains(&"userversion") {
+        run(
+            db,
+            &format!(
+                "UPDATE main.[{copy}] AS u SET userversion=(SELECT t.userversion FROM main.[{table}] AS t WHERE {same} AND t.userversion IS NOT NULL LIMIT 1)
+                WHERE EXISTS(SELECT 1 FROM main.[{table}] AS t WHERE {same} AND t.userversion IS NOT NULL)"
+            ),
+        )?;
+    }
     let columns = columns.join(",");
     run(db, &format!("INSERT INTO main.[{copy}]({columns}) SELECT {columns} FROM main.[{table}] AS t WHERE {learned} AND NOT EXISTS(SELECT 1 FROM main.[{copy}] AS u WHERE {same})"))
 }
+
+#[cfg(test)]
+mod tests;

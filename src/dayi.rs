@@ -43,6 +43,13 @@ const TWO_KEYS: &str = concat!(
     "\0"
 );
 
+// TWO_KEYS without the removed rows, for a table that has the userversion column.
+const TWO_KEYS_LIVE: &str = concat!(
+    "SELECT v.desc,coalesce(d.word,'') FROM im v LEFT JOIN dayi d ON d.code3r=?1 AND coalesce(d.userversion,0)>=0
+    WHERE v.code='dayi' AND v.title='version' ORDER BY d._id",
+    "\0"
+);
+
 fn sql(text: &'static str) -> &'static std::ffi::CStr {
     std::ffi::CStr::from_bytes_with_nul(text.as_bytes()).unwrap()
 }
@@ -244,7 +251,8 @@ impl Model {
         code: &[u16],
         mut visit: impl FnMut(&[u16]),
     ) -> Result<bool> {
-        let mut stmt = self.db.query(sql(TWO_KEYS), &[code])?;
+        let all = crate::common::columns(&self.db, "main", "dayi", &["userversion"])?.is_empty();
+        let mut stmt = self.db.query(sql(if all { TWO_KEYS } else { TWO_KEYS_LIVE }), &[code])?;
         let mut found: Vec<Vec<u16>> = Vec::new();
         let mut current = false;
         while stmt.next()? {
