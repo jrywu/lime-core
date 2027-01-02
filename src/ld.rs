@@ -309,10 +309,20 @@ pub trait Host {
         Ok(None)
     }
 
-    /// For a list of only the rows of the table in 注音 with sort: the words of these shorter codes as one list in the order of
+    /// For a list of only the rows of the table in 注音: the words of these shorter codes as one list in the order of
     /// LIME 6. `toned`: the codes are compared with `code`, otherwise with `code3r`. A host with its own rows has none.
     fn lime_shorter(&mut self, _codes: &[Word], _toned: bool) -> Result<Option<Vec<Word>>> {
         Ok(None)
+    }
+
+    /// For 許氏 and 倚天26: all rows that LIME 6 has for these typed keys, in its order. A host with its own rows has none.
+    fn lime_dual(&mut self, _keyboard: Keyboard, _keys: &[u16]) -> Result<Option<Vec<HostRow>>> {
+        Ok(None)
+    }
+
+    /// Does the list put the characters that start the first phrases first, also without `sort`, as LIME 6 does?
+    fn lime_front(&self) -> bool {
+        false
     }
 
     /// Does the table have this code, or a longer one with this start? A host with its own rows cannot tell.
@@ -323,11 +333,6 @@ pub trait Host {
     /// Does the list have the rows of longer codes?
     fn has_near(&self) -> bool {
         true
-    }
-
-    /// Is the order of the rows the one with `sort` 1?
-    fn has_sort(&self) -> bool {
-        false
     }
 
     /// The rows of this `code3r` in the order of LIME 6, if it is not the order of `read`.

@@ -182,6 +182,17 @@ impl Host for Origin {
         }
     }
 
+    fn lime_dual(&mut self, keyboard: Keyboard, keys: &[u16]) -> crate::entry::Result<Option<Vec<HostRow>>> {
+        match self {
+            Self::Caller(_) => Ok(None),
+            Self::Table(table) => table.lime_dual(keyboard, keys),
+        }
+    }
+
+    fn lime_front(&self) -> bool {
+        matches!(self, Self::Table(_))
+    }
+
     fn has_code(&mut self, code: &[u16]) -> crate::entry::Result<bool> {
         match self {
             Self::Caller(_) => Ok(true),
@@ -193,13 +204,6 @@ impl Host for Origin {
         match self {
             Self::Caller(caller) => caller.near != 0,
             Self::Table(table) => table.has_near(),
-        }
-    }
-
-    fn has_sort(&self) -> bool {
-        match self {
-            Self::Caller(_) => false,
-            Self::Table(table) => table.has_sort(),
         }
     }
 

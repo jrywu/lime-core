@@ -204,8 +204,9 @@ fn a_last_tone_adds_the_rows_of_the_start_before_it() {
         let texts = |keys: &str| ld.texts(keys);
         let mut wanted = vec!["住"];
         wanted.extend(longer.then_some("長住"));
-        // The start `5` has each tone.
-        wanted.extend(["豬", "植物", "植", "職", "ㄓ"]);
+        // The start `5` has each tone. With `near_codes`, `ㄓ` comes before 植 and 職: LIME 6 has only `ㄓ` of them.
+        wanted.extend(["豬", "植物"]);
+        wanted.extend(if longer { ["ㄓ", "植", "職"] } else { ["植", "職", "ㄓ"] });
         assert_eq!(texts("5j4"), wanted, "near {near}");
         assert!(ld.search("5j4").unwrap().iter().all(|one| one.keys == 3 || ["植", "職", "ㄓ"].contains(&one.text.as_str())), "{:?}", ld.search("5j4"));
         let mut wanted = vec!["你", "妳"];
@@ -238,7 +239,7 @@ fn a_tone_in_the_middle_with_two_meanings() {
 }
 
 /// As LIME 6, with 許氏 the starts of a code without tones count, also if the table has no code for all of it. `nefhn` is
-/// `su3c` and one more key. The code `suc` is only in the middle-tone step.
+/// `su3c` and one more key. The code `suc` is only in the middle-tone step. LIME 6 does not have 你 there, so it is last.
 #[test]
 fn the_starts_of_a_code_that_the_table_does_not_have_are_there() {
     let (_folder, database) = common_file();
@@ -251,12 +252,13 @@ fn the_starts_of_a_code_that_the_table_does_not_have_are_there() {
     for near in [0, 1] {
         let ld = only(open(&database, "phonetic", Setup { sort: 0, near, keyboard: 4, ..SETUP }).unwrap(), 1);
         let found = pairs(ld, "nefhn");
-        assert_eq!(found.last(), Some(&("速".to_string(), 5)), "near {near}: {found:?}");
+        let last = if near == 0 { found.last() } else { found.first() };
+        assert_eq!(last, Some(&("速".to_string(), 5)), "near {near}: {found:?}");
         ld.close();
     }
 }
 
-/// As LIME 6 (`likelyFirst`), only with sort: the characters that start the first phrases are first among the characters of
+/// As LIME 6 (`likelyFirst`), also without sort: the characters that start the first phrases are first among the characters of
 /// the first syllable.
 #[test]
 fn a_sorted_list_has_the_starts_of_the_first_phrases_first() {
@@ -264,7 +266,7 @@ fn a_sorted_list_has_the_starts_of_the_first_phrases_first() {
     let db = open_file(&database);
     sql(&db, "DELETE FROM phonetic WHERE word='職務'").unwrap();
     drop(db);
-    for (sort, wanted) in [(0, ["植物", "諸", "植", "職"]), (1, ["植物", "植", "諸", "職"])] {
+    for (sort, wanted) in [(0, ["植物", "植", "諸", "職"]), (1, ["植物", "植", "諸", "職"])] {
         let ld = only(open(&database, "phonetic", Setup { sort, ..SETUP }).unwrap(), 1);
         assert_eq!(ld.texts("56j4")[..4], wanted.map(String::from), "sort {sort}");
         ld.close();
@@ -276,7 +278,7 @@ fn a_sorted_list_has_the_starts_of_the_first_phrases_first() {
         add(&db, "phonetic", code, word, 0, 0);
     }
     drop(db);
-    for (sort, wanted) in [(0, ["記", "幾"]), (1, ["幾", "記"])] {
+    for (sort, wanted) in [(0, ["幾", "記"]), (1, ["幾", "記"])] {
         let ld = only(open(&database, "phonetic", Setup { sort, ..SETUP }).unwrap(), 1);
         let found = ld.texts("rujo");
         let characters: Vec<&String> = found.iter().filter(|one| one.chars().count() == 1).collect();
@@ -301,8 +303,8 @@ fn phrase_file() -> (Fixture, String) {
     (folder, database)
 }
 
-/// As LIME 6 (`tonedPhrases`), the phrases that match each typed tone are near the top. The characters stay in the order of the
-/// table.
+/// As LIME 6 (`tonedPhrases`), the phrases that match each typed tone are near the top. The characters that start the first phrases
+/// are first among the characters.
 #[test]
 fn the_phrases_with_the_typed_tones_are_first() {
     let (_folder, database) = phrase_file();
@@ -310,7 +312,7 @@ fn the_phrases_with_the_typed_tones_are_first() {
     let ld = open_it(0, 1);
     // Up to three phrases, the characters of the first syllable, and the other phrases. 直屋 and 植霧 have no reading `j4`.
     let found = ld.texts("56j4");
-    assert_eq!(found[..6], ["植物", "職務", "諸", "植", "職", "植物一"].map(String::from), "{found:?}");
+    assert_eq!(found[..6], ["植物", "職務", "植", "職", "諸", "植物一"].map(String::from), "{found:?}");
     for word in ["直屋", "植霧", "主物"] {
         assert!(found.iter().position(|one| one == word).is_none_or(|place| place > 3), "{word} {found:?}");
     }
@@ -591,4 +593,45 @@ fn the_shorter_codes_of_a_sorted_phonetic_list_are_one_list() {
         assert_eq!(pairs(ld, keys), list(expected), "{keys}");
         ld.close();
     }
+}
+
+/// Without sort, a shorter code of the standard keys comes by its length, as in LIME 6, and not before the longer ones.
+#[test]
+fn the_shorter_codes_without_sort_are_the_longest_first() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("s", "ㄋ"), ("sm3", "女"), ("smc", "能說"), ("smc9", "钕"), ("smc9y", "女孩子")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    let ld = only(open(&database, "phonetic", Setup { sort: 0, ..SETUP }).unwrap(), 1);
+    assert_eq!(pairs(ld, "sm3c96"), list(&[("女", 3), ("钕", 6), ("女孩子", 6), ("能說", 6), ("ㄋ", 1)]));
+    ld.close();
+}
+
+/// 許氏 and 倚天26 give the list of LIME 6: a toned input has the phrases of the codes without tones first. A second meaning
+/// counts also if its only exact row has no word, and a key that is the second meaning of one pair can have its own.
+#[test]
+fn the_keys_with_two_meanings_give_the_list_of_lime_6() {
+    let (_folder, database) = common_file();
+    let db = open_file(&database);
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    for (code, word) in [("su3", "你"), ("su6", "呢"), ("sucl", "你好"), ("s", "ㄋ")] {
+        add(&db, "phonetic", code, word, 0, 0);
+    }
+    for (keyboard, keys) in [(4, "nefhwf"), (5, "nejhzj")] {
+        for sort in [0, 1] {
+            let ld = only(open(&database, "phonetic", Setup { sort, keyboard, ..SETUP }).unwrap(), 1);
+            assert_eq!(pairs(ld, keys)[0], ("你好".to_string(), 6), "{keyboard} sort {sort}");
+            ld.close();
+        }
+    }
+    // 許氏 `kgd` is `de6`, and also `dk2` and `dk6`.
+    sql(&db, "DELETE FROM phonetic").unwrap();
+    add(&db, "phonetic", "dk3", "可", 0, 0);
+    add(&db, "phonetic", "de6", "殼", 0, 0);
+    sql(&db, "INSERT INTO phonetic(code,code3r,word,score,basescore) VALUES('dk2','dk2',NULL,0,0)").unwrap();
+    let ld = only(open(&database, "phonetic", Setup { keyboard: 4, ..SETUP }).unwrap(), 1);
+    assert_eq!(ld.texts("kgd")[..2], ["殼", "可"].map(String::from));
+    ld.close();
 }
