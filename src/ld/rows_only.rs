@@ -5,7 +5,7 @@ use crate::codes::{self, Codes, Column, Dual, Phonetic, Plain};
 use crate::continuous::{Candidate, Kind, LONGEST_INPUT, NEAR_FIRST};
 use crate::search::Match;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// LIME 6 looks in the column `code` for a shorter form of the keys if a tone is in their middle, or if they end with a tone and
 /// are more than four. If they end with a tone and are at most four, it looks for the start before the tone.
@@ -160,7 +160,13 @@ impl Session {
         };
         let mut starts = starts;
         let ranked = !self.options.phonetic && self.order_as_lime(host, used, &mut starts)?;
-        let mut list = List { found: Vec::new(), seen: HashSet::new(), most: self.most };
+        let dual = match self.options.phonetic && keyboard.dual() && used.len() == keys.len() {
+            true => host.lime_dual(keyboard, used)?,
+            false => None,
+        };
+        // The order of LIME 6 applies to the complete list, so the limit comes after it.
+        let most = if dual.is_some() { usize::MAX } else { self.most };
+        let mut list = List { found: Vec::new(), seen: HashSet::new(), most };
         // 許氏 and 倚天26 have no replaced tones, so `counted` is the typed keys.
         let before_tone = self.options.keyboard.dual() || before_last_tone(&counted).is_some();
         // With sort, the rows of all keys without a tone have the order of LIME 6, as the other rows of a code.
@@ -188,23 +194,107 @@ impl Session {
             // The ranked starts have the shorter codes, so only the longer ones come from here.
             self.near_rows(host, &mut list, keys, keys, None, ranked)?
         };
+        let order = match self.options.phonetic && !keyboard.dual() {
+            true => self.shorter_order(host, &counted)?,
+            false => None,
+        };
         let rows = std::mem::take(&mut self.without_tones.before_tone);
-        if before_tone {
+        if let Some(order) = order {
+            let mut shorter: Vec<Shorter> = Vec::new();
+            if before_tone {
+                shorter.extend(rows.into_iter().map(Shorter::Whole));
+            }
+            shorter.extend(starts.flat_map(|(end, words)| words.into_iter().map(move |word| Shorter::Start(end, word))));
+            // As in LIME 6, the rows of the keys without tones and of longer codes come before all shorter codes.
+            let size = self.without_tones.codes.first().map_or(0, Vec::len);
+            let (whole, short): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.without_tones.rows).into_iter().partition(|one| one.row.code.len() >= size);
+            self.add_whole(&mut list, whole, keys.len());
+            shorter.extend(short.into_iter().map(Shorter::Whole));
+            let mut places = HashMap::new();
+            for (place, word) in order.into_iter().enumerate() {
+                places.entry(word).or_insert(place);
+            }
+            // Stable: a row that LIME 6 does not have stays after the others, in its old order.
+            shorter.sort_by_cached_key(|one| places.get(one.word()).copied().unwrap_or(usize::MAX));
+            for one in shorter {
+                match one {
+                    Shorter::Start(end, word) => self.add_rows(host, &mut list, keys, end, vec![word])?,
+                    Shorter::Whole(row) => self.add_whole(&mut list, vec![row], keys.len()),
+                }
+            }
+            for one in later {
+                list.add(one);
+            }
+        } else {
+            if before_tone {
+                self.add_whole(&mut list, rows, keys.len());
+            }
+            for (end, words) in starts {
+                self.add_rows(host, &mut list, keys, end, words)?;
+            }
+            for one in later {
+                list.add(one);
+            }
+            let rows = std::mem::take(&mut self.without_tones.rows);
             self.add_whole(&mut list, rows, keys.len());
         }
-        for (end, words) in starts {
-            self.add_rows(host, &mut list, keys, end, words)?;
-        }
-        for one in later {
-            list.add(one);
-        }
-        let rows = std::mem::take(&mut self.without_tones.rows);
-        self.add_whole(&mut list, rows, keys.len());
         let mut found = list.found;
+        if let Some(order) = dual {
+            found = self.as_lime_dual(keys, order, found);
+        }
         if self.options.phonetic && !keyboard.dual() && used.len() == keys.len() && host.has_near() {
             found = self.first_syllable_near_top(host, keys, &counted, found)?;
         }
         Ok(found)
+    }
+
+    /// The words of the shorter codes in the order of LIME 6, which has them as one list. With a tone, LIME 6 compares them with
+    /// `code`, and the code is the one without tones if the first rule of `WithoutTones` applies.
+    fn shorter_order(&mut self, host: &mut impl Host, keys: &[u16]) -> Result<Option<Vec<Word>>> {
+        let toned = first_tone(keys).is_some();
+        let mut code = without_tones(keys).unwrap_or_else(|| keys.to_vec());
+        while code.last() == Some(&codes::SPACE) {
+            code.pop();
+        }
+        let codes: Vec<Word> = (1..code.len().min(LONGEST_START + 1)).map(|size| code[..size].to_vec()).collect();
+        if codes.is_empty() {
+            return Ok(None);
+        }
+        host.lime_shorter(&codes, toned)
+    }
+
+    /// Put the list of 許氏 or 倚天26 in the order of LIME 6. A row that only LIME 6 has takes all keys, or, without a tone,
+    /// the keys of its shorter code. A row that LIME 6 does not have stays after the others.
+    fn as_lime_dual(&mut self, keys: &[u16], order: Vec<HostRow>, found: Vec<Found>) -> Vec<Found> {
+        let mut own: HashMap<Word, Found> = HashMap::new();
+        let mut rest = Vec::new();
+        for one in found {
+            rest.push(one.text.clone());
+            own.insert(one.text.clone(), one);
+        }
+        let toneless = !keys.iter().any(|&key| codes::tone(key));
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for HostRow { row, used, .. } in order {
+            if result.len() >= self.most {
+                break;
+            }
+            if row.word.is_empty() || self.files.model.blocked(&row.word) || !seen.insert(row.word.clone()) {
+                continue;
+            }
+            let one = own.remove(&row.word).unwrap_or_else(|| {
+                let size = codes::bare(&row.code).len();
+                let end = if toneless && size < keys.len() { size } else { keys.len() };
+                let cuts = if codes::one_character(&row.word) { vec![end] } else { Vec::new() };
+                let flags = if size > keys.len() { UNFINISHED } else { 0 } | if used { USED } else { 0 };
+                Found { text: row.word, keys: end, cuts, source: TABLE, flags, code: row.code }
+            });
+            result.push(one);
+        }
+        result.extend(rest.into_iter().filter_map(|word| own.remove(&word)));
+        result.truncate(self.most);
+        result
     }
 
     /// LIME 6 with sort does not put the longest shorter code first. It orders the shorter codes by the scores of their rows,
@@ -314,6 +404,23 @@ struct Syllable {
 /// A number of typed keys, and the words that take them
 type Start = (usize, Vec<Word>);
 
+/// A row of a shorter code
+enum Shorter {
+    /// It takes this number of keys
+    Start(usize, Word),
+    /// It takes all keys
+    Whole(HostRow),
+}
+
+impl Shorter {
+    fn word(&self) -> &Word {
+        match self {
+            Self::Start(_, word) => word,
+            Self::Whole(one) => &one.row.word,
+        }
+    }
+}
+
 /// The words of each start of the keys that has a row of the typed code, the longest start first. A word with another tone is
 /// not a row of the typed code. The number is the number of typed keys that the words take.
 /// The first value has the keys that count.
@@ -347,8 +454,8 @@ fn starts(codes: &mut impl Codes, keys: &[u16]) -> Result<(Word, Vec<Start>)> {
 
 impl Session {
     /// The two rules of LIME 6 (`withFrontCharacters`) that keep the characters of the first syllable near the top. They only
-    /// move rows. Only with sort, the characters that start the first phrases go first (`likelyFirst`). Without sort, the
-    /// characters stay in the order of the table.
+    /// move rows. The characters that start the first phrases go first (`likelyFirst`), also without sort. A host with its
+    /// own rows has no such rule.
     fn first_syllable_near_top(&mut self, host: &mut impl Host, keys: &[u16], counted: &[u16], mut rows: Vec<Found>) -> Result<Vec<Found>> {
         let mut typed = counted;
         // A Space after a tone says nothing.
@@ -385,7 +492,7 @@ impl Session {
         let mut result = Vec::new();
         if count > 0 {
             let leading = phrases.iter().take(3).take_while(|one| characters(&one.text).len() <= count).count();
-            if host.has_sort() {
+            if host.lime_front() {
                 likely_first(&mut fronts, &phrases[..leading]);
             }
             let mut phrases = phrases.into_iter();
@@ -398,7 +505,7 @@ impl Session {
             let known: HashSet<Word> = result.iter().map(|one| one.text.clone()).collect();
             result.extend(rows.into_iter().filter(|one| !known.contains(&one.text)));
         } else {
-            if host.has_sort() {
+            if host.lime_front() {
                 likely_first(&mut fronts, rows.iter().take(3).filter(|one| characters(&one.text).len() > 1));
             }
             let length = self.without_tones.codes.first().map_or(typed.len(), Vec::len);

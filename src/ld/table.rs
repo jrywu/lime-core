@@ -2,6 +2,7 @@
 use super::{Host, HostRow};
 use crate::codes::{self, Column, Row, Word};
 use crate::entry::Result;
+use crate::keys::Keyboard;
 use crate::reader::{self, Order, Search, Source, State};
 use crate::sqlite::Connection;
 use std::cmp::Reverse;
@@ -163,6 +164,176 @@ impl Tables {
     }
 }
 
+/// The keys of 許氏 or 倚天26 in LIME 6: the standard key for a first key, the one for a later key, the pairs of keys with a
+/// second meaning, the keys after which the next key is read as a first one, and the single keys that are read so.
+struct DualKeys {
+    typed: &'static str,
+    first: &'static str,
+    later: &'static str,
+    one: &'static str,
+    other: &'static str,
+    ends: &'static str,
+    alone: &'static str,
+}
+
+const HSU: DualKeys = DualKeys {
+    typed: "azwsxedcrfvtgbyhnujmikolpq,.",
+    first: "hylnju2vbzfwe18csm5a9d.xq`<>",
+    later: "hyl7ju6vb3fwe18csm4a9d.xq`<>",
+    one: "vbf45x/uhecsad763",
+    other: "g8t5r/-,okip0;n2z",
+    ends: "sdfj ",
+    alone: "aesdfj",
+};
+
+const ETEN26: DualKeys = DualKeys {
+    typed: "qazwsxedcrfvtgbyhnujmikolp,.",
+    first: "y8lhnju2vkzewr1tcsmba9dixq<>",
+    later: "y8lhnju7vk6ewr1tcsm3a94ixq<>",
+    one: "yhvewrscpaxqs3467",
+    other: "o,gf;5p-s0/.pbdz2",
+    ends: "dfjk ",
+    alone: "qwdfjk",
+};
+
+/// The most codes that the second meanings give at one time
+const MOST_DUAL: usize = 256;
+
+impl DualKeys {
+    /// `preProcessingRemappingCode` of LIME 6
+    fn remap(&self, keys: &[u16]) -> Word {
+        let has = |text: &str, key: u16| text.bytes().any(|one| u16::from(one) == key);
+        let mapped = |map: &str, key: u16| self.typed.bytes().position(|one| u16::from(one) == key).map_or(key, |place| u16::from(map.as_bytes()[place]));
+        keys.iter()
+            .enumerate()
+            .map(|(place, &key)| {
+                let first = match keys.len() {
+                    1 => has(self.alone, key),
+                    _ => place == 0 || place > 1 && has(self.ends, keys[place - 1]),
+                };
+                mapped(if first { self.first } else { self.later }, key)
+            })
+            .collect()
+    }
+
+    /// The second meaning of a key of the standard keyboard. LIME 6 reads the pairs in their order, and a key that is a second
+    /// meaning has none, unless a later pair gives it one.
+    fn second(&self, key: u16) -> Option<u16> {
+        let mut found = key;
+        for (one, other) in self.one.bytes().zip(self.other.bytes()) {
+            if u16::from(one) == key {
+                found = u16::from(other);
+            }
+            if u16::from(other) == key {
+                found = key;
+            }
+        }
+        (found != key).then_some(found)
+    }
+}
+
+impl Tables {
+    /// Does the table have a row with this code in the column `code` (`toned`) or `code3r`, or with `longer` also a code that
+    /// starts with it? A row without a word counts, as in the check of LIME 6, so `visit` cannot tell this.
+    fn has_row(&mut self, toned: bool, code: &[u16], longer: bool) -> Result<bool> {
+        let column = if toned { "code" } else { "code3r" };
+        let condition = if longer { format!("{column}>=?1 AND {column}<?2") } else { format!("{column}=?1") };
+        let sql = CString::new(format!("SELECT 1 FROM main.[{}] WHERE {condition} LIMIT 1", self.source.name)).map_err(|_| 1)?;
+        let after = [code, &[0xdbff, 0xdfff]].concat();
+        let values: &[&[u16]] = if longer { &[code, &after] } else { &[code] };
+        self.db.query(&sql, values).and_then(|mut stmt| stmt.next())
+    }
+
+    /// The rows of `getMappingByCode` of LIME 6 for 許氏 and 倚天26: the rows of the typed code, of longer codes and of the
+    /// starts, for each meaning of the keys that the table has, as one list in the order of LIME 6.
+    fn dual_rows(&mut self, keyboard: Keyboard, keys: &[u16]) -> Result<Vec<HostRow>> {
+        let map = if keyboard == Keyboard::Hsu { &HSU } else { &ETEN26 };
+        let main = map.remap(keys);
+        // A tone after the first key
+        let toned = |code: &[u16]| code.iter().skip(1).any(|&key| codes::tone(key));
+        let trim = |mut code: Word| {
+            while code.last() == Some(&codes::SPACE) {
+                code.pop();
+            }
+            code
+        };
+        let mut meant = vec![Word::new()];
+        for &key in &main {
+            let mut next = Vec::new();
+            for front in &meant {
+                for meaning in [Some(key), map.second(key)].into_iter().flatten() {
+                    let one = [&front[..], &[meaning]].concat();
+                    let code = codes::bare(&one);
+                    if next.len() < MOST_DUAL && (code.is_empty() || self.has_row(false, &code, true)?) {
+                        next.push(one);
+                    }
+                }
+            }
+            meant = next;
+        }
+        // The column `code` (true) or `code3r`, and the code
+        let mut others: Vec<(bool, Word)> = Vec::new();
+        for code in &meant {
+            let bare = codes::bare(code);
+            let middle = code.len() > 2 && code[1..code.len() - 1].iter().any(|&key| codes::tone(key));
+            for one in [Some(code.clone()), Some(bare).filter(|bare| middle && !bare.is_empty())].into_iter().flatten() {
+                let column = toned(&one);
+                let cut = column && (one.len() > 4 || one.len() > 2 && one[1..one.len() - 1].iter().any(|&key| codes::tone(key)));
+                let plain = if cut { codes::bare(&one) } else { one.clone() };
+                let asked = trim(one.clone());
+                if one == main || asked.is_empty() || others.contains(&(column, asked.clone())) {
+                    continue;
+                }
+                let mut found = main.len() < 2;
+                if !found {
+                    found = self.has_row(column, &asked, false)?;
+                    if !found && plain != one {
+                        found = self.has_row(false, &trim(plain), false)?;
+                    }
+                }
+                if found {
+                    others.push((column, asked));
+                }
+            }
+        }
+        let column = toned(&main);
+        let cut = column && (main.len() > 4 || main.len() > 2 && main[1..main.len() - 1].iter().any(|&key| codes::tone(key)));
+        let code = trim(if cut { codes::bare(&main) } else { main });
+        let length = code.len();
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        others.insert(0, (column, code));
+        let (mut rows, mut ids, sort) = (Vec::new(), HashSet::new(), self.sort);
+        for (toned_column, asked) in &others {
+            let starts: Vec<&[u16]> = (1..asked.len().min(SHORTER + 1)).map(|size| &asked[..size]).collect();
+            let exact = [&asked[..]];
+            let (whole, begun) = match toned_column {
+                true => (Search::Exact, Search::Beginning),
+                false => (Search::Toneless, Search::BeginningToneless),
+            };
+            for (search, list, typed) in [(whole, &exact[..], true), (begun, &exact[..], false), (whole, &starts[..], false)] {
+                if list.is_empty() {
+                    continue;
+                }
+                self.visit(search, list, |one| {
+                    // A row of the typed code can come again from a longer code.
+                    if typed || ids.insert(one.id) {
+                        let size = if column { one.code.len() } else { codes::bare(one.code).len() };
+                        let usual = typed && sort && codes::one_character(one.word) && (one.score > 0 || one.base > 0);
+                        let scores = if sort { (one.score, one.base) } else { (0, 0) };
+                        let short = if size <= length.min(SHORTER) { size } else { 0 };
+                        rows.push(((!typed, size < length, Reverse((usual, scores, short))), one.id, row(one)));
+                    }
+                    true
+                })?;
+            }
+        }
+        rows.sort_by_key(|(place, id, _)| (*place, *id));
+        Ok(rows.into_iter().map(|(_, _, row)| row).collect())
+    }
+}
+
 /// The column and the start of a longer code in 注音, as LIME 6 has it: keys with a tone after the first key are compared with
 /// `code`, without Space, and other keys with `code3r`.
 fn phonetic_start(keys: &[u16]) -> (Word, bool) {
@@ -214,16 +385,35 @@ impl Host for Tables {
         Ok(Some(ranks))
     }
 
+    fn lime_shorter(&mut self, codes: &[Word], toned: bool) -> Result<Option<Vec<Word>>> {
+        // Without sort and without `near_codes`, LIME 6 has no such list, so the order stays.
+        if !self.sort && !self.near {
+            return Ok(None);
+        }
+        let codes: Vec<&[u16]> = codes.iter().map(|code| &code[..]).collect();
+        let search = if toned { Search::Exact } else { Search::Toneless };
+        // LIME 6 has the score, the basescore (both only with sort), the length of the code, and `_id`.
+        let rows = self.merged(search, &codes, |one| codes[one.text].len())?;
+        Ok(Some(rows.into_iter().map(|one| one.row.word).collect()))
+    }
+
+    fn lime_front(&self) -> bool {
+        true
+    }
+
+    fn lime_dual(&mut self, keyboard: Keyboard, keys: &[u16]) -> Result<Option<Vec<HostRow>>> {
+        if !self.near {
+            return Ok(None);
+        }
+        self.dual_rows(keyboard, keys).map(Some)
+    }
+
     fn has_code(&mut self, code: &[u16]) -> Result<bool> {
         self.starts(code, true)
     }
 
     fn has_near(&self) -> bool {
         self.near
-    }
-
-    fn has_sort(&self) -> bool {
-        self.sort
     }
 
     fn lime_order(&mut self, code: &[u16]) -> Result<Vec<HostRow>> {

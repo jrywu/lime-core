@@ -174,7 +174,7 @@ pub fn pick(db: &mut Connection, method: &str, code: &[u16], word: &[u16]) -> Re
 /// One table of a search
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
-    name: &'static str,
+    pub(crate) name: &'static str,
     /// The input method. A helper table has its own name here.
     method: &'static str,
     placed: bool,

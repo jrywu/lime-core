@@ -297,10 +297,13 @@ LimeResult lime_ld_limit(LimeLd *session, int32_t most);
  *   - If only the last key is a tone and there are at most 4 keys, the rows whose `code` is the keys before the tone follow the
  *     longer codes. A pick of them takes all keys. For example, `5j4` also gives the rows of `5j`.
  *   - With `near_codes`, except with 許氏 and 倚天26, and with two or more syllables: the characters of the first syllable stay near
- *     the top. With `sort` 0, they stay in the order of the table. With `sort` 1, the characters that start the first phrases go
- *     first: with a tone, the leading phrases (up to 3), and without a tone, the phrases in the first 3 rows. With a tone, a session of lime_ld_open_table puts the phrases that have every typed
+ *     the top. The characters that start the first phrases go first (a session of lime_ld_open with `sort` 0 has no such
+ *     rule, because its rows come from the host): with a tone, the leading phrases (up to 3), and without a tone, the phrases in the first 3 rows. With a tone, a session of lime_ld_open_table puts the phrases that have every typed
  *     tone first: up to 3 of them, then up to 5 characters, then the other phrases and characters, then the other rows.
  * With `sort` 1, the rows of a code without a tone also have the characters that the user uses first.
+ * A session of lime_ld_open_table for "phonetic" orders the rows of shorter codes as LIME 6, as one list (with `sort` 0, the
+ * longest code first; with `near_codes` 0 and `sort` 0, the order above stays). With 許氏 and 倚天26 and `near_codes`, the
+ * whole list has the order of LIME 6, and it has each row that LIME 6 has.
  * Each text is there one time. The source is LIME_LD_TABLE, and LIME_LD_USED comes from `used` of the row. `cuts` is empty for
  * a phrase. A phrase that the user removed (`customorder` -2) is in no part of the list, and it takes no place of lime_ld_limit.
  * As in the list of 連打, a single character stays. The text before the input has no effect.
