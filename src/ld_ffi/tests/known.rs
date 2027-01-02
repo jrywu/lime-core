@@ -259,3 +259,29 @@ fn the_known_phrase_stays_first_if_quick_has_a_phrase_for_the_keys() {
     assert!(place(&list, "之翁文胡") > 0);
     ld.close();
 }
+
+/// Issue 23: 是人 has all codes complete and a known step. 是個 is a phrase of which the keys only start the last code. The one
+/// with the higher score is first, and the other one is still in the list.
+#[test]
+fn a_complete_text_from_parts_passes_a_started_phrase_with_a_lower_score() {
+    for (phrase, expected) in [(-4.8, ["是人", "是個"]), (-2.0, ["是個", "是"])] {
+        let (_folder, database) = common_file();
+        let db = open_file(&database);
+        for (code, word) in [("amyo", "是"), ("o", "人"), ("owjr", "個")] {
+            add(&db, "cj", code, word, 0, 0);
+        }
+        sql(&db, &format!(
+            "INSERT OR REPLACE INTO ngram(context,word,basescore) VALUES('','是',-1.7),('','人',-2.3),('','個',-1.9),
+             ('','是個',{phrase}),('是','人',-2.7),('是','個',-1.6)"
+        )).unwrap();
+        for build in [0, 1] {
+            let ld = open(&database, "cj", build);
+            let list = ld.search("amyoo").unwrap();
+            let texts: Vec<&str> = list.iter().map(|one| one.text.as_str()).collect();
+            if build == 1 {
+                assert_eq!(texts[..2], expected, "{list:?}");
+            }
+            ld.close();
+        }
+    }
+}

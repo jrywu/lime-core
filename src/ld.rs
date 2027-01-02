@@ -787,8 +787,9 @@ impl Session {
         let standard = self.options.phonetic && !self.options.keyboard.dual();
         // A text from several words is known too if the model or the user knows each step from one word to the next.
         let mut paired = HashSet::new();
-        // A complete text from parts for all keys, with only known steps: it is what the user typed.
-        let mut sure = false;
+        // The complete texts from parts for all keys with only known steps, and their scores: it is what the user typed.
+        let mut complete = HashMap::new();
+        let scores: HashMap<Word, f64> = self.search.results().1.collect();
         for one in &list {
             if one.keys != keys.len() {
                 continue;
@@ -796,11 +797,14 @@ impl Session {
             if matches!(one.kind, Kind::Begun) && !self.loose(&one.text)? {
                 paired.insert(one.text.clone());
             }
-            if !sure && matches!(one.kind, Kind::Joined) {
-                sure = !self.loose(&one.text)?;
+            if matches!(one.kind, Kind::Joined)
+                && let Some(&score) = scores.get(&one.text)
+                && !self.loose(&one.text)?
+            {
+                complete.insert(one.text.clone(), score);
             }
         }
-        known::first(list, keys, &paired, sure, &mut self.files, standard.then_some(&mut self.readings), &self.search)
+        known::first(list, keys, &paired, &complete, &mut self.files, standard.then_some(&mut self.readings), &self.search)
     }
 
     /// The first `most` results without the texts that lime-core made up: a text from parts is offered only if the model or the user

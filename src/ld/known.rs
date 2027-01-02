@@ -165,13 +165,31 @@ fn by_score(ranked: &mut Vec<((u8, u8), usize, Candidate)>, other: u8, files: &m
     Ok(())
 }
 
+/// The best text of `complete` moves to the first place if the first result is a phrase with a started last code and its own
+/// reading, and that phrase has a lower score. No other result changes its order.
+fn pass_started(ranked: &mut Vec<((u8, u8), usize, Candidate)>, complete: &HashMap<Word, f64>, files: &mut Files, search: &Search) -> Result<()> {
+    let Some((rank, _, first)) = ranked.first() else { return Ok(()) };
+    let Some((text, &score)) = complete.iter().max_by(|a, b| a.1.total_cmp(b.1).then_with(|| b.0.cmp(a.0))) else { return Ok(()) };
+    if *rank == (0, 1) && matches!(first.kind, Kind::Completed | Kind::Predicted)
+        && search.after_before(&first.text, base(files.row(&first.text)?)) < score
+        && let Some(from) = ranked.iter().position(|(.., one)| one.kind == Kind::Joined && one.text == *text)
+    {
+        let mut moved = ranked.remove(from);
+        moved.0 = (0, 1);
+        ranked.insert(0, moved);
+    }
+    Ok(())
+}
+
 /// A known phrase for all typed keys comes before each other result. The score decides between a phrase with all codes complete and
-/// one with a started last code, because an open last syllable can be each syllable that starts with its keys. Then come the other pairs, then the known predictions if no phrase with complete codes takes all keys and `sure` is false. A phrase that fits only through
-/// another reading follows all of these. A phrase that the user picked does not get a later place. All other results keep their
+/// one with a started last code, because an open last syllable can be each syllable that starts with its keys. Then come the other pairs, then the known predictions if no phrase with complete codes takes all keys and `complete` is empty. A phrase that fits only through
+/// another reading follows all of these.
+/// `complete` has the texts from parts for all keys, with all codes complete and all steps known, and their scores. The best one
+/// is first if the first result would be a phrase with a started last code that has a lower score. A phrase that the user picked does not get a later place. All other results keep their
 /// order, and a list for one code of a character does not change.
 /// `readings`: the keys are 注音 with the standard keys.
 pub(super) fn first(
-    list: Vec<Candidate>, keys: &[u16], paired: &HashSet<Word>, sure: bool, files: &mut Files,
+    list: Vec<Candidate>, keys: &[u16], paired: &HashSet<Word>, complete: &HashMap<Word, f64>, files: &mut Files,
     mut readings: Option<&mut Readings>, search: &Search,
 ) -> Result<(Vec<Candidate>, usize)> {
     let all = keys.len();
@@ -179,7 +197,7 @@ pub(super) fn first(
         return Ok((list, 0));
     }
     // A word with more characters than the typed ones does not pass a complete result for all keys.
-    let full = sure || list.iter().any(|one| one.keys == all && matches!(one.kind, Kind::Row | Kind::Phrase));
+    let full = !complete.is_empty() || list.iter().any(|one| one.keys == all && matches!(one.kind, Kind::Row | Kind::Phrase));
     let mut ranked = Vec::with_capacity(list.len());
     for (place, one) in list.into_iter().enumerate() {
         let rank = match one.kind {
@@ -206,6 +224,7 @@ pub(super) fn first(
     for other in 0..2 {
         by_score(&mut ranked, other, files, search)?;
     }
+    pass_started(&mut ranked, complete, files, search)?;
     // The rows of single characters keep their order among themselves: only phrases and texts change places around them.
     let row = |one: &Candidate| one.kind == Kind::Row && characters(&one.text).len() == 1;
     let slots: Vec<usize> = (0..ranked.len()).filter(|&at| row(&ranked[at].2)).collect();

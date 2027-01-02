@@ -1272,7 +1272,9 @@ impl Search {
             list.extend(full(Kind::Phrase).take(if begun { 1 } else { PHRASES_FIRST }));
             // `rest` starts with a prediction if this one is before the texts from parts, see ld/known.rs.
             if list.is_empty() && !begun && rest.first().is_none_or(|c| c.kind != Kind::Predicted) {
-                list.extend(full(Kind::Joined).take(PHRASES_FIRST));
+                // Not the texts from parts that ld/known.rs left behind a prediction.
+                let front = rest.iter().take_while(|c| c.kind != Kind::Predicted);
+                list.extend(front.filter(|c| c.kind == Kind::Joined && c.keys == last).take(PHRASES_FIRST).cloned());
             }
         }
         list.extend(rows);

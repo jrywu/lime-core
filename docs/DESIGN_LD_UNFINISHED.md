@@ -45,7 +45,7 @@ A prediction has the score of the word in the model and the deductions for the r
 
 **Issue 13: a text from parts needs a supplied or learned pair at each step.** Other texts from parts are not in the list. The counts in this section are from before this rule.
 
-**Issue 13 changed the order of the known phrases.** The table below shows where the search puts the results. After that, lime-core moves the known phrases that take all typed keys before the texts from parts, see [#013_ISSUE.md](%23013_ISSUE.md). Among the known phrases, the score decides between complete and started last codes, see [#017_ISSUE.md](%23017_ISSUE.md).
+**Issue 13 changed the order of the known phrases.** The table below shows where the search puts the results. After that, lime-core moves the known phrases that take all typed keys before the texts from parts, see [#013_ISSUE.md](%23013_ISSUE.md). Among the known phrases, the score decides between complete and started last codes, see [#017_ISSUE.md](%23017_ISSUE.md). A text from parts with all steps known and a higher score also passes a started phrase at the first place, see [#023_ISSUE.md](%23023_ISSUE.md).
 
 | Place | Content |
 |---|---|
