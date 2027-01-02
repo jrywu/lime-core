@@ -139,7 +139,7 @@ One key has two or three meanings on these keyboards. [keys.rs](../src/keys.rs) 
 
 - A short code (簡碼) of 行列 is one more code of the character. The character can end there, or the code continues. The next keys and the model decide. The user can mix short and full codes.
 - A row with exactly the typed code comes first, in the order of the table, also a word before a character.
-- A text from parts is offered only if the model or the user knows the step at each place. A step to or from punctuation or a space needs no knowledge. Each other sign, such as ○, each letter, and each digit needs it. A text that the model or the user knows as a whole stays.
+- A text from parts is offered only if the model or the user knows at each place that the two words follow each other. A pair of single characters is the word pair only if both words are one character ([issue 41](#041_ISSUE.md)). This rule is about the joins that lime-core makes up. No word is filtered. A step to or from punctuation or a space needs no knowledge. Each other sign, such as ○, each letter, and each digit needs it. A text that the model or the user knows as a whole stays.
 - A joined text from digit keys also has `LIME_LD_LOOSE` if it has punctuation or a space and no two other characters are side by side ([issue 21](#021_ISSUE.md)). 注音 does not have this rule.
 - The flag `LIME_LD_LOOSE` shows a joined text that is probably a number or an English word. [src/spoken.rs](../src/spoken.rs) and [src/ld/shares.rs](../src/ld/shares.rs) have the scores.
 

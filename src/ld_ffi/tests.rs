@@ -197,6 +197,25 @@ fn find<'a>(list: &'a [One], text: &str) -> &'a One {
     list.iter().find(|one| one.text == text).unwrap_or_else(|| panic!("{text} in {list:?}"))
 }
 
+/// Issue 41: 植物大 needs the word pair 植物, 大. A pair of the characters 物, 大 or the word 物大 is not enough.
+#[test]
+fn a_character_pair_does_not_join_two_words() {
+    let (_folder, database) = files();
+    sql(&open_file(&database), "INSERT INTO ngram VALUES('','大',-2.5,0,NULL),('','物大',-6,0,NULL)").unwrap();
+    pair(&database, "物", "大");
+    pair(&database, "~物", "大");
+    let mut desk = Desk::new(&[ROWS, &[("w94", "大")]].concat());
+    let ld = desk.open(&database, true);
+    let found = ld.texts("56j4w");
+    assert!(!found.contains(&"植物大".to_string()), "{found:?}");
+    ld.close();
+    pair(&database, "植物", "大");
+    let ld = desk.open(&database, true);
+    let found = ld.texts("56j4w");
+    assert!(found.contains(&"植物大".to_string()), "{found:?}");
+    ld.close();
+}
+
 #[test]
 fn a_result_has_its_source_its_keys_and_its_use() {
     let (_folder, database) = files();
@@ -267,6 +286,7 @@ fn an_unfinished_phrase_has_a_flag() {
 #[test]
 fn the_last_tone_of_many_syllables_needs_no_request() {
     let (_folder, database) = files();
+    pair(&database, "你", "好");
     pair(&database, "好", "天");
     pair(&database, "天", "你");
     let mut desk = Desk::new(ROWS);

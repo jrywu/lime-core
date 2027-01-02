@@ -463,13 +463,17 @@ fn a_phrase_with_an_unknown_step_is_not_made() {
     for word in ["七", "山", "都", "𠀀", "，", "使用者", "很好", "天氣"] {
         sql(&db, &format!("INSERT OR IGNORE INTO ngram(context,word,basescore) VALUES('','{word}',-4)")).unwrap();
     }
-    // The three ways to know a step: the pair of words, the pair of characters, and the word of the two characters
+    // Only the pair of the words makes a step. A pair of characters and a word at the boundary do not (issue 41).
     sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('者','都',-2),('~氣','很',-3),('','都七',-6)").unwrap();
     let ld = open(&database, "custom", Setup { keyboard: 3, near: 0, ..SETUP }).unwrap();
     let flag = |keys: &str, text: &str| {
         let list = ld.search(keys).unwrap();
         list.iter().find(|one| one.text == text).map(|one| (one.source & 8 != 0, one.flags & 16 != 0))
     };
+    for (keys, text) in [("cijd", "使用者都"), ("flek", "天氣很好"), ("cijda", "使用者都七")] {
+        assert_eq!(flag(keys, text), None, "{text}");
+    }
+    sql(&db, "INSERT INTO ngram(context,word,basescore) VALUES('使用者','都',-2),('天氣','很好',-3),('都','七',-6)").unwrap();
     for (keys, text, loose) in [
         ("ab", "七山", true), ("cijd", "使用者都", false), ("flek", "天氣很好", false), ("cijda", "使用者都七", false),
         ("cijdab", "使用者都七山", true),
