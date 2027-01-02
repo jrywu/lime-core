@@ -354,7 +354,7 @@ fn settle(path: &Path) -> Result<()> {
 
 fn update_learning(database: &Path, report: &Reporter) -> Result<()> {
     let mut db = open_live(database)?;
-    if !converter::converted(&db)? {
+    if number(&db, c"PRAGMA user_version")? < common::VERSION {
         db.close()?;
         return convert(database, report);
     }
@@ -381,7 +381,10 @@ fn convert(database: &Path, report: &Reporter) -> Result<()> {
         }
         None => {
             line.outcome = Outcome::Converted;
-            line.leave(Learning::read(&db)?.behind(&mut db)?, "only-in-tables");
+            // A file below 105 waits, and it can lack the table of the learned rows.
+            if common::exists(&db, "main", "ngram")? {
+                line.leave(Learning::read(&db)?.behind(&mut db)?, "only-in-tables");
+            }
             String::new()
         }
     };

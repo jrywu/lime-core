@@ -12,7 +12,7 @@ pub use crate::common::WINDOWS_DAYI as VERSION_PREFIX;
 const SHORTCUT_PREFIX: &str = "dime-shortcut-";
 
 // These statements match Database/lime.db in LIME v105.
-const TABLE: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer)";
+const TABLE: &std::ffi::CStr = c"CREATE TABLE IF NOT EXISTS dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer, userversion INTEGER)";
 const INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code] ON [dayi] ([code])";
 // LIME v105 has no index on this column in `dayi`. The name follows `phonetic_idx_code3r`.
 const SHORT_INDEX: &std::ffi::CStr = c"CREATE INDEX IF NOT EXISTS [dayi_idx_code3r] ON [dayi] ([code3r])";
@@ -39,6 +39,13 @@ const RANGES: &std::ffi::CStr = c"SELECT CAST(n.desc AS INTEGER),CAST(a.desc AS 
 // The user rows are included. The shortcuts have no two-key code.
 const TWO_KEYS: &str = concat!(
     "SELECT v.desc,coalesce(d.word,'') FROM im v LEFT JOIN dayi d ON d.code3r=?1
+    WHERE v.code='dayi' AND v.title='version' ORDER BY d._id",
+    "\0"
+);
+
+// TWO_KEYS without the removed rows, for a table that has the userversion column.
+const TWO_KEYS_LIVE: &str = concat!(
+    "SELECT v.desc,coalesce(d.word,'') FROM im v LEFT JOIN dayi d ON d.code3r=?1 AND coalesce(d.userversion,0)>=0
     WHERE v.code='dayi' AND v.title='version' ORDER BY d._id",
     "\0"
 );
@@ -154,6 +161,8 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
             kept.push((stmt.text(0)?, stmt.text(1)?, stmt.text(2)?, stmt.int(3) != 0));
         }
     }
+    // Changed and removed rows of the user survive the new table.
+    crate::common::save_marks(db, ("main", "dayi"), "temp.marks", ["code", "word"])?;
     db.execute(c"DELETE FROM dayi", &[])?;
     // One sort for the complete index is faster than one insertion for each row.
     db.execute(c"DROP INDEX IF EXISTS dayi_idx_code", &[])?;
@@ -183,6 +192,7 @@ fn fill(db: &mut Connection, import: &Import) -> Result<()> {
             .finish()?;
         }
     }
+    crate::common::apply_marks(db, "temp.marks", "dayi", ["code", "word"])?;
     db.execute(SHORT_INDEX, &[])?;
     let (native, amount) = (import.native.to_string(), import.rows.len().to_string());
     let (native, amount) = (wide(&native), wide(&amount));
@@ -241,7 +251,8 @@ impl Model {
         code: &[u16],
         mut visit: impl FnMut(&[u16]),
     ) -> Result<bool> {
-        let mut stmt = self.db.query(sql(TWO_KEYS), &[code])?;
+        let all = crate::common::columns(&self.db, "main", "dayi", &["userversion"])?.is_empty();
+        let mut stmt = self.db.query(sql(if all { TWO_KEYS } else { TWO_KEYS_LIVE }), &[code])?;
         let mut found: Vec<Vec<u16>> = Vec::new();
         let mut current = false;
         while stmt.next()? {

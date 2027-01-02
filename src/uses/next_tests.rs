@@ -168,7 +168,7 @@ fn a_text_that_the_user_removed_counts_nothing() {
     let db = open(&path);
     db.execute(c"CREATE TABLE pair_decision(first TEXT, second TEXT, removed INTEGER, time INTEGER, PRIMARY KEY(first,second)) WITHOUT ROWID", &[]).unwrap();
     db.execute(c"INSERT INTO pair_decision VALUES('台','獨',1,5),('台','灣',0,5),('台','OK',1,5),('OK','店',1,5),('OK','😀',0,5)", &[]).unwrap();
-    db.execute(c"INSERT INTO ngram VALUES('@ab','天空',NULL,0,-2)", &[]).unwrap();
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@ab','天空',NULL,0,-2)", &[]).unwrap();
     let mut model = Model::open(&path, "", false, false).unwrap();
     assert_eq!(model.typed_next(&wide("台"), &wide("獨"), ANY_GENERATION), Ok(false));
     assert_eq!(model.picked_next(&wide("台"), 1, &wide("獨"), FOLLOWING, ANY_GENERATION), Ok(false));

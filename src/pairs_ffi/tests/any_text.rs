@@ -177,7 +177,7 @@ fn the_exchange_takes_long_texts_in_parts() {
 fn a_cleared_table_keeps_each_pair() {
     let (_folder, database) = empty();
     let db = open(&database);
-    crate::common::run(&db, "INSERT INTO ngram VALUES('@#cj/ab','明',NULL,2,NULL),('@#cj/abc','天',NULL,1,NULL),('@#cj5/a','日',NULL,1,NULL)").unwrap();
+    crate::common::run(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj/ab','明',NULL,2,NULL),('@#cj/abc','天',NULL,1,NULL),('@#cj5/a','日',NULL,1,NULL)").unwrap();
     for (first, second) in [("@#cj/ab", "店"), ("@#cj/", "店"), ("@#cj0", "店"), ("天氣", "@#cj/ab"), ("#cj/ab", "店")] {
         learn_pair(&database, first, second, false);
     }
@@ -209,7 +209,7 @@ fn a_pair_is_no_phrase_of_the_user() {
     let marks = "SELECT count(*) FROM ngram WHERE customorder IS NOT NULL";
     assert_eq!(rows(&open(&database), marks), ["0"]);
     // The phrase 天氣 is a decision of its own, and clearing the pairs keeps it.
-    crate::common::run(&open(&database), "INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-1)").unwrap();
+    crate::common::run(&open(&database), "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0 fu4','天氣',NULL,0,-1)").unwrap();
     assert_eq!((phrases(&database), all(&database).len()), (1, 3));
     assert_eq!(clear(&database, 0), OK);
     assert_eq!((phrases(&database), all(&database).len()), (1, 0));

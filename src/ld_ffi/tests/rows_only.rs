@@ -28,7 +28,7 @@ fn cj_file() -> (Fixture, String) {
         add(&db, "cj", code, word, 0, 0);
     }
     for (word, base) in [("是", -2.0), ("人", -2.1), ("是人", -2.5), ("日", -3.0), ("月", -3.0)] {
-        sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('','{word}',{base},0,NULL)")).unwrap();
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('','{word}',{base},0,NULL)")).unwrap();
     }
     sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','日月',9,NULL),('是','人',9,NULL),('','是日',0,1)").unwrap();
     sql(&db, "INSERT INTO ngram(context,word,userscore,customorder) VALUES('','曰',-1,NULL)").unwrap();

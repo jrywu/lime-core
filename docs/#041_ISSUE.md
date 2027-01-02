@@ -106,3 +106,5 @@ Build with this lime-core. The C interface and the database do not change.
 2. 倉頡: type `amyoo` and Space. The text is 是人.
 
 The apps were not checked.
+
+Landed: merged into jrywu/lime-core-common as c0b5146c39b8ae31dac1848efdea068a89c7c8a8 (PR 42). DIME 2 pins it since the nightly of 3 January 2027.

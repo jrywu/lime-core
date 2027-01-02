@@ -74,7 +74,7 @@ fn files() -> (Fixture, String) {
         ("", "天", -3.0), ("", "天空", -3.5), ("", "天天", -4.5), ("天", "的", -0.3), ("天", "空", -2.0), ("", "天生", -3.7),
         ("今天", "天氣", -1.0), ("", "今天", -3.0),
     ] {
-        sql(&db, &format!("INSERT INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
+        sql(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
     sql(&db, "CREATE INDEX imported ON ngram(customorder) WHERE customorder IS NOT NULL").unwrap();
     (folder, database)
@@ -206,7 +206,7 @@ fn a_lock_gives_an_error_and_no_wrong_list() {
     other.execute(c"COMMIT", &[]).unwrap();
     assert_eq!(next.texts("天", 1), wanted);
     // The call leaves no transaction. So another connection can write at once.
-    sql(&other, "INSERT INTO ngram VALUES('天','下',NULL,1,NULL)").unwrap();
+    sql(&other, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('天','下',NULL,1,NULL)").unwrap();
     assert_eq!(next.texts("天", 1)[0], "下");
 }
 

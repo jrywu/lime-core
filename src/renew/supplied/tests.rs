@@ -307,3 +307,74 @@ fn a_package_has_only_the_tables_of_the_user() {
         assert_eq!((common::exists(&db, "main", table), common::filled(&db, "main", table)), (Ok(true), Ok(false)));
     }
 }
+
+const MARKED: [&str; 3] = ["array", "array40", "phonetic"];
+
+/// 二 is removed, and the user added 添. The new version of the table has 二 again.
+fn mark(files: &Files) {
+    let db = open_file(&files.live);
+    for table in MARKED {
+        run(&db, &format!("UPDATE [{table}] SET userversion=-1 WHERE word='二'")).unwrap();
+        run(&db, &format!("INSERT INTO [{table}](code,word,score,basescore,userversion) VALUES('a','添',0,0,2),('b','刪',0,0,-3)")).unwrap();
+    }
+}
+
+fn check_marks(files: &Files) {
+    let db = open_file(&files.live);
+    for table in MARKED {
+        let marked = format!("SELECT word,userversion FROM [{table}] WHERE userversion IS NOT NULL ORDER BY userversion");
+        assert_eq!(rows(&db, &marked), ["刪|-3", "二|-1", "添|2"], "{table}");
+        assert_eq!(rows(&db, &format!("SELECT count(*) FROM [{table}] WHERE word='二'")), ["1"], "{table}");
+        let mut model = Model::open(&files.live, "", false, false).unwrap();
+        let found = words(&mut model, table).unwrap();
+        assert!(!found.contains('二') && found.contains('添') && found.contains('四'), "{table} {found}");
+    }
+    assert_eq!(rows(&db, "SELECT name FROM sqlite_master WHERE name GLOB 'marks_*'"), [""; 0]);
+}
+
+fn new_versions(files: &Files) {
+    for table in MARKED {
+        files.supply(table, "2", &["一", "二", "四"]);
+    }
+}
+
+#[test]
+fn marked_rows_survive_a_new_version() {
+    let files = Files::new();
+    files.renew().unwrap();
+    mark(&files);
+    new_versions(&files);
+    assert_eq!(files.renew(), Ok(true));
+    check_marks(&files);
+}
+
+#[test]
+fn marked_rows_survive_a_stop_of_the_renewal() {
+    for place in ["supplied", "clear", "part", "index", "supplied-version"] {
+        let files = Files::new();
+        files.renew().unwrap();
+        mark(&files);
+        new_versions(&files);
+        let stop = move |name: &str| if name == place { panic!("the work stops here") };
+        let _ = catch_unwind(AssertUnwindSafe(|| with_hook(stop, || files.renew())));
+        files.renew().unwrap();
+        check_marks(&files);
+    }
+}
+
+#[cfg(all(windows, feature = "backup"))]
+#[test]
+fn marked_rows_survive_a_package_and_the_refill() {
+    let files = Files::new();
+    files.renew().unwrap();
+    mark(&files);
+    new_versions(&files);
+    files.renew().unwrap();
+    let mut db = open_file(&files.live);
+    common::remove_supplied(&mut db, false).unwrap();
+    assert_eq!(rows(&db, "SELECT count(*) FROM phonetic WHERE userversion IS NULL"), ["0"]);
+    assert_eq!(rows(&db, "SELECT count(*) FROM phonetic"), ["3"]);
+    assert_eq!(files.renew(), Ok(true));
+    check_marks(&files);
+    assert_eq!(rows(&db, "SELECT count(*) FROM sqlite_master WHERE name='lime_phonetic' OR name='lime_array'"), ["0"]);
+}

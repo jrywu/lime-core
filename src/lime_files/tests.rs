@@ -4,6 +4,7 @@ use crate::common::{count, create_tables, run as sql_run};
 use std::collections::HashMap;
 
 mod known_tables;
+mod upgrade_106;
 
 struct Fixture {
     folder: PathBuf,
@@ -79,7 +80,7 @@ impl Fixture {
             "CREATE TABLE ngram(context TEXT NOT NULL, word TEXT NOT NULL, basescore REAL, userscore INTEGER NOT NULL DEFAULT 0,
             customorder INTEGER, PRIMARY KEY(context,word)) WITHOUT ROWID",
             "INSERT INTO metadata VALUES('ngram_schema','3')",
-            "INSERT INTO ngram VALUES('','供應',-1,0,NULL),('','天氣',-2,7,NULL)",
+            "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','供應',-1,0,NULL),('','天氣',-2,7,NULL)",
             "INSERT INTO ez(code,word,score) VALUES('a','字',9),('z','別',0)",
             "CREATE TABLE lime_cj AS SELECT * FROM cj",
             "INSERT INTO lime_cj(_id,code,word,score) VALUES(1,'a','日',4),(2,'b','月',0)",
@@ -690,7 +691,7 @@ fn the_file_functions_keep_the_state_of_the_learning() {
     let state = || ["SELECT * FROM lime_core WHERE key NOT IN ('learning_state','sync_state') ORDER BY key", "SELECT number,run,word,uses FROM learn_waiting", "SELECT * FROM metadata ORDER BY key"]
         .map(|sql| crate::fixture::rows(&f.open("lime.db"), sql));
     let before = state();
-    assert_eq!((before[0].len(), before[1].len()), (8, 2));
+    assert_eq!((before[0].len(), before[1].len()), (7, 2));
     let calls: [&dyn Fn() -> FileResult; 4] = [
         &|| f.convert(&mut Seen::default()),
         &|| f.merge(&mut Seen::default()),
@@ -1879,8 +1880,8 @@ fn write_a_package_that_dime_can_read() {
     assert_eq!(seen.lines.len(), 2);
     let reader = Reader::open(File::open(f.path("out.limedb")).unwrap()).unwrap();
     let manifest = Manifest::read(&reader).unwrap();
-    assert_eq!((manifest.product.as_str(), manifest.schema_version, manifest.model), ("LIME", 105, false));
-    assert_eq!(manifest.converter.len(), 34);
+    assert_eq!((manifest.product.as_str(), manifest.schema_version, manifest.model), ("LIME", 106, false));
+    assert_eq!(manifest.converter, "");
     assert_eq!(manifest.tables.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ez", "related"]);
     let roles: Vec<_> = manifest.files.iter().map(|x| x.role.as_str()).collect();
     assert_eq!(roles, ["database", "settings"]);
@@ -2054,7 +2055,7 @@ fn lime_6_can_restore_a_package_and_come_back() {
     assert!(reader.entries.iter().all(|entry| entry.size <= entry.packed * 100));
     reader.extract(found[0], &mut File::create(f.path("six.db")).unwrap()).unwrap();
     // LIME 6 finds its version, its tables with the same columns, and all rows.
-    assert_eq!(f.count("six.db", "PRAGMA user_version"), 105);
+    assert_eq!(f.count("six.db", "PRAGMA user_version"), 106);
     assert_eq!(f.count("six.db", "SELECT count(*) FROM sqlite_schema WHERE type IN ('view','trigger')"), 0);
     assert_eq!(state("six.db"), before);
     // The user types in LIME 6, which changes only its own tables. Then LIME 7 is there again.
@@ -2133,7 +2134,7 @@ fn errors_have_stable_codes() {
     for (change, code) in [
         ("CREATE VIEW v AS SELECT 1", 10),
         ("CREATE TRIGGER t AFTER INSERT ON ez BEGIN DELETE FROM ez; END", 10),
-        ("PRAGMA user_version=106", 7),
+        ("PRAGMA user_version=107", 7),
     ] {
         let _ = fs::copy(f.path("dime.db"), f.path("bad.db"));
         sql_run(&f.open("bad.db"), change).unwrap();
@@ -2142,7 +2143,7 @@ fn errors_have_stable_codes() {
         assert_eq!(f.merge(&mut seen).code, code, "{change}");
         assert!(seen.lines[0].starts_with("4 1 "), "{:?}", seen.lines);
     }
-    sql_run(&f.open("lime.db"), "PRAGMA user_version=106").unwrap();
+    sql_run(&f.open("lime.db"), "PRAGMA user_version=107").unwrap();
     assert_eq!(f.convert(&mut Seen::default()).code, 7);
     fs::write(f.path("lime.db"), vec![7; 5000]).unwrap();
     assert_eq!(f.convert(&mut Seen::default()), FileResult { code: 6, sqlite: 26 });

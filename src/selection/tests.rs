@@ -235,7 +235,7 @@ impl Learning {
         let folder = Fixture::new();
         let mut model = Model::open(&folder.database("lime.db"), "", false, false).unwrap();
         for (word, base) in [("甲", "-3.0"), ("乙", "-3.4"), ("丙", "-3.0"), ("丁", "-3.4"), ("甲丙", "-5.0"), ("乙丙", "-5.6")] {
-            model.db.query(c"INSERT INTO ngram VALUES('',?,CAST(? AS REAL),0,NULL)", &[&wide(word), &wide(base)]).unwrap().finish().unwrap();
+            model.db.query(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('',?,CAST(? AS REAL),0,NULL)", &[&wide(word), &wide(base)]).unwrap().finish().unwrap();
         }
         Self { model, _folder: folder }
     }
@@ -579,7 +579,7 @@ fn an_added_phrase_has_the_same_score_with_each_mark() {
     let mut results = Vec::new();
     for mark in ["NULL", "1", "-1"] {
         let mut db = Learning::new();
-        crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('@#e/k1 #e/k2','乙丁',NULL,0,{mark})")).unwrap();
+        crate::common::run(&db.model.db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#e/k1 #e/k2','乙丁',NULL,0,{mark})")).unwrap();
         let keys = KEYS.map(wide);
         let words: Vec<Vec<Word>> = CHOICES.iter().map(|c| c.chars().map(|c| wide(&c.to_string())).collect()).collect();
         let units: Vec<_> = (0..2)
@@ -602,7 +602,7 @@ fn a_mark_of_a_later_version_is_no_added_phrase() {
         for uses in [0, 2] {
             for (context, two_key) in [("@#e/k1 #e/k2", true), ("@f1 f2", false)] {
                 let mut db = Learning::new();
-                crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('{context}','乙丁',NULL,{uses},{mark})")).unwrap();
+                crate::common::run(&db.model.db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','乙丁',NULL,{uses},{mark})")).unwrap();
                 assert_eq!(db.best(two_key), "甲丙", "{mark} {uses} {context}");
                 assert_eq!(db.model.lookup(&wide(context), &wide("乙丁")).unwrap(), Default::default());
             }
@@ -619,7 +619,7 @@ fn a_mark_of_a_later_version_hides_a_word_without_keys() {
         ("-2", "-1.0", 0, "甲丙"), ("-2", "NULL", 2, "甲丙"), ("-9", "-1.0", 2, "甲丙"),
     ] {
         let mut db = Learning::new();
-        crate::common::run(&db.model.db, &format!("INSERT INTO ngram VALUES('','乙丁',{base},{uses},{mark})")).unwrap();
+        crate::common::run(&db.model.db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','乙丁',{base},{uses},{mark})")).unwrap();
         for two_key in [true, false] {
             assert_eq!(db.best(two_key), wanted, "{mark} {base} {uses} {two_key}");
         }
@@ -645,11 +645,11 @@ fn a_removed_phrase_is_not_offered() {
             assert_eq!(offered(&mut db, two_key), ("甲丙".into(), true));
             let keys = Learning::keys(two_key, 2).join(" ");
             for context in ["".into(), format!("@{keys}"), format!("*{keys}"), format!("+{keys}")] {
-                let sql = format!("INSERT INTO ngram VALUES('{context}','甲丙',NULL,{uses},NULL) ON CONFLICT(context,word) DO UPDATE SET userscore={uses}");
+                let sql = format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','甲丙',NULL,{uses},NULL) ON CONFLICT(context,word) DO UPDATE SET userscore={uses}");
                 crate::common::run(&db.model.db, &sql).unwrap();
             }
             // The mark has the keys of another table. A mark for one character has no effect.
-            crate::common::run(&db.model.db, "INSERT INTO ngram VALUES('@#cj5/x #cj5/y','甲丙',NULL,0,-2),('@#cj5/x','乙',NULL,0,-2)").unwrap();
+            crate::common::run(&db.model.db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj5/x #cj5/y','甲丙',NULL,0,-2),('@#cj5/x','乙',NULL,0,-2)").unwrap();
             db.model.cache.clear();
             assert_eq!(offered(&mut db, two_key), ("乙丙".into(), false), "{two_key} {uses}");
             // A new use does not bring it back.
@@ -758,7 +758,7 @@ impl Readings {
         readings
     }
     fn insert(&mut self, context: &str, word: &str, base: &str, uses: i32, order: &str) {
-        let sql = format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},{uses},{order})");
+        let sql = format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',{base},{uses},{order})");
         crate::common::run(&self.model.db, &sql).unwrap();
         // SQLite reports only the writes of other connections.
         self.model.cache.clear();
@@ -866,7 +866,7 @@ fn a_spoken_tone_is_as_good_as_the_usual_one() {
     let folder = Fixture::new();
     let mut model = Model::open(&folder.database("lime.db"), "", false, false).unwrap();
     for (context, word, base) in ROWS {
-        crate::common::run(&model.db, &format!("INSERT INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
+        crate::common::run(&model.db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
     let shares = |list: &str| -> Vec<f64> {
         let place = |one: char, list: &str| list.chars().position(|other| other == one).map_or(0.0, |place| 1.0 / (place + 1) as f64);
@@ -1100,7 +1100,7 @@ fn corrections_give_the_order_of_the_trial_version() {
                 } else {
                     "NULL".into()
                 };
-                let sql = format!("INSERT OR IGNORE INTO ngram VALUES('{context}','{text}',{base},{},{order})", random.next(4));
+                let sql = format!("INSERT OR IGNORE INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{text}',{base},{},{order})", random.next(4));
                 db.model.db.execute(&std::ffi::CString::new(sql).unwrap(), &[]).unwrap();
             }
         }
@@ -1306,7 +1306,7 @@ impl Listed {
         let mut db = Learning::new();
         // The model likes these characters more than all others.
         for (context, word) in [("", "丶"), ("", "甲丶"), ("", "丶丙"), ("甲", "丶"), ("甲", "丁")] {
-            db.model.db.query(c"INSERT INTO ngram VALUES(?,?,-0.1,0,NULL)", &[&wide(context), &wide(word)]).unwrap().finish().unwrap();
+            db.model.db.query(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES(?,?,-0.1,0,NULL)", &[&wide(context), &wide(word)]).unwrap().finish().unwrap();
         }
         let word = |c: char| wide(&c.to_string());
         let units = units.iter().map(|(key, usual, listed)| {

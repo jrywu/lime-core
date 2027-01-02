@@ -276,3 +276,21 @@ fn a_database_or_a_seed_without_the_table_does_not_change() {
     assert_eq!(renew(&files.old, &files.new), Ok(false));
     assert!(fs::read(&files.old).unwrap() == before);
 }
+
+/// A changed row and a removed row of the user survive, with and without the row in the new version.
+#[test]
+fn marked_rows_survive_a_new_version() {
+    for part in [1, 100] {
+        let files = Files::new();
+        let old = open_file(&files.old);
+        // 月 is in the seed and is removed. 舊 and 刪 are not in the seed. 改 is a row of the user.
+        run(&old, "UPDATE cj SET userversion=-1 WHERE word IN('月','舊')").unwrap();
+        run(&old, "INSERT INTO cj(_id,code,word,score,basescore,userversion) VALUES(30,'zz','刪',0,0,-2),(31,'zz','改',0,0,3)").unwrap();
+        assert_eq!(renew_parts(&files.old, &files.new, part, Duration::ZERO), Ok(true));
+        assert_eq!(
+            rows(&old, "SELECT word,userversion FROM cj WHERE userversion IS NOT NULL ORDER BY userversion,word"),
+            ["刪|-2", "月|-1", "舊|-1", "改|3"]
+        );
+        assert_eq!(rows(&old, "SELECT count(*) FROM cj WHERE word IN('月','舊','刪') AND coalesce(userversion,0)>=0"), ["0"]);
+    }
+}

@@ -30,7 +30,7 @@ fn pairs() -> (Fixture, String) {
         ("", "公", -3.4), ("", "家", -3.0), ("", "公家", -4.6), ("公", "職務", -0.4), ("公", "職", -0.3), ("公", "氣", -0.2),
         ("公家", "器", -0.2), ("公家", "妳", -0.1), ("~公", "家", -0.5),
     ] {
-        sql(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
+        sql(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
     (folder, database)
 }
@@ -226,7 +226,7 @@ fn a_result_that_only_the_text_brought_keeps_its_count() {
             for parts in [false, true] {
                 let (_folder, database) = pairs();
                 let db = open_file(&database);
-                sql(&db, "INSERT INTO ngram VALUES('','植務',-6,0,NULL)").unwrap();
+                sql(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','植務',-6,0,NULL)").unwrap();
                 sql(&db, "UPDATE ngram SET userscore=6 WHERE context='' AND word IN ('植物','職務','植務')").unwrap();
                 let mut desk = characters();
                 let ld = desk.open(&database, true);

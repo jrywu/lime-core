@@ -13,7 +13,7 @@ fn texts(words: impl IntoIterator<Item = Vec<u16>>) -> Vec<String> {
 
 fn database(folder: &Fixture, rows: &str) -> Connection {
     let db = open(&folder.database("model.db"));
-    db.execute(&std::ffi::CString::new(format!("INSERT INTO ngram VALUES{rows}")).unwrap(), &[]).unwrap();
+    db.execute(&std::ffi::CString::new(format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES{rows}")).unwrap(), &[]).unwrap();
     db
 }
 

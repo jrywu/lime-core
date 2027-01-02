@@ -679,9 +679,9 @@ fn a_pair_with_a_reserved_sign_changes_no_result() {
         for (code, word) in [(">", "。"), (">", "之"), (">3", "知"), ("@", "@"), ("@>", "@>")] {
             add(&db, "phonetic", code, word, 0, 0);
         }
-        sql(&db, "INSERT INTO ngram VALUES('','之',-2.0,0,NULL),('','你之',-4.0,0,NULL),('天','氣',-0.5,2,NULL),('@>','之',NULL,2,NULL)").unwrap();
+        sql(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','之',-2.0,0,NULL),('','你之',-4.0,0,NULL),('天','氣',-0.5,2,NULL),('@>','之',NULL,2,NULL)").unwrap();
         if pairs {
-            sql(&db, "INSERT INTO ngram VALUES('天','@>@',NULL,9,NULL),('天','@>@home',NULL,9,NULL),('天','@>-之',NULL,9,NULL),('@>天','@>@',NULL,9,NULL),
+            sql(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('天','@>@',NULL,9,NULL),('天','@>@home',NULL,9,NULL),('天','@>-之',NULL,9,NULL),('@>天','@>@',NULL,9,NULL),
                 ('@>^^','你',NULL,9,NULL),('@>@','天',NULL,9,NULL),('@>@>','之',NULL,9,NULL),('@>+你','好',NULL,9,NULL),('你','@>~之',NULL,9,NULL)").unwrap();
         }
         let ld = open(&database, "phonetic", SETUP).unwrap();

@@ -28,6 +28,8 @@ pub struct Tables {
     state: CString,
     found: [i32; 3],
     longest: usize,
+    /// The condition that leaves out removed rows, see `common::live`
+    live: &'static str,
     /// `data_version` and the number of the host in the last check
     seen: [i32; 2],
     /// The number of the changes that this value found
@@ -44,7 +46,8 @@ impl Tables {
         // The name is in the list, so it is safe here.
         let state = format!("SELECT max(_id),count(*) FROM main.[{name}]");
         let state = CString::new(state).map_err(|_| 1)?;
-        let mut table = Self { db, source, exact, phonetic: name == "phonetic", sort, near, state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
+        let live = crate::common::live(&db, "main", name)?;
+        let mut table = Self { live, db, source, exact, phonetic: name == "phonetic", sort, near, state, found: [-1; 3], longest: 1, seen: [0; 2], changes: 0 };
         table.seen[0] = table.version()?;
         table.look(true)?;
         Ok(Some(table))
@@ -238,7 +241,8 @@ impl Tables {
     fn has_row(&mut self, toned: bool, code: &[u16], longer: bool) -> Result<bool> {
         let column = if toned { "code" } else { "code3r" };
         let condition = if longer { format!("{column}>=?1 AND {column}<?2") } else { format!("{column}=?1") };
-        let sql = CString::new(format!("SELECT 1 FROM main.[{}] WHERE {condition} LIMIT 1", self.source.name)).map_err(|_| 1)?;
+        let live = self.live;
+        let sql = CString::new(format!("SELECT 1 FROM main.[{}] WHERE {condition}{live} LIMIT 1", self.source.name)).map_err(|_| 1)?;
         let after = [code, &[0xdbff, 0xdfff]].concat();
         let values: &[&[u16]] = if longer { &[code, &after] } else { &[code] };
         self.db.query(&sql, values).and_then(|mut stmt| stmt.next())

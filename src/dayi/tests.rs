@@ -98,10 +98,10 @@ fn schema_order_and_metadata() {
     assert_eq!(model.dayi_state(&wide(V1)), State::Ready);
     assert_eq!(model.dayi_state(&wide(V2)), State::Outdated);
     assert_eq!(words(&mut model, V2, "abc"), None);
-    // The text comes from Database/lime.db in LIME v105.
+    // The text comes from Database/lime.db in LIME v105, and version 106 adds userversion.
     assert_eq!(
         text(&mut model, c"SELECT sql FROM sqlite_master WHERE type='table' AND name='dayi'"),
-        "CREATE TABLE dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer)"
+        "CREATE TABLE dayi (_id INTEGER primary key autoincrement,  code text, code3r text, word text, related text, score integer, 'basescore' type integer, userversion INTEGER)"
     );
     assert_eq!(
         text(&mut model, c"SELECT sql FROM sqlite_master WHERE name='dayi_idx_code'"),
@@ -461,4 +461,36 @@ fn an_import_changes_the_generation_and_respects_the_lock() {
     // The same version needs no import, so the generation stays.
     store(&mut model, V1, &rows(5)).unwrap();
     model.learn(&[(&[], &phrase)], 1, 1).unwrap();
+}
+
+/// Generated rows only. A removed row stays removed in each new table, and a row of the user stays.
+/// The exact search gives the source rows only. The two-key search also gives the row of the user.
+#[test]
+fn marked_rows_survive_a_new_table() {
+    let tmp = Fixture::new();
+    let file = tmp.database("profile.db");
+    let mut model = Model::open(&file, "", false, false).unwrap();
+    let first = pairs(&[("ab", "甲"), ("ab", "乙")]);
+    store(&mut model, V1, &first).unwrap();
+    for sql in [
+        c"UPDATE dayi SET userversion=-1 WHERE word='乙'",
+        c"INSERT INTO dayi(code,word,score,basescore,userversion) VALUES('ab','丙',0,0,2),('cd','丁',0,0,-3)",
+    ] {
+        model.db.execute(sql, &[]).unwrap();
+    }
+    // The second version has the removed row, and the third one does not.
+    for (version, table) in [(V2, first.clone()), ("dime-dayi-3", pairs(&[("ab", "甲")])), ("dime-dayi-4", first)] {
+        store(&mut model, version, &table).unwrap();
+        assert_eq!(words(&mut model, version, "ab").unwrap(), ["甲"], "{version}");
+        let mut found = String::new();
+        let mut visit = |word: &[u16]| found.push_str(&String::from_utf16(word).unwrap());
+        assert!(model.dayi_two_keys(2, &wide("ab"), &mut visit).unwrap());
+        assert_eq!(found, "甲丙", "{version}");
+        assert_eq!(words(&mut model, version, "cd").unwrap(), [""; 0], "{version}");
+        let marks = "SELECT group_concat(word||userversion) FROM (SELECT word,userversion FROM dayi WHERE userversion IS NOT NULL ORDER BY userversion)";
+        let marks = std::ffi::CString::new(marks).unwrap();
+        let mut stmt = model.db.once(&marks).unwrap();
+        assert!(stmt.next().unwrap());
+        assert_eq!(String::from_utf16(&stmt.text(0).unwrap()).unwrap(), "丁-3,乙-1,丙2", "{version}");
+    }
 }

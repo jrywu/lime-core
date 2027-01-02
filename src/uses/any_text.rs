@@ -153,7 +153,7 @@ fn a_mark_of_a_phrase_is_never_a_pair() {
     let path = folder.database("lime.db");
     let mut model = Model::open(&path, "", false, false).unwrap();
     for (context, word) in [("天", "@>氣候"), ("@>天", "氣候"), ("@>@天", "氣候"), ("@>^^", "天空")] {
-        crate::common::run(&open(&path), &format!("INSERT INTO ngram VALUES('{context}','{word}',NULL,3,NULL)")).unwrap();
+        crate::common::run(&open(&path), &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',NULL,3,NULL)")).unwrap();
     }
     let read = |model: &mut Model| {
         model.begin().unwrap();
@@ -168,7 +168,7 @@ fn a_mark_of_a_phrase_is_never_a_pair() {
     // 氣 is from the phrase 天氣. The form `@>氣候` is no text, because no writer makes it.
     assert_eq!(next(&mut model), ["氣候", "氣"]);
     // The mark of the same phrase works, and it stays apart from the pairs.
-    crate::common::run(&open(&path), "INSERT INTO ngram VALUES('@fu4 cl4','氣候',NULL,0,-2)").unwrap();
+    crate::common::run(&open(&path), "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@fu4 cl4','氣候',NULL,0,-2)").unwrap();
     read(&mut model);
     assert!(model.blocked(&wide("氣候")));
     assert_eq!(next(&mut model), ["氣"]);

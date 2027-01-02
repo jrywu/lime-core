@@ -96,7 +96,10 @@ typedef void (*LimeReport)(void *context, int32_t part, int32_t status, LimeUtf8
  * The order of the functions: convert first, then merge or write a backup. LIME converts one time after its update
  * and again after a full restore of an old backup. lime_model_renew can come before or after it.
  *
- * The function also gives the file the one form of the common schema (`common_schema` 3 in `metadata`), so that a new file and a file from
+ * This is also the upgrade to `user_version` 106: it adds the column `userversion`, converts, and writes 106 last, in one
+ * transaction. A file below 105 waits, so LIME raises it to 105 first. Each program part must accept 105 and 106.
+ *
+ * The function also gives the file the one form of the common schema, so that a new file and a file from
  * LIME 6 have the same tables and indexes. It does this in one transaction, and also for a file that was converted before. LIME MUST call it
  * one time after each update of LIME and after each restore. If there is nothing to do, the function only reads and is fast.
  * lime_learning_update, lime_merge_files, and lime_model_renew do the same. docs/DESIGN_ONE_DATABASE.md has the form.
@@ -120,7 +123,8 @@ LimeResult lime_convert_files(LimeUtf8 database, LimeProgress, LimeReport, void 
 LimeResult lime_learning_settle(LimeUtf8 database);
 
 /* Take learned words that came into the tables of LIME after the conversion: from an import of a table, or from the old
- * search. If the file is not converted, the function converts it as lime_convert_files does. Call it after each import
+ * search. This is the call for incoming data: it compares the scores also in a file of 106. If the file is below 106, the
+ * function upgrades it as lime_convert_files does. Call it after each import
  * of a table, and one time before the new search is in use. A second call changes nothing.
  * - Only a word with a larger score than at the last call is new. The table lime_core has these scores as hashes. A score in
  *   `ngram` never goes down. It becomes the larger one of the two scores, because one use can be in both places.
@@ -348,7 +352,7 @@ LimeResult lime_related_update(LimeUtf8 lime, LimeUtf8 supplied, LimeProgress, L
 /* Replace the supplied model rows of `database`, the live lime.db, with the rows of `supplied`, the newer database from the
  * installation. The function works if the number `ngram_data` in `metadata` of `supplied` is larger.
  * - `database` can be a lime.db of LIME 6 without `ngram` and `metadata`, or a restored backup without supplied rows. Its
- *   user_version must be 105. The function makes the tables and adds the model.
+ *   user_version must be 105 or 106. The function makes the tables and adds the model.
  * - All data of the user stays: the use of a word, added phrases, the import order, and learned or edited pairs.
  * - A supplied row that `supplied` does not have goes away. If the user has data for it, only its supplied score goes
  *   away ("kept-for-user" in the report).

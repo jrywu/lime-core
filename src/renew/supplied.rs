@@ -56,7 +56,13 @@ fn is_of_user(db: &Connection, table: &str) -> Result<bool> {
     Ok(KEPT_INPUT.iter().any(|k| k.0 == table)
         && !common::is_unfinished(db, table)?
         && common::filled(db, "main", table)?
-        && version(db, "main", table)?.is_none())
+        && version(db, "main", table)?.is_none()
+        // Only marked rows can be left of a supplied table, see `common::remove_supplied`.
+        && common::count(db, &format!("SELECT EXISTS(SELECT 1 FROM main.[{table}] WHERE 1{})", unmarked(db, table)?))? != 0)
+}
+
+fn unmarked(db: &Connection, table: &str) -> Result<&'static str> {
+    Ok(if common::columns(db, "main", table, &["userversion"])?.is_empty() { "" } else { " AND userversion IS NULL" })
 }
 
 /// The free name for a table of the user
@@ -100,7 +106,10 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
     common::erase_deleted(&mut db)?;
     check_seed(&mut db)?;
     for table in work {
+        // The marked rows wait in this table until the new rows are complete.
+        let marks = format!("main.marks_{table}");
         common::timed(&mut db, pause, |db| {
+            common::save_marks(db, ("main", table), &marks, ["code", "word"]).or_else(|e| if common::exists(db, "main", table)? { Err(e) } else { Ok(()) })?;
             if is_of_user(db, table)? {
                 keep(db, table, kept_name(db, table)?.ok_or(5)?)?;
             }
@@ -117,6 +126,7 @@ pub(super) fn renew_parts(path: &str, seed: &str, part: usize, pause: Duration) 
         common::timed(&mut db, pause, |db| common::create_for(db, table, true))?;
         common::timed(&mut db, pause, |db| {
             common::copy_info(db, table)?;
+            common::apply_marks(db, &marks, table, ["code", "word"])?;
             common::mark_unfinished(db, table, false)?;
             step("supplied-version");
             Ok(())

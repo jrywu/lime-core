@@ -160,6 +160,8 @@ fn an_old_score_in_the_corrected_record_does_not_count_again() {
     let folder = Fixture::new();
     let path = file(&folder, "lime.db");
     common::create_tables(&open_file(&path)).unwrap();
+    // LIME raises its file to version 105 before the conversion. A file below this number waits.
+    sql(&path, "PRAGMA user_version=105");
     sql(&path, "INSERT INTO cj(code,word,score) VALUES('ab','錯詞',9)");
     sql(&path, "INSERT INTO related(pword,cword,score) VALUES('錯','字',8)");
     let update = || {

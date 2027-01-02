@@ -9,7 +9,7 @@ fn wide(text: &str) -> Vec<u16> {
 fn database(folder: &Fixture) -> Connection {
     let mut db = Connection::create(&folder.path("lime.db")).unwrap();
     db.write(common::create_learning).unwrap();
-    run(&db, "INSERT INTO ngram VALUES('','天氣',-4,0,NULL),('天','氣',-1,0,NULL),('@a b','封鎖',NULL,0,-2),('@a b','自加',NULL,0,-1)").unwrap();
+    run(&db, "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','天氣',-4,0,NULL),('天','氣',-1,0,NULL),('@a b','封鎖',NULL,0,-2),('@a b','自加',NULL,0,-1)").unwrap();
     db
 }
 

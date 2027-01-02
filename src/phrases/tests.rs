@@ -77,7 +77,7 @@ fn undo_on_a_new_row_and_on_an_older_row() {
     assert_eq!(change(&mut db, &weather(), Change::Remove), State::None);
     // An older row with a supplied score, with learning, or with both
     for (base, uses) in [("-2.5", 0), ("NULL", 3), ("-2.5", 3)] {
-        crate::common::run(&db, &format!("INSERT INTO ngram VALUES('@wu0 fu4','天氣',{base},{uses},NULL)")).unwrap();
+        crate::common::run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0 fu4','天氣',{base},{uses},NULL)")).unwrap();
         let before = rows(&db, "ngram");
         assert_eq!(weather().state(&mut db), Ok(State::None));
         assert_eq!(change(&mut db, &weather(), Change::Add), State::None);
@@ -97,7 +97,7 @@ fn undo_on_a_new_row_and_on_an_older_row() {
 fn rows_of_trial_versions_are_added_phrases() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));
-    db.execute(c"INSERT INTO ngram VALUES('@#d/ab #d/c','天氣',NULL,2,1),('@#e/ab #e/c','甲乙',NULL,0,1),('@wu0 fu4','天氣',-1,0,1),
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#d/ab #d/c','天氣',NULL,2,1),('@#e/ab #e/c','甲乙',NULL,0,1),('@wu0 fu4','天氣',-1,0,1),
         ('','句子',NULL,0,1),('@one','字',NULL,5,NULL),('@a b','學習',NULL,5,NULL),('@c d','未知',NULL,0,-2)", &[]).unwrap();
     let found = list(&mut db).unwrap();
     let wanted = [
@@ -138,7 +138,7 @@ fn state_and_remove_accept_each_listed_phrase() {
     let stored: Vec<_> = stored.into_iter().chain([(long.0.as_str(), long.1.as_str())]).collect();
     for mark in [-1, -3, 1] {
         for (context, word) in &stored {
-            crate::common::run(&db, &format!("INSERT INTO ngram VALUES('{context}','{word}',NULL,0,{mark})")).unwrap();
+            crate::common::run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',NULL,0,{mark})")).unwrap();
         }
         let found = list(&mut db).unwrap();
         assert_eq!(found.len(), stored.len());
@@ -190,7 +190,7 @@ fn a_phrase_of_cangjie_does_not_mix_with_other_tables() {
 fn an_add_takes_back_a_removal_with_other_keys() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));
-    db.execute(c"INSERT INTO ngram VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@#a/z','天氣',NULL,3,-2)", &[]).unwrap();
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@#a/z','天氣',NULL,3,-2)", &[]).unwrap();
     assert_eq!(weather().state(&mut db), Ok(State::Blocked));
     assert_eq!(change(&mut db, &weather(), Change::Remove), State::Blocked);
     assert_eq!(rows(&db, "SELECT count(*) FROM ngram WHERE customorder=-2"), ["2"]);
@@ -208,7 +208,7 @@ fn an_add_takes_back_a_removal_with_other_keys() {
 fn the_list_has_no_removed_phrase() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));
-    db.execute(c"INSERT INTO ngram VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@wu0 fu4','天氣',NULL,0,-1),('@a b','明日',NULL,0,-1)", &[]).unwrap();
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#a/x #a/y','天氣',NULL,0,-2),('@wu0 fu4','天氣',NULL,0,-1),('@a b','明日',NULL,0,-1)", &[]).unwrap();
     assert_eq!(weather().state(&mut db), Ok(State::Blocked));
     let listed: Vec<_> = list(&mut db).unwrap().into_iter().map(|phrase| phrase.units).collect();
     assert_eq!(listed, [[("a".to_string(), "明".to_string()), ("b".to_string(), "日".to_string())]]);
@@ -219,7 +219,7 @@ fn the_list_has_no_removed_phrase() {
 fn a_mark_of_a_later_version_has_its_own_state() {
     let folder = Fixture::new();
     let mut db = open(&folder.database("lime.db"));
-    db.execute(c"INSERT INTO ngram VALUES('@wu0 fu4','天氣',NULL,0,-2)", &[]).unwrap();
+    db.execute(c"INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@wu0 fu4','天氣',NULL,0,-2)", &[]).unwrap();
     let row = "SELECT customorder FROM ngram WHERE context='@wu0 fu4'";
     assert_eq!(weather().state(&mut db), Ok(State::Blocked));
     assert_eq!(list(&mut db).unwrap(), []);
@@ -255,7 +255,7 @@ fn one_counted_use_and_its_undo() {
     ] {
         db.execute(c"DELETE FROM ngram WHERE word='天氣'", &[]).unwrap();
         if !row.is_empty() {
-            crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
+            crate::common::run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES({row})")).unwrap();
         }
         let before = rows(&db, "ngram");
         assert_eq!(weather().change(&mut db, Change::Add, COUNT_USE, ANY_GENERATION), Ok(State::None));

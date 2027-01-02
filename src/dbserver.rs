@@ -710,7 +710,7 @@ fn write_package(
         add(&item.name, &item.role, &mut &data[..])?;
         report(item.part, Status::Done, &item.name, "");
     }
-    let common = version == common::VERSION;
+    let common = common::is_tables(version);
     let tables = if good && common { describe_tables(&database)? } else { Vec::new() };
     let checked = if good && has_database { Some(Connection::open(text(&database)?, true)?) } else { None };
     let manifest = Manifest {
@@ -802,7 +802,7 @@ fn prepare_database(path: &Path, manifest: &Manifest, seed: &Path) -> Result<()>
 }
 
 fn upgrade_copy(path: &Path, seed: &Path, version: i32) -> Result<()> {
-    if version != common::VERSION && common::is_common_file(text(seed)?) {
+    if !common::is_tables(version) && common::is_common_file(text(seed)?) {
         return match common::upgrade_private(text(path)?, text(seed)?) {
             Ok(_) => Ok(()),
             Err(e) if e & 255 == 13 => Err(e.into()),

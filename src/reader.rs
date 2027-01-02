@@ -112,8 +112,9 @@ pub fn tables(db: &mut Connection) -> Result<Vec<Input>> {
             continue;
         }
         let mut ready = !common::is_unfinished(db, table)?;
+        let live = common::live(db, "main", table)?;
         let mut read = |longest: &str| -> Result<[i32; 2]> {
-            let mut stmt = query(db, &format!("SELECT count(*),{longest} FROM main.[{table}]"), &[])?;
+            let mut stmt = query(db, &format!("SELECT count(*),{longest} FROM main.[{table}] WHERE 1{live}"), &[])?;
             stmt.next()?;
             Ok([stmt.int(0), stmt.int(1)])
         };
@@ -164,7 +165,8 @@ pub fn pick(db: &mut Connection, method: &str, code: &[u16], word: &[u16]) -> Re
         if !common::exists(db, "main", table)? || common::is_unfinished(db, table)? {
             continue;
         }
-        if query(db, &format!("SELECT 1 FROM main.[{table}] WHERE code=? AND word=?"), &[code, word])?.next()? {
+        let live = common::live(db, "main", table)?;
+        if query(db, &format!("SELECT 1 FROM main.[{table}] WHERE code=? AND word=?{live}"), &[code, word])?.next()? {
             return uses::add(db, &uses::order(method, code), word, 1);
         }
     }
@@ -319,7 +321,7 @@ fn shown(db: &mut Connection, source: &Source, word: &[u16], visit: &mut dyn FnM
 #[allow(dead_code)]
 pub fn longest(db: &mut Connection, source: &Source) -> Result<[usize; 2]> {
     let read = |db: &mut Connection, toneless: &str| {
-        let sql = format!("SELECT coalesce(max(length(code)),0),coalesce({toneless},0) FROM main.[{}] WHERE length(word)=1", source.name);
+        let sql = format!("SELECT coalesce(max(length(code)),0),coalesce({toneless},0) FROM main.[{}] WHERE length(word)=1{}", source.name, common::live(db, "main", source.name)?);
         let mut stmt = query(db, &sql, &[])?;
         stmt.next()?;
         Ok([0, 1].map(|column| stmt.int(column).max(0) as usize))
@@ -336,7 +338,7 @@ pub fn longest(db: &mut Connection, source: &Source) -> Result<[usize; 2]> {
 
 /// The columns that an old file can lack. The reader uses their default values. `NGRAM` means that the file has no learning.
 fn lacking(db: &Connection, source: &Source) -> Result<Vec<&'static str>> {
-    let mut names = if source.placed { vec!["position"] } else { vec!["code3r", "score", "basescore"] };
+    let mut names = if source.placed { vec!["position"] } else { vec!["code3r", "score", "basescore", "userversion"] };
     let found = common::columns(db, "main", source.name, &names)?;
     names.retain(|name| !found.contains(name));
     let wanted = ["context", "word", "userscore"];
@@ -409,7 +411,7 @@ fn every(db: &mut Connection, source: &Source, search: Search, text: &[u16], vis
 #[cfg(all(feature = "backup", feature = "continuous"))]
 pub fn begun(db: &mut Connection, source: &Source, prefix: &[u16], visit: &mut dyn FnMut(Vec<u16>, Vec<u16>)) -> Result<()> {
     let end = [prefix, &[0xdbff, 0xdfff]].concat();
-    let sql = format!("SELECT code,word FROM main.[{}] WHERE code>?1 AND code<?2 AND length(word)=1", source.name);
+    let sql = format!("SELECT code,word FROM main.[{}] WHERE code>?1 AND code<?2 AND length(word)=1{}", source.name, common::live(db, "main", source.name)?);
     let mut stmt = query(db, &sql, &[prefix, &end])?;
     while stmt.next()? {
         visit(stmt.text(0)?, stmt.text(1)?);
@@ -461,6 +463,12 @@ fn statement(source: &Source, search: Search, scan: bool, without: &[&str]) -> S
             uses::ORDER,
             source.method
         )
+    };
+    // A removed row has a negative `userversion`. A table with places has no such column, and an old table can lack it.
+    let condition = if source.placed || without.contains(&"userversion") {
+        condition.to_string()
+    } else {
+        format!("{condition} AND coalesce(userversion,0)>=0")
     };
     // An exact search uses the place, because a merge can change `_id`.
     let order = match (source.placed, search) {

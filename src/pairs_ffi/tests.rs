@@ -49,7 +49,7 @@ fn model() -> (Fixture, String) {
     let (folder, database) = files();
     let db = open(&database);
     for (context, word, base) in [("你", "好", -0.5), ("你", "天", -1.0), ("你好", "天", -0.7), ("", "你好天", -5.0)] {
-        crate::common::run(&db, &format!("INSERT OR REPLACE INTO ngram VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
+        crate::common::run(&db, &format!("INSERT OR REPLACE INTO ngram(context,word,basescore,userscore,customorder) VALUES('{context}','{word}',{base},0,NULL)")).unwrap();
     }
     crate::common::run(&db, "INSERT OR REPLACE INTO metadata VALUES('ngram_data','1')").unwrap();
     (folder, database)
@@ -420,9 +420,9 @@ fn clear(database: &str, options: i32) -> FileResult {
 fn an_empty_list_blocks_nothing() {
     let (_folder, database) = model();
     let db = open(&database);
-    for text in ["INSERT INTO ngram VALUES('','你們',NULL,3,NULL)", "INSERT INTO ngram VALUES('@su3 a','你們',NULL,2,-1)",
+    for text in ["INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('','你們',NULL,3,NULL)", "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@su3 a','你們',NULL,2,-1)",
         // The order of a list, and the start and the end of a sentence
-        "INSERT INTO ngram VALUES('@#cj/ab','明',NULL,2,NULL),('^^','我',NULL,1,NULL),('$$','了',NULL,1,NULL)"] {
+        "INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES('@#cj/ab','明',NULL,2,NULL),('^^','我',NULL,1,NULL),('$$','了',NULL,1,NULL)"] {
         crate::common::run(&db, text).unwrap();
     }
     let next = next_words(&database, "你");
@@ -457,11 +457,11 @@ fn an_empty_list_has_no_typed_pairs() {
     let (_folder, database) = model();
     let db = open(&database);
     for row in ["'@>我','家',NULL,3,NULL", "'@>回我','家',NULL,3,NULL", "'@>天','氣',NULL,1,NULL"] {
-        crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
+        crate::common::run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES({row})")).unwrap();
     }
     for row in ["'@su3','你',NULL,2,NULL", "'@?a','你',NULL,2,NULL", "'@=a','你',NULL,2,NULL", "'@#cj/ab','明',NULL,2,NULL", "'~你','好',NULL,2,NULL", "'+你','好',NULL,2,NULL",
         "'@>a','們好',NULL,0,-1", "'@>a','們天',NULL,0,-2", "'@>','？',NULL,2,NULL"] {
-        crate::common::run(&db, &format!("INSERT INTO ngram VALUES({row})")).unwrap();
+        crate::common::run(&db, &format!("INSERT INTO ngram(context,word,basescore,userscore,customorder) VALUES({row})")).unwrap();
     }
     learn_pair(&database, "你", "天", false);
     let others = "SELECT * FROM ngram WHERE context NOT GLOB '@>[^a]*' AND context<>'你' ORDER BY context,word";

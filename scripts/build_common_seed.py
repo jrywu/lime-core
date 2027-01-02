@@ -1,5 +1,5 @@
 # Purpose: make the common database of DIME and LIME, which the DIME installer supplies as lime.db.
-#   The file has the language model of DIME, the English words, and the tables of LIME version 105.
+#   The file has the language model of DIME, the English words, and the tables of LIME version 106.
 # Use: python scripts/build_common_seed.py <output> --model <file> --keyboards <file> --cangjie <folder>
 #      --words <file> --date <YYYY-MM-DD> --ngram-data <number> [--previous <file>] [--related <file>] [--cj5]
 #   --model      A database of the model builder with user_version 3 and without learning
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 SCHEMA = Path(__file__).resolve().parent.parent / 'src' / 'common' / 'schema.sql'
-VERSION = 105
+VERSION = 106
 COLUMNS = ['code', 'code3r', 'word', 'related', 'score', 'basescore']
 # The only accepted list of English words. Another list needs a larger WORDS_DATA, so that a database in use takes it.
 WORDS_SHA256 = 'b7d9c63578fc3f2f0a73abc4f0efeb0f0e39710a2584ac539957f5adaa0a7d15'
