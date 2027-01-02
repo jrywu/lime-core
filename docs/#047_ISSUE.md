@@ -59,6 +59,8 @@ Features: `backup,continuous`, on Windows.
 - These tests found the two faults above in the two-key Dayi lookup and in table removal. Both are fixed.
 - An existing Dayi schema test still expected no `userversion` column. It is updated.
 - The last run had the new marked-row tests and the `dayi` and `table_decision` test modules: 21 tests pass.
+- The first CI run of the pull request failed in two old tests that assumed the former version numbers. Their setup is updated. The code did not change.
+- `tests/test_build_filters.py` asked for a new reading of three changed build files. No database filter changed, so `docs/BUILD_FILTERS.md` is unchanged. `txt/build_filters.tsv` records the reading.
 - `tests/test_common_seed.py`: 9 tests pass.
 - `cargo check` passes with no features, with `backup`, and with `backup,continuous`. The build with only `backup` shows unused-code warnings.
 - `cargo check --target aarch64-apple-darwin` passes with no features.

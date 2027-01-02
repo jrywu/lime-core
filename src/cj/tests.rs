@@ -135,7 +135,9 @@ fn an_upgrade_takes_the_selections_of_dime_2() {
     let mut model = table(&folder);
     let path = folder.path("lime.db");
     let upgrade = || crate::common::upgrade(&path, &folder.path("missing.db"));
-    assert_eq!(upgrade(), Ok(false));
+    // The fixture has version 105, so the first upgrade takes the step to 106. The second one has nothing to do.
+    assert_eq!((upgrade(), upgrade()), (Ok(true), Ok(false)));
+    assert_eq!(rows(&model.db, PLACES), [""; 0]);
     run(&model, "UPDATE cj SET score=4 WHERE _id=3");
     run(&model, "UPDATE cj SET score=2147483647 WHERE _id=1");
     assert_eq!(find(&mut model, Search::Exact, "ab"), "4ab明 3ab冐 7ab𠀀");
