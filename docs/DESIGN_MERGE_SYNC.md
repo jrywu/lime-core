@@ -1,113 +1,405 @@
-﻿# Backup, restore and sync
+﻿# Daily sync, merge and backup
 
-This is the single source for DIME 2, LIME 7 and lime-core: one engine (lime-core), one `lime.db` format on all platforms, no second database, no separate model file on a device, no platform schema. LIME has its platform parts in `docs/LIME_MERGE_SYNC.md` of its repository. DIME writes its page from this one.
+This page has the shared design for DIME 2, LIME 7 and lime-core. It has one engine (lime-core), one `lime.db` format on all platforms and one live `lime.db` on each device. LIME has its platform parts in `docs/LIME_MERGE_SYNC.md` of its repository ([pull request 413](https://github.com/lime-ime/limeime/pull/413)). DIME 2 has its own page for Windows, `docs/SYNC_WINDOWS.md`.
 
-**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided, and no answer is assumed. **Code**: a fact read in the source (lime-core `9c17584`, LIME `lime7`), with file and line. **To build**: does not exist. Nothing here was run or tested.
+**Marks.** **Decided**: the owner said it or confirmed it. **Proposed**: the owner has not answered. **Open**: not decided. **Code**: a fact read in the source of lime-core at `e5be752`. **To build**: does not exist.
 
-## 1. The idea
+**State: design only.** Nothing of the daily sync in this page is built or tested.
 
-| What | Where it comes from | Mark |
+**History.** On January 1, 2027, the daily sync with bridge databases replaced two older designs of December 28, 2026: one small shared ZIP file, and immutable snapshots under unique names. Later that day, versions replaced times in the merge order.
+
+## 1. Goals
+
+- **Decided:** what the user taught LIME or DIME reaches all devices of the user, about once a day.
+- **Decided:** there is no server of ours. The cloud storage of the user only carries whole files. Each device talks to the service itself and works on a local copy.
+- **Decided:** the sync only carries rows of `lime.db`. No device gets a second live database.
+- **Decided:** only what the user taught the program, added, removed, imported or set is synced. No unchanged supplied table row and no supplied model row is synced.
+- **Decided:** a clash of files must not lose learned words. It may delay them by a run.
+- **Decided:** the sync is off until the user turns it on. Typing and learning work the same with and without it.
+- **Decided:** the Windows 大易 table is outside the sync. The 大易 of LIME syncs between LIME devices. A word that the user added by hand to 大易 syncs like other added words, also from Windows. Only the added words go.
+- **Decided:** 清除學習 does not go across devices.
+- **Decided:** no word is screened or filtered.
+- **Decided:** devices with different base models can sync.
+
+| Data | In the sync | Mark |
 |---|---|---|
-| Everything from LIME or DIME (input tables, base language model) | Only listed by name and version. A new device downloads it again, as apps on a new phone | **Decided** |
-| Input tables | GitHub, a version code for each table, full or diff (LIME `docs/LIME_TABLE_UPDATE.md`) | **Decided** |
-| Base language model | Ships with the app, with its own version. A retrain is a new base, a season is a delta | **Decided** |
-| The user's records | One small file, for backup and for sync | **Decided** |
+| Learned words and phrases, their counts and their order | Yes | **Decided** |
+| Removed words, phrases and pairs | Yes | **Decided** |
+| A removed input method | Yes, it is removed on all devices. Only Windows keeps the four methods that come with DIME 2 (section 7) | **Decided** |
+| The language model and supplied tables | No. They come with the program or are downloaded again | **Decided** |
+| Settings | Yes, phone to phone and desktop to desktop, each setting by itself (section 10) | **Decided** |
+| Tables that the user imported (自建 and others) | Yes. Each is a `.limedb` file in the folder `tables`. Only a note about it goes through bridge, merge, `outbound.db` and `main.db` (section 3) | **Decided** |
+| The upgrade of a table to a newer version | No. The user starts it on each device, as today | **Decided** |
+| Words that the user added to a table by hand, in DIME 2 the 自建詞庫 | Yes, as learned words: bridge, merge, `outbound.db` and `main.db`. No file of their own | **Decided** |
+| Recent emoji, scores of English words | Yes, as rows of the same databases, with no file of their own (section 3) | **Decided** |
+| Rows that the user removed from an input table | Yes, as rows of the user (section 5) | **Decided** |
 
-- **Decided:** devices with different base versions still sync.
-- **Decided:** the file has its own format version. An older app that meets a newer format leaves the file untouched, stops syncing and asks for an app update.
-- **Decided:** the daily sync carries the user's records only, never prebuilt rows or `basescore`. It has no base, delta or snapshot.
-- **Proposed:** the owner's "never prebuilt rows or `basescore`" is read as about supplied rows. A row that the user added, and a related pair that the user edited, carries its `basescore` or its place (section 3).
-- **Decided:** backup and sync use the one small file. The backup and restore mechanism is rewritten for it.
-- **Decided:** one shared file, once a day. A new device points at it and is set up like a restore.
-- **Decided:** the ZIP password is optional and off by default.
+## 2. Open for the owner
+
+The questions of the earlier page are answered: settings, recent emoji and English scores sync. The sync files have no password and no encryption. A Mac follows removals of input methods. Words that the user added to 大易 sync.
+
+Still open:
+
+1. Whether the pick counts that DIME keeps for the Windows 大易 table (`@#dayi/`) and its keyed words (`#d/`, `#e/`) sync. The decision on added words does not cover them.
+2. Whether the words of a `Phrase.cin` import travel as records or as an imported table (section 3).
+
+## 3. The files
+
+| File | Writer | Readers | Content |
+|---|---|---|---|
+| `bridge-<id>.db` | That device only | The merge runner | The latest state of every word, phrase, pair and table row that this device taught, added or removed, its settings, recent emoji and English scores, a note for each table that it imported, and the version it has applied |
+| `outbound.db` | The merge runner only | All devices, read-only | The changes of all devices since the running base (outbound delta) |
+| `main.db` | The merge runner only | The merge runner, and a new or long-absent device | All merged records and removals, the settings, recent emoji and English scores, and a note for each installed table. No unchanged table row and no language model |
+| `tables/<name>.limedb` | The sync of the device that imported the table | All devices, read-only | One imported table |
+| claim | The merge runner | All devices | Who is merging |
+
+- **Decided:** the databases are plain SQLite with fixed names. The current files need no version in the name and no day code.
+- **Decided:** versions decide, not dates. A date can be wrong, and an old file that arrives late has a new date.
+- **Proposed:** `<id>` is a random device ID. The name of the device is inside the database, because others who share the folder can see a file name.
+
+### A bridge is not cleaned up
+
+A bridge has one row for each word, phrase or pair, with the latest state. A word used 1,000 times is one row. The file grows with the vocabulary of the user. So `main.db` and `outbound.db` can be built again from the bridges at any time. A device never removes a row because the others have it: an old `main.db` that arrives months late could then replace the new one when no bridge has the rows.
+
+### What `main.db` holds
+
+**Decided:** `main.db` is not a full `lime.db`. It has the learned records, the removals, the rows of the user in input tables, the settings, recent emoji and English scores and, for each installed table, a note with its name, version and source. It has no unchanged table row and no language model. The language model comes with the program.
+
+In `lime.db` the learning is in the table `ngram` with the model, so only the rows that the user taught, changed or removed go into the sync files. Each row is complete: the word or pair, its count and its marks. A row of an input table has its table, code and word, and says whether the user added or removed it. So a row applies on a device with another model version, or with a model that lacks the word.
+
+A new device reads the notes and gets each table from its source. A table of LIME comes from GitHub, in the version that GitHub has then, which can be newer than the note. An imported table comes from the folder `tables`. Then the device applies the learned records. A table that cannot be downloaded yet does not stop the others, and the device tries again in the next run.
+
+**Code: a row is complete without the model, with these limits.**
+
+- `userscore` is the count of the user. It does not depend on `basescore`, which is the score of the model (`src/ld.rs:1-6`, `src/learn.rs:1-3`). lime-core already puts a user row over a supplied model by its context and word, also if the model lacks the word (`src/first_model.rs:148-160`). The sync files carry no `basescore` of the model.
+- **Old counts can still be in a table.** LIME learning from before lime-core is in the `score` column of the table rows, until the converter moves it into `ngram` (`src/converter.rs`). `main.db` has no table rows. **To build:** run `converter::update` before the device writes its bridge, and after a table of the user or an old backup arrives.
+- **`customorder` is not always the user's.** In a row with an empty context, a positive number is the order of an imported `Phrase.cin` (`src/phrases.rs:1-7`). It means something only among the rows of one device, and today's merge numbers these rows again (`src/merge.rs:174-186`). **Open:** whether the words of a `Phrase.cin` import, which the user did not teach, travel as records or as an imported table. **Proposed:** a row with no use and no mark of the user does not travel.
+
+### Imported tables
+
+**Decided:** a table that the user imported, for example 自建, syncs as a file of its own, as the tables of LIME on GitHub. It cannot be downloaded from anywhere else.
+
+| Part | Way |
+|---|---|
+| The table | One `.limedb` file in the folder `tables`. The sync of the device that imported the table makes it from the table in `lime.db`, once for each import |
+| The note: name, version, check sum, there or removed | Bridge, merge, `outbound.db` and `main.db`, as a word. An import and a removal are decisions of section 6 |
+
+- A device that reads a note of a table that it does not have downloads the file, checks it against the check sum and installs it, as a table from GitHub. If the file is not there yet, it tries again in the next run.
+- **Decided:** in its next run after an import, the device makes the `.limedb`, uploads it, and then writes the note into its bridge. So a note normally has its file already.
+- **Decided:** this is the same on every platform, also in DIME 2. **To build:** one common function of lime-core writes a `.limedb` table file, and one reads it.
+- **Decided:** in DIME 2, an imported `.cin` goes into the table of that input method in `lime.db`, as the built-in tables. DIME types from there, and the `.cin` stays as fallback. DIME reads the file today (`docs/SYNC_WINDOWS.md` of DIME has the work).
+- **Decided:** every table without a version code, such as a table from before LIME 7, is a user table. It is not upgraded and not compared with known releases. It syncs as a file of its own. Its rows get a `basescore` above 0 once, in the same order.
+- **Proposed:** that is no decision of the user, so such a table never replaces the table of another device.
+- **Decided:** if the user installs the table of LIME, it replaces the whole table by the choice of the user, with the words in the old one.
+- A removal removes the table on every device.
+- There is no list file in the folder, because it would have many writers. The notes are the list.
+- **Proposed:** each import has its own file name. If two devices have different tables in the same place, the later decision wins, and the file of the other one stays.
+- **Proposed:** a device installs a table only when the note changes, and records the note that it applied. So an upgrade by the user is not undone by an older file.
+- Learned words of the table sync as all other words.
+- **Decided:** the upgrade of a table is not part of the sync. The user starts it on each device.
+
+**Code: what speaks against it today.**
+
+1. **Nothing marks a table as imported by the user.** A downloaded table and a file of the user go through the same import of LIME, which writes `source`, `version`, `name`, `amount` and `import` into `im` (`LimeDB.java` and `LimeDB.swift` of LIME at `70645726a`). **To build:** the import writes the note and the file, and supplied tables get a version code.
+2. **lime-core cannot read or write a table file.** LIME makes it itself: a ZIP file with one database, with the rows in a table `custom` (`DBServer.swift` of LIME). The `.limedb` of `src/package.rs` is another format, a whole backup with a manifest. DIME has no such function. **To build:** the common write and read function above.
+3. **`table_decision` cannot hold the note.** It has only `name`, `removed` and `time` (`src/table_decision.rs`). **To build:** a version mark, the file name and the check sum.
+4. **A removal does not reach every device.** LIME on a Mac and DIME ignore a removal of `dayi`, `array`, `array40`, `phonetic` and `cj` from another device (`src/table_decision.rs:57-63`). **To build:** the Mac follows the removal (section 7). DIME keeps LIME tables under `lime_*` names (`src/common.rs:50-58`). **Open:** what an imported table in one of these places does on Windows.
+5. **The Windows 大易 table** is in `lime.db` as `dayi`, with a `version` that starts with `dime-dayi-`. DIME builds it from the file of Windows, and a backup of the user can carry it. It must never be written to `tables`, get a note, or go into a public repository. Today's merge skips the whole table by this `version` (`src/merge.rs:629-638`). The sync must use the same test for the table, and still send the rows that the user added.
+6. **DIME types from its imported files today.** It must put them into `lime.db`, and mark them as imported by the user. Without a mark, the renewal of lime-core takes their rows for a LIME table (`src/common.rs`).
+
+### Words that the user added by hand
+
+**Decided:** a word that the user adds to a table, with its code, syncs as a learned word. It needs no file of its own. This includes 大易, on Windows too. In DIME 2, the 自建詞庫 goes into `lime.db`, and its files stay as fallback.
+
+**Decided:** each such word is a row of the input table, with `basescore` 0 or empty and a `userversion` (section 5). This replaces the earlier proposal of a row of `ngram` with the context `@#table/code`.
+
+- A row names its table. **Proposed:** a device without that table keeps the row in the sync files and uses it when the table is installed.
+- An addition, a removal and an edit are decisions of section 6. An edit is a removal and an addition. A removal on one device removes the word on all devices.
+- An upgrade or a new import of the table keeps these words.
+- Only the added words of 大易 go. No row of the Windows 大易 table goes.
+
+**To build, and what is hard:**
+
+- **Order.** The order of the table rows never changes. **Proposed:** added words of one code keep the order of the device that has them, and new ones follow. In DIME, the setting that puts the 自建詞庫 before or after the table stays.
+- **Removal and edit.** DIME users edit a text file. DIME must compare it with `lime.db` to find a removed or changed line, and record it. A file that is missing or cannot be read is no removal.
+- **Writing back.** A word from another device goes into `lime.db`, into the `*-CUSTOM.txt` file and into the compiled `*-CUSTOM.cin`. DIME keeps a copy of the file before it changes it.
+- **What `lime.db` cannot hold.** A line with a lower-case or wildcard code stays in the files only.
+- **Code: renewals can lose these rows.** The renewal of 倉頡 deletes a row with `score` 0 that the new table lacks and that has no selection (`src/renew/table.rs:96-101`). The renewal of 行列 and 注音 replaces all rows (`src/renew/supplied.rs`). Both must keep the rows of the user. The build of the Windows 大易 table keeps added rows (`src/dayi.rs`, `fill`), but it does not keep a removal of a supplied row.
+
+### Settings, recent emoji and English scores
+
+**Decided:** they go through bridge, merge, `outbound.db` and `main.db`, with no file of their own. Section 10 has the settings.
+
+- **Code:** the recent emoji are in `emoji_user` (last use and number of uses), and the English scores are in `dictionary` (`score`).
+- Only rows that the user used go into the sync, not the list of English words.
+- An English word follows section 6, as a learned word. For an emoji, the later last use and the higher number of uses win. This is the only place where a time decides. A wrong clock can change the order of the recent emoji and nothing else.
+
+### Versions
+
+- Each merge gives `main.db` the next version: one more than the highest version that the runner finds in `main.db`, `outbound.db`, any bridge or its own `lime.db`.
+- Each merge also has a random code. Two runners can make the same version, and the code tells them apart. `outbound.db` has the version and the code of its `main.db`.
+- Each bridge counts its changes. `main.db` records, for each bridge, the change number that it has merged.
+- `outbound.db` lists the versions with codes that it can start from. The oldest is the running base: **decided**, the oldest version that any active device has. A device whose version and code are in the list applies `outbound.db`. Any other device takes `main.db`.
+
+### Old copies and recovery
+
+**Decided:** some old versions stay, and the next merge runner finds a fault and does the recovery. The user does nothing.
+
+| File | Old copies |
+|---|---|
+| Bridge | **Proposed:** 3, made and deleted by its own device only |
+| `main.db` | **Proposed:** 3, made and deleted by the merge runner |
+| `outbound.db` | None. It holds the changes of several versions, and can be made again from `main.db` |
+
+- The name of an old copy has its version, for example `main-109.db`. A device never reads an old copy in a normal run.
+- Copies are counted by version, so a group that was off for a holiday keeps all of them.
+
+Before it merges, the runner checks each file: it opens, it passes the SQLite check, and its version and number of rows fit what was recorded before.
+
+1. **`main.db` is damaged, missing or old:** the runner starts from the newest good file among `main.db` and its old copies. It then merges all bridges and makes a new version, higher than each one that it knows.
+2. **A bridge is damaged, or has fewer rows than `main.db` recorded for it:** the runner also merges the newest good old copy of that bridge. To merge a row twice changes nothing. The device writes its bridge again in its next run.
+3. **No good `main.db`:** the runner builds it from the bridges and its own `lime.db`.
+
+**The worst case (decided):** the next runner builds `main.db` and `outbound.db` again. Each device takes the full `main.db` once and then goes back to the daily delta. Typing goes on, because each device has its own `lime.db`. A word is lost only if the bridge of its device, the old copies of that bridge and every `lime.db` with the word are all gone.
+
+Old copies do not undo what a merge wrote into the `lime.db` of a device. The safety backup on each device is for that (section 9).
+
+### What lime-core needs for the rows
+
+**Code: the present schema cannot store the marks, `userversion`, source or change number of a learned row.**
+
+- `ngram` has `context`, `word`, `basescore`, `userscore` and `customorder`, with the key `(context, word)` (`src/common.rs:449-450`).
+- The only times are for decisions: `phrase_time` (one for each word), `pair_decision` and `table_decision` (`src/common/schema.sql`).
+- `sync_state` is one counter for the whole file (`src/sync_state.rs:10-20`).
+- The merge keeps no origin (`src/merge.rs:165-173`).
+
+**To build:**
+
+1. **Decided:** `ngram` and each input table get the column `userversion` (section 5).
+2. A side table with the key of `ngram`, for the two marks of section 6, the source device and the change number. **Code:** an added column does not make an older program refuse the file, if `ngram_schema` stays 3. lime-core refuses only a higher number (`src/lime_files.rs:267-283`). Its statements name their columns, and today's merge leaves out the values of an unknown column and counts them (`src/merge.rs:224`, `512-535`).
+3. The marks of a removed row stay after the row is deleted. Today many writers delete the row, for example `model.rs:184`, `learn.rs:1512` and `phrases.rs:355`.
+4. The marks of a word belong to all its key codes (`phrases.rs:376-395`). A pair and its count travel and merge together.
+5. Only changes of the user make marks and change numbers. Changes of `userscore`, `customorder` and removals by the user count. An upgrade of `basescore` (`model.rs:197-204`, `renew.rs:328`), a reset of the learning (`learn.rs:1523-1527`) and a renewal of the model do not.
+6. Every writer of `ngram` must keep the marks. Writers are in `model.rs`, `uses.rs`, `learn.rs`, `phrases.rs`, `pairs.rs`, `forget.rs` and `merge.rs`. Hosts also write with their own SQL (`include/lime_files.h:250-262`). Older programs write without marks, unless SQL triggers catch them. **Proposed:** triggers. Not tested, and the effect on typing speed is not measured.
+7. A `REPLACE` on `ngram` fires a delete trigger only with `recursive_triggers` (SQLite documentation, not tested). No lime-core writer of `ngram` uses `REPLACE`. The SQL of the hosts was not checked. Either turn the setting on, or do not use `REPLACE` on `ngram`.
+8. A merged row keeps the source and change number of its origin. Else each receiver sends it again as its own.
+9. The row that a device writes into its bridge is never lower in the order of section 6 than the row that it replaces. A local clearing of the learning lowers a count with no mark. The next use must not put the lower row over the higher one.
+10. The device ID and the change number do not travel with a backup or a restore. Today only `sync_last` and `sync_seen` are removed from a package (`src/sync_state.rs:87-93`).
+
+### What lime-core has today
+
+**Code:** lime-core has a run for one common ZIP file, `manifest.json` and `learned.db` (`src/bridge.rs`, `include/lime_files.h`). It carries `ngram` rows with a use or a `customorder`, `pair_decision`, `phrase_time` and `table_decision` (`src/bridge.rs:32-39`). It has no device name and no time for a learned row. The new design replaces this file. The function names `lime_bridge_*` mean this common file, not `bridge-<id>.db`.
+
+## 4. The daily run
+
+1. A device reads `outbound.db` if it is newer than what it has applied. It merges the rows into its own `lime.db` and records the version and code in the same transaction. It ignores a file with a lower version.
+2. It writes its bridge and uploads it once a day, if it has changes.
+3. If a merge is due and there is no valid claim, it becomes the merge runner. Any active device can do this. It writes the claim.
+4. The runner merges the bridges and its own published rows into `main.db`, updates `outbound.db`, applies the result to its own `lime.db`, and removes the claim.
+
+**Proposed:** right before it uploads, the runner reads the version of `main.db` at the service again. If it is not the version that it started from, another runner was faster. The runner then uploads nothing and starts again in its next run. This makes an overwrite rare.
+
+A merge is due if a bridge has another change number than `main.db` records for it, or if the version or code of `main.db` and `outbound.db` do not match, or if one of them is missing or older than a version that the device knows. So an overwrite is also repaired on a day when nobody typed.
+
+- **Decided (hold period):** while a device sees a valid claim, it uploads no new bridge. It keeps learning and uploads after the claim ends.
+- The claim has its own random code. Each device saves when it first saw a claim, and counts the limit from then, also over several starts of the program. After the limit the claim is ignored. The limit is **10 minutes** (**decided**). A runner stops if its own time is over when it wants to publish, for example after the computer slept. It removes only its own claim.
+
+**Decided:** phones are on all the time, computers only for part of the day. Computers send during the day and a phone merges at night.
+
+| When | What happens |
+|---|---|
+| A computer starts or wakes | It reads `outbound.db` and sends its bridge right away |
+| During the day | Phones read and send when the system lets LIME run |
+| At night | A phone claims and merges, if possible while charging |
+| In the morning | The first active device looks for the merge of last night. If there is none, it claims and merges. This can be a computer |
+
+- The date only plans the runs. A wrong date makes a run early or late, and changes no result.
+- **Proposed:** the first device in the morning waits a few minutes, so that the cloud service can deliver a merge of last night.
+- **Proposed:** 立即同步 sends, merges and reads at once, and waits while another claim is valid.
+- Most words arrive the next day. Words typed on a computer after it has sent go out the next day it is on.
+
+### Two runners at the same time
+
+A device does not know that it is disconnected, and it can miss a claim. Two devices can then merge at the same time, and the cloud service can replace the file of one with the file of the other. A computer that wakes after months can also upload an old result as a new file. **Decided: this is accepted, and the next run repairs it.**
+
+Example: `main.db` has version 110. A laptop wakes after three months and its waiting upload replaces it with version 20. Each device knows a higher version and ignores the file. The next runner sees that the bridges have newer change numbers than version 20 records. It merges all bridges and makes version 111. The devices do not find their version in the list of the new `outbound.db`, so they take `main.db` once. This works also if the laptop is the next runner, and if the devices that made the changes are switched off.
+
+### Absent, dead and removed devices
+
+- **Decided:** a device can be away for months or years and still sync correctly. No device expires.
+- **Decided:** a device that is too far behind for `outbound.db` takes `main.db` once, merges it, and sends what it learned.
+- **Proposed:** after 14 missed merges a device no longer holds the running base back. This only keeps `outbound.db` small.
+- **Decided:** a dead device stops nobody, and its bridge stays. What it had not sent is lost with it.
+- **Decided:** LIME keeps the list of devices itself, from the bridges in the folder. The user can remove a device and never has to. There is no separate list file. A bridge holds the name, the type and the last sync date of its device.
+- **Proposed:** to remove a device hides it from the list. Its bridge stays, because it can be the only source of its words. Another device writes the removal into its own bridge, and `main.db` and `outbound.db` carry it.
+- **Proposed:** a removed device that comes back stops its sync and says so. If the user turns sync on again there, it gets a new ID.
+- To remove a device does not stop its access to the cloud folder. The screen says so.
+
+## 5. Rows of the user in the input tables
+
+**Decided:** two columns mark a row. This replaces the earlier proposals for `userversion`.
+
+| Column | Question | Values |
+|---|---|---|
+| `basescore` | Whose row is it? | Above 0: supplied with the table. 0 or empty: added by the user. Below 0: removed by the user |
+| `userversion` (new, in input tables and in `ngram`) | When did it change on this device? | The user version at that change. Empty: not changed here |
+
+- **Decided:** the sync sends the rows with a `userversion` above that of the last upload. So it does not compare all rows, and the base stays out.
+- A row that comes from another device has no `userversion` here, so it is not sent back.
+- The user version counts on one device only. The sync does not compare it between devices. Section 6 decides.
+- A removed row stays as a mark and is never shown. Each search, list, count and text export must leave it out. **Proposed:** it keeps its former score as a negative number.
+- An edit is a removal and an addition.
+- An upgrade changes only rows of the table. It adds no row if the user has one with the same code and word, also a removed one.
+- **Decided:** every table without a version code is a user table (section 3). It is not upgraded and not compared with known releases. If the user installs the table of LIME, it replaces the whole table.
+- Edits from before the column exists cannot all be found.
+
+**Code: what lime-core and DIME 2 must change.**
+
+- Today no column marks a row of the user. The Windows 大易 build writes `basescore` 0 for every supplied row (`src/dayi.rs:165`, `179`). It must write a value above 0.
+- `cj` uses a `basescore` below 0 for rows that a later table added (`src/reader.rs:10-11`, `src/cj.rs:103`). Under the new rule these rows would be removed rows.
+- These places compare with 0: `src/table.rs:24`, `src/reader.rs:67`, `76`, `77`, `src/cj.rs:103` and `src/ld/table.rs:197`. If all scores of a table go up by one amount, the order by `basescore` stays. The order of characters and phrases stays only if these comparisons go up by the same amount.
+
+## 6. Merge order and rules
+
+### Which change wins
+
+A decision of the user and a normal use are different things. Only decisions have a version.
+
+Each row has two marks and a count:
+
+- **The decision mark:** the last time the user added, removed, moved or added the word again. It has the version that the device knew, a step, and the state: there or removed.
+- **The rejection mark:** the last time the user rejected the word, so that its count went down. It has the version and a step.
+- **The count** of uses. A normal use changes only the count, and keeps both marks.
+
+A new decision or rejection takes the version that the device knows now. If the row has a mark of the same or a higher version, it takes that version and one step more. So a later change on one device is always higher than the one before.
+
+For the same word this order decides. The first difference wins:
+
+1. The decision mark: higher version, then higher step, then removed over there.
+2. The rejection mark: higher version, then higher step.
+3. The higher count.
+4. The device ID, then the change number.
+
+| The same word | Result |
+|---|---|
+| Removed on the PC at version 90, used on the phone at version 91 | Removed. A normal use never brings back a removed word |
+| Removed at version 90 and added again on the same device, then used | There |
+| Rejected and used again on the phone, removed on the PC | Removed |
+| Removed on two devices, and added again on one of them later | There, if that device knew the other removal or made the last step at the same version |
+| Rejected on the PC, count from 10 to 5; used on a laptop that was offline, count 12 | 5 |
+| Used on two devices, counts 7 and 9, one of them offline for months | 9. Uses are not added |
+
+- The result is the same in any order and when repeated, and it needs no clock. A row that a device writes is never lower in this order than the row that it replaces (section 3). So the latest rows of all bridges give the same result as all changes one after another.
+- A decision about a phrase counts for all its key codes. A pair and its count travel together.
+- A new language model, an upgrade or a local clearing of the learning is no change of the user. It makes no row, no mark and no removal.
+- Records from before the sync have no marks, so they are the lowest. A removal without a version wins over a word without a version.
+- Lowering a count by a rejection is a decision against the word: it sets the rejection mark, also when the row is deleted.
+- **The limit:** if two devices decide differently about one word and do not know of each other, one decision wins. For example, a rejection loses against a newer addition that the rejecting device had not received. The user can decide again.
+- **Open:** whether normal typing that learns a removed word again, on a device that knows the removal, counts as "added again".
+
+### Rules that make this safe
+
+All are **proposed** details.
+
+1. **A file that cannot be read does not stop the others.** The runner goes on without that bridge. `main.db` records only what was merged, so the bridge is merged when it can be read. If `main.db` cannot be downloaded, the runner waits for the next run. If it stays unreadable, the runner recovers it (section 3).
+2. **No live database in the cloud.** A file is built locally, closed, in rollback journal mode and with no side file, and then uploaded. A device downloads a file and checks it before it opens it. A damaged file changes nothing in `lime.db`.
+3. **Two files of one name.** Google Drive identifies a file by an ID, so two devices that create a file at the same time can leave two files of one name. A service can also make a conflict copy. The program updates a file by its ID and does not create a second one if one exists. The runner merges each valid `main.db` and then deletes all but one. It deletes extra copies of `outbound.db`. A second bridge that is no older version of the first means that two devices use one ID. Both are merged, and each device then takes a new ID.
+4. **A restore gives the device a new ID** and makes it take `main.db`. The rows keep their marks, so an old backup does not bring back what was removed later.
+5. **A newer file format** of any file stops the sync of an older program before it writes anything.
+6. **Typing goes first.** The merge works in short write steps. A learned word that finds the database busy waits and is written later. It is never dropped. **Code:** DIME 2 meets this since [pull request 282](https://github.com/jrywu/DIME/pull/282). A word that cannot be written waits in memory and is tried again until it is written or the data is replaced. A word that still waits when the program closes is lost, and the queue holds at most 1000 waiting jobs.
+
+### What today's merge cannot do
+
+**Code:** today's merge does not give the order above.
+
+| Data | Rule today | Same in any order | Same when repeated |
+|---|---|---|---|
+| `userscore` | Larger value (`merge.rs:165-173`) | yes, if no count goes down | yes |
+| `pair_decision` | Larger (time, state) (`pairs.rs:346-366`) | yes | yes |
+| `table_decision` | Later time, removal at equal times (`table_decision.rs`) | yes | yes |
+| Added or removed phrase | Later `phrase_time`, removal at equal times (`merge.rs:241-275`) | yes for added against removed | yes |
+| Phrase order (`customorder`, no mark) | The target keeps its value (`merge.rs:175-186`) | **no** | yes |
+| Marks -1 and -3 | The target keeps its value (`merge.rs:189-199`) | **no** | yes |
+| Positive mark of an imported phrase | Arrives as -1 (`merge.rs:194`) | **no** | yes |
+
+- A rejection halves a count (`uses.rs:242`), deletes a row or sets 0 (`model.rs:171-195`), and 智慧選字 sets 0 (`model.rs:507-521`). The larger old value comes back at the next merge.
+- A row with count 0 and no mark is not exported (`bridge.rs:199-200`).
+- To take back an added phrase deletes the row and its `phrase_time` (`phrases.rs:346-366`). Nothing records the removal, so another device adds the phrase again.
+
+## 7. Removing an input method
+
+- **Decided:** a removal removes the input method on all devices.
+- **Decided:** only Windows keeps 大易, 行列, 注音 and 倉頡, because they are installed with DIME 2 and registered in Windows.
+- **Decided:** a Mac follows the removals of other devices as the phones do, for 大易 and for every other input method. The user can download a removed one again.
+- **Code:** `table_decision` has `name`, `removed` and `time`, one row for each input method. The present merge takes the later decision, and the removal at equal times. Learned words stay. The code keeps `dayi`, `array`, `array40`, `phonetic` and `cj` on a Mac and in DIME (`table_decision.rs:57-63`, `177-179`). **To build:** the Mac no longer keeps them.
+- **Code:** the LIME apps for Android and iPhone call `lime_table_decide` after an installation or removal by the user, in a second step. If the app stops between the two steps, the other devices do not learn of it. **To build:** save both together.
+- **Proposed:** the removal travels in the sync files with a version, in the order of section 6.
+
+## 8. Setup and access: sign in, seed or join
+
+**Decided:** the user chooses a cloud service, not a folder. The first device seeds the folder of LIME. Every other device chooses the same service and account. The Windows parts are in `docs/SYNC_WINDOWS.md` of DIME.
+
+### The service
+
+**Decided:** LIME 7 and DIME 2 offer Google Drive and OneDrive. iCloud and Dropbox are not offered. The user signs in and authorizes the app. The app reads and writes the files through the interface of the service.
+
+| | Google Drive | OneDrive |
+|---|---|---|
+| Access | `drive.file`: only files that the app created, or that the user opened with it | `Files.ReadWrite.AppFolder`: only the folder of the app |
+| Folder | The app creates it | The service creates it under `Apps` |
+| Phones | Sign-in | Sign-in |
+| Computers | Sign-in | Sign-in |
+
+- **Decided:** every device signs in, computers too, for both services. The setup is the same on every device, the user does not need the sync program of the service, and the program knows when the service has a file. A file that a computer puts into a synced folder is probably not visible with `drive.file` (**not tested**).
+- The sign-in page opens in the browser of the system. The program never sees the password. The sign-in is kept in the protected storage of the system, never in `lime.db`, in a sync file or in a backup. The keyboard itself does not sign in.
+- **Decided:** LIME and DIME use one common registration at each service. The registration is new; the one of the old LIME for Android is not used again. Whether LIME and DIME then see the same files is **not tested**.
+- **Decided:** the registration steps, IDs and keys stay out of the public repositories. The official builds add the values at build time. A build from the source or a fork has no sync until its builder adds an own registration, and everything else works. With an own registration it probably does not see the files of the official builds (**not tested**).
+- **Open:** the [Google API terms](https://developers.google.com/terms) say that developer credentials may not be embedded in open source projects. Build-time addition keeps them out of the source, but an official program still holds them. Whether this meets the terms is not established.
+- **Cost:** none for the user. **Doc:** a project on the standard level of the Drive interface [never gets Google Cloud charges](https://developers.google.com/workspace/drive/api/guides/limits). The charges from April 1, 2027 apply to projects on the paid level, after a daily free amount. That the standard level needs no billing account was checked by LIME.
+- **Doc:** the [limits](https://developers.google.com/workspace/drive/api/guides/limits) are 1,000,000 quota units in a minute for all users of the registration together, and 325,000 for one user. A daily sync of one device needs about 1,500 (**estimate**). When a service slows or refuses requests, the program waits and tries again later. **Proposed:** devices start at different minutes.
+- **Decided:** a service can have more than one account. The user chooses the account at the sign-in, and the 同步 page shows its name. All devices must use the same account.
+- OneDrive of a company or school: Microsoft documentation says that `Files.ReadWrite.AppFolder` is for personal accounts. Whether it works for these accounts is **not tested**. A company can also block the authorization. A note says that a company or school may be able to read the files, and that the access ends when the user leaves.
+- If the authorization ends, the program says so and asks for a new sign-in. Typing and learning go on, and the next sync carries everything.
+- The user can sign out on the 同步 page. The files in the cloud stay.
+
+### First device or join
+
+**Decided:** the setup is the same on a phone and on a computer, also right after a fresh installation. The program finds out by itself if this is the first device. The user is not asked. A sync group is all devices that use the same account and service.
+
+1. The user chooses the service and signs in.
+2. The program asks the service for the list of its files, and reads the whole list.
+3. It shows the account and what it found, with one button to start.
+
+| The program finds | What it does |
+|---|---|
+| No files | This is the first device. It says that this account has no sync data yet, and seeds the folder |
+| A sync group | It shows the devices with their last sync date and joins: it reads the table notes of `main.db`, gets the tables, merges the records and writes its own bridge. It never seeds over a group |
+| Bridges without a usable `main.db`, for example because the first device stopped half way | It joins, builds `main.db` from the bridges, and gets the tables of the notes |
+| Files of a newer format | It asks for an update and changes nothing |
+| No answer, or an incomplete answer, from the service | It does not decide. It tries again later and never takes this as "no files" |
+
+- The name of the account is shown before the start, because a wrong account looks like a first device.
+- The user can skip the setup and do it later on the 同步 page. Typing works without it.
+- A device that has learned words keeps them in both cases. They are merged with those of the group.
+- **Proposed:** the group has a random ID inside its files. Two groups are never merged without a question, for example after a change of the account.
+- **Seed:** the program uploads the imported tables to `tables`, writes `main.db` from the learned records, removals and table notes of this device, and writes its own bridge with all of them. When the service has accepted the files, it tells the user to turn on sync on the other devices with the same service and account.
+- Which device is first makes no difference. Each later device keeps its data and adds it. If two devices seed at the same time, the next merge adds the rest from the bridges.
+
+### Files at the service
+
+- To replace a file, the program uploads new content to the same file. The old copies of section 3 are files of their own. The version history of a service is not used for recovery, because the service can delete old versions.
+- A download gets the whole file. The program asks for the file data first and downloads only a changed file.
+- The list of files can come in pages. The program reads all pages.
+
+## 9. Backup, restore and 合併
+
+These are separate from the daily sync and use a file that the user keeps.
+
+- **Decided:** the backup uses one small file with the records of the user. Input tables and the base model are listed by name and version and downloaded again. This backup format is **to build**. `lime_package_write` writes the whole database today, and a restore and `lime_merge_files` refuse the common ZIP file.
+- **Decided:** an optional ZIP password for backup and restore, off by default. It does not protect the sync files.
+- **Decided:** the sync files have no password and no encryption of their own. They are plain SQLite in the account of the user, which has its own sign-in. They hold words that the user typed, also removed ones, and words that the user added. They also hold removals, the settings, recent emoji, English scores, table notes, device names and imported tables. The cloud service and everyone with access to the account can read them, and the 同步 page says so. The program never learns in password fields.
 - **Decided:** 清除學習 is dropped.
-- **Proposed:** every retrain and delta keeps the `basescore` scale, with a check before shipping.
-
-## 2. Open questions
-
-1. **Tables that the user imported from an own file.** GitHub cannot return them. Proposed: they go into the file whole. The file is then not small: a table can be several MB, and each run that reads or writes the file moves all of it.
-2. A lowered count that comes back (section 6). A solution is proposed there, unverified.
-3. A table that appears in the list during a daily sync: does the device download it at once, or ask?
-4. Does LIME for macOS keep its built-in 大易 when another device removes it? (Section 7.)
-5. How a delta of the base model reaches a device.
-6. **DIME has no table download.** A table of LIME in the list cannot be used on a new PC until DIME has one.
-
-## 3. The file
-
-### What the sync file carries today
-
-**Code** (`bridge.rs`; the calls are in section 4). A ZIP with `manifest.json` and `learned.db`:
-
-| Part | Content |
-|---|---|
-| `manifest.json` | Format number 1, the kind `learned-sync`, a random ID, and the list of the files (`bridge.rs:22-30`, `332-366`) |
-| `ngram` | `context`, `word`, `userscore`, `customorder`, for each row with a use or with any `customorder` (`bridge.rs:31-37`, `190-205`) |
-| `pair_decision` | Added and deleted pairs, with time |
-| `phrase_time` | The time of each added and removed phrase |
-
-- It has no `basescore`, no supplied row, no input table, no setting, no list of input methods, **no `table_decision`**, and no name of a device. It is not encrypted (`lime_files.h:184-190`).
-- A newer format number gives `LIME_NEWER` and the file is not written (`bridge.rs:286-290`). Files, fields, tables and columns that this version does not know are kept (`bridge.rs:331-366`).
-- **It is not a backup:** `lime_merge_files` and a restore refuse it (`lime_files.h:190`). So the decision "backup and sync use the one small file" (section 1) is not met by the code today.
-
-### Proposed content
-
-Only the parts above exist in the sync file.
-
-| Part | Content |
-|---|---|
-| Format version | A whole number of this file format |
-| Input methods | Name, version code, origin (downloaded or the user's own file), and removal marks with time |
-| Learned records | Each `ngram` row with `userscore` > 0 **or** any `customorder`: `context`, `word`, `userscore`, `customorder` |
-| Decisions, with time | See the decision records below |
-| Sync ID | Random, not a number. Readable without the password, and repeated inside (today: `id` in the manifest only) |
-| Table rows of the user | Rows added, changed or deleted in a downloaded table, also rows added in the desktop tables |
-| Recent emoji | `emoji_user`: value, last use, number of uses |
-| English word scores | `dictionary`: word and `score`, without `basescore` |
-| Own tables | Whole (open question 1) |
-| Settings | Phone group and desktop group |
-| Base model version | For information only |
-| Keyboard choice of each input method | `keyboard` in `im` |
-| Files of DIME | The user's own `Phrase.cin` (聯想詞彙表), `TCSC.cin`, `TCFreq.cin` and 自建詞庫. No download returns them (reported by DIME, not checked here) |
-| Edited related pairs | `basescore` of pairs that the user edited on Android |
-
-- **Proposed:** the record of a row that the user added always has its place in its code, and its `basescore` too. **Code:** LIME for macOS lists a table by `basescore`, the largest first, and then by `_id` (`DESIGN_MACOS_DESKTOP.md`). DIME lists by `_id` only (reported by DIME, not checked here).
-- **Code and Proposed:** `ngram` rows with `customorder` > 0 and an empty context are a copy of `Phrase.cin` in DIME (`phrases.rs:4-5`). They may travel, so that LIME knows the words. DIME uses the order of its own `Phrase.cin`, never these rows from another device.
-
-### Decision records
-
-**Confirmed by DIME from the code,** and checked here where a line is given:
-
-| Record | Content |
-|---|---|
-| Marks of phrases | `ngram.customorder` -1 (added), -2 (removed), -3 (replaced) in rows whose context starts with `@`, with the time in `phrase_time` (`phrases.rs:23-35`) |
-| `phrase_time` | The time of the last decision for a word |
-| `pair_decision` | Added and deleted related pairs, with time |
-| `table_decision` | Removed and installed input methods (section 7). In `lime.db` and in backups; **not in the sync file** |
-| **To build:** rejected results | Section 6 |
-| **To build:** rows of input tables | Section 5 |
-| **To build:** lines of 自建詞庫 | Below |
-
-- A mark with count 0 must travel, else a removal is lost.
-- A mark without a time is older than each mark with a time (`phrases.rs:23-24`).
-- **Proposed:** table versions have an order, a larger code is newer, and an older installer never replaces a newer table.
-- **Proposed by DIME, for 自建詞庫:** a deleted line needs a removal record with time, or it comes back each day. The program compares with the lines of the last complete run and records what is gone.
-- **Code:** the places that the user picked in the list of a code are rows of `ngram` with the context `@#table/code` (`converter.rs:4-9`), so they are learned records.
-- The ZIP with `manifest.json` and a small SQLite file **exists** (above). **No entry is named `lime.db`** (section 9). **Code:** `emoji_user` and `dictionary` scores merge from a database (`merge.rs:1282-1320`), not from the sync file.
-- **Decided:** LIME 大易 is shared between LIME devices, as a list entry. DIME ignores the entry and must keep it when it writes the file.
-- **Decided:** Windows 大易 is out of the sync.
-- **Proposed:** a writer keeps every entry that it does not use: tables it does not have, the other settings group, unknown entries. A new file is always the old file plus the data of the device. **Code:** `lime_bridge_write` works so (`bridge.rs:150-187`).
-- Size, measured with sample words and made-up scores: 5,000 learned records about 60 KB zipped, 20,000 about 210 KB. Decisions, user rows, recent emoji, English scores, settings and own tables are not in this measurement. Those of the user rows, emoji and scores are expected to be small.
-- The file has words that the user typed, also removed ones. **Proposed:** the screen says so.
-- **Proposed:** the password uses AES-256 in a standard ZIP. There is one result for "password needed" and one for "wrong password or damaged file". **Code:** the package reader refuses encrypted entries today (`package.rs:279`), and the sync file is not encrypted, so this is to build.
-
-## 4. The actions
-
-| Action | What it does | Mark |
-|---|---|---|
-| 備份 | Writes the file | **Decided** (the small file) |
-| 還原 | Starts from the database in the app, downloads the listed tables at their latest version, then applies the user's data | **Proposed** |
-| 合併 | Keeps the data of the device and adds the file | **Proposed** (the texts are approved) |
-| Daily sync | 合併, then writes the file back | **Proposed** |
+- **Proposed:** LIME 7 keeps reading large LIME 6 backups. The new file has no entry named `lime.db`, so LIME 6 refuses it.
 
 **Decided,** the texts of 合併:
 
@@ -119,201 +411,79 @@ Only the parts above exist in the sync file.
 | Result | 合併完成。 |
 | Failure | 無法合併，目前的資料沒有變更。 |
 
-### 還原
-
-- **Proposed:** all work happens in a private copy. The live database changes only at the end, in one step.
-- **Proposed:** without a network, the user's data applies at once and the tables follow when the device is online. A table that the device has already stays until its download is there. User rows for a table that is not there yet wait in `lime.db`.
-- **Proposed:** a failure, or a table that is not on GitHub any more, is shown by name. It is never silent and never damages the present data. So **published tables must stay on GitHub**.
-- A restore gives the latest version of a table, so candidates can differ from those at the time of the backup.
-
-### The daily run
-
-- **Decided:** once a day. A device should not need to download each time. The file has only the learned records of the user, and there is no base, delta or snapshot.
-- **Code:** lime-core has the run (`lime_files.h:199-214`, `bridge.rs`). The program that syncs does the file work and holds its own lock. No LIME app calls these functions yet (**to build**).
-  1. `lime_bridge_check` with no file (`lime_files.h:232`, `lime_files.rs:788`) compares the date and size of the shared file and the change counter with those of the last complete run. Both unchanged: stop, no download.
-  2. Else the program takes a private copy and calls it again. Another random ID, no last run, a last run that is seven days old, an update of lime-core, or a restored file: full run. Same ID and only the device changed: write without a merge. Nothing new: stop (`bridge.rs:99-119`).
-  3. Full run: the program makes a safety backup, then `lime_bridge_merge` (`lime_files.h:236`, `lime_files.rs:700`), one transaction.
-  4. `lime_bridge_write` (`lime_files.h:242`, `lime_files.rs:717`) makes the new file from the old one plus the data of the device, with a new random ID, only if a row is new. The program looks at the shared file again before it puts the new one in place.
-  5. `lime_bridge_done` (`lime_files.h:248`, `lime_files.rs:801`), only after a complete run, keeps the state of the run in `lime.db`.
-- **Proposed:** a full run also after a new password. There is no password yet.
-- **Code:** the change counter exists. It is `sync_state` in the table `lime_core`, a number with a random text (`sync_state.rs:9-18`). The writers of lime-core raise it in their own transaction. A merge of a backup raises it only if a row changed that the sync carries (`sync_state::changes`), so a second merge of the same backup starts no run. A program that changes learned data with its own SQL calls `lime_data_changed` (`lime_files.h:250-256`, `lime_files.rs:810`); without it the change goes with the next full run. The state of the last run is not in a backup (`sync_state.rs:54-60`).
-- **Not tested:** which storage services give date and size without a download.
-- **Proposed:** the safety backup stays on the device. It is the only way to undo a merge completely. Each product limits how many it keeps. **Code:** DIME keeps five (`dbserver.rs:87`). **Proposed** for LIME: three. A copy of the database with the model rows is about 40 MB before ZIP (figure of DIME, not measured here). **Code:** `lime_package_write` leaves the supplied model rows out (`lime_files.rs:564-584`), so such a package is smaller.
-- **Proposed:** 還原 pauses the daily sync on that device until the user turns it on again. **Why:** the shared file still has what the restore removed, and a merge only adds, raises and follows newer decisions. So the next sync would bring it back. The screen must say that sync is paused. A restore removes nothing on other devices.
+- **Proposed:** 還原 works in a private copy and changes the live database at the end, in one step.
+- **Proposed:** 還原 pauses the sync on that device until the user turns it on again, and says why. Else the next run brings back what the restore removed.
+- **Proposed:** a safety backup before 還原, before 合併 and before the first merge of `main.db`. Daily runs keep their own.
 - **Proposed:** 清除關聯字庫 acts on one device, so a later sync can bring those phrases back.
-
-### After a merge, and how to undo it
-
-- **Code:** after a merge, do **not** call `lime_learning_restored`. A merge does not need it (`lime_learn.h:242-244`).
-- To undo a merge: call `lime_learn_transfer` first, and then restore the safety backup with `lime_learning_restored` (`lime_learn.h:249`). The keyboard of iOS ignores a copy that is older than the last one (`lime_learn.h:150-156`). A restore removes nothing from the shared file, so the sync stays paused (above).
-
-### A new device
-
-- **Decided:** it points at the shared file and is set up like a restore.
-- **Proposed:** this setup does **not** pause the sync. The device takes everything from the shared file, so there is nothing to bring back.
-- **Proposed:** an empty device and a device with data use the same merge step. At the first join the file wins for each setting that it has.
-
-## 5. Rows that the user added, changed or deleted in a downloaded table
-
-**This cannot be done reliably today.**
-
-**Code:**
-
-- `lime.db` keeps no record of an edit of an input table. Add, update and delete change the table only (LIME `LimeDB.java:5486-5575`, `LimeDB.swift:627-661`).
-- A row that the user adds has no `basescore` on Android (`LimeDB.java:1440-1480`) and `basescore` 0 on the iPhone (`LimeDB.swift:2022-2037`). Supplied rows can have either, so this marks nothing.
-- `score` does not mark them: supplied rows of most tables have 0, but picks made before the first start of LIME 7, and by LIME 6, also changed `score`.
-- **Scores of input tables (checked):** the conversion writes every positive `score` into `ngram` as a place, `@#table/code`, also for one character and long words (`converter.rs:100-119`, `164-175`). It covers the 24 input tables (`common.rs:20-24`), not the desktop tables or `mapping`. After the first start a pick no longer changes `score` (`LimeDB.java:1461`, `LimeDB.swift` `learnPick`). A score that an import or an edit writes later reaches `ngram` only through `lime_learning_update`, and only if it is larger. **Proposed:** run it before the file is written, and do not put table `score` into the file. Not run or tested.
-- An update changes `code` or `word` in the same row and leaves `basescore`. A delete leaves nothing.
-- `lime_score_base` lists changed rows, but only a merge writes it (`merge/scores.rs:108-118`), not an edit.
-
-| Way | Added | Changed | Deleted | Limit |
-|---|---|---|---|---|
-| Compare with the table of the installed version | yes | as delete and add | yes | The device does not keep that table. GitHub has the latest one and a diff, not each old version |
-| Compare with the rows of all known releases (`old_rows`) | mostly | as added | **no** | A row added by the user that a release once had looks official |
-| Record at the time of the edit | yes | yes | yes | Only for edits after it is built |
-
-**Proposed:** lime-core records each single edit (table, code, word, added or removed, place, time) **[to build]**. A change is a removal and an addition. The later time wins; at equal times the removal wins. For edits from before the record, LIME compares once with the known releases; **deleted rows from that time are lost** at a restore on a new device.
-
-- **Proposed:** when the records meet a newer version of the table, an added row stays, and a removal of a row that no longer exists does nothing.
-
-## 6. Merging from several devices
-
-### Counts
-
-- **Code:** `userscore` takes the larger value, at most 1,000,000 (`merge.rs:160-176`). `@#` places are such rows too.
-- So the same file read every day adds nothing twice.
-- **The limit, plainly:** uses on two devices are not added. 3 picks here and 3 there give 3, not 6.
-- **A lowered count comes back.** A rejection lowers counts in three ways. lime-core halves the count of a rejected first result (`uses.rs:231-233`, rows with an empty context). In the two-key mode it also handles the learned words of the same keys that differ from the selection, in the contexts `@keys`, `*keys` and `+keys`: a row without a mark is deleted, a row with a mark gets count 0 (`model.rs:171-195`, called at `model.rs:493`). The file still has the old values, and the next merge brings them back. The third way is the general one of 智慧選字: a correction sets the count to 0 for each other word with the same context and the same reading (the part of the word up to its last `:`), for contexts or words that start with `@` (`model.rs:507-521`). No row is deleted. So **each correction in 智慧選字, with every input method, has this fault**. A row with count 0 and no mark is also not a learned record, so it does not travel. With "larger wins" alone this cannot work. It is **open**.
-- **Proposed (LIME and DIME agree, no code exists):** each row keeps the number of its rejections, for its **context and word**. A merge compares the pair (number of rejections, count), and the larger pair wins:
-  - The side with more rejections gives its count, also if this count is lower, or if the row is gone.
-  - With equal numbers of rejections, the larger count wins, as today.
-  - No time is used for this rule. A wrong clock has no effect.
-  - The result does not depend on the order of the merges, and a repeated merge changes nothing, because the larger one of two pairs is always the same.
-  - **Cost:** the uses that another device made before it received the rejection are lost.
-  - The number stays also after the row of `ngram` is gone, so it needs a place in `lime.db` and in the file. A program without the rule brings the old count back.
-
-### Decisions
-
-- **Code:** for added and removed phrases the later `phrase_time` wins, and the removal at equal times (`merge.rs:241-311`). Deleted and added pairs merge by their time in `pair_decision` (`pairs.rs:288`, called at `merge.rs:468`).
-- **Code:** a phrase order (`customorder`) that the target has stays; new ones follow it (`merge.rs:177-193`). So two devices can keep different orders.
-- **Code:** a reset or restore removes pair decisions older than it (`learn.rs:1301`).
-- **Known risk:** a device with a clock in the future makes decisions that win until real time passes them. Nothing detects this.
-
-### Two devices writing at the same time
-
-- One file replaces the other. No file service that LIME uses through the system file picker gives a lock or a compare-and-write **[not tested]**.
-- Nothing is lost while the loser still has its data: at its next run it merges and writes again. All devices have the common data only after each device ran again, and then once more. With one run a day this takes some days.
-- **What is lost:** records of a device that never runs again, or that was erased or restored before its next run.
-- Entries that only the file holds (other settings group, tables another device does not have) survive, because every writer starts from the old file. They are lost if the overwritten write was the one that added them and its device never runs again.
-- A service can keep a conflict copy under another name. A device linked to it then syncs with a different file **[not tested]**.
-
-### Limits today
-
-- **Cleared learning comes back.** `lime_learning_forget_table` deletes the learned places of one table (`learn.rs:1534-1546`). No record of this travels. With the sync on, the shared file and the other devices still have the rows, so the next full run brings them back. A merge of a backup can do the same, but there the user starts it (`lime_learn.h:193`). The record of rejections above could cover this. **Open.**
-- **A picked completion counts only with 2 to 8 characters** (**Code:** `learn_ffi.rs:102-105`, `chinese.rs:6`, `33-35`; `picked` 1 of `lime_learn_phrase`). No reason is written here. It is to be named, or the limit removed.
-- **A removal of an input method does not travel by the daily sync** (section 7).
-
-## 7. Removing an input method
-
-- **Decided:** a removal removes the input method on all devices.
-- **Decided:** 大易, 行列, 注音 and 倉頡 stay in DIME.
-- **Proposed:** LIME for macOS keeps its built-in 行列, 注音 and 倉頡, as DIME does. For 大易 see open question 4. **Code differs:** LIME on a Mac keeps only 大易 (`table_decision.rs:44-54`).
-- **Proposed:** the sync file has the removal mark with time. **To build:** it has no `table_decision` today (section 3).
-- **Code:** `table_decision` exists. It has `name`, `removed` and `time`, one row for each input method. A program calls `lime_table_decide` for an action of the user (`lime_files.h:169-182`, `lime_files.rs:819-830`, `table_decision.rs:105-115`). No LIME app calls it yet.
-- **Code:** `lime_merge_files` takes the later decision, the removal at equal times, and applies it (`table_decision.rs:117-178`, called at `merge.rs:361`). A later installation wins over a removal. A missing or empty table is no removal. The learned words stay, and learned rows go to `<table>_user` (`table_decision.rs:180-227`).
-- **Code:** DIME keeps 大易, 行列, 行列40, 注音 and 倉頡, LIME on a Mac keeps 大易, and LIME on phones keeps none (`table_decision.rs:44-54`). The decision still goes on to the next device.
-- **Code:** `removed_tables` in `metadata` stays as the state of this file, without a time.
-
-## 8. What the present backup has and the small file does not
-
-The present backup is a copy of `lime.db` (on Android without the supplied model rows) and the settings files (`DBServer.java:507-550`, `DBServer.swift:1184-1290`).
-
-| In the present backup | In the small file | What is lost, or changes |
-|---|---|---|
-| Supplied rows of input tables | No, downloaded again | The exact version of the table. A table that is no longer published. No restore of tables without a network |
-| User rows in supplied tables | Proposed | Edits from before the record exists; deletions for certain (section 5) |
-| `score` of table rows | As places in `ngram` (section 5) | An older app does not read them. A score that was lowered by hand after the conversion |
-| Own imported tables (`custom`, `imtable2` to `imtable10` and others) | Proposed, whole (open) | Everything, if the answer is no |
-| `<table>_user` copies, kept for 還原已學習記錄 after a delete | No | The learned rows of a removed table |
-| `related`: supplied pairs | No | Nothing, the app has them |
-| `related`: added and deleted pairs, uses | `pair_decision`, `ngram`; `basescore` of edited pairs (proposed) | Nothing, if the edited pairs are known (`lime_related_base`) |
-| `ngram`: `userscore`, `customorder` | Yes | Nothing |
-| `ngram`: `basescore` | No | Nothing, it comes with the base model |
-| `phrase_time`, `pair_decision` | Yes | Nothing |
-| `im`: version, source, names | The list | Names or 版本 texts that the user changed |
-| `im`: on or off, keyboard, `selkey`, `endkey` | Proposed, as settings | Not restored from the other group (phone to desktop) |
-| `keyboard` (layouts) | No | Any layout that the app does not supply **[not checked]** that there is one |
-| `emoji_user` (recent emoji) | Proposed | Nothing |
-| `dictionary` scores (English) | Proposed | Nothing. No write of these scores was found in LIME; DIME not checked |
-| `emoji_data`, `emoji_fts`, `android_metadata`, `imlist`, `mapping` | No | Nothing for the first three. `imlist` and `mapping` **[not checked]** |
-| Desktop tables (`array40`, `array_ext_*`, `array_shortcode`, `array_special`, `array_phrase`, `phonetic_symbol`) | Rows that the user added: Proposed. Supplied rows: no | Supplied rows come with the program. Rows added before the record exists cannot be told from supplied ones (section 5) |
-| `metadata`: `removed_tables` | No. Proposed: removal marks | `table_decision` has them, in `lime.db` and backups; the sync file does not yet |
-| `metadata`: schema numbers, model identity | No | Nothing, the app writes them |
-| `lime_core`, `lime_related_base`, `lime_score_base`, `lime_score_mark` | No | The bases that tell later what the user changed. A restored device starts new ones |
-| `learn_*`, `sync_meta`, `editor_fence`, `editor_table_fence`, `im_lifecycle_intent`, `supplied_version` | No | State of one device. Words that wait in an iPhone keyboard must reach the app before the file is written |
-| Settings in the list of `PreferenceBackupAdapter` | Proposed | Restored only to the same group |
-| Other values of the Android preference file (`shared_prefs.bak` has all) and of the iPhone preference list (`DBServer.swift:356-371`) | No | Counters, state and settings outside the list |
-
-## 9. Old versions
-
-- **Proposed:** LIME 7 keeps reading large LIME 6 backups. **Code:** the apps restore them today with their own code. `lime_merge_files` also merges them: a LIME 6 backup without a manifest, a package of LIME 7, and a backup of DIME (`lime_files.h:137-145`, `lime_files.rs:394-400`, `package.rs:398`). `LIME_SAME_PRODUCT` is not used now (`lime_files.h:56`).
-- **Proposed:** LIME 6 cannot restore the new file. **Code:** LIME 6.1.39 refuses a ZIP without `lime.db` and keeps the old data (Android `DBServer.java:675`, iPhone `DBServer.swift:1260`, at tag `v6.1.39`; not run). A LIME 7 test build does the same today. So the new file must not have an entry named `lime.db`.
+- Cleared learning (`lime_learning_forget_table`) can come back, because 清除學習 does not go across devices.
 
 ## 10. Settings
 
-- **Decided:** settings sync only phone to phone and desktop to desktop. The other group passes through.
-- **Proposed:** the later change wins for each setting. **Code:** no platform keeps a change time for a setting, so this is to build.
-- **Proposed:** a manual 合併 keeps the present settings.
+**Decided:** phones share their settings with phones, and computers with computers. A change on a phone never changes a computer.
+
+- Each setting is a row of its own, with its group, its name and its value.
+- A change by the user is a decision of section 6. Changes of two different settings on two devices both stay.
+- A new device takes the settings of its group when it joins. If it is the first of its group, its own settings are the start.
+- Not in the sync: the sign-in, the name and ID of the device, and what belongs to one device only.
+- A device ignores a setting that it does not know, and keeps the row for the others.
+- **To build:** common names for the same setting in LIME for macOS and DIME 2, and a change mark for each setting.
 
 ## 11. What lime-core must build
 
 | Item | Today |
 |---|---|
-| Write and read the sync file, with a format number | **Exists** (`lime_bridge_check`, `_merge`, `_write`, `_done`; `bridge.rs`). `lime_package_write` still writes the whole database for a backup |
-| The small file as the backup; the password | New |
-| Refuse a newer format without a change to the file | **Exists** (`bridge.rs:286-290`) |
-| Keep entries that this device does not use | **Exists** (`bridge.rs:331-366`) |
-| Merge the records | **Exists** from the sync file: `ngram`, `phrase_time`, `pair_decision` (`merge.rs:479-505`). From a database also `emoji_user`, `dictionary`; in the sync file to build |
-| Keep a rejected result rejected (proposed, unverified) | New |
-| The record of table edits, and its use after a download | New |
-| `table_decision` and removal across devices | **Exists** in `lime.db` and in a merge of backups (`table_decision.rs`); in the sync file **to build**; the apps must call `lime_table_decide` |
-| The sync ID and the change counter | **Exists** (`bridge.rs:240-245`, `sync_state.rs`, `lime_data_changed`) |
-| The user files of DIME in the file, and removal records for 自建詞庫 lines | New |
-| The list of installed input methods with origin | New. The apps must record if a table was downloaded or imported |
-| Settings with change times | New |
-| 還原 from the file, with waiting user rows | New |
-| Keep reading LIME 6 and present LIME 7 backups | **Exists:** the apps restore them, and `lime_merge_files` merges them (LIME 6, LIME 7, DIME) |
-| A report that names each table that could not come | New |
+| The two marks, source device and change number of each row, and removal records | New (section 3) |
+| `userversion` and the new meaning of `basescore`, and renewals that keep the rows of the user | New (sections 3 and 5) |
+| Rows of settings, recent emoji and English scores | New |
+| The order of section 6 | Today's merge keeps the larger count and depends on the order for phrases |
+| A merge in short write steps that a learned word can wait for | New. DIME can drop a picked word today |
+| A shared way to know the keyed words of the 大易 of Windows | New. Only a list places `@#dayi/` (`uses.rs:27-33`). Windows 大易 also uses the key prefixes `#d/` and `#e/` (`phrases.rs:59-67`) |
+| A device ID that a restore does not copy | New |
+| The versions, codes and change numbers of section 3 | New |
+| `bridge-<id>.db`, `outbound.db`, `main.db`, the claim, the old copies and the recovery | New |
+| Sign-in, storage of the sign-in, and the list, download and upload at each service | New, in the apps or in lime-core |
+| The list of devices and the removal of a device | New |
+| Replacement of a file under a fixed name | New. `publish` never replaces a file (`lime_files.rs:206-207`). At the service, the upload replaces the content |
+| A format number that an older program refuses | Exists for the common ZIP file (`bridge.rs:286-290`) |
+| A change counter that tells if there is something to send | Exists (`sync_state.rs`, `lime_data_changed`) |
+| `table_decision` | Exists and the LIME phone apps call it. Save it together with the installation or removal |
+| Imported tables: a mark at the import, the table file (write, read, check, install) and the note | New (section 3) |
 
-The download of tables is in the apps.
+The 大易 of LIME uses the same key prefixes `#d/` and `#e/` as the 大易 of Windows. So the prefix alone does not tell the two apart, and the source program must. **Proposed:** until the owner answers (section 2), DIME does not send its own pick counts with `@#dayi/` or its keyed words with `#d/` or `#e/`. It passes on such rows of LIME unchanged. A pair word can also hold such a key.
 
-## 12. Tests
-
-lime-core has tests of the sync file (`bridge/tests.rs`). They were not run or compared with this list here. The list is what the finished design must pass.
+## 12. Tests [to build]
 
 | Test | Expected |
 |---|---|
-| Sync the same file seven days | No count changes |
-| 3 uses on A, 3 on B, sync both | 3 |
-| Remove a phrase and a pair on A, sync A and B twice | They stay removed |
-| Reject a first result on A, also in the two-key mode, and correct a word in 智慧選字 with each input method, sync | Today the old counts return. With the proposed rule they stay lowered, 0 or gone |
-| Recent emoji, an English score and a row added in a desktop table, then sync and restore | They are there |
-| 還原, then the next day | No sync, and the screen says that it is paused |
-| Set up a new device from the shared file | The sync is on |
-| Two devices write from the same old file | Both have all data after the next runs |
-| Daily run, file and counter unchanged | No download |
-| Same sync ID, other date | Nothing is merged again |
-| Seven days, a program update, a restore, a new password | A full merge |
-| Remove a phrase with count 0, sync | It stays removed |
-| Newer format; damaged file; wrong password | No change to device or file; the message for that case |
-| Devices with different base versions | Both sync |
-| Restore without a network, then with one | User data at once, tables later, missing tables named |
-| Restore when one table is gone from GitHub | Named; present data undamaged |
-| Add, change and delete a table row, restore on a new device | All three as on the old device |
-| Remove an input method, sync all kinds of device | As section 7 |
-| DIME writes a file with LIME 大易 | The entry is still there |
-| Delete a line of 自建詞庫, sync twice | It stays deleted |
-| A row that the user added, after restore | The same place in the list |
-| An older installer over a newer table | The newer table stays |
-| LIME 6 restores the new file | Refused, data unchanged |
-| LIME 7 restores a large LIME 6 backup | Complete |
+| The same bridges in each order, and twice | The same rows |
+| Two runners at once; the late file replaces the newer one | All rows are on all devices after the next run |
+| A removed phrase, then a device returns after a long absence | It stays removed |
+| An old `main.db`, an old `outbound.db` or both come back after months, with each device as the next runner and no typing | Nothing is lost, and a removed phrase stays removed |
+| A lower count after a rejection, with a device that holds an older higher count | The lower count |
+| A local clearing of the learning, one use, then `main.db` is built again from the bridges | The higher count from before |
+| `main.db` cannot be downloaded; a bridge that stays unreadable; a newer format; `main.db` and `outbound.db` of two runs | No wrong publication and no change in `lime.db` |
+| A damaged `main.db`, a damaged bridge and a bridge with missing rows | The next runner recovers each one without a question |
+| A runner stops after each step; a program that starts only once a day | The claim ends |
+| Wrong clocks on one device | No change in any result |
+| A restore of an old backup | A new device ID, then `main.db`; newer changes stay |
+| Seed, join, two seeds at once, wrong account; the first device stops after its bridge or after `main.db` | All records are in the result; no seed over a group |
+| No answer or half a file list from the service; the authorization ends | No seed; a request for a new sign-in; typing goes on |
+| Remove a device; it comes back; a dead device | The bridge stays; the removed device stops its sync |
+| Typing during a large first merge | No learned word is dropped |
+| Import, new import and removal of a table on two devices; a file that arrives after its note | The same table on both; a later try installs it |
+| A table upgrade on one device | The other devices keep their version |
+| A word added by hand, then edited and removed, in DIME also in the text file | The same on all devices; the order of the table rows does not change |
+| A device with the Windows 大易 table, also after a restore of its backup | No file, no note and no row of that table |
+| A word added by hand to the Windows 大易 | It reaches the 大易 of LIME |
+| A hand-added and a removed row, then a table upgrade | Both stay |
+| Settings changed on two devices; a phone and a computer | Both changes stay in one group; the other group does not change |
+| Recent emoji and English scores on two devices | The same result on both |
+| An input method removed on a phone | The Mac removes it; Windows keeps its four |
+| Two runners: the slower one finds a newer `main.db` at the service | It uploads nothing |
+
+## 13. Not checked
+
+- How long each cloud service needs to show an uploaded file to another device, and what it does when two devices upload one name.
+- The size of the files with real learned data.
+- The two permissions with one common registration, on each platform.
+- The real number of requests of a daily sync, and the limits of OneDrive.
