@@ -1,0 +1,48 @@
+{
+  "rust": "1.100.1",
+  "ndk": "27.3.13750724",
+  "android_api": 25,
+  "ios_minimum": "16.0",
+  "macos_minimum": "13.0",
+  "keep": 3,
+  "app_features": "backup,continuous",
+  "common_files": [
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "src/emoji/emoji.bin",
+    "src/common/desktop.sql",
+    "src/merge/related_d9466e7_LICENSE.txt",
+    "scripts/*.py",
+    "txt/emoji_flag_cases.txt",
+    "txt/han_words_examples.txt"
+  ],
+  "windows_forms": {
+    "dime-release": { "tool": "rustc", "options": ["-C", "opt-level=3", "-C", "target-feature=+crt-static"] },
+    "dime-debug": { "tool": "rustc", "options": [] },
+    "tests-release": { "tool": "rustc", "options": ["--cfg", "feature=\"model-tests\"", "-C", "opt-level=3"] },
+    "tests-debug": { "tool": "rustc", "options": ["--cfg", "feature=\"model-tests\""] },
+    "settings-release": { "tool": "cargo", "features": "backup", "rustflags": ["-Ctarget-feature=+crt-static"], "remap": true },
+    "settings-debug": { "tool": "cargo", "features": "backup", "rustflags": [], "remap": false }
+  },
+  "packages": {
+    "windows-x86": {
+      "system": "windows",
+      "runner": "windows-latest",
+      "target": "i686-pc-windows-msvc",
+      "forms": ["dime-release", "dime-debug", "tests-release", "tests-debug", "settings-release", "settings-debug"]
+    },
+    "windows-x64": { "system": "windows", "runner": "windows-latest", "target": "x86_64-pc-windows-msvc", "forms": ["dime-release", "dime-debug", "tests-release", "tests-debug"] },
+    "windows-arm64": { "system": "windows", "runner": "windows-latest", "target": "aarch64-pc-windows-msvc", "forms": ["dime-release", "dime-debug", "tests-release", "tests-debug"] },
+    "windows-arm64ec": { "system": "windows", "runner": "windows-latest", "target": "arm64ec-pc-windows-msvc", "forms": ["dime-release", "dime-debug", "tests-release", "tests-debug"] },
+    "android-arm64-v8a": { "system": "android", "runner": "ubuntu-latest", "target": "aarch64-linux-android", "clang": "aarch64-linux-android" },
+    "android-armeabi-v7a": { "system": "android", "runner": "ubuntu-latest", "target": "armv7-linux-androideabi", "clang": "armv7a-linux-androideabi" },
+    "android-x86_64": { "system": "android", "runner": "ubuntu-latest", "target": "x86_64-linux-android", "clang": "x86_64-linux-android" },
+    "android-x86": { "system": "android", "runner": "ubuntu-latest", "target": "i686-linux-android", "clang": "i686-linux-android" },
+    "ios": {
+      "system": "ios",
+      "runner": "macos-latest",
+      "targets": { "iphoneos-arm64": "aarch64-apple-ios", "iphonesimulator-arm64": "aarch64-apple-ios-sim", "iphonesimulator-x86_64": "x86_64-apple-ios" }
+    },
+    "macos": { "system": "macos", "runner": "macos-latest", "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin"] }
+  }
+}
